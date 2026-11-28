@@ -218,8 +218,16 @@ def test_conversation_list_is_newest_first(conn):
     items = list_conversations(conn)
     assert [i["title"] for i in items] == ["first", "second"]
     assert items[0]["updated_at"] == "2026-01-01T12:05:00Z"
-    assert set(items[0]) == {"id", "title", "updated_at", "finding_id", "finding_title"}
+    assert set(items[0]) == {
+        "id",
+        "title",
+        "updated_at",
+        "finding_id",
+        "finding_title",
+        "container_name",
+    }
     assert (items[0]["finding_id"], items[0]["finding_title"]) == (None, None)
+    assert items[0]["container_name"] is None
 
 
 def test_get_and_delete_conversation(conn):

@@ -15,6 +15,7 @@ import logging
 import re
 import secrets
 import sqlite3
+import tempfile
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
@@ -38,10 +39,12 @@ from logpose import (
 
 from vegapunk.ai import store
 from vegapunk.ai.gate import make_gate
-from vegapunk.ai.prompt import build_system_prompt
+from vegapunk.ai.prompt import TITLE_RULES, build_system_prompt, build_title_request
 from vegapunk.ai.redact import scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import MAX_LOG_LINES, TOOL_NAMES, build_tools
+from vegapunk.api.payloads import NAME
+from vegapunk.api.queries import container_row_by_name
 from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.host.docker import DockerHost
@@ -57,6 +60,11 @@ SESSION_TTL = timedelta(days=365)
 # Events an answer keeps for readers who join late. Past it, step events are left out of the
 # record (live readers still get them) and text is merged into one event, so no text is lost.
 MAX_EVENTS = 5_000
+TITLE_MAX_TOKENS = 256  # a title is a few words; the rest is room for a model that thinks first
+TITLE_TIMEOUT = 30  # seconds
+TITLE_ANSWER_CAP = 1_000  # characters of the answer kept for naming the conversation
+# Swept with the checks' own leftovers (`watch.runner`), whose prefix this starts with.
+TITLE_SCRATCH_PREFIX = "vegapunk-check-title-"
 # logpose adds this read-only tool itself: it pages back through an earlier long tool result.
 RECALL_TOOL = "recall_tool_output"
 
@@ -125,6 +133,10 @@ class UnknownConversation(Exception):
 
 class UnknownFinding(Exception):
     """No such finding to start a conversation about: absent, or pruned."""
+
+
+class UnknownContainer(Exception):
+    """No such container to start a conversation about: never seen, or pruned."""
 
 
 def _name(args: dict) -> str | None:
@@ -310,6 +322,7 @@ class Operator:
         self._lock = asyncio.Lock()
         self._active: dict[str, Answer] = {}  # conversation id -> its running answer
         self._running: set[Answer] = set()
+        self._titling: set[asyncio.Task] = set()  # titles being written, after their answers
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -340,19 +353,25 @@ class Operator:
 
     # ---- answers that outlive the request
     async def start_answer(
-        self, message: str, conversation_id: str | None, finding_id: int | None = None
+        self,
+        message: str,
+        conversation_id: str | None,
+        finding_id: int | None = None,
+        container: str | None = None,
     ) -> Answer:
         """Start answering in a task of its own; returns once the first event is out.
 
         Raises what `chat` raises before its first event (OperatorOff, UnknownConversation,
-        UnknownFinding, OperatorBusy), so no answer exists then.
+        UnknownFinding, UnknownContainer, OperatorBusy), so no answer exists then.
         """
         answer = Answer(message)
         started = asyncio.get_running_loop().create_future()
         # Retrieved even if the caller is gone: no "exception was never retrieved".
         started.add_done_callback(lambda f: f.cancelled() or f.exception())
         answer._task = asyncio.create_task(
-            self._produce(answer, self.chat(message, conversation_id, finding_id), started)
+            self._produce(
+                answer, self.chat(message, conversation_id, finding_id, container), started
+            )
         )
         # A task cancelled before its first step never runs `_produce`'s own cleanup.
         answer._task.add_done_callback(lambda _: self._ended(answer, started))
@@ -421,16 +440,71 @@ class Operator:
             answer.cancel()  # also one still in its checks
         if running:
             await asyncio.wait([a._task for a in running])
+        titling = list(self._titling)
+        for task in titling:
+            task.cancel()
+        if titling:
+            await asyncio.wait(titling)
+
+    # ---- the title
+    def _title_soon(self, cid: str, was: str, config: AiConfig, question: str, answer: str) -> None:
+        """Ask the model to name a new conversation, in a task of its own: the answer is
+        already complete, and nothing waits for the title."""
+        task = asyncio.create_task(self._retitle(cid, was, config, question, answer))
+        self._titling.add(task)
+        task.add_done_callback(self._titling.discard)
+
+    async def _retitle(
+        self, cid: str, was: str, config: AiConfig, question: str, answer: str
+    ) -> None:
+        """Replace the title `was` (the question, cut short) with one the model writes. Any
+        failure leaves the title as it is: a title is never worth an error."""
+        try:
+            title = store.clean_title(await self._ask_title(config, question, answer))
+            if title is not None and title != was:
+                await self._db(lambda c: store.retitle_conversation(c, cid, title, was))
+        except Exception as exc:
+            # Only the kind of error: its text could carry the provider's words, or the key.
+            log.warning("Could not write a title for a conversation (%s)", type(exc).__name__)
+
+    async def _ask_title(self, config: AiConfig, question: str, answer: str) -> str:
+        """One model turn with no tools and no stored session. logpose still writes run
+        records to its database, so that file lives in a directory deleted afterwards."""
+        with tempfile.TemporaryDirectory(prefix=TITLE_SCRATCH_PREFIX) as scratch:
+            agent = build_agent(
+                self._make_agent,
+                config=config,
+                system=TITLE_RULES,
+                tools=[],
+                on_tool_call=make_gate((), 0),
+                max_iterations=1,
+                max_tokens=TITLE_MAX_TOKENS,
+                run_timeout=TITLE_TIMEOUT,
+                db_path=Path(scratch) / "logpose.db",
+                session_ttl=None,
+            )
+            try:
+                result = await agent.run(build_title_request(question, answer))
+                return result.text
+            finally:
+                with contextlib.suppress(Exception):
+                    await agent.aclose()
 
     # ---- the answer
     async def chat(
-        self, message: str, conversation_id: str | None, finding_id: int | None = None
+        self,
+        message: str,
+        conversation_id: str | None,
+        finding_id: int | None = None,
+        container: str | None = None,
     ) -> AsyncIterator[dict]:
         """Answer `message` in a conversation.
 
-        With `conversation_id`, that conversation continues; if it is about a finding, that
-        finding is its context and `finding_id` is ignored. Without one, `finding_id` asks
-        about that finding: its conversation resumes if it has one, or one is started.
+        With `conversation_id`, that conversation continues; if it is about a finding or a
+        container, that is its context and `finding_id` and `container` are ignored. Without
+        one, `finding_id` asks about that finding, or `container` (a name) about that
+        container: its conversation resumes if it has one, or one is started. `finding_id`
+        wins if both are given.
         """
         loaded = await self._db(lambda c: store.load_ai(c, self._crypto_key))
         if loaded is None:
@@ -439,6 +513,9 @@ class Operator:
         about: dict | None = None
         if existing is None and finding_id is not None:
             existing, about = await self._db(lambda c: self._for_finding(c, finding_id))
+        subject: dict | None = None
+        if existing is None and about is None and container is not None:
+            existing, subject = await self._db(lambda c: self._for_container(c, container))
         if self._lock.locked():
             raise OperatorBusy
         async with self._lock:
@@ -448,6 +525,14 @@ class Operator:
                 existing = await self._db(
                     lambda c: self._open_finding_conversation(c, about["id"], title)
                 )
+            if existing is None and subject is not None:
+                title = store.make_title(f"About: {subject['name']}")
+                existing = await self._db(
+                    lambda c: self._open_container_conversation(c, subject["id"], title)
+                )
+            # A conversation that starts with this question gets a title from the model once
+            # it is answered. One about a finding or a container is named after its subject.
+            name_it = existing is None and self._settings.agent_titles
             cid = existing["id"] if existing else secrets.token_urlsafe(32)
             title = existing["title"] if existing else store.make_title(message)
             if existing is None:
@@ -455,15 +540,21 @@ class Operator:
             else:  # to the top of History now, not only once a long answer ends
                 await self._db(lambda c: store.touch_conversation(c, cid, datetime.now(UTC)))
             linked = existing["finding_id"] if existing else None
-            yield {"type": "conversation", "id": cid, "title": title, "finding_id": linked}
+            yield {
+                "type": "conversation",
+                "id": cid,
+                "title": title,
+                "finding_id": linked,
+                "container_name": existing["container_name"] if existing else None,
+            }
 
             agent: Agent | None = None
             try:
-                host, finding = await self._db(lambda c: self._context(c, cid))
+                host, finding, about_container = await self._db(lambda c: self._context(c, cid))
                 agent = build_agent(
                     self._make_agent,
                     config=config,
-                    system=build_system_prompt(host, config.instructions, finding),
+                    system=build_system_prompt(host, config.instructions, finding, about_container),
                     tools=build_tools(
                         self._settings.db_path,
                         self._docker,
@@ -480,6 +571,7 @@ class Operator:
                 labels: dict[str, str] = {}
                 step_ids: dict[str, str] = {}  # the provider's id -> ours, unique per answer
                 produced = False
+                said = ""  # the start of the answer, for the title
                 break_before_text = False
                 usage = None
                 async with agent.session(cid) as handle:
@@ -490,6 +582,8 @@ class Operator:
                                     yield {"type": "text", "text": "\n\n"}
                                     break_before_text = False
                                 produced = produced or bool(event.text.strip())
+                                if name_it and len(said) < TITLE_ANSWER_CAP:
+                                    said += event.text
                                 yield {"type": "text", "text": event.text}
                             elif isinstance(event, ToolCall):
                                 # Servers may reuse (or omit) ids from one turn to the next.
@@ -514,6 +608,8 @@ class Operator:
                             "output_tokens": usage.output_tokens if usage else 0,
                         },
                     }
+                    if name_it:
+                        self._title_soon(cid, title, config, message, said)
             except AuthError:
                 await self._db(lambda c: store.mark_key_rejected(c, datetime.now(UTC)))
                 yield _error("key_rejected", "Your AI provider rejected the API key.")
@@ -550,12 +646,57 @@ class Operator:
         return {"hostname": row["hostname"], "os": row["os"]} if row else None
 
     @classmethod
-    def _context(cls, conn, cid: str) -> tuple[dict | None, dict | None]:
-        """The host's facts and, read fresh for every answer, the conversation's finding (None
-        when it has none, or its finding was pruned)."""
-        row = conn.execute("SELECT finding_id FROM conversations WHERE id = ?", (cid,)).fetchone()
+    def _context(cls, conn, cid: str) -> tuple[dict | None, dict | None, dict | None]:
+        """The host's facts and, read fresh for every answer, the conversation's finding and
+        its container (each None when it has none, or it was pruned)."""
+        row = conn.execute(
+            "SELECT c.finding_id, k.name, k.image, k.state, k.health, k.restart_count, "
+            "k.started_at, k.removed_at FROM conversations c "
+            "LEFT JOIN containers k ON k.id = c.container_id WHERE c.id = ?",
+            (cid,),
+        ).fetchone()
         fid = row["finding_id"] if row else None
-        return cls._host_facts(conn), get_finding(conn, fid) if fid is not None else None
+        container = None
+        if row is not None and row["name"] is not None:
+            container = {
+                "name": row["name"],
+                "image": row["image"],
+                "state": row["state"],
+                "health": row["health"],
+                "restart_count": row["restart_count"],
+                "started_at": row["started_at"],
+                "removed": row["removed_at"] is not None,
+            }
+        finding = get_finding(conn, fid) if fid is not None else None
+        return cls._host_facts(conn), finding, container
+
+    @staticmethod
+    def _for_container(conn, name: str) -> tuple[dict | None, dict]:
+        """(its conversation or None, the container's id and name). The container is the live
+        one with this name, else the one most recently removed. Raises UnknownContainer."""
+        found = container_row_by_name(conn, name) if NAME.match(name) else None
+        if found is None:
+            raise UnknownContainer
+        row = found[0]
+        return store.conversation_for_container(conn, row["id"]), {
+            "id": row["id"],
+            "name": row["name"],
+        }
+
+    @staticmethod
+    def _open_container_conversation(conn, container_id: str, title: str) -> dict:
+        """The container's conversation, started now unless one appeared meanwhile. Raises
+        UnknownContainer if the container was pruned since it was looked up."""
+        try:
+            store.add_conversation(
+                conn, secrets.token_urlsafe(32), title, datetime.now(UTC), container_id=container_id
+            )
+        except sqlite3.IntegrityError:
+            pass  # the container is gone (foreign key), or it already has one (unique index)
+        found = store.conversation_for_container(conn, container_id)
+        if found is None:
+            raise UnknownContainer
+        return found
 
     @staticmethod
     def _for_finding(conn, finding_id: int) -> tuple[dict | None, dict]:

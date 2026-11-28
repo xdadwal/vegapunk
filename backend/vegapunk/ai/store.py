@@ -191,16 +191,49 @@ def make_title(message: str) -> str:
     return title
 
 
+_TITLE_EDGES = " \t\"'`*#_“”‘’«»"
+
+
+def clean_title(text: str) -> str | None:
+    """A title a model wrote, as one plain line of at most TITLE_LENGTH characters, or None
+    if nothing usable is left. The model's words are data: only its first non-empty line is
+    kept, without the quotes, markdown or "Title:" label models like to add."""
+    for line in text.splitlines():
+        title = " ".join(line.split()).strip(_TITLE_EDGES)
+        if title.lower().startswith("title:"):
+            title = title[6:].strip(_TITLE_EDGES)
+        title = "".join(c for c in title if c.isprintable()).rstrip(".").strip(_TITLE_EDGES)
+        if title:
+            return make_title(title)
+    return None
+
+
+def retitle_conversation(conn: sqlite3.Connection, id: str, title: str, was: str) -> bool:
+    """Give a conversation a new title, if it still exists with the title `was`. Its place
+    in History (`updated_at`) does not change."""
+    with transaction(conn):
+        done = conn.execute(
+            "UPDATE conversations SET title = ? WHERE id = ? AND title = ?", (title, id, was)
+        )
+    return done.rowcount == 1
+
+
 def add_conversation(
-    conn: sqlite3.Connection, id: str, title: str, now: datetime, finding_id: int | None = None
+    conn: sqlite3.Connection,
+    id: str,
+    title: str,
+    now: datetime,
+    finding_id: int | None = None,
+    container_id: str | None = None,
 ) -> None:
-    """Add a conversation, linked to a finding when `finding_id` is given. A finding has at
-    most one conversation: a second one raises `sqlite3.IntegrityError`."""
+    """Add a conversation, linked to a finding when `finding_id` is given, or to a container
+    when `container_id` (its Docker id) is. A finding or a container has at most one
+    conversation: a second one raises `sqlite3.IntegrityError`."""
     with transaction(conn):
         conn.execute(
-            "INSERT INTO conversations (id, title, created_at, updated_at, finding_id) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (id, title, now.isoformat(), now.isoformat(), finding_id),
+            "INSERT INTO conversations (id, title, created_at, updated_at, finding_id, "
+            "container_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (id, title, now.isoformat(), now.isoformat(), finding_id, container_id),
         )
 
 
@@ -210,8 +243,10 @@ def touch_conversation(conn: sqlite3.Connection, id: str, now: datetime) -> None
 
 
 _SELECT = (
-    "SELECT c.id, c.title, c.updated_at, c.finding_id, f.title AS finding_title "
-    "FROM conversations c LEFT JOIN findings f ON f.id = c.finding_id"
+    "SELECT c.id, c.title, c.updated_at, c.finding_id, f.title AS finding_title, "
+    "k.name AS container_name "
+    "FROM conversations c LEFT JOIN findings f ON f.id = c.finding_id "
+    "LEFT JOIN containers k ON k.id = c.container_id"
 )
 
 
@@ -222,6 +257,8 @@ def _item(row: sqlite3.Row) -> dict:
         "updated_at": z(row["updated_at"]),
         "finding_id": row["finding_id"],
         "finding_title": row["finding_title"],
+        # The container the conversation is about, by name (None once its row is pruned).
+        "container_name": row["container_name"],
     }
 
 
@@ -238,6 +275,12 @@ def get_conversation(conn: sqlite3.Connection, id: str) -> dict | None:
 def conversation_for_finding(conn: sqlite3.Connection, finding_id: int) -> dict | None:
     """The conversation linked to this finding, if there is one."""
     row = conn.execute(f"{_SELECT} WHERE c.finding_id = ?", (finding_id,)).fetchone()
+    return _item(row) if row else None
+
+
+def conversation_for_container(conn: sqlite3.Connection, container_id: str) -> dict | None:
+    """The conversation linked to this container (by Docker id), if there is one."""
+    row = conn.execute(f"{_SELECT} WHERE c.container_id = ?", (container_id,)).fetchone()
     return _item(row) if row else None
 
 

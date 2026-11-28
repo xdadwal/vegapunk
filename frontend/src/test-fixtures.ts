@@ -88,6 +88,7 @@ export function detailPayload(over: Partial<ContainerDetail> = {}, range = '1h')
   const start = Date.now() - 4 * 15_000
   return {
     ...containerItem(over),
+    conversation_id: null,
     now: new Date().toISOString(),
     ...over,
     metrics: {

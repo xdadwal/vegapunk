@@ -160,6 +160,7 @@ def test_conversation_list_detail_and_delete(settings):
             "updated_at",
             "finding_id",
             "finding_title",
+            "container_name",
             "answering",
         }
         assert items[0]["updated_at"].endswith("Z") and items[0]["finding_id"] is None

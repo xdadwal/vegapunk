@@ -4,7 +4,7 @@ import { MemoryRouter, useNavigate } from 'react-router'
 
 import App from '../App'
 
-import { CONFIGURED, aiSettings, findingDetail } from '../test-fixtures'
+import { CONFIGURED, aiSettings, detailPayload, findingDetail } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 import { LocationProbe } from '../test-probe'
 import type { AiSettings, ChatEvent } from '../types'
@@ -491,6 +491,101 @@ describe('Agent page: review fixes', () => {
     await userEvent.dblClick(screen.getByRole('button', { name: 'Send' }))
     await screen.findByRole('button', { name: 'Stop' })
     expect(chatCall(fetchMock)![1].signal!.aborted).toBe(false)
+  })
+})
+
+describe('Agent page: about a container', () => {
+  const WEB = { body: detailPayload({ name: 'web' }) }
+  const QUESTION = "What's going on with this container, and what should I check first?"
+
+  it('fills the box with a question, sends nothing, and drops the param', async () => {
+    const { sent } = agentPage({ extra: { 'GET /containers/web': WEB } }, '/agent?container=web')
+    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
+    await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent$/))
+    expect(sent('POST /agent/chat')).toHaveLength(0)
+  })
+
+  it('shows which container the conversation is about, with a link to it', async () => {
+    agentPage({ extra: { 'GET /containers/web': WEB } }, '/agent?container=web')
+    const banner = await screen.findByTestId('agent-container')
+    expect(banner).toHaveTextContent('This conversation is about a container: web')
+    expect(within(banner).getByRole('link', { name: 'View container' })).toHaveAttribute('href', '/containers/web')
+    expect(screen.queryByTestId('agent-finding')).not.toBeInTheDocument()
+  })
+
+  it('opens the conversation the container already has instead', async () => {
+    agentPage(
+      {
+        conversation: {
+          body: {
+            id: CID,
+            title: 'About: web',
+            updated_at: '2026-11-27T15:00:00Z',
+            finding_id: null,
+            finding_title: null,
+            container_name: 'web',
+            available: true,
+            answering: false,
+            messages: [{ role: 'user', text: 'Why did it restart?', steps: [] }],
+          },
+        },
+        extra: { 'GET /containers/web': { body: detailPayload({ name: 'web', conversation_id: CID }) } },
+      },
+      '/agent?container=web',
+    )
+    expect(await screen.findByText('Why did it restart?')).toBeVisible()
+    expect(screen.getByTestId('agent-container')).toHaveTextContent('web')
+    expect(await composer()).toHaveValue('')
+  })
+
+  it('starts the conversation with the container, then continues it like any other', async () => {
+    const { sent } = agentPage(
+      {
+        chat: {
+          stream: [
+            line({ type: 'conversation', id: CID, title: 'About: web', finding_id: null, container_name: 'web' }),
+            line({ type: 'text', text: 'It is fine.' }),
+            line({ type: 'done', usage: { input_tokens: 1, output_tokens: 1 } }),
+          ],
+        },
+        extra: {
+          'GET /containers/web': WEB,
+          [`GET /agent/conversations/${CID}`]: { status: 404, body: { detail: 'gone' } },
+        },
+      },
+      '/agent?container=web',
+    )
+    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('It is fine.')).toBeVisible()
+    expect(sent('POST /agent/chat')[0]).toEqual({ message: QUESTION, conversation_id: null, container: 'web' })
+    expect(screen.getByTestId('agent-container')).toHaveTextContent('web')
+    await ask('And its memory?')
+    await vi.waitFor(() => expect(sent('POST /agent/chat')).toHaveLength(2))
+    expect(sent('POST /agent/chat')[1]).toEqual({ message: 'And its memory?', conversation_id: CID })
+  })
+
+  it('does nothing for a container that does not exist', async () => {
+    agentPage(
+      { extra: { 'GET /containers/nope': { status: 404, body: { detail: 'No container named nope' } } } },
+      '/agent?container=nope',
+    )
+    expect(await screen.findByText('Ask about this host')).toBeVisible()
+    expect(await composer()).toHaveValue('')
+    expect(screen.queryByTestId('agent-container')).not.toBeInTheDocument()
+  })
+
+  it('says when the container is gone, and keeps the message', async () => {
+    agentPage(
+      {
+        chat: { status: 404, body: { detail: 'That container no longer exists.' } },
+        extra: { 'GET /containers/web': WEB },
+      },
+      '/agent?container=web',
+    )
+    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('That container no longer exists.')
   })
 })
 

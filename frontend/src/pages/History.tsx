@@ -145,6 +145,9 @@ export default function History() {
                         {c.finding_title ? `About finding: ${c.finding_title}` : 'About a finding'}
                       </div>
                     )}
+                    {c.finding_id === null && c.container_name && (
+                      <div className="vp-service-meta">About container: {c.container_name}</div>
+                    )}
                     <div className="vp-service-meta">
                       {formatDayTime(c.updated_at)} UTC
                       {c.answering && (

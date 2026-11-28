@@ -15,6 +15,32 @@ function detail(routes: Parameters<typeof stubApi>[0]) {
 }
 
 describe('Container detail', () => {
+  it('offers to ask the agent about the container', async () => {
+    detail({ 'GET /containers/web?range=1h': { body: detailPayload({ name: 'web' }) } })
+    renderApp('/containers/web')
+    expect(await screen.findByRole('link', { name: 'Ask agent about this container' })).toHaveAttribute(
+      'href',
+      '/agent?container=web',
+    )
+  })
+
+  it('offers to continue the conversation the container already has', async () => {
+    detail({ 'GET /containers/web?range=1h': { body: detailPayload({ name: 'web', conversation_id: 'c 1' }) } })
+    renderApp('/containers/web')
+    expect(await screen.findByRole('link', { name: 'Continue with the agent' })).toHaveAttribute(
+      'href',
+      '/agent?c=c%201',
+    )
+    expect(screen.queryByRole('link', { name: 'Ask agent about this container' })).not.toBeInTheDocument()
+  })
+
+  it('offers no agent link for a container that does not exist', async () => {
+    detail({ 'GET /containers/nope?range=1h': { status: 404, body: { detail: 'No container named nope' } } })
+    renderApp('/containers/nope')
+    expect(await screen.findByText('No container named “nope”')).toBeVisible()
+    expect(screen.queryByRole('link', { name: /about this container|with the agent/i })).not.toBeInTheDocument()
+  })
+
   it('shows the container, its stats and both charts', async () => {
     detail({
       'GET /containers/web?range=1h': {
