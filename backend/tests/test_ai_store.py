@@ -13,9 +13,11 @@ from vegapunk.ai.store import (
     get_conversation,
     list_conversations,
     load_ai,
+    load_models,
     make_title,
     mark_key_rejected,
     save_ai,
+    save_models,
     touch_conversation,
 )
 
@@ -46,6 +48,42 @@ def test_save_and_load_round_trip_with_the_key_encrypted_in_the_database(conn):
     assert loaded.config.api_key == SECRET
     assert (loaded.key_saved, loaded.key_hint, loaded.key_unreadable) == (True, "…1234", False)
     assert loaded.key_rejected_at is None
+
+
+def test_a_long_key_shows_its_first_three_and_last_four_characters(conn):
+    save(conn, api_key="sk-proj-abcdefghijklmnop9876")
+    assert load_ai(conn, K).key_hint == "sk-…9876"
+    assert conn.execute("SELECT key_hint FROM ai_settings").fetchone()[0] == "sk-…9876"
+
+
+def test_a_hint_stored_by_an_older_version_is_recomputed_from_the_key(conn):
+    save(conn, api_key="sk-proj-abcdefghijklmnop9876")
+    conn.execute("UPDATE ai_settings SET key_hint = '…9876'")
+    conn.commit()
+    assert load_ai(conn, K).key_hint == "sk-…9876"
+
+
+def test_an_unreadable_key_falls_back_to_the_stored_hint(conn):
+    save(conn, api_key="sk-proj-abcdefghijklmnop9876")
+    loaded = load_ai(conn, Fernet.generate_key())
+    assert (loaded.key_unreadable, loaded.key_hint) == (True, "sk-…9876")
+
+
+def test_models_round_trip_and_belong_to_their_base_url(conn):
+    assert load_models(conn, URL) is None
+    save_models(conn, URL + "/", ["alpha", "zeta"], NOW)
+    assert load_models(conn, URL) == (["alpha", "zeta"], NOW)
+    assert load_models(conn, "https://other.example.com/v1") is None
+    save_models(conn, "https://other.example.com/v1", ["beta"], NOW)
+    assert load_models(conn, URL) is None
+    assert load_models(conn, "https://other.example.com/v1") == (["beta"], NOW)
+
+
+def test_clearing_the_settings_clears_the_models(conn):
+    save(conn)
+    save_models(conn, URL, ["alpha"], NOW)
+    clear_ai(conn)
+    assert load_models(conn, URL) is None
 
 
 def test_keep_leaves_the_key_alone_and_none_removes_it(conn):

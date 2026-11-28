@@ -35,7 +35,7 @@ class TestIn(BaseModel):
     api_key: str | None = None
 
 
-def _payload(loaded: store.LoadedAi | None) -> dict:
+def _payload(conn, loaded: store.LoadedAi | None) -> dict:
     """The settings as the API shows them. The key itself is never part of this."""
     if loaded is None:
         return {
@@ -47,7 +47,10 @@ def _payload(loaded: store.LoadedAi | None) -> dict:
             "key_hint": None,
             "key_rejected_at": None,
             "key_unreadable": False,
+            "models": None,
+            "models_fetched_at": None,
         }
+    kept = store.load_models(conn, loaded.config.base_url)
     return {
         "configured": True,
         "base_url": loaded.config.base_url,
@@ -57,12 +60,14 @@ def _payload(loaded: store.LoadedAi | None) -> dict:
         "key_hint": loaded.key_hint,
         "key_rejected_at": z(loaded.key_rejected_at),
         "key_unreadable": loaded.key_unreadable,
+        "models": kept[0] if kept else None,
+        "models_fetched_at": z(kept[1]) if kept else None,
     }
 
 
 @router.get("/ai")
 def get_ai(conn: Db, request: Request, _: Admin_) -> dict:
-    return _payload(store.load_ai(conn, request.app.state.crypto_key))
+    return _payload(conn, store.load_ai(conn, request.app.state.crypto_key))
 
 
 @router.put("/ai")
@@ -83,7 +88,7 @@ def put_ai(body: AiIn, conn: Db, request: Request, _: Admin_) -> dict:
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    return _payload(store.load_ai(conn, crypto_key))
+    return _payload(conn, store.load_ai(conn, crypto_key))
 
 
 @router.delete("/ai", status_code=204)
@@ -104,6 +109,24 @@ def _clear_rejected(request: Request) -> None:
     conn = connect(request.app.state.settings.db_path)
     try:
         store.clear_key_rejected(conn)
+    finally:
+        conn.close()
+
+
+def _clean_models(models: object) -> list[str]:
+    """Model names are the server's words: keep plain, short ones, sorted, and not too many."""
+    names = {
+        m.strip()
+        for m in (models if isinstance(models, list | tuple | set) else ())
+        if isinstance(m, str) and 1 <= len(m.strip()) <= store.MAX_MODEL and m.isprintable()
+    }
+    return sorted(names)[:MAX_MODELS]
+
+
+def _keep_models(request: Request, url: str, models: list[str], now: datetime) -> None:
+    conn = connect(request.app.state.settings.db_path)
+    try:
+        store.save_models(conn, url, models, now)
     finally:
         conn.close()
 
@@ -152,7 +175,10 @@ async def test_ai(body: TestIn, request: Request, _: Admin_) -> dict:
 
     if tests_saved:
         await run_in_threadpool(_clear_rejected, request)
-    return {"ok": True, "models": sorted(set(models))[:MAX_MODELS]}
+    listed = _clean_models(models)
+    now = datetime.now(UTC)
+    await run_in_threadpool(_keep_models, request, url, listed, now)
+    return {"ok": True, "models": listed, "models_fetched_at": z(now)}
 
 
 def _unreachable(url: str) -> dict:

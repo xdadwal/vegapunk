@@ -26,15 +26,23 @@ function renderForm(initial: AiSettings, routes: Parameters<typeof stubApi>[0] =
   return { ...api, onSaved }
 }
 
+/** Settings whose provider has already listed its models. */
+const LISTED: AiSettings = {
+  ...CONFIGURED,
+  models: ['model-a', 'model-b'],
+  models_fetched_at: '2026-11-28T14:05:00Z',
+}
+
 const field = (name: string) => screen.findByLabelText(name)
 
 describe('AiProviderForm', () => {
-  it('shows the saved key as a hint and never as a value', async () => {
-    renderForm(CONFIGURED)
+  it('shows the saved key masked in the field and never as a value', async () => {
+    renderForm({ ...CONFIGURED, key_hint: 'sk-…1234' })
     const key = await field('API key')
     expect(key).toHaveValue('')
     expect(key).toHaveAttribute('type', 'password')
-    expect(key).toHaveAccessibleDescription('Saved key ends in …1234. Leave blank to keep it.')
+    expect(key).toHaveAttribute('placeholder', 'sk-••••••••••••1234')
+    expect(key).toHaveAccessibleDescription('Saved key. Type a new one to replace it.')
     expect(screen.getByRole('button', { name: 'Remove key' })).toBeVisible()
   })
 
@@ -60,9 +68,78 @@ describe('AiProviderForm', () => {
     expect(sent('POST /settings/ai/test')).toEqual([{ base_url: 'https://api.example.com/v1', api_key: null }])
     const model = screen.getByLabelText('Model')
     expect(model.tagName).toBe('SELECT')
-    expect(model).toHaveValue('gpt-x') // the saved model stays offered even if the server does not list it
     expect(screen.getByRole('option', { name: 'model-a' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: 'gpt-x' })).toBeInTheDocument()
+    // the saved model is not one the server lists, so it stays as a typed name under "Other…"
+    expect(screen.getByRole<HTMLOptionElement>('option', { name: 'Other…' }).selected).toBe(true)
+    expect(screen.getByLabelText('Model name')).toHaveValue('gpt-x')
+  })
+
+  it('masks a short saved key completely, and shows no mask once the URL is changed', async () => {
+    renderForm({ ...CONFIGURED, key_hint: '…' })
+    const key = await field('API key')
+    expect(key).toHaveAttribute('placeholder', '••••••••••••')
+    await userEvent.type(screen.getByLabelText('Base URL'), 'x')
+    expect(key).not.toHaveAttribute('placeholder')
+  })
+
+  it('offers the saved model list without testing, and says when it was fetched', async () => {
+    renderForm({ ...LISTED, model: 'model-b' })
+    const model = await field('Model')
+    expect(model.tagName).toBe('SELECT')
+    expect(model).toHaveValue('model-b')
+    expect(model).toHaveAccessibleDescription('Listed by the server on Nov 28, 2:05 PM UTC.')
+    expect(screen.queryByLabelText('Model name')).not.toBeInTheDocument()
+  })
+
+  it('lets a model the server does not list be typed under "Other…"', async () => {
+    const { sent } = renderForm({ ...LISTED, model: 'model-b' }, { 'PUT /settings/ai': () => ({ body: LISTED }) })
+    await userEvent.selectOptions(await field('Model'), 'Other…')
+    const name = screen.getByLabelText('Model name')
+    expect(name).toHaveValue('')
+    await userEvent.type(name, 'my-finetune')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Saved.')
+    expect(sent('PUT /settings/ai')[0]).toMatchObject({ model: 'my-finetune' })
+    await userEvent.selectOptions(screen.getByLabelText('Model'), 'model-a')
+    expect(screen.queryByLabelText('Model name')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Model')).toHaveValue('model-a')
+  })
+
+  it('asks for a choice when a list is saved but no model is', async () => {
+    renderForm({ ...LISTED, model: '' })
+    expect(await field('Model')).toHaveValue('')
+    expect(screen.getByRole('option', { name: 'Choose a model' })).toBeInTheDocument()
+  })
+
+  it('refreshes the model list', async () => {
+    const { sent } = renderForm(
+      { ...LISTED, model: 'model-b' },
+      {
+        'POST /settings/ai/test': {
+          body: { ok: true, models: ['model-b', 'model-c'], models_fetched_at: '2026-11-29T09:30:00Z' },
+        },
+      },
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Refresh the model list' }))
+    expect(await screen.findByRole('option', { name: 'model-c' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'model-a' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Model')).toHaveAccessibleDescription('Listed by the server on Nov 29, 9:30 AM UTC.')
+    expect(sent('POST /settings/ai/test')).toEqual([{ base_url: 'https://api.example.com/v1', api_key: null }])
+  })
+
+  it('hides the saved list while the URL is different, and brings it back with the URL', async () => {
+    renderForm({ ...LISTED, model: 'model-b' })
+    const url = await field('Base URL')
+    await userEvent.type(url, 'x')
+    expect(screen.getByLabelText('Model').tagName).toBe('INPUT')
+    await userEvent.type(url, '{Backspace}')
+    expect(screen.getByLabelText('Model').tagName).toBe('SELECT')
+  })
+
+  it('falls back to a text box when the server lists no models', async () => {
+    renderForm({ ...LISTED, models: [] })
+    expect((await field('Model')).tagName).toBe('INPUT')
+    expect(screen.queryByRole('button', { name: 'Refresh the model list' })).not.toBeInTheDocument()
   })
 
   it('says "1 model" for one', async () => {

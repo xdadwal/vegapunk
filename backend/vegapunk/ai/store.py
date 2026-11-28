@@ -1,5 +1,6 @@
 """AI provider settings and the conversation list, in SQLite."""
 
+import json
 import sqlite3
 import unicodedata
 from dataclasses import dataclass, field
@@ -84,16 +85,18 @@ def load_ai(conn: sqlite3.Connection, crypto_key: bytes) -> LoadedAi | None:
         return None
     api_key = None
     unreadable = False
+    hint = row["key_hint"]
     if row["api_key_encrypted"] is not None:
         try:
             api_key = decrypt(crypto_key, row["api_key_encrypted"])
+            hint = key_hint(api_key)  # a key saved by an older version stored a shorter hint
         except CryptoError:
             unreadable = True
     rejected = row["key_rejected_at"]
     return LoadedAi(
         config=AiConfig(row["base_url"], row["model"], row["instructions"], api_key),
         key_saved=row["api_key_encrypted"] is not None,
-        key_hint=row["key_hint"],
+        key_hint=hint,
         key_rejected_at=datetime.fromisoformat(rejected) if rejected else None,
         key_unreadable=unreadable,
     )
@@ -146,6 +149,26 @@ def save_ai(
 def clear_ai(conn: sqlite3.Connection) -> None:
     with transaction(conn):
         conn.execute("DELETE FROM ai_settings")
+        conn.execute("DELETE FROM ai_models")
+
+
+def save_models(conn: sqlite3.Connection, base_url: str, models: list[str], now: datetime) -> None:
+    """Keep the models a server listed, replacing any earlier list."""
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO ai_models (id, base_url, models, fetched_at) VALUES (1, ?, ?, ?) "
+            "ON CONFLICT (id) DO UPDATE SET base_url = excluded.base_url, "
+            "models = excluded.models, fetched_at = excluded.fetched_at",
+            (normalise_base_url(base_url), json.dumps(models), now.isoformat()),
+        )
+
+
+def load_models(conn: sqlite3.Connection, base_url: str) -> tuple[list[str], datetime] | None:
+    """The kept list, but only if it came from this base URL."""
+    row = conn.execute("SELECT * FROM ai_models WHERE id = 1").fetchone()
+    if row is None or row["base_url"] != base_url:
+        return None
+    return json.loads(row["models"]), datetime.fromisoformat(row["fetched_at"])
 
 
 def mark_key_rejected(conn: sqlite3.Connection, now: datetime) -> None:
