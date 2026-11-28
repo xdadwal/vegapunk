@@ -202,6 +202,18 @@ describe('Host page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'nas-01' })).toBeVisible()
   })
 
+  it("says so when the host is Docker Desktop's virtual machine, and only then", async () => {
+    hostPage({ 'GET /hosts/local': { body: hostPayload({ hostname: 'docker-desktop', os: 'Docker Desktop' }) } })
+    const note = await screen.findByText("This is Docker Desktop's virtual machine, not your computer")
+    expect(note.closest('.vp-alert')).toHaveTextContent('What each container uses is real.')
+  })
+
+  it('shows no such note for an ordinary host', async () => {
+    hostPage()
+    await screen.findByLabelText('Host facts')
+    expect(screen.queryByText(/virtual machine, not your computer/)).not.toBeInTheDocument()
+  })
+
   it('offers to ask the agent about the host, or to continue', async () => {
     hostPage()
     expect(await screen.findByRole('link', { name: 'Ask agent about this host' })).toHaveAttribute(

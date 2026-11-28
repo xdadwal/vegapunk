@@ -40,6 +40,8 @@ import './overview.css'
 const MAX_LINES = 4
 const COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)']
 const HIGH = 90
+// What Docker reports as the operating system when it is Docker Desktop's own VM.
+const DOCKER_DESKTOP = 'Docker Desktop'
 
 function share(used: number, total: number): number | null {
   return total > 0 ? (used / total) * 100 : null
@@ -291,6 +293,13 @@ export default function HostPage() {
         <Alert tone="info" title="Only the totals are captured">
           Filesystems, disks, network, load and temperatures need the host mounted read-only into Vegapunk. The install
           guide has the three lines to add to compose.yaml.
+        </Alert>
+      )}
+      {h.os === DOCKER_DESKTOP && (
+        <Alert tone="info" title="This is Docker Desktop's virtual machine, not your computer">
+          Docker Desktop runs containers inside a small Linux machine of its own, and that machine is all Vegapunk can
+          see. The name, processor, memory, filesystems, disks and network on this page are its, not your
+          computer&apos;s. What each container uses is real. Rename the host to show your computer&apos;s name.
         </Alert>
       )}
       <RangeTabs value={range} onChange={setRange} />
