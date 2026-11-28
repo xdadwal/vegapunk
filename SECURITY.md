@@ -37,7 +37,7 @@ Vegapunk is maintained in spare time. Reports are handled on a best-effort basis
 
 - **The API key is encrypted** (Fernet) in Vegapunk's database. The encryption key is the file `secret.key` in the data folder, with mode 0600. This keeps the API key out of a copied database. It does not protect against someone who can read the whole data folder or a full backup, because the encryption key sits beside it.
 - **A missing `secret.key` is silently replaced** with a new one at start. Restoring a backup without it loses the saved API key (you enter it again). A `secret.key` that is present but not valid stops Vegapunk from starting instead of being replaced.
-- **The API key is never returned by the API.** Settings shows only a hint: its last four characters, for keys of 12 characters or more. That hint is stored unencrypted in the database. Errors from the provider have the key removed before they are shown.
+- **The API key is never returned by the API.** Settings shows only a hint, with the rest masked: the first three and last four characters for keys of 20 characters or more, the last four for keys of 12 to 19, and nothing for shorter keys. That hint is stored unencrypted in the database, as is the list of model names the provider last returned. Errors from the provider have the key removed before they are shown.
 - **A saved key is only sent to the base URL it was saved for.** Changing the base URL requires entering the key again, and "Test connection" against a different address does not use the saved key.
 
 ### What reaches the AI provider

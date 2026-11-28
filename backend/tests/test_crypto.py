@@ -100,7 +100,15 @@ def test_garbage_token_cannot_decrypt():
 
 
 @pytest.mark.parametrize(
-    "key,hint", [("sk-abcdefghijkl4f2a", "…4f2a"), ("sk-abcdefgh", "…"), ("short", "…"), ("", "…")]
+    "key,hint",
+    [
+        ("sk-abcdefghijklmn4f2a", "sk-…4f2a"),  # 20 or more: first three and last four
+        ("sk-abcdefghijkm4f2a", "…4f2a"),  # 19: last four only
+        ("sk-abcdefghijkl4f2a", "…4f2a"),
+        ("sk-abcdefgh", "…"),
+        ("short", "…"),
+        ("", "…"),
+    ],
 )
 def test_key_hint_never_reveals_a_short_key(key, hint):
     assert key_hint(key) == hint

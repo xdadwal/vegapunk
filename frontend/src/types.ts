@@ -118,6 +118,9 @@ export type AiSettings = {
   key_hint: string | null
   key_rejected_at: string | null
   key_unreadable: boolean
+  /** The models the provider last listed for this base URL, or null if it was never asked. */
+  models: string[] | null
+  models_fetched_at: string | null
 }
 
 export type FindingStatus = 'open' | 'resolved' | 'reviewed'

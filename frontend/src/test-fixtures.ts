@@ -113,6 +113,8 @@ export function aiSettings(over: Partial<AiSettings> = {}): AiSettings {
     key_hint: null,
     key_rejected_at: null,
     key_unreadable: false,
+    models: null,
+    models_fetched_at: null,
     ...over,
   }
 }

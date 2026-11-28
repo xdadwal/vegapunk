@@ -8,6 +8,11 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Changed
+
+- Settings shows the saved API key masked in its field, with the first three and last four characters visible for keys of 20 characters or more.
+- The model list from "Test connection" is kept, so the Model dropdown stays after a reload. "Refresh" fetches it again, and "Other…" takes a model the server does not list.
+
 ## [0.1.0] - 2026-11-27
 
 First version. Vegapunk watches one Docker host and reports problems; it changes nothing on the host.

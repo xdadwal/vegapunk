@@ -72,6 +72,8 @@ def test_unconfigured_defaults(api):
         "key_hint": None,
         "key_rejected_at": None,
         "key_unreadable": False,
+        "models": None,
+        "models_fetched_at": None,
     }
 
 
@@ -169,7 +171,9 @@ def test_delete_turns_the_agent_off_and_is_repeatable(api):
 
 def test_test_connection_lists_models_sorted_and_closes_the_provider(api, fake):
     r = api.post("/api/settings/ai/test", json={"base_url": URL, "api_key": "sk-typed-key-00001"})
-    assert r.json() == {"ok": True, "models": ["alpha", "zeta"]}
+    reply = r.json()
+    assert reply.pop("models_fetched_at").endswith("Z")
+    assert reply == {"ok": True, "models": ["alpha", "zeta"]}
     assert fake.built == [{"base_url": URL, "api_key": "sk-typed-key-00001"}]
     assert all(p.closed for p in fake.providers)
 
@@ -178,6 +182,85 @@ def test_test_caps_the_model_list(api, fake):
     fake.models = [f"m{i:04d}" for i in range(500)]
     r = api.post("/api/settings/ai/test", json={"base_url": URL})
     assert len(r.json()["models"]) == 200
+
+
+def test_a_long_key_is_hinted_by_its_ends_and_never_returned(api):
+    key = "sk-proj-abcdefghijklmnop9876"
+    put = api.put("/api/settings/ai", json=body(api_key=key))
+    got = api.get("/api/settings/ai")
+    for response in (put, got):
+        assert key not in response.text and "sk-proj" not in response.text
+        assert response.json()["key_hint"] == "sk-…9876"
+
+
+def test_a_tested_list_is_kept_and_returned_with_the_settings(api):
+    api.put("/api/settings/ai", json=body())
+    assert api.get("/api/settings/ai").json()["models"] is None
+    tested = api.post("/api/settings/ai/test", json={"base_url": URL}).json()
+    got = api.get("/api/settings/ai").json()
+    assert got["models"] == ["alpha", "zeta"]
+    assert got["models_fetched_at"] == tested["models_fetched_at"]
+    assert SECRET not in api.get("/api/settings/ai").text
+
+
+def test_a_list_tested_before_saving_is_returned_once_that_url_is_saved(api):
+    api.post("/api/settings/ai/test", json={"base_url": URL})
+    assert api.get("/api/settings/ai").json()["models"] is None  # nothing is saved yet
+    assert api.put("/api/settings/ai", json=body()).json()["models"] == ["alpha", "zeta"]
+
+
+def test_a_kept_list_is_not_shown_for_a_different_base_url(api):
+    api.put("/api/settings/ai", json=body())
+    api.post("/api/settings/ai/test", json={"base_url": URL})
+    other = api.put(
+        "/api/settings/ai", json=body(base_url="https://other.example.com/v1", api_key=None)
+    )
+    assert other.status_code == 422  # the saved key stays with its URL
+    moved = api.put(
+        "/api/settings/ai",
+        json=body(base_url="https://other.example.com/v1", api_key=None, remove_key=True),
+    )
+    assert moved.json()["models"] is None and moved.json()["models_fetched_at"] is None
+
+
+def test_testing_another_server_does_not_replace_the_saved_servers_list(api, fake):
+    api.put("/api/settings/ai", json=body())
+    api.post("/api/settings/ai/test", json={"base_url": URL})
+    fake.models = ["other-model"]
+    looked = api.post("/api/settings/ai/test", json={"base_url": "https://other.example.com/v1"})
+    assert looked.json()["models"] == ["other-model"]
+    assert api.get("/api/settings/ai").json()["models"] == ["alpha", "zeta"]
+
+
+def test_a_list_that_cannot_be_kept_still_reports_a_working_connection(api, monkeypatch):
+    def broken(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(settings_api, "_keep_models", broken)
+    r = api.post("/api/settings/ai/test", json={"base_url": URL})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert r.json()["models"] == ["alpha", "zeta"]
+
+
+def test_a_failed_test_leaves_the_kept_list_alone(api, fake):
+    api.put("/api/settings/ai", json=body())
+    api.post("/api/settings/ai/test", json={"base_url": URL})
+    fake.error = AuthError("no")
+    assert api.post("/api/settings/ai/test", json={"base_url": URL}).json()["ok"] is False
+    assert api.get("/api/settings/ai").json()["models"] == ["alpha", "zeta"]
+
+
+def test_model_names_that_are_not_plain_short_text_are_dropped(api, fake):
+    fake.models = ["ok-model", "", "  ", 7, None, "x" * 201, "bad\nname", " padded ", "ended\n"]
+    r = api.post("/api/settings/ai/test", json={"base_url": URL})
+    assert r.json()["models"] == ["ended", "ok-model", "padded"]
+
+
+def test_deleting_the_settings_forgets_the_kept_list(api):
+    api.put("/api/settings/ai", json=body())
+    api.post("/api/settings/ai/test", json={"base_url": URL})
+    api.delete("/api/settings/ai")
+    assert api.put("/api/settings/ai", json=body()).json()["models"] is None
 
 
 def test_test_uses_the_saved_key_only_for_the_saved_base_url(api, fake):

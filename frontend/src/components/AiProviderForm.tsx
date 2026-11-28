@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { formatDayTime } from '../format'
 import type { AiSettings } from '../types'
 import { Alert } from './Alert'
 import { Button } from './Button'
@@ -20,7 +21,14 @@ type Props = {
 
 type Outcome = { tone: 'success' | 'danger'; text: string }
 
-type TestReply = { ok: true; models: string[] } | { ok: false; code: string; message: string }
+type TestReply =
+  { ok: true; models: string[]; models_fetched_at?: string | null } | { ok: false; code: string; message: string }
+
+/** A list of models and the server it came from. */
+type Listed = { url: string; models: string[]; fetchedAt: string | null }
+
+const OTHER = ' other' // not a name a server can list: the names are trimmed
+const MASK = '•'.repeat(12)
 
 function normalise(url: string): string {
   return url.trim().replace(/\/+$/, '')
@@ -33,8 +41,10 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState(initial.model)
   const [instructions, setInstructions] = useState(initial.instructions)
-  const [models, setModels] = useState<string[] | null>(null)
-  const [busy, setBusy] = useState<'test' | 'save' | null>(null)
+  const [tested, setTested] = useState<Listed | null>(null)
+  const [other, setOther] = useState(false)
+  const [busy, setBusy] = useState<'test' | 'refresh' | 'save' | null>(null)
+  const listedId = useId()
   const [test, setTest] = useState<Outcome | null>(null)
   const [saved, setSaved] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -46,15 +56,26 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
   if (!initial.key_saved) keyHint = 'Leave blank for a server that needs no key.'
   else if (urlChanged)
     keyHint = `The saved key is for ${initial.base_url}. Enter the key for this server, or remove it.`
-  else keyHint = `Saved key ends in ${initial.key_hint}. Leave blank to keep it.`
+  else keyHint = 'Saved key. Type a new one to replace it.'
+  // The saved key, masked: only the characters the server chose to show, never the key itself.
+  const keyMask = initial.key_saved && !urlChanged ? (initial.key_hint ?? '…').replace('…', MASK) : undefined
+
+  // A model list belongs to the server it came from: the one just tested, or the saved one.
+  let listed: Listed | null = null
+  if (tested && tested.url === normalise(baseUrl)) listed = tested
+  else if (!urlChanged && initial.models)
+    listed = { url: initial.base_url, models: initial.models, fetchedAt: initial.models_fetched_at }
+  const choices = listed && listed.models.length > 0 ? listed.models : null
+  const typing = choices !== null && (other || (model !== '' && !choices.includes(model)))
 
   function edited() {
     setSaved(false)
     setFailure(null)
   }
 
-  async function testConnection() {
-    setBusy('test')
+  async function testConnection(kind: 'test' | 'refresh') {
+    const url = normalise(baseUrl)
+    setBusy(kind)
     setTest(null)
     edited()
     try {
@@ -63,7 +84,8 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
         body: { base_url: baseUrl, api_key: typedKey || null },
       })
       if (reply.ok) {
-        setModels(reply.models)
+        setTested({ url, models: reply.models, fetchedAt: reply.models_fetched_at ?? null })
+        setOther(false) // a fresh list: a name it has is picked from it, one it lacks stays under "Other…"
         const n = reply.models.length
         setTest({ tone: 'success', text: `Connected. ${n} ${n === 1 ? 'model' : 'models'} available.` })
       } else {
@@ -100,8 +122,6 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
     void save(false)
   }
 
-  const choices = models ? [...new Set([model, ...models].filter(Boolean))] : null
-
   return (
     <form className="ai-form" onSubmit={submit} noValidate>
       {failure && <Alert tone="danger" title={failure} />}
@@ -115,7 +135,7 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
         value={baseUrl}
         onChange={(e) => {
           setBaseUrl(e.target.value)
-          setModels(null) // a model list belongs to the server it came from
+          setOther(false) // "Other…" was a choice against the previous server's list
           setTest(null)
           edited()
         }}
@@ -132,32 +152,58 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
           setApiKey(e.target.value)
           edited()
         }}
+        placeholder={keyMask}
         hint={keyHint}
       />
-      {choices ? (
-        <Select
-          label="Model"
-          value={model}
-          onChange={(e) => {
-            setModel(e.target.value)
-            edited()
-          }}
-          options={[
-            ...(model ? [] : [{ value: '', label: 'Choose a model' }]),
-            ...choices.map((m) => ({ value: m, label: m })),
-          ]}
-        />
-      ) : (
+      {choices && (
+        <div className="vp-field">
+          <div className="ai-model">
+            <Select
+              label="Model"
+              value={typing ? OTHER : model}
+              aria-describedby={listed?.fetchedAt ? listedId : undefined}
+              onChange={(e) => {
+                const picked = e.target.value
+                setOther(picked === OTHER)
+                setModel(picked === OTHER ? '' : picked)
+                edited()
+              }}
+              options={[
+                ...(model || typing ? [] : [{ value: '', label: 'Choose a model' }]),
+                ...choices.map((m) => ({ value: m, label: m })),
+                { value: OTHER, label: 'Other…' },
+              ]}
+            />
+            <Button
+              disabled={busy !== null}
+              loading={busy === 'refresh'}
+              aria-label="Refresh the model list"
+              onClick={() => void testConnection('refresh')}
+            >
+              Refresh
+            </Button>
+          </div>
+          {listed?.fetchedAt && (
+            <div id={listedId} className="vp-hint">
+              Listed by the server on {formatDayTime(listed.fetchedAt)} UTC.
+            </div>
+          )}
+        </div>
+      )}
+      {(!choices || typing) && (
         <Input
-          label="Model"
+          label={choices ? 'Model name' : 'Model'}
           mono
           autoComplete="off"
           spellCheck={false}
           value={model}
           onChange={(e) => {
+            // Stay on "Other…" while the name is edited, even when it is empty or matches a listed one.
+            if (choices) setOther(true)
             setModel(e.target.value)
             edited()
           }}
+          hint={choices ? 'A model the server did not list.' : undefined}
         />
       )}
       <Textarea
@@ -178,7 +224,7 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
             Remove key
           </Button>
         )}
-        <Button disabled={busy !== null} loading={busy === 'test'} onClick={() => void testConnection()}>
+        <Button disabled={busy !== null} loading={busy === 'test'} onClick={() => void testConnection('test')}>
           Test connection
         </Button>
         <Button type="submit" variant="primary" disabled={busy !== null} loading={busy === 'save'}>

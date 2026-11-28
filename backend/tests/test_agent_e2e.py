@@ -180,7 +180,7 @@ def test_end_to_end_model_listing_for_the_settings_test(settings):
         good = client.post(
             "/api/settings/ai/test", json={"base_url": f"{model_url}/v1", "api_key": KEY}
         )
-        assert good.json() == {"ok": True, "models": ["model-a", "model-b"]}
+        assert (good.json()["ok"], good.json()["models"]) == (True, ["model-a", "model-b"])
         saved_key = client.post("/api/settings/ai/test", json={"base_url": f"{model_url}/v1"})
         assert saved_key.json()["ok"] is True  # the saved key is used for the saved URL
         bad = client.post(

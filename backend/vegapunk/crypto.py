@@ -77,5 +77,8 @@ def decrypt(key: bytes, token: str) -> str:
 
 
 def key_hint(api_key: str) -> str:
-    """The last four characters, and only for a key long enough that this is not most of it."""
+    """What Settings may show of a key: its first three and last four characters when it has
+    20 or more, its last four when it has 12 or more, and otherwise nothing."""
+    if len(api_key) >= 20:
+        return f"{api_key[:3]}…{api_key[-4:]}"
     return f"…{api_key[-4:]}" if len(api_key) >= 12 else "…"
