@@ -16,6 +16,9 @@ class Settings:
     capture_interval: int = 15
     docker_url: str = "unix:///var/run/docker.sock"
     disk_path: Path = Path("/")
+    # Where the host's /proc, /sys and / are mounted read-only (as proc, sys and root under
+    # it). None when they are not: only what the container itself can see is captured.
+    host_root: Path | None = None
 
     @property
     def db_path(self) -> Path:
@@ -42,6 +45,7 @@ def _interval(env: Mapping[str, str]) -> int:
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     static = env.get("VEGAPUNK_STATIC_DIR", "").strip()
+    host_root = env.get("VEGAPUNK_HOST_ROOT", "").strip()
     return Settings(
         data_dir=Path(env.get("VEGAPUNK_DATA_DIR", "data")),
         static_dir=Path(static) if static else None,
@@ -51,4 +55,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         capture_interval=_interval(env),
         docker_url=env.get("VEGAPUNK_DOCKER_URL", "unix:///var/run/docker.sock"),
         disk_path=Path(env.get("VEGAPUNK_DISK_PATH", "/")),
+        host_root=Path(host_root) if host_root else None,
     )

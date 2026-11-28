@@ -34,6 +34,12 @@ def rollup(conn: sqlite3.Connection, now: datetime) -> None:
             (BUCKET, BUCKET, BUCKET, start, end, BUCKET),
         )
         conn.execute(
+            "INSERT OR REPLACE INTO host_series (host_id, metric, instance, res, ts, value) "
+            "SELECT host_id, metric, instance, ?, ts / ? * ?, AVG(value) FROM host_series "
+            "WHERE res = 0 AND ts >= ? AND ts <= ? GROUP BY host_id, metric, instance, ts / ?",
+            (BUCKET, BUCKET, BUCKET, start, end, BUCKET),
+        )
+        conn.execute(
             "INSERT OR REPLACE INTO container_metrics "
             "(container_id, res, ts, cpu_pct, mem_used, mem_limit) "
             "SELECT container_id, ?, ts / ? * ?, AVG(cpu_pct), "
@@ -51,7 +57,7 @@ def prune(conn: sqlite3.Connection, now: datetime) -> None:
     rollup_cutoff = int((now - timedelta(seconds=ROLLUP_KEEP)).timestamp())
     removed_cutoff = (now - timedelta(seconds=ROLLUP_KEEP)).isoformat()
     with transaction(conn):
-        for table in ("host_metrics", "container_metrics"):
+        for table in ("host_metrics", "container_metrics", "host_series"):
             conn.execute(f"DELETE FROM {table} WHERE res = 0 AND ts < ?", (raw_cutoff,))
             conn.execute(f"DELETE FROM {table} WHERE res = ? AND ts < ?", (BUCKET, rollup_cutoff))
         conn.execute(

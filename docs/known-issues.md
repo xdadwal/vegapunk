@@ -70,7 +70,8 @@ On Docker Desktop the storage figure can read high (see known issue 1), which ca
 
 - **Sign-in pause is server-wide.** Anyone who can reach Vegapunk can pause sign-in for 15 minutes with five wrong tries. Follows the design; acceptable behind a firewall.
 - **A recreated container starts a fresh history** (same name, new Docker id). Plan decision D5.
-- **Storage is one filesystem:** the disk Docker keeps its data on, or `VEGAPUNK_DISK_PATH`. No per-filesystem list yet. Plan decision D2.
+- **Storage on Overview is one filesystem:** the disk Docker keeps its data on, or `VEGAPUNK_DISK_PATH` (plan decision D2). Every real filesystem is captured separately for the Host screen, through the host mounts.
+- **Host detail is as the mounts show it.** A filesystem mounted on the host after Vegapunk started appears after Vegapunk restarts. A filesystem this user may not enter is left out. A device mounted in several places is listed once, at its shortest mount point. Temperatures need sensors under `/sys/class/hwmon`; a virtual machine, including Docker Desktop's, has none. Checked on Docker Desktop for macOS only (2026-11-29), where it describes Docker's VM; not yet run on a Linux host.
 - **Container CPU is a share of the whole host**, so it reads about a tenth of `docker stats` on a 10-core machine. Plan decision D1.
 - **Times are UTC** until a time zone setting exists.
 - **Dark theme only.**

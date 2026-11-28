@@ -10,6 +10,8 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Added
 
+- Capture of more about the host: load, each CPU core, swap, every real filesystem, disk and network rates, and temperatures where the host has sensors. `compose.yaml` now mounts the host's `/proc`, `/sys` and `/` read-only for this; see SECURITY.md, and remove the mounts to do without. The Host screen that shows it follows.
+
 - Container detail has "Ask agent about this container". It starts one conversation per container, which the agent is told is about that container, and later visits continue it.
 
 ### Changed

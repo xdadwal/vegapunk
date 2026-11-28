@@ -31,6 +31,8 @@ What changes:
 
 What does not change:
 
+- The read-only mounts of the host's `/proc`, `/sys` and `/` stay. The proxy is about Docker; see [SECURITY.md](../SECURITY.md#the-host-mounts) for those.
+
 - Vegapunk shows the same data, and the agent can read container logs as before.
 - Your data. Vegapunk keeps the same data volume, so you can switch the proxy on and off without losing anything.
 - The proxy still has full access to the socket, and `CONTAINERS=1` allows every read under `/containers`. That includes **reading files from inside any container** (`GET /containers/<id>/archive`, and `GET /containers/<id>/export` for a container's whole filesystem) and every container's details, which include its environment variables. Vegapunk never reads container files and never stores, shows or passes on environment variables, but the proxy does not stop these reads.

@@ -10,6 +10,17 @@ services:
       # Vegapunk reads container state and usage from Docker. Read the README before
       # changing this: the socket gives this container control of Docker.
       - /var/run/docker.sock:/var/run/docker.sock
+      # The host itself, read-only, for the Host screen: load, each CPU core, swap, every
+      # filesystem, disk and network rates, temperatures. Vegapunk reads fixed files under
+      # /proc and /sys and measures the size of each filesystem; it opens nothing else.
+      # Remove these three lines and VEGAPUNK_HOST_ROOT below to do without: the totals on
+      # Overview still work. See SECURITY.md for what the mounts expose.
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+    environment:
+      # Where the three host mounts above are.
+      VEGAPUNK_HOST_ROOT: /host
     # The group that owns the socket. On Linux it is the docker group, whose id differs
     # per host: DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose up -d
     group_add:
