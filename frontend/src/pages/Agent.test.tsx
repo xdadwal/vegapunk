@@ -4,7 +4,7 @@ import { MemoryRouter, useNavigate } from 'react-router'
 
 import App from '../App'
 
-import { CONFIGURED, aiSettings, detailPayload, findingDetail } from '../test-fixtures'
+import { CONFIGURED, aiSettings, detailPayload, findingDetail, hostPayload } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 import { LocationProbe } from '../test-probe'
 import type { AiSettings, ChatEvent } from '../types'
@@ -491,6 +491,87 @@ describe('Agent page: review fixes', () => {
     await userEvent.dblClick(screen.getByRole('button', { name: 'Send' }))
     await screen.findByRole('button', { name: 'Stop' })
     expect(chatCall(fetchMock)![1].signal!.aborted).toBe(false)
+  })
+})
+
+describe('Agent page: about a host', () => {
+  const HOST = { body: hostPayload({ name: 'Mac mini', hostname: 'docker-desktop', conversation_id: null }) }
+  const QUESTION = 'How is this host doing, and is there anything I should look at?'
+
+  it('fills the box with a question, names the host and drops the param', async () => {
+    const { sent } = agentPage({ extra: { 'GET /hosts/local': HOST } }, '/agent?host=local')
+    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
+    await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent$/))
+    const banner = screen.getByTestId('agent-host')
+    expect(banner).toHaveTextContent('This conversation is about the host: Mac mini')
+    expect(within(banner).getByRole('link', { name: 'View host' })).toHaveAttribute('href', '/hosts/local')
+    expect(sent('POST /agent/chat')).toHaveLength(0)
+  })
+
+  it('opens the conversation the host already has instead', async () => {
+    agentPage(
+      {
+        conversation: {
+          body: {
+            id: CID,
+            title: 'About: Mac mini',
+            updated_at: '2026-11-27T15:00:00Z',
+            finding_id: null,
+            finding_title: null,
+            host_key: 'local',
+            host_name: null,
+            available: true,
+            answering: false,
+            messages: [{ role: 'user', text: 'Is the disk filling up?', steps: [] }],
+          },
+        },
+        extra: { 'GET /hosts/local': { body: hostPayload({ conversation_id: CID }) } },
+      },
+      '/agent?host=local',
+    )
+    expect(await screen.findByText('Is the disk filling up?')).toBeVisible()
+    expect(screen.getByTestId('agent-host')).toHaveTextContent('This conversation is about the host.')
+  })
+
+  it('starts the conversation with the host, then continues it like any other', async () => {
+    const { sent } = agentPage(
+      {
+        chat: {
+          stream: [
+            line({
+              type: 'conversation',
+              id: CID,
+              title: 'About: Mac mini',
+              finding_id: null,
+              host_key: 'local',
+              host_name: 'Mac mini',
+            }),
+            line({ type: 'text', text: 'It is fine.' }),
+            line({ type: 'done', usage: { input_tokens: 1, output_tokens: 1 } }),
+          ],
+        },
+        extra: {
+          'GET /hosts/local': HOST,
+          [`GET /agent/conversations/${CID}`]: { status: 404, body: { detail: 'gone' } },
+        },
+      },
+      '/agent?host=local',
+    )
+    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('It is fine.')).toBeVisible()
+    expect(sent('POST /agent/chat')[0]).toEqual({ message: QUESTION, conversation_id: null, host: 'local' })
+    expect(screen.getByTestId('agent-host')).toHaveTextContent('Mac mini')
+    await ask('And its disks?')
+    await vi.waitFor(() => expect(sent('POST /agent/chat')).toHaveLength(2))
+    expect(sent('POST /agent/chat')[1]).toEqual({ message: 'And its disks?', conversation_id: CID })
+  })
+
+  it('does nothing for a host that does not exist', async () => {
+    agentPage({ extra: { 'GET /hosts/nope': { status: 404, body: { detail: 'No such host.' } } } }, '/agent?host=nope')
+    expect(await screen.findByText('Ask about this host')).toBeVisible()
+    expect(await composer()).toHaveValue('')
+    expect(screen.queryByTestId('agent-host')).not.toBeInTheDocument()
   })
 })
 

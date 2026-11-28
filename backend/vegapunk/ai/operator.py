@@ -45,7 +45,7 @@ from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import MAX_LOG_LINES, TOOL_NAMES, build_tools
 from vegapunk.api.payloads import NAME
 from vegapunk.api.queries import container_row_by_name
-from vegapunk.capture.hosts import LOCAL_HOST_ID
+from vegapunk.capture.hosts import LOCAL_HOST_ID, host_by_key, shown_name
 from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.host.docker import DockerHost
@@ -138,6 +138,10 @@ class UnknownFinding(Exception):
 
 class UnknownContainer(Exception):
     """No such container to start a conversation about: never seen, or pruned."""
+
+
+class UnknownHost(Exception):
+    """No such host to start a conversation about."""
 
 
 def _name(args: dict) -> str | None:
@@ -384,11 +388,12 @@ class Operator:
         conversation_id: str | None,
         finding_id: int | None = None,
         container: str | None = None,
+        host: str | None = None,
     ) -> Answer:
         """Start answering in a task of its own; returns once the first event is out.
 
         Raises what `chat` raises before its first event (OperatorOff, UnknownConversation,
-        UnknownFinding, UnknownContainer, OperatorBusy), so no answer exists then.
+        UnknownFinding, UnknownContainer, UnknownHost, OperatorBusy), so no answer exists then.
         """
         answer = Answer(message)
         started = asyncio.get_running_loop().create_future()
@@ -396,7 +401,7 @@ class Operator:
         started.add_done_callback(lambda f: f.cancelled() or f.exception())
         answer._task = asyncio.create_task(
             self._produce(
-                answer, self.chat(message, conversation_id, finding_id, container), started
+                answer, self.chat(message, conversation_id, finding_id, container, host), started
             )
         )
         # A task cancelled before its first step never runs `_produce`'s own cleanup.
@@ -523,14 +528,15 @@ class Operator:
         conversation_id: str | None,
         finding_id: int | None = None,
         container: str | None = None,
+        host: str | None = None,
     ) -> AsyncIterator[dict]:
         """Answer `message` in a conversation.
 
         With `conversation_id`, that conversation continues; if it is about a finding or a
         container, that is its context and `finding_id` and `container` are ignored. Without
         one, `finding_id` asks about that finding, or `container` (a name) about that
-        container: its conversation resumes if it has one, or one is started. `finding_id`
-        wins if both are given.
+        container, or `host` (a key) about that host: its conversation resumes if it has
+        one, or one is started. If more than one is given, the first of those wins.
         """
         loaded = await self._db(lambda c: store.load_ai(c, self._crypto_key))
         if loaded is None:
@@ -542,6 +548,9 @@ class Operator:
         subject: dict | None = None
         if existing is None and about is None and container is not None:
             existing, subject = await self._db(lambda c: self._for_container(c, container))
+        machine: dict | None = None
+        if existing is None and about is None and subject is None and host is not None:
+            existing, machine = await self._db(lambda c: self._for_host(c, host))
         if self._lock.locked():
             raise OperatorBusy
         async with self._lock:
@@ -555,6 +564,11 @@ class Operator:
                 title = store.make_title(f"About: {subject['name']}")
                 existing = await self._db(
                     lambda c: self._open_container_conversation(c, subject["id"], title)
+                )
+            if existing is None and machine is not None:
+                title = store.make_title(f"About: {machine['name']}")
+                existing = await self._db(
+                    lambda c: self._open_host_conversation(c, machine["id"], title)
                 )
             # A conversation that starts with this question gets a title from the model once
             # it is answered. One about a finding or a container is named after its subject.
@@ -572,15 +586,21 @@ class Operator:
                 "title": title,
                 "finding_id": linked,
                 "container_name": existing["container_name"] if existing else None,
+                "host_key": existing["host_key"] if existing else None,
+                "host_name": existing["host_name"] if existing else None,
             }
 
             agent: Agent | None = None
             try:
-                host, finding, about_container = await self._db(lambda c: self._context(c, cid))
+                facts, finding, about_container, about_host = await self._db(
+                    lambda c: self._context(c, cid)
+                )
                 agent = build_agent(
                     self._make_agent,
                     config=config,
-                    system=build_system_prompt(host, config.instructions, finding, about_container),
+                    system=build_system_prompt(
+                        facts, config.instructions, finding, about_container, about_host
+                    ),
                     tools=build_tools(
                         self._settings.db_path,
                         self._docker,
@@ -670,16 +690,19 @@ class Operator:
     @staticmethod
     def _host_facts(conn) -> dict | None:
         row = conn.execute(
-            "SELECT hostname, os FROM hosts WHERE id = ?", (LOCAL_HOST_ID,)
+            "SELECT name, hostname, os FROM hosts WHERE id = ?", (LOCAL_HOST_ID,)
         ).fetchone()
-        return {"hostname": row["hostname"], "os": row["os"]} if row else None
+        if row is None:
+            return None
+        return {"name": row["name"], "hostname": row["hostname"], "os": row["os"]}
 
     @classmethod
-    def _context(cls, conn, cid: str) -> tuple[dict | None, dict | None, dict | None]:
+    def _context(cls, conn, cid: str) -> tuple[dict | None, dict | None, dict | None, bool]:
         """The host's facts and, read fresh for every answer, the conversation's finding and
-        its container (each None when it has none, or it was pruned)."""
+        its container (each None when it has none, or it was pruned), and whether it is
+        about the host."""
         row = conn.execute(
-            "SELECT c.finding_id, k.name, k.image, k.state, k.health, k.restart_count, "
+            "SELECT c.finding_id, c.host_id, k.name, k.image, k.state, k.health, k.restart_count, "
             "k.started_at, k.removed_at FROM conversations c "
             "LEFT JOIN containers k ON k.id = c.container_id WHERE c.id = ?",
             (cid,),
@@ -697,7 +720,34 @@ class Operator:
                 "removed": row["removed_at"] is not None,
             }
         finding = get_finding(conn, fid) if fid is not None else None
-        return cls._host_facts(conn), finding, container
+        about_host = row is not None and row["host_id"] is not None
+        return cls._host_facts(conn), finding, container, about_host
+
+    @staticmethod
+    def _for_host(conn, key: str) -> tuple[dict | None, dict]:
+        """(its conversation or None, the host's id and what it is called). Raises
+        UnknownHost."""
+        row = host_by_key(conn, key)
+        if row is None:
+            raise UnknownHost
+        return store.conversation_for_host(conn, row["id"]), {
+            "id": row["id"],
+            "name": shown_name(row) or "the host",
+        }
+
+    @staticmethod
+    def _open_host_conversation(conn, host_id: int, title: str) -> dict:
+        """The host's conversation, started now unless one appeared meanwhile."""
+        try:
+            store.add_conversation(
+                conn, secrets.token_urlsafe(32), title, datetime.now(UTC), host_id=host_id
+            )
+        except sqlite3.IntegrityError:
+            pass  # the host is gone (foreign key), or it already has one (unique index)
+        found = store.conversation_for_host(conn, host_id)
+        if found is None:
+            raise UnknownHost
+        return found
 
     @staticmethod
     def _for_container(conn, name: str) -> tuple[dict | None, dict]:

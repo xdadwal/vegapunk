@@ -1,9 +1,16 @@
 import { ApiError, errorFromResponse } from './api'
 import type { ChatEvent } from './types'
 
-/** `finding_id` starts a conversation about that finding, and `container` (a name) one about
- * that container; the server ignores both once `conversation_id` is set. */
-type Body = { message: string; conversation_id: string | null; finding_id?: number; container?: string }
+/** `finding_id` starts a conversation about that finding, `container` (a name) one about that
+ * container, and `host` (a key) one about that host; the server ignores them once
+ * `conversation_id` is set. */
+type Body = {
+  message: string
+  conversation_id: string | null
+  finding_id?: number
+  container?: string
+  host?: string
+}
 
 function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'

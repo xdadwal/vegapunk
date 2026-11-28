@@ -169,11 +169,11 @@ def test_hosts_routes_require_sign_in(client):
 
 def test_the_hosts_list_has_the_local_host(signed_in, conn):
     assert signed_in.get("/api/hosts").json() == {
-        "items": [{"key": "local", "hostname": None, "os": None}]
+        "items": [{"key": "local", "name": None, "hostname": None, "os": None}]
     }
     facts(conn, now())
     assert signed_in.get("/api/hosts").json() == {
-        "items": [{"key": "local", "hostname": "nas", "os": "TrueNAS"}]
+        "items": [{"key": "local", "name": None, "hostname": "nas", "os": "TrueNAS"}]
     }
 
 
@@ -183,6 +183,7 @@ def test_a_host_by_key_is_the_same_as_the_local_host_routes(signed_in, conn):
     host_sample(conn, t, cpu=42.5)
     by_key, local = signed_in.get("/api/hosts/local").json(), signed_in.get("/api/host").json()
     by_key.pop("now"), local.pop("now")
+    assert by_key.pop("conversation_id") is None  # only the by-key route links the chat
     assert by_key == local and by_key["key"] == "local"
     assert (
         signed_in.get("/api/hosts/local/metrics?range=1h").json()

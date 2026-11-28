@@ -77,6 +77,8 @@ def test_the_conversation_event_names_its_container(ready):
         "title": "About: web",
         "finding_id": None,
         "container_name": "web",
+        "host_key": None,
+        "host_name": None,
     }
     assert plain["container_name"] is None and plain["title"] == "Anything wrong?"
 

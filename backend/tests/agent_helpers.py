@@ -175,5 +175,7 @@ async def collect(
     conversation_id: str | None = None,
     finding_id: int | None = None,
     container: str | None = None,
+    host: str | None = None,
 ) -> list[dict]:
-    return [event async for event in operator.chat(message, conversation_id, finding_id, container)]
+    events = operator.chat(message, conversation_id, finding_id, container, host)
+    return [event async for event in events]

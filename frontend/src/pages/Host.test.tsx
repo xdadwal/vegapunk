@@ -202,6 +202,81 @@ describe('Host page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'nas-01' })).toBeVisible()
   })
 
+  it('offers to ask the agent about the host, or to continue', async () => {
+    hostPage()
+    expect(await screen.findByRole('link', { name: 'Ask agent about this host' })).toHaveAttribute(
+      'href',
+      '/agent?host=local',
+    )
+  })
+
+  it('offers to continue the conversation the host already has', async () => {
+    hostPage({ 'GET /hosts/local': { body: hostPayload({ conversation_id: 'c 1' }) } })
+    expect(await screen.findByRole('link', { name: 'Continue with the agent' })).toHaveAttribute(
+      'href',
+      '/agent?c=c%201',
+    )
+    expect(screen.queryByRole('link', { name: 'Ask agent about this host' })).not.toBeInTheDocument()
+  })
+
+  it('shows the name given to the host, with the name it reports beside it', async () => {
+    hostPage({ 'GET /hosts/local': { body: hostPayload({ name: 'Mac mini', hostname: 'docker-desktop' }) } })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Mac mini' })).toBeVisible()
+    expect(screen.getByText('docker-desktop · TrueNAS SCALE')).toBeVisible()
+    const facts = within(screen.getByLabelText('Host facts'))
+    expect(facts.getByText('Mac mini')).toBeVisible()
+    expect(facts.getByText('docker-desktop')).toBeVisible()
+  })
+
+  it('renames the host', async () => {
+    let name: string | null = null
+    const { sent } = hostPage({
+      'GET /hosts/local': () => ({ body: hostPayload({ name, hostname: 'docker-desktop' }) }),
+      'PUT /hosts/local': () => {
+        name = 'Mac mini'
+        return { body: hostPayload({ name, hostname: 'docker-desktop' }) }
+      },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Rename' }))
+    const input = screen.getByLabelText('Name for this host')
+    expect(input).toHaveValue('')
+    expect(input).toHaveAccessibleDescription('The host calls itself docker-desktop. Leave this empty to show that.')
+    await userEvent.type(input, '  Mac mini ')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Mac mini' })).toBeVisible()
+    expect(sent('PUT /hosts/local')).toEqual([{ name: 'Mac mini' }])
+    expect(screen.queryByLabelText('Name for this host')).not.toBeInTheDocument()
+  })
+
+  it('clears the name when the box is emptied, and can be cancelled', async () => {
+    const { sent } = hostPage({
+      'GET /hosts/local': { body: hostPayload({ name: 'Mac mini' }) },
+      'PUT /hosts/local': { body: hostPayload() },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Rename' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('Name for this host')).not.toBeInTheDocument()
+    expect(sent('PUT /hosts/local')).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }))
+    const input = screen.getByLabelText('Name for this host')
+    expect(input).toHaveValue('Mac mini')
+    await userEvent.clear(input)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(sent('PUT /hosts/local')).toEqual([{ name: null }]))
+  })
+
+  it('shows why a name was refused and keeps what was typed', async () => {
+    hostPage({
+      'PUT /hosts/local': { status: 422, body: { detail: "A host's name can be up to 60 characters." } },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Rename' }))
+    await userEvent.type(screen.getByLabelText('Name for this host'), 'x')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText("A host's name can be up to 60 characters.")).toBeVisible()
+    expect(screen.getByLabelText('Name for this host')).toHaveValue('x')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
   it('names the page "Host" before the host name is known', async () => {
     hostPage({ 'GET /hosts/local': { body: hostPayload({ hostname: null, os: null, latest: null }) } })
     expect(await screen.findByLabelText('Host facts')).toBeVisible()

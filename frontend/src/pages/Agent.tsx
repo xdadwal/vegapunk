@@ -17,7 +17,7 @@ import { Textarea } from '../components/Textarea'
 import { applyEvent, finish, fromStored } from '../chatState'
 import type { Msg } from '../chatState'
 import { formatClock } from '../format'
-import type { AiSettings, ChatEvent, ContainerDetail, ConversationDetail, FindingDetail } from '../types'
+import type { AiSettings, ChatEvent, ContainerDetail, ConversationDetail, FindingDetail, Host } from '../types'
 import { usePolling } from '../usePolling'
 import './agent.css'
 import './overview.css'
@@ -25,6 +25,7 @@ import './overview.css'
 const MAX_MESSAGE = 4_000
 // The server gives the agent the finding itself, so the question need not repeat it.
 const STARTER = "What's going on here, and what should I check first?"
+const HOST_STARTER = 'How is this host doing, and is there anything I should look at?'
 const CONTAINER_STARTER = "What's going on with this container, and what should I check first?"
 const BUSY = 'The agent is already answering. Wait for it to finish.'
 const THINKING: Msg = { role: 'assistant', text: '', steps: [], status: 'thinking' }
@@ -37,14 +38,24 @@ type Loaded =
   | { id: string; kind: 'error'; detail: string }
 type Notice = { tone: 'warning' | 'danger'; text: string }
 /** What the conversation on screen is about: a finding (`title` is null when the server doesn't
- * know it) or a container. */
-type About = { kind: 'finding'; id: string; title: string | null } | { kind: 'container'; name: string }
+ * know it), a container, or a host (`name` is null until the host has reported one). */
+type About =
+  | { kind: 'finding'; id: string; title: string | null }
+  | { kind: 'container'; name: string }
+  | { kind: 'host'; key: string; name: string | null }
 
 /** What a stored conversation or a chat event says the conversation is about. */
-function aboutOf(link: { finding_id: number | null; finding_title?: string | null; container_name?: string | null }) {
+function aboutOf(link: {
+  finding_id: number | null
+  finding_title?: string | null
+  container_name?: string | null
+  host_key?: string | null
+  host_name?: string | null
+}) {
   if (link.finding_id != null)
     return { kind: 'finding', id: String(link.finding_id), title: link.finding_title ?? null } satisfies About
   if (link.container_name) return { kind: 'container', name: link.container_name } satisfies About
+  if (link.host_key) return { kind: 'host', key: link.host_key, name: link.host_name ?? null } satisfies About
   return null
 }
 
@@ -88,6 +99,7 @@ export default function Agent() {
   const cParam = params.get('c')
   const aboutParam = params.get('about')
   const containerParam = params.get('container')
+  const hostParam = params.get('host')
   const settings = usePolling<AiSettings>('/settings/ai', { intervalMs: 30_000 })
 
   const [messages, setMessages] = useState<Msg[]>([])
@@ -216,6 +228,37 @@ export default function Agent() {
       ignore = true
     }
   }, [containerParam, cParam, aboutParam, setParams])
+
+  // Arriving from a host (?host=<key>): the same, for that host.
+  useEffect(() => {
+    if (!hostParam || cParam || aboutParam || containerParam) return
+    let ignore = false
+    requestRef.current<Host>(`/hosts/${encodeURIComponent(hostParam)}`).then(
+      (host) => {
+        if (ignore) return
+        if (host.conversation_id) {
+          setParams({ c: host.conversation_id }, { replace: true })
+          return
+        }
+        setAbout({ kind: 'host', key: hostParam, name: host.name || host.hostname })
+        if (!hasSent.current) setDraft((current) => (current === '' ? HOST_STARTER : current))
+        setParams(
+          (current) => {
+            const next = new URLSearchParams(current)
+            next.delete('host')
+            return next
+          },
+          { replace: true },
+        )
+      },
+      () => {
+        if (!ignore) setAbout(null)
+      },
+    )
+    return () => {
+      ignore = true
+    }
+  }, [hostParam, cParam, aboutParam, containerParam, setParams])
 
   // The address lost its conversation (the Agent link in the side nav, or New conversation):
   // show an empty thread, so what is on screen is what the next message goes to.
@@ -408,6 +451,7 @@ export default function Agent() {
     const conversationId = ownId ?? cParam
     const findingId = !conversationId && about?.kind === 'finding' ? findingNumber(about.id) : undefined
     const container = !conversationId && about?.kind === 'container' ? about.name : undefined
+    const hostKey = !conversationId && about?.kind === 'host' ? about.key : undefined
     setMessages([...before, { role: 'user', text, steps: [] }, THINKING])
     setDraft('')
     setStreaming(true)
@@ -424,6 +468,7 @@ export default function Agent() {
           conversation_id: conversationId,
           ...(findingId !== undefined && { finding_id: findingId }),
           ...(container !== undefined && { container }),
+          ...(hostKey !== undefined && { host: hostKey }),
         },
         (event) => {
           started = true
@@ -590,6 +635,14 @@ export default function Agent() {
         </EmptyState>
       )}
 
+      {about?.kind === 'host' && (
+        <div className="agent-finding" data-testid="agent-host">
+          <span className="agent-finding-text">
+            {about.name ? `This conversation is about the host: ${about.name}` : 'This conversation is about the host.'}
+          </span>{' '}
+          <Link to={`/hosts/${encodeURIComponent(about.key)}`}>View host</Link>
+        </div>
+      )}
       {about?.kind === 'container' && (
         <div className="agent-finding" data-testid="agent-container">
           <span className="agent-finding-text">
