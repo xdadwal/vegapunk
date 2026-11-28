@@ -223,6 +223,25 @@ def test_a_kept_list_is_not_shown_for_a_different_base_url(api):
     assert moved.json()["models"] is None and moved.json()["models_fetched_at"] is None
 
 
+def test_testing_another_server_does_not_replace_the_saved_servers_list(api, fake):
+    api.put("/api/settings/ai", json=body())
+    api.post("/api/settings/ai/test", json={"base_url": URL})
+    fake.models = ["other-model"]
+    looked = api.post("/api/settings/ai/test", json={"base_url": "https://other.example.com/v1"})
+    assert looked.json()["models"] == ["other-model"]
+    assert api.get("/api/settings/ai").json()["models"] == ["alpha", "zeta"]
+
+
+def test_a_list_that_cannot_be_kept_still_reports_a_working_connection(api, monkeypatch):
+    def broken(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(settings_api, "_keep_models", broken)
+    r = api.post("/api/settings/ai/test", json={"base_url": URL})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert r.json()["models"] == ["alpha", "zeta"]
+
+
 def test_a_failed_test_leaves_the_kept_list_alone(api, fake):
     api.put("/api/settings/ai", json=body())
     api.post("/api/settings/ai/test", json={"base_url": URL})
@@ -232,9 +251,9 @@ def test_a_failed_test_leaves_the_kept_list_alone(api, fake):
 
 
 def test_model_names_that_are_not_plain_short_text_are_dropped(api, fake):
-    fake.models = ["ok-model", "", "  ", 7, None, "x" * 201, "bad\nname", " padded "]
+    fake.models = ["ok-model", "", "  ", 7, None, "x" * 201, "bad\nname", " padded ", "ended\n"]
     r = api.post("/api/settings/ai/test", json={"base_url": URL})
-    assert r.json()["models"] == ["ok-model", "padded"]
+    assert r.json()["models"] == ["ended", "ok-model", "padded"]
 
 
 def test_deleting_the_settings_forgets_the_kept_list(api):

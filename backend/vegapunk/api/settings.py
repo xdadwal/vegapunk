@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -13,6 +14,8 @@ from vegapunk.api.queries import z
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.db import connect
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/settings")
 Admin_ = Annotated[Admin, Depends(require_admin)]
@@ -115,11 +118,12 @@ def _clear_rejected(request: Request) -> None:
 
 def _clean_models(models: object) -> list[str]:
     """Model names are the server's words: keep plain, short ones, sorted, and not too many."""
-    names = {
+    stripped = (
         m.strip()
         for m in (models if isinstance(models, list | tuple | set) else ())
-        if isinstance(m, str) and 1 <= len(m.strip()) <= store.MAX_MODEL and m.isprintable()
-    }
+        if isinstance(m, str)
+    )
+    names = {m for m in stripped if 1 <= len(m) <= store.MAX_MODEL and m.isprintable()}
     return sorted(names)[:MAX_MODELS]
 
 
@@ -177,7 +181,13 @@ async def test_ai(body: TestIn, request: Request, _: Admin_) -> dict:
         await run_in_threadpool(_clear_rejected, request)
     listed = _clean_models(models)
     now = datetime.now(UTC)
-    await run_in_threadpool(_keep_models, request, url, listed, now)
+    # Keep the list for the saved server, or for the first one tested during setup. Looking
+    # at another server without saving it must not replace the saved server's list.
+    if saved is None or same_server:
+        try:
+            await run_in_threadpool(_keep_models, request, url, listed, now)
+        except Exception as exc:  # the connection worked: say so, the list is only a convenience
+            log.warning("Could not keep the model list (%s)", type(exc).__name__)
     return {"ok": True, "models": listed, "models_fetched_at": z(now)}
 
 

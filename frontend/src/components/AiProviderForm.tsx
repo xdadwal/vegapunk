@@ -85,6 +85,7 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
       })
       if (reply.ok) {
         setTested({ url, models: reply.models, fetchedAt: reply.models_fetched_at ?? null })
+        setOther(false) // a fresh list: a name it has is picked from it, one it lacks stays under "Other…"
         const n = reply.models.length
         setTest({ tone: 'success', text: `Connected. ${n} ${n === 1 ? 'model' : 'models'} available.` })
       } else {
@@ -134,6 +135,7 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
         value={baseUrl}
         onChange={(e) => {
           setBaseUrl(e.target.value)
+          setOther(false) // "Other…" was a choice against the previous server's list
           setTest(null)
           edited()
         }}
@@ -196,6 +198,8 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
           spellCheck={false}
           value={model}
           onChange={(e) => {
+            // Stay on "Other…" while the name is edited, even when it is empty or matches a listed one.
+            if (choices) setOther(true)
             setModel(e.target.value)
             edited()
           }}

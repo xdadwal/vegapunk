@@ -105,6 +105,16 @@ describe('AiProviderForm', () => {
     expect(screen.getByLabelText('Model')).toHaveValue('model-a')
   })
 
+  it('keeps the typed name field while an unlisted saved model is edited', async () => {
+    renderForm({ ...LISTED, model: 'gpt-x' })
+    const name = await field('Model name')
+    await userEvent.clear(name)
+    expect(screen.getByLabelText('Model name')).toHaveValue('')
+    await userEvent.type(screen.getByLabelText('Model name'), 'model-a')
+    expect(screen.getByLabelText('Model name')).toHaveValue('model-a')
+    expect(screen.getByRole<HTMLOptionElement>('option', { name: 'Other…' }).selected).toBe(true)
+  })
+
   it('asks for a choice when a list is saved but no model is', async () => {
     renderForm({ ...LISTED, model: '' })
     expect(await field('Model')).toHaveValue('')
@@ -134,6 +144,22 @@ describe('AiProviderForm', () => {
     expect(screen.getByLabelText('Model').tagName).toBe('INPUT')
     await userEvent.type(url, '{Backspace}')
     expect(screen.getByLabelText('Model').tagName).toBe('SELECT')
+  })
+
+  it('does not carry "Other…" over to a list from another server', async () => {
+    renderForm(
+      { ...LISTED, model: 'model-b' },
+      { 'POST /settings/ai/test': { body: { ok: true, models: ['model-z'], models_fetched_at: null } } },
+    )
+    await userEvent.selectOptions(await field('Model'), 'Other…')
+    const url = screen.getByLabelText('Base URL')
+    await userEvent.clear(url)
+    await userEvent.type(url, 'https://other.example.com/v1')
+    await userEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+    await screen.findByText('Connected. 1 model available.')
+    expect(screen.getByLabelText('Model')).toHaveValue('')
+    expect(screen.getByRole('option', { name: 'Choose a model' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Model name')).not.toBeInTheDocument()
   })
 
   it('falls back to a text box when the server lists no models', async () => {
