@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
+from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.watch.findings import used_markers
 
 RESTARTS = 3
@@ -56,7 +57,9 @@ def _current_containers(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """One row per name: the most recently seen row that is not removed (an old container and
     its replacement can share a name)."""
     rows = conn.execute(
-        "SELECT * FROM containers WHERE removed_at IS NULL ORDER BY name, last_seen_at, id"
+        "SELECT * FROM containers WHERE host_id = ? AND removed_at IS NULL "
+        "ORDER BY name, last_seen_at, id",
+        (LOCAL_HOST_ID,),
     ).fetchall()
     latest = {r["name"]: r for r in rows}  # later rows overwrite earlier ones
     return list(latest.values())
@@ -127,8 +130,8 @@ def _host_sustained(conn: sqlite3.Connection, now: int, interval: int) -> list[S
     since = now - int(SUSTAIN.total_seconds())
     rows = conn.execute(
         "SELECT ts, cpu_pct, mem_used, mem_total FROM host_metrics "
-        "WHERE res = 0 AND ts >= ? AND ts <= ? ORDER BY ts",
-        (since, now),
+        "WHERE host_id = ? AND res = 0 AND ts >= ? AND ts <= ? ORDER BY ts",
+        (LOCAL_HOST_ID, since, now),
     ).fetchall()
     out = []
     cpu = _sustained([(r["ts"], r["cpu_pct"]) for r in rows], now, interval)
@@ -170,18 +173,18 @@ def _container_memory(conn: sqlite3.Connection, now: int, interval: int) -> list
 
 def _disk(conn: sqlite3.Connection, now: int) -> list[Signal]:
     latest = conn.execute(
-        "SELECT disk_used, disk_total FROM host_metrics WHERE res = 0 AND ts <= ? "
-        "AND disk_used IS NOT NULL AND disk_total > 0 ORDER BY ts DESC LIMIT 1",
-        (now,),
+        "SELECT disk_used, disk_total FROM host_metrics WHERE host_id = ? AND res = 0 "
+        "AND ts <= ? AND disk_used IS NOT NULL AND disk_total > 0 ORDER BY ts DESC LIMIT 1",
+        (LOCAL_HOST_ID, now),
     ).fetchone()
     if latest:
         pct = latest["disk_used"] * 100 / latest["disk_total"]
         if pct >= DISK_HIGH:
             return [_signal("disk_filling", "host", f"Storage at {pct:.0f}% used.")]
     rows = conn.execute(
-        "SELECT ts, disk_used, disk_total FROM host_metrics WHERE res = ? AND ts >= ? AND ts <= ? "
-        "AND disk_used IS NOT NULL AND disk_total > 0 ORDER BY ts",
-        (ROLLUP_RES, now - int(DISK_TREND_WINDOW.total_seconds()), now),
+        "SELECT ts, disk_used, disk_total FROM host_metrics WHERE host_id = ? AND res = ? "
+        "AND ts >= ? AND ts <= ? AND disk_used IS NOT NULL AND disk_total > 0 ORDER BY ts",
+        (LOCAL_HOST_ID, ROLLUP_RES, now - int(DISK_TREND_WINDOW.total_seconds()), now),
     ).fetchall()
     if len(rows) < 2 or rows[-1]["ts"] - rows[0]["ts"] < DISK_MIN_HISTORY.total_seconds():
         return []

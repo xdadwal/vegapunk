@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Iterable
 from datetime import datetime
 
+from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.capture.records import (
     ContainerList,
     ContainerSample,
@@ -18,32 +19,27 @@ from vegapunk.capture.records import (
 from vegapunk.db import transaction
 
 
-def _store_facts(conn: sqlite3.Connection, r: HostFacts) -> None:
+def _store_facts(conn: sqlite3.Connection, host_id: int, r: HostFacts) -> None:
     conn.execute(
-        "INSERT INTO host (id, hostname, os, kernel, docker_version, cpu_count, mem_total) "
-        "VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET "
-        "hostname = excluded.hostname, os = excluded.os, kernel = excluded.kernel, "
-        "docker_version = excluded.docker_version, cpu_count = excluded.cpu_count, "
-        "mem_total = excluded.mem_total",
-        (r.hostname, r.os, r.kernel, r.docker_version, r.cpu_count, r.mem_total),
+        "UPDATE hosts SET hostname = ?, os = ?, kernel = ?, docker_version = ?, cpu_count = ?, "
+        "mem_total = ? WHERE id = ?",
+        (r.hostname, r.os, r.kernel, r.docker_version, r.cpu_count, r.mem_total, host_id),
     )
 
 
-def _store_host_sample(conn: sqlite3.Connection, ts: int, r: HostSample) -> None:
-    conn.execute(
-        "INSERT INTO host (id, boot_time) VALUES (1, ?) "
-        "ON CONFLICT (id) DO UPDATE SET boot_time = excluded.boot_time",
-        (r.boot_time.isoformat(),),
-    )
+def _store_host_sample(conn: sqlite3.Connection, host_id: int, ts: int, r: HostSample) -> None:
+    conn.execute("UPDATE hosts SET boot_time = ? WHERE id = ?", (r.boot_time.isoformat(), host_id))
     conn.execute(
         "INSERT OR REPLACE INTO host_metrics "
-        "(res, ts, cpu_pct, mem_used, mem_total, disk_used, disk_total) "
-        "VALUES (0, ?, ?, ?, ?, ?, ?)",
-        (ts, r.cpu_pct, r.mem_used, r.mem_total, r.disk_used, r.disk_total),
+        "(host_id, res, ts, cpu_pct, mem_used, mem_total, disk_used, disk_total) "
+        "VALUES (?, 0, ?, ?, ?, ?, ?, ?)",
+        (host_id, ts, r.cpu_pct, r.mem_used, r.mem_total, r.disk_used, r.disk_total),
     )
 
 
-def _store_container_list(conn: sqlite3.Connection, ts: int, at: str, r: ContainerList) -> None:
+def _store_container_list(
+    conn: sqlite3.Connection, host_id: int, ts: int, at: str, r: ContainerList
+) -> None:
     for c in r.items:
         stored = conn.execute(
             "SELECT restart_count FROM containers WHERE id = ?", (c.id,)
@@ -56,8 +52,8 @@ def _store_container_list(conn: sqlite3.Connection, ts: int, at: str, r: Contain
             )
         conn.execute(
             "INSERT INTO containers (id, name, image, state, health, restart_count, started_at, "
-            "oom_killed, exit_marker, first_seen_at, last_seen_at, removed_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) "
+            "oom_killed, exit_marker, first_seen_at, last_seen_at, removed_at, host_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?) "
             "ON CONFLICT (id) DO UPDATE SET name = excluded.name, image = excluded.image, "
             "state = excluded.state, health = excluded.health, "
             "restart_count = excluded.restart_count, started_at = excluded.started_at, "
@@ -75,13 +71,16 @@ def _store_container_list(conn: sqlite3.Connection, ts: int, at: str, r: Contain
                 c.exit_marker,
                 at,
                 at,
+                host_id,
             ),
         )
     ids = [c.id for c in r.items]
     marks = ",".join("?" * len(ids))
+    # A complete listing of this host's containers says nothing about another host's.
     conn.execute(
-        f"UPDATE containers SET removed_at = ? WHERE removed_at IS NULL AND id NOT IN ({marks})",
-        (at, *ids),
+        "UPDATE containers SET removed_at = ? WHERE host_id = ? AND removed_at IS NULL "
+        f"AND id NOT IN ({marks})",
+        (at, host_id, *ids),
     )
 
 
@@ -95,20 +94,30 @@ def _store_container_sample(conn: sqlite3.Connection, ts: int, r: ContainerSampl
     )
 
 
-def ingest(conn: sqlite3.Connection, observed_at: datetime, records: Iterable[Record]) -> None:
+def ingest(
+    conn: sqlite3.Connection,
+    observed_at: datetime,
+    records: Iterable[Record],
+    *,
+    host_id: int = LOCAL_HOST_ID,
+) -> None:
+    """Store what was observed on one host. Records never say which host they are from: the
+    caller, who knows where it read them, does."""
     ts = int(observed_at.timestamp())
     at = observed_at.isoformat()
     # Samples go last so they can refer to containers listed in the same call.
     ordered = sorted(records, key=lambda r: isinstance(r, ContainerSample))
     with transaction(conn):
+        if conn.execute("SELECT 1 FROM hosts WHERE id = ?", (host_id,)).fetchone() is None:
+            raise ValueError(f"Unknown host: {host_id}")
         for record in ordered:
             match record:
                 case HostFacts():
-                    _store_facts(conn, record)
+                    _store_facts(conn, host_id, record)
                 case HostSample():
-                    _store_host_sample(conn, ts, record)
+                    _store_host_sample(conn, host_id, ts, record)
                 case ContainerList():
-                    _store_container_list(conn, ts, at, record)
+                    _store_container_list(conn, host_id, ts, at, record)
                 case ContainerSample():
                     _store_container_sample(conn, ts, record)
                 case _:

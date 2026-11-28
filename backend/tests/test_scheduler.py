@@ -232,4 +232,4 @@ def test_facts_record_type_is_accepted(db_path):
     scheduler(
         db_path, Fake("docker", [HostFacts("nas", "os", "k", "29", 4, 100), LISTING])
     ).run_once()
-    assert scalar(db_path, "SELECT hostname FROM host") == "nas"
+    assert scalar(db_path, "SELECT hostname FROM hosts") == "nas"

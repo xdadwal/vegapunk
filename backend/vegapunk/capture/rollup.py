@@ -26,11 +26,11 @@ def rollup(conn: sqlite3.Connection, now: datetime) -> None:
     with transaction(conn):
         conn.execute(
             "INSERT OR REPLACE INTO host_metrics "
-            "(res, ts, cpu_pct, mem_used, mem_total, disk_used, disk_total) "
-            "SELECT ?, ts / ? * ?, AVG(cpu_pct), CAST(ROUND(AVG(mem_used)) AS INTEGER), "
+            "(host_id, res, ts, cpu_pct, mem_used, mem_total, disk_used, disk_total) "
+            "SELECT host_id, ?, ts / ? * ?, AVG(cpu_pct), CAST(ROUND(AVG(mem_used)) AS INTEGER), "
             "CAST(ROUND(AVG(mem_total)) AS INTEGER), CAST(ROUND(AVG(disk_used)) AS INTEGER), "
             "CAST(ROUND(AVG(disk_total)) AS INTEGER) "
-            "FROM host_metrics WHERE res = 0 AND ts >= ? AND ts <= ? GROUP BY ts / ?",
+            "FROM host_metrics WHERE res = 0 AND ts >= ? AND ts <= ? GROUP BY host_id, ts / ?",
             (BUCKET, BUCKET, BUCKET, start, end, BUCKET),
         )
         conn.execute(

@@ -45,6 +45,7 @@ from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import MAX_LOG_LINES, TOOL_NAMES, build_tools
 from vegapunk.api.payloads import NAME
 from vegapunk.api.queries import container_row_by_name
+from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.host.docker import DockerHost
@@ -642,7 +643,9 @@ class Operator:
 
     @staticmethod
     def _host_facts(conn) -> dict | None:
-        row = conn.execute("SELECT hostname, os FROM host WHERE id = 1").fetchone()
+        row = conn.execute(
+            "SELECT hostname, os FROM hosts WHERE id = ?", (LOCAL_HOST_ID,)
+        ).fetchone()
         return {"hostname": row["hostname"], "os": row["os"]} if row else None
 
     @classmethod
