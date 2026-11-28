@@ -152,6 +152,24 @@ def _lines(args: dict) -> int:
     return 100
 
 
+_HOST_METRIC = {
+    "load1": "load",
+    "load5": "load",
+    "load15": "load",
+    "cpu_core": "CPU per core",
+    "swap_used": "swap",
+    "swap_total": "swap",
+    "fs_used": "filesystem use",
+    "fs_total": "filesystem sizes",
+    "fs_pct": "filesystem use",
+    "disk_read": "disk reads",
+    "disk_write": "disk writes",
+    "net_rx": "network traffic received",
+    "net_tx": "network traffic sent",
+    "temp": "temperatures",
+}
+
+
 def step_label(name: Any, args: Any) -> str:
     """What the agent did, in the past tense. Never raises: a tool call is announced before
     its arguments have been validated, so they can be anything."""
@@ -170,6 +188,13 @@ def step_label(name: Any, args: Any) -> str:
                 return f"Read the {phrase} of CPU and memory for `{target}`"
             case "host_metrics":
                 return "Read the host's CPU, memory and storage history"
+            case "host_details":
+                return "Read the host's load, filesystems, disks, network and temperatures"
+            case "host_history":
+                metric, span = args.get("metric"), args.get("range", "1h")
+                what = _HOST_METRIC.get(metric) if isinstance(metric, str) else None
+                phrase = _RANGE_PHRASE.get(span) if isinstance(span, str) else None
+                return f"Read the {phrase or 'last hour'} of {what or 'a host reading'}"
             case "container_logs" if target:
                 return f"Read the last {_lines(args)} log lines of `{target}`"
             case "recall_tool_output":
@@ -561,6 +586,7 @@ class Operator:
                         self._docker,
                         interval=self._settings.capture_interval,
                         started_at=self._started_at,
+                        host_mounted=self._settings.host_root is not None,
                     ),
                     on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), MAX_TOOL_CALLS),
                     max_iterations=MAX_ITERATIONS,

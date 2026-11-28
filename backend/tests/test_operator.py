@@ -374,6 +374,18 @@ def test_a_follow_up_can_recall_an_earlier_long_tool_output(ready):
         ("container_logs", {"name": "web", "lines": 50}, "Read the last 50 log lines of `web`"),
         ("container_logs", {"name": "web", "lines": 9999}, "Read the last 300 log lines of `web`"),
         ("container_logs", {"name": "web"}, "Read the last 100 log lines of `web`"),
+        (
+            "host_details",
+            {},
+            "Read the host's load, filesystems, disks, network and temperatures",
+        ),
+        (
+            "host_history",
+            {"metric": "fs_pct", "range": "7d"},
+            "Read the last 7 days of filesystem use",
+        ),
+        ("host_history", {"metric": "net_rx"}, "Read the last hour of network traffic received"),
+        ("host_history", {"metric": ["x"], "range": 5}, "Read the last hour of a host reading"),
         ("recall_tool_output", {"call_id": "x"}, "Read earlier tool output"),
         ("something_else", {}, "Ran something_else"),
     ],

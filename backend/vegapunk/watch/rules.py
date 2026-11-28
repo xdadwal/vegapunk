@@ -49,7 +49,8 @@ def evaluate(conn: sqlite3.Connection, now: datetime, interval: int = 15) -> lis
     signals += _oom_kills(conn)
     signals += _host_sustained(conn, ts, interval)
     signals += _container_memory(conn, ts, interval)
-    signals += _disk(conn, ts)
+    # One storage finding for the host: the measured disk first, else its fullest filesystem.
+    signals += _disk(conn, ts) or _filesystems(conn, ts, interval)
     return signals
 
 
@@ -169,6 +170,35 @@ def _container_memory(conn: sqlite3.Connection, now: int, interval: int) -> list
                 )
             )
     return out
+
+
+def _filesystems(conn: sqlite3.Connection, now: int, interval: int) -> list[Signal]:
+    """A real filesystem of the host at DISK_HIGH or more, from its newest readings. Only
+    recent readings count, so a filesystem that is no longer captured stops firing."""
+    newest = conn.execute(
+        "SELECT MAX(ts) FROM host_series WHERE host_id = ? AND metric = 'fs_pct' AND res = 0 "
+        "AND ts <= ? AND ts >= ?",
+        (LOCAL_HOST_ID, now, now - (MAX_GAP_INTERVALS + 1) * interval),
+    ).fetchone()[0]
+    if newest is None:
+        return []
+    full = conn.execute(
+        "SELECT instance, value FROM host_series WHERE host_id = ? AND metric = 'fs_pct' "
+        "AND res = 0 AND ts = ? AND value >= ? ORDER BY value DESC, instance",
+        (LOCAL_HOST_ID, newest, DISK_HIGH),
+    ).fetchall()
+    if not full:
+        return []
+    worst = full[0]
+    more = len(full) - 1
+    others = f" {more} more {'is' if more == 1 else 'are'} at {DISK_HIGH}% or more." if more else ""
+    return [
+        _signal(
+            "disk_filling",
+            "host",
+            f"Filesystem {worst['instance'][:80]} at {worst['value']:.0f}% used.{others}",
+        )
+    ]
 
 
 def _disk(conn: sqlite3.Connection, now: int) -> list[Signal]:
