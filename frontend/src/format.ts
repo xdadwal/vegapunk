@@ -57,6 +57,21 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(1)} ${UNITS[unit]}`
 }
 
+/** "1.2 MiB/s", for a rate in bytes per second. */
+export function formatRate(bytesPerSecond: number): string {
+  return `${formatBytes(bytesPerSecond)}/s`
+}
+
+/** "0.47", "12.3": a plain number such as a load average. */
+export function formatNumber(value: number): string {
+  return value < 10 ? value.toFixed(2) : value.toFixed(1)
+}
+
+/** "45.5 °C". */
+export function formatCelsius(value: number): string {
+  return `${value.toFixed(1)} °C`
+}
+
 /** A percentage without its sign, for a Stat that shows the unit separately: "23", "4.3", or null. */
 export function percentValue(value: number | null): string | null {
   if (value === null) return null

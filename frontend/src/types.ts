@@ -37,6 +37,49 @@ export type Host = {
   capture: Capture
 }
 
+/** The newest deeper readings of a host. Lists are empty where the host gives nothing. */
+export type HostDetail = {
+  /** Whether this Vegapunk was given the host's read-only mounts at all. */
+  configured: boolean
+  /** Whether there are recent readings to show. */
+  available: boolean
+  error: string | null
+  observed_at: string | null
+  cpu_model: string | null
+  load: { '1': number; '5': number; '15': number } | null
+  swap: { used: number; total: number } | null
+  cores: { name: string; pct: number }[]
+  filesystems: { mount: string; device: string | null; fstype: string | null; used: number; total: number }[]
+  /** Bytes per second. A rate is null until there are two readings to compare. */
+  disks: { name: string; disk_read: number | null; disk_write: number | null }[]
+  interfaces: { name: string; net_rx: number | null; net_tx: number | null }[]
+  temperatures: { name: string; temp: number }[]
+}
+
+export type HostSeriesMetric =
+  | 'load1'
+  | 'load5'
+  | 'load15'
+  | 'cpu_core'
+  | 'swap_used'
+  | 'swap_total'
+  | 'fs_used'
+  | 'fs_total'
+  | 'fs_pct'
+  | 'disk_read'
+  | 'disk_write'
+  | 'net_rx'
+  | 'net_tx'
+  | 'temp'
+
+/** One metric's history, a series per instance (a core, a mount point, a disk, ...). */
+export type HostSeries = {
+  metric: string
+  range: string
+  resolution_seconds: number
+  instances: { instance: string; points: { ts: string; value: number | null }[] }[]
+}
+
 export type HostMetrics = {
   range: string
   resolution_seconds: number

@@ -1,4 +1,4 @@
-import { Bot, Boxes, CircleAlert, Gauge } from 'lucide-react'
+import { Bot, Boxes, CircleAlert, Gauge, Server } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router'
 
@@ -26,6 +26,16 @@ export function SideNav({ account, openFindings = 0 }: { account: ReactNode; ope
               >
                 <Icon icon={Gauge} />
                 <span className="vp-sidenav-label">Overview</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/hosts/local"
+                className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
+                onClick={() => shell?.close()}
+              >
+                <Icon icon={Server} />
+                <span className="vp-sidenav-label">Host</span>
               </NavLink>
             </li>
             <li>

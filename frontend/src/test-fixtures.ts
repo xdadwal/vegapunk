@@ -6,6 +6,8 @@ import type {
   FindingItem,
   FindingList,
   Host,
+  HostDetail,
+  HostSeries,
   Source,
 } from './types'
 
@@ -101,6 +103,44 @@ export function detailPayload(over: Partial<ContainerDetail> = {}, range = '1h')
         mem_limit: GIB,
       })),
     },
+  }
+}
+
+export function hostDetail(over: Partial<HostDetail> = {}): HostDetail {
+  return {
+    configured: true,
+    available: true,
+    error: null,
+    observed_at: new Date(Date.now() - 4000).toISOString(),
+    cpu_model: 'Intel(R) N100',
+    load: { '1': 0.47, '5': 0.4, '15': 0.29 },
+    swap: { used: GIB, total: 4 * GIB },
+    cores: [
+      { name: '0', pct: 12 },
+      { name: '1', pct: 87.5 },
+    ],
+    filesystems: [
+      { mount: '/', device: '/dev/sda1', fstype: 'ext4', used: 40 * GIB, total: 100 * GIB },
+      { mount: '/mnt/tank', device: 'tank', fstype: 'zfs', used: 950 * GIB, total: 1000 * GIB },
+    ],
+    disks: [{ name: 'sda', disk_read: 2048, disk_write: 3 * 1024 ** 2 }],
+    interfaces: [{ name: 'eth0', net_rx: 5 * 1024, net_tx: 1024 }],
+    temperatures: [{ name: 'coretemp Package id 0', temp: 45.5 }],
+    ...over,
+  }
+}
+
+/** A metric's history: each instance gets the same four times, 15 s apart, and these values. */
+export function hostSeries(metric: string, instances: Record<string, (number | null)[]>, range = '1h'): HostSeries {
+  const start = Date.now() - 4 * 15_000
+  return {
+    metric,
+    range,
+    resolution_seconds: 15,
+    instances: Object.entries(instances).map(([instance, values]) => ({
+      instance,
+      points: values.map((value, i) => ({ ts: new Date(start + i * 15_000).toISOString(), value })),
+    })),
   }
 }
 

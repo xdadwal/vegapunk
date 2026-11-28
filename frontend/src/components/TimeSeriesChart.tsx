@@ -1,15 +1,34 @@
 import { useEffect, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 
-import { formatBytes, formatDay, formatDayTime, formatPercent, formatTime } from '../format'
+import {
+  formatBytes,
+  formatCelsius,
+  formatDay,
+  formatDayTime,
+  formatNumber,
+  formatPercent,
+  formatRate,
+  formatTime,
+} from '../format'
 import { Button } from './Button'
 
 type Point = { ts: string; value: number | null }
 export type ChartSeries = { name: string; color: string; points: Point[] }
 
+export type ChartUnit = '%' | 'bytes' | 'bytes/s' | '°C' | 'number'
+
+const FORMAT: Record<ChartUnit, (value: number) => string> = {
+  '%': formatPercent,
+  bytes: formatBytes,
+  'bytes/s': formatRate,
+  '°C': formatCelsius,
+  number: formatNumber,
+}
+
 type Props = {
   series: ChartSeries[]
-  unit: '%' | 'bytes'
+  unit: ChartUnit
   label: string
   yMax?: number
   height?: number
@@ -65,7 +84,7 @@ export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateA
   // A refresh can bring fewer points than the one being read; keep the selection in range.
   const index = selected === null ? null : Math.min(selected, n - 1)
 
-  const fmtValue = (v: number) => (unit === '%' ? formatPercent(v) : formatBytes(v))
+  const fmtValue = FORMAT[unit]
   // Axis ticks over days name the day; everywhere a single point is read, the time too.
   const fmtAxis = (iso: string) => (dateAxis ? formatDay(iso) : formatTime(iso))
   const fmtTime = (iso: string) => (dateAxis ? formatDayTime(iso) : formatTime(iso))
