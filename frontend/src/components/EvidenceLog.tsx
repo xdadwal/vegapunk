@@ -1,19 +1,6 @@
+import { formatSeconds } from '../format'
 import type { EvidenceLine } from '../types'
 import './evidence.css'
-
-const clock = new Intl.DateTimeFormat('en-US', {
-  hour: 'numeric',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: true,
-  timeZone: 'UTC',
-})
-
-/** "1:48:02 PM" (UTC). Intl can put a narrow no-break space before AM/PM. */
-function formatSeconds(iso: string): string {
-  if (Number.isNaN(new Date(iso).getTime())) return '—'
-  return clock.format(new Date(iso)).replace(/[  ]/g, ' ')
-}
 
 type Props = { lines: EvidenceLine[]; title?: string }
 

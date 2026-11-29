@@ -27,6 +27,7 @@ import {
   formatRate,
   formatUptime,
   percentValue,
+  zoneLabel,
 } from '../format'
 import { RANGES } from '../ranges'
 import type { RangeId } from '../ranges'
@@ -244,7 +245,9 @@ export default function HostPage() {
     { term: 'Docker', value: h.docker_version },
     {
       term: 'Started',
-      value: h.boot_time ? `${formatDayTime(h.boot_time)} UTC (up ${formatUptime(h.boot_time, now)})` : null,
+      value: h.boot_time
+        ? `${formatDayTime(h.boot_time)} ${zoneLabel(new Date(h.boot_time))} (up ${formatUptime(h.boot_time, now)})`
+        : null,
     },
   ]
 

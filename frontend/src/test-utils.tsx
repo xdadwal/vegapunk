@@ -27,6 +27,8 @@ export function stubApi(routes: Record<string, Handler>) {
   routes = {
     'GET /findings?status=open': { body: findingList() },
     'GET /settings/checks': { body: { enabled: true, hour: 2, watch_enabled: true } },
+    // The frame asks which time zone to show times in before it renders a page.
+    'GET /settings/display': { body: { timezone: null, host_timezone: null, effective: 'UTC' } },
     ...routes,
   }
   const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {

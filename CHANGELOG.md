@@ -15,6 +15,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 - The host can be given a name of your own ("Rename" on the Host screen), shown instead of the name it reports. Under Docker Desktop that reported name is always `docker-desktop`.
 - The Host screen has "Ask agent about this host". It starts one conversation about the host, which later visits continue.
 - The Host screen says when the host is Docker Desktop's virtual machine and not your computer.
+- A Time zone setting. Every time on screen is shown in it; by default it is the host's own time zone. The agent's answers still give times in UTC.
 - A Host screen: the host's facts, load, each CPU core, swap, a table of filesystems with how full each is, disk and network rates and temperatures, with charts over the usual ranges.
 - Container detail has "Ask agent about this container". It starts one conversation per container, which the agent is told is about that container, and later visits continue it.
 

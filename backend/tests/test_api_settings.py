@@ -364,3 +364,46 @@ def test_a_corrupt_key_file_stops_startup_with_a_clear_message(settings):
     with pytest.raises(CryptoError, match="secret.key"):
         with TestClient(create_app(settings)):
             pass
+
+
+# ---- the time zone the screens use
+def test_display_requires_sign_in(client):
+    assert client.get("/api/settings/display").status_code == 401
+    assert client.put("/api/settings/display", json={"timezone": "UTC"}).status_code == 401
+
+
+def test_the_time_zone_defaults_to_the_hosts_and_to_utc_when_that_is_unknown(api, conn):
+    from datetime import UTC, datetime
+
+    from vegapunk.capture.ingest import ingest
+    from vegapunk.capture.records import HostInventory
+
+    assert api.get("/api/settings/display").json() == {
+        "timezone": None,
+        "host_timezone": None,
+        "effective": "UTC",
+    }
+    ingest(conn, datetime.now(UTC), [HostInventory(None, (), "Europe/Berlin")])
+    assert api.get("/api/settings/display").json() == {
+        "timezone": None,
+        "host_timezone": "Europe/Berlin",
+        "effective": "Europe/Berlin",
+    }
+    assert api.get("/api/host").json()["timezone"] == "Europe/Berlin"
+
+    chosen = api.put("/api/settings/display", json={"timezone": " Asia/Kolkata "})
+    assert chosen.json() == {
+        "timezone": "Asia/Kolkata",
+        "host_timezone": "Europe/Berlin",
+        "effective": "Asia/Kolkata",
+    }
+    for back in ({"timezone": None}, {"timezone": ""}, {}):
+        api.put("/api/settings/display", json={"timezone": "Asia/Kolkata"})
+        assert api.put("/api/settings/display", json=back).json()["effective"] == "Europe/Berlin"
+
+
+@pytest.mark.parametrize("bad", ["../etc", "Europe/Berlin;x", "a b", "x" * 65, "9zone", 7])
+def test_a_time_zone_that_is_not_a_zone_name_is_422(api, bad):
+    api.put("/api/settings/display", json={"timezone": "Asia/Kolkata"})
+    assert api.put("/api/settings/display", json={"timezone": bad}).status_code == 422
+    assert api.get("/api/settings/display").json()["timezone"] == "Asia/Kolkata"

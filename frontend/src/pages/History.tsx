@@ -11,7 +11,7 @@ import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Spinner } from '../components/Spinner'
-import { formatDayTime } from '../format'
+import { formatDayTime, zoneLabel } from '../format'
 import type { Conversation } from '../types'
 import { usePolling } from '../usePolling'
 import './history.css'
@@ -154,7 +154,7 @@ export default function History() {
                       </div>
                     )}
                     <div className="vp-service-meta">
-                      {formatDayTime(c.updated_at)} UTC
+                      {formatDayTime(c.updated_at)} {zoneLabel(new Date(c.updated_at))}
                       {c.answering && (
                         <>
                           {' · '}

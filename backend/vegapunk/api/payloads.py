@@ -76,6 +76,7 @@ def host_payload(
         "key": facts["key"] if facts else None,
         # The administrator's own name for the host, shown instead of `hostname` when set.
         "name": facts["name"] if facts else None,
+        "timezone": facts["timezone"] if facts else None,
         # The server's clock, so "4s ago" and uptime are right whatever the browser's says.
         "now": z(now),
         "hostname": facts["hostname"] if facts else None,

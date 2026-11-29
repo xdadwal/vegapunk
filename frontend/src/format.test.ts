@@ -1,4 +1,17 @@
-import { formatAgo, formatBytes, formatClock, formatPercent, formatUptime, formatClockSafe } from './format'
+import {
+  formatAgo,
+  formatBytes,
+  formatClock,
+  formatClockSafe,
+  formatDayTime,
+  formatHour,
+  formatPercent,
+  formatSeconds,
+  formatTime,
+  formatUptime,
+  setTimeZone,
+  zoneLabel,
+} from './format'
 
 const NOW = new Date('2026-01-10T12:00:00Z')
 const ago = (seconds: number) => new Date(NOW.getTime() - seconds * 1000).toISOString()
@@ -70,5 +83,43 @@ describe('formatClockSafe', () => {
   it('matches formatClock for valid input and echoes invalid input', () => {
     expect(formatClockSafe('2026-01-01T15:12:00Z')).toBe('3:12 PM UTC')
     expect(formatClockSafe('not a date')).toBe('not a date')
+  })
+})
+
+describe('time zone', () => {
+  afterEach(() => {
+    setTimeZone('UTC')
+  })
+
+  it('shows every time in the zone that was set', () => {
+    const at = '2026-01-10T09:42:05Z'
+    expect(formatClock(at)).toBe('9:42 AM UTC')
+    expect(setTimeZone('Asia/Kolkata')).toBe('Asia/Kolkata')
+    expect(formatClock(at)).toBe('3:12 PM GMT+5:30')
+    expect(formatTime(at)).toBe('3:12 PM')
+    expect(formatSeconds(at)).toBe('3:12:05 PM')
+    expect(formatDayTime('2026-01-10T20:00:00Z')).toBe('Jan 11, 1:30 AM') // the day changes too
+    expect(zoneLabel(new Date(at))).toBe('GMT+5:30')
+  })
+
+  it('names the zone as it is on that day', () => {
+    setTimeZone('America/New_York')
+    expect(zoneLabel(new Date('2026-01-10T12:00:00Z'))).toBe('EST')
+    expect(zoneLabel(new Date('2026-07-10T12:00:00Z'))).toBe('EDT')
+  })
+
+  it("treats the host's Etc/UTC as UTC, and falls back to UTC for a zone it does not know", () => {
+    expect(setTimeZone('Etc/UTC')).toBe('Etc/UTC')
+    expect(formatClock('2026-01-10T09:42:00Z')).toBe('9:42 AM UTC')
+    setTimeZone('Asia/Kolkata')
+    expect(setTimeZone('Mars/Olympus_Mons')).toBe('UTC')
+    expect(zoneLabel()).toBe('UTC')
+  })
+
+  it('shows an hour stored in UTC as it falls in the zone', () => {
+    expect(formatHour(2)).toBe('2:00 AM UTC')
+    setTimeZone('Asia/Kolkata')
+    expect(formatHour(2)).toBe('7:30 AM GMT+5:30')
+    expect(formatSeconds('not a time')).toBe('—')
   })
 })
