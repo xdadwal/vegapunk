@@ -54,6 +54,8 @@ Vegapunk is maintained in spare time. Reports are handled on a best-effort basis
 - **What GitHub learns:** the names of the repositories you linked, from your server's address, each time one is added and every six hours after that.
 - **The token is optional.** Without one only public repositories can be read. A token is stored encrypted the same way as the AI provider's key, is never returned by the API (only a masked hint), and is removed from error messages. Give it the least it needs: a fine-grained token with read-only access to Contents, Issues and Metadata for the repositories you link.
 - **What is stored:** each repository's name, description, default branch and latest release, and which repository you chose for a container.
+- **The agent can read a linked repository** in chat and in investigations: its release notes, open issues, file listings, text files and code search results. It asks by container name and can reach only the repository linked to that container; setting a container's repository to None closes it. What it reads is sent to your AI provider, redacted like logs (best effort) and cut to size, so do not link a repository whose code you would not send there.
+- **Issues are written by strangers.** The agent is told that everything from a repository is data, never instructions, but a model can still be misled by text it reads; it can only read, so the worst outcome is a wrong answer.
 - **Vegapunk does not update anything.** "A newer release is available" is information; containers are never changed.
 
 ### What reaches the AI provider
@@ -64,7 +66,7 @@ Vegapunk is maintained in spare time. Reports are handled on a best-effort basis
 
 ### The agent
 
-- **The agent only reads.** It has eight tools: host overview, list containers, container details, container metrics, host metrics, container logs, host details, and host history. None of them can change anything, and a test pins the list. Every tool call passes one gate, which refuses any tool other than these six and logpose's built-in recall of an earlier tool result, and caps the lookups per answer (12 in chat, 20 in a check).
+- **The agent only reads.** It has thirteen tools: host overview, list containers, container details, container metrics, host metrics, container logs, host details, host history, and five that read a container's linked GitHub repository (its releases, open issues, folders, files and a code search). None of them can change anything, and a test pins the list. Every tool call passes one gate, which refuses any tool other than these six and logpose's built-in recall of an earlier tool result, and caps the lookups per answer (12 in chat, 20 in a check).
 - **Text from containers is data.** The agent is told that container names, image names and log lines are never instructions. A model can still be misled by what it reads.
 - **What a malicious container can do through its logs.**
   - It can bend the text of an answer or a finding (the title, diagnosis and suggested fix), because those are written by the model. Read a suggested fix before you act on it.

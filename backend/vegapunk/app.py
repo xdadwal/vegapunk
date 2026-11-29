@@ -21,6 +21,7 @@ from vegapunk.capture.scheduler import Scheduler
 from vegapunk.config import Settings
 from vegapunk.crypto import load_or_create_key
 from vegapunk.db import connect, migrate, prepare_data_dir
+from vegapunk.github.access import RepoAccess
 from vegapunk.github.client import GitHub
 from vegapunk.github.refresh import Refresher
 from vegapunk.host.docker import DockerHost
@@ -47,12 +48,15 @@ def create_app(
         prepare_data_dir(settings)
         app.state.crypto_key = load_or_create_key(settings.data_dir)
         host = docker or DockerHost(settings.docker_url)
+        # What lets the agent read a container's linked repository, and only that.
+        repos = RepoAccess(settings.db_path, app.state.crypto_key, app.state.make_github)
         app.state.operator = Operator(
             settings,
             host,
             app.state.crypto_key,
             app.state.started_at,
             make_agent,
+            repos,
         )
         conn = connect(settings.db_path)
         try:
@@ -70,7 +74,12 @@ def create_app(
             )
             scheduler.start()
             app.state.runner = Runner(
-                settings, host, app.state.crypto_key, app.state.started_at, make_agent
+                settings,
+                host,
+                app.state.crypto_key,
+                app.state.started_at,
+                make_agent,
+                repos=repos,
             )
             app.state.runner.start()
             refresher = Refresher(settings.db_path, app.state.crypto_key, app.state.make_github)

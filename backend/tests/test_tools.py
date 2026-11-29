@@ -76,6 +76,11 @@ def test_tool_names_are_pinned(env):
         "container_logs",
         "host_details",
         "host_history",
+        "repo_info",
+        "repo_issues",
+        "repo_files",
+        "repo_file",
+        "repo_search",
     )
 
 

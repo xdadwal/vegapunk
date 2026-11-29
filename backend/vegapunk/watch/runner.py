@@ -25,6 +25,7 @@ from vegapunk.ai.operator import Operator, default_make_agent
 from vegapunk.ai.store import AiConfig
 from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.timefmt import z
 from vegapunk.watch import findings, rules
@@ -102,7 +103,9 @@ class Runner:
         clock: Callable[[], datetime] = utcnow,
         investigator: Investigator | None = None,
         start: bool = True,
+        repos: RepoAccess | None = None,
     ) -> None:
+        self._repos = repos
         self._settings = settings
         self._docker = docker
         self._crypto_key = crypto_key
@@ -400,6 +403,7 @@ class Runner:
             started_at=self._started_at,
             host=host,
             make_agent=self._make_agent,
+            repos=self._repos,
         )
         return await investigate(
             factory, focus=focus, open_findings=open_findings, subjects=subjects
