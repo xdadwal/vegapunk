@@ -132,6 +132,7 @@ class InvestigationAgentFactory:
                 self.docker,
                 interval=self.settings.capture_interval,
                 started_at=self.started_at,
+                host_mounted=self.settings.host_root is not None,
             ),
             on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), MAX_TOOL_CALLS),
             max_iterations=MAX_ITERATIONS,

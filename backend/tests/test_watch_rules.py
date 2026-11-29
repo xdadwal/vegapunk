@@ -389,3 +389,65 @@ def test_disk_noisy_but_rising_line_has_low_r2(conn):
 def test_disk_falling_line_does_not_fire(conn):
     trend(conn, 80.0, -2.0)
     assert keys(conn) == set()
+
+
+# a filesystem of the host that is nearly full
+def fs_pct(conn, ts, **mounts):
+    for mount, value in mounts.items():
+        conn.execute(
+            "INSERT INTO host_series (metric, instance, res, ts, value) VALUES ('fs_pct',?,0,?,?)",
+            ("/" + mount.replace("_", "/"), ts, value),
+        )
+    conn.commit()
+
+
+def test_a_nearly_full_filesystem_fires_for_the_host(conn):
+    fs_pct(conn, T, mnt_tank=95.4, srv=20.0)
+    (s,) = evaluate(conn, NOW)
+    assert (s.key, s.subject) == ("disk_filling:host", "host")
+    assert s.summary == "Filesystem /mnt/tank at 95% used."
+
+
+def test_several_full_filesystems_are_one_signal_naming_the_fullest(conn):
+    fs_pct(conn, T - 15, mnt_tank=95.0, srv=99.0, boot=90.0, home=89.9)
+    (s,) = evaluate(conn, NOW)
+    assert s.summary == "Filesystem /srv at 99% used. 2 more are at 90% or more."
+    fs_pct(conn, T, mnt_tank=95.0, srv=99.0)
+    assert (
+        evaluate(conn, NOW)[0].summary == "Filesystem /srv at 99% used. 1 more is at 90% or more."
+    )
+
+
+def test_filesystems_below_the_line_or_only_in_old_readings_do_not_fire(conn):
+    fs_pct(conn, T, mnt_tank=89.9)
+    assert keys(conn) == set()
+    fs_pct(conn, T - 600, srv=99.0)  # long ago, and not in the newest reading
+    assert keys(conn) == set()
+    conn.execute("DELETE FROM host_series WHERE ts = ?", (T,))
+    conn.commit()
+    assert keys(conn) == set()  # only the stale reading is left
+
+
+def test_only_the_newest_reading_counts(conn):
+    fs_pct(conn, T - 15, srv=99.0)
+    fs_pct(conn, T, srv=50.0)
+    assert keys(conn) == set()
+
+
+def test_the_measured_disk_comes_first_and_there_is_still_one_storage_signal(conn):
+    disk_row(conn, T, 95)
+    conn.commit()
+    fs_pct(conn, T, srv=99.0)
+    (s,) = evaluate(conn, NOW)
+    assert s.summary == "Storage at 95% used."
+
+
+def test_a_rolled_up_or_other_hosts_filesystem_reading_is_ignored(conn):
+    conn.execute("INSERT INTO hosts (id, key) VALUES (2, 'other')")
+    conn.execute(
+        "INSERT INTO host_series (host_id, metric, instance, res, ts, value) "
+        "VALUES (2, 'fs_pct', '/srv', 0, ?, 99), (1, 'fs_pct', '/srv', 300, ?, 99)",
+        (T, T),
+    )
+    conn.commit()
+    assert keys(conn) == set()

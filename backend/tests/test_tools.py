@@ -74,6 +74,8 @@ def test_tool_names_are_pinned(env):
         "container_metrics",
         "host_metrics",
         "container_logs",
+        "host_details",
+        "host_history",
     )
 
 
@@ -335,3 +337,103 @@ def test_tool_results_never_exceed_the_limit(env):
     with_logs(env, ["z" * 500] * 300, name="big", cid="big")
     assert size(env["list_containers"]()) <= 8_000
     assert len(env["container_logs"]("big", lines=300)) <= 8_000
+
+
+# ---- the host in detail
+def _readings(conn, at, *values):
+    from vegapunk.capture.ingest import ingest
+    from vegapunk.capture.records import HostReadings, Reading
+
+    ingest(conn, at, [HostReadings(tuple(Reading(*v) for v in values))])
+
+
+def test_host_details_without_the_mounts_says_why_it_is_empty(env):
+    result = env["host_details"]()
+    assert result["available"] is False and result["filesystems"] == []
+    assert "not mounted into Vegapunk" in result["note"]
+
+
+def test_host_details_with_the_mounts_but_nothing_captured_gives_the_reason(db_path):
+    from vegapunk.db import transaction
+
+    conn = connect(db_path)
+    tools = {
+        t.name: t
+        for t in build_tools(
+            db_path, FakeDocker(), interval=15, started_at=now(), host_mounted=True
+        )
+    }
+    assert "Nothing has been captured yet" in tools["host_details"]()["note"]
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO capture_status (source, last_attempt_at, last_error) "
+            "VALUES ('host_detail', 'x', 'The host''s /proc is not mounted.')"
+        )
+    assert "/proc is not mounted" in tools["host_details"]()["note"]
+    conn.close()
+
+
+def test_host_details_gives_the_newest_readings_and_stays_small(env):
+    t = now()
+    values = [("load1", "", 0.5), ("load5", "", 0.4), ("load15", "", 0.3)]
+    values += [("cpu_core", str(i), float(i)) for i in range(64)]
+    values += [("fs_pct", f"/mnt/{'d' * 110}{i}", 50.0) for i in range(40)]
+    values += [("fs_used", f"/mnt/{'d' * 110}{i}", 5.0) for i in range(40)]
+    values += [("fs_total", f"/mnt/{'d' * 110}{i}", 10.0) for i in range(40)]
+    values += [("net_rx", "eth0", 100.0), ("net_tx", "eth0", 50.0), ("temp", "cpu", 45.0)]
+    _readings(env.conn, t, *values)
+    result = env["host_details"]()
+    assert result["available"] is True and "note" not in result
+    assert result["load"] == {"1": 0.5, "5": 0.4, "15": 0.3}
+    assert result["interfaces"] == [{"name": "eth0", "net_rx": 100.0, "net_tx": 50.0}]
+    assert len(result["cores"]) == 24 and len(result["filesystems"]) == 24
+    assert result["truncated"] == {"cores": 64, "filesystems": 40}
+    assert size(result) <= 8_000
+
+
+def test_host_history_summarises_each_instance(env):
+    t = now()
+    for i, (a, b) in enumerate(((10.0, 1.0), (30.0, 2.0), (20.0, 3.0))):
+        at = t - timedelta(seconds=15 * (2 - i))
+        _readings(env.conn, at, ("temp", "cpu", a), ("temp", "disk", b))
+    result = env["host_history"]("temp", "1h")
+    assert (result["metric"], result["range"], result["resolution_seconds"]) == ("temp", "1h", 15)
+    assert result["instances"] == [
+        {
+            "instance": "cpu",
+            "points": 3,
+            "first": 10.0,
+            "min": 10.0,
+            "avg": 20.0,
+            "max": 30.0,
+            "latest": 20.0,
+        },
+        {
+            "instance": "disk",
+            "points": 3,
+            "first": 1.0,
+            "min": 1.0,
+            "avg": 2.0,
+            "max": 3.0,
+            "latest": 3.0,
+        },
+    ]
+    whole = env["host_history"]("load1")
+    assert whole["instances"] == [] and whole["note"] == "No samples of this in the range."
+    _readings(env.conn, t, ("load1", "", 0.5))
+    assert env["host_history"]("load1")["instances"][0]["instance"] == "host"
+
+
+def test_host_history_of_many_instances_stays_small(env):
+    t = now()
+    _readings(env.conn, t, *[("cpu_core", str(i), float(i)) for i in range(64)])
+    result = env["host_history"]("cpu_core", "1h")
+    assert len(result["instances"]) == 16 and size(result) <= 8_000
+
+
+def test_host_history_takes_only_known_metrics_and_ranges(env):
+    schema = env.tools["host_history"].input_schema["properties"]
+    from vegapunk.capture.records import METRICS
+
+    assert tuple(schema["metric"]["enum"]) == METRICS
+    assert schema["range"]["enum"] == ["1h", "6h", "24h", "7d", "30d"]
