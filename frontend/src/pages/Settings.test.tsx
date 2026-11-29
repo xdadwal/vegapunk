@@ -240,6 +240,64 @@ describe('Settings: one Save for every tab', () => {
     expect(screen.getByText('Unsaved changes in AI provider.')).toBeVisible()
   })
 
+  it('puts Save on the right, after Reset', async () => {
+    settingsPage(CONFIGURED)
+    await screen.findByLabelText('Base URL')
+    const actions = saveButton().parentElement as HTMLElement
+    expect(actions).toHaveClass('settings-save-actions')
+    expect(
+      within(actions)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Reset', 'Save'])
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+  })
+
+  it('Reset puts back what is saved in every tab, and sends nothing', async () => {
+    const { sent } = settingsPage(CONFIGURED, {
+      'GET /settings/display': { body: { timezone: null, host_timezone: 'Europe/Berlin', effective: 'Europe/Berlin' } },
+    })
+    const notes = await screen.findByLabelText('Instructions')
+    await userEvent.type(notes, ' More.')
+    await userEvent.type(screen.getByLabelText('API key'), 'sk-typed-key-00001')
+    const checks = await openTab('Checks')
+    await userEvent.click(await within(checks).findByRole('switch', { name: 'Run a check every day' }))
+    await userEvent.selectOptions(within(checks).getByLabelText('Time of day'), '5:30')
+    const general = await openTab('General')
+    await userEvent.selectOptions(within(general).getByLabelText('Time zone'), 'UTC')
+    expect(screen.getByText('Unsaved changes in AI provider, Checks and General.')).toBeVisible()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(screen.getByText('Nothing to save.')).toBeVisible()
+    expect(saveButton()).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    expect(within(general).getByLabelText('Time zone')).toHaveValue('')
+    for (const tab of screen.getAllByRole('tab')) expect(tab).not.toHaveTextContent('edited')
+    const again = await openTab('Checks')
+    expect(within(again).getByRole('switch', { name: 'Run a check every day' })).toBeChecked()
+    expect(within(again).getByLabelText('Time of day')).toHaveValue('2:0')
+    await openTab('AI provider')
+    expect(screen.getByLabelText('Instructions')).toHaveValue('The media stack lives on tank.')
+    expect(screen.getByLabelText('API key')).toHaveValue('')
+    for (const route of ['PUT /settings/ai', 'PUT /settings/checks', 'PUT /settings/display']) {
+      expect(sent(route)).toHaveLength(0)
+    }
+  })
+
+  it('Reset clears a failed save and its message', async () => {
+    settingsPage(CONFIGURED, {
+      'PUT /settings/checks': { status: 422, body: { detail: 'Hour out of range.' } },
+    })
+    const checks = await openTab('Checks')
+    await userEvent.selectOptions(await within(checks).findByLabelText('Time of day'), '5:0')
+    await userEvent.click(saveButton())
+    expect(await screen.findByText("Couldn't save Checks.")).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(screen.queryByText("Couldn't save Checks.")).not.toBeInTheDocument()
+    expect(screen.queryByText('Hour out of range.')).not.toBeInTheDocument()
+    expect(within(checks).getByLabelText('Time of day')).toHaveValue('2:0')
+  })
+
   it('undoing a change leaves nothing to save', async () => {
     settingsPage(CONFIGURED)
     const checks = await openTab('Checks')

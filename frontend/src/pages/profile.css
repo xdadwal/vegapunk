@@ -40,7 +40,14 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-4);
+}
+
+.settings-save-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
 }
 
 .profile-section[hidden] {

@@ -112,7 +112,14 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
       return false
     }
   }
-  useImperativeHandle(ref, () => ({ save }))
+  function reset() {
+    if (!saved) return
+    setEnabled(saved.enabled)
+    setTime(`${saved.hour}:${saved.minute ?? 0}`)
+    setWatch(saved.watch_enabled)
+    setFailure(null)
+  }
+  useImperativeHandle(ref, () => ({ save, reset }))
 
   if (!saved) {
     return loadFailed ? (
@@ -178,7 +185,11 @@ function GeneralSection({ ref, onDirty }: SectionProps) {
       return false
     }
   }
-  useImperativeHandle(ref, () => ({ save }))
+  function reset() {
+    setChoice(null)
+    setFailure(null)
+  }
+  useImperativeHandle(ref, () => ({ save, reset }))
 
   const zones = knownZones()
   const options = [
@@ -290,6 +301,11 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
     void navigate(`${location.pathname}${location.search}`, { replace: true, state: { saved: true } })
   }
 
+  function resetAll() {
+    for (const t of changed) sections[t.id].current?.reset()
+    setOutcome(null)
+  }
+
   return (
     <>
       {!data.configured && (
@@ -353,12 +369,17 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
       <div className="settings-save">
         {outcome && <Alert tone={outcome.tone} title={outcome.text} />}
         <div className="settings-save-row">
-          <Button variant="primary" loading={saving} disabled={changed.length === 0} onClick={() => void saveAll()}>
-            Save
-          </Button>
           <span className="page-note" role="status">
             {changed.length > 0 ? `Unsaved changes in ${list(changed.map((t) => t.label))}.` : 'Nothing to save.'}
           </span>
+          <div className="settings-save-actions">
+            <Button disabled={changed.length === 0 || saving} onClick={resetAll}>
+              Reset
+            </Button>
+            <Button variant="primary" loading={saving} disabled={changed.length === 0} onClick={() => void saveAll()}>
+              Save
+            </Button>
+          </div>
         </div>
       </div>
     </>

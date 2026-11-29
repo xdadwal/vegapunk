@@ -140,7 +140,16 @@ export function AiProviderForm({
 
   const dirty = urlChanged || typedKey !== '' || model !== initial.model || instructions !== initial.instructions
   useEffect(() => onDirty?.(dirty), [dirty, onDirty])
-  useImperativeHandle(ref, () => ({ save: () => save(false) }))
+  function reset() {
+    setBaseUrl(initial.base_url)
+    setApiKey('')
+    setModel(initial.model)
+    setInstructions(initial.instructions)
+    setOther(false)
+    setTest(null)
+    setFailure(null)
+  }
+  useImperativeHandle(ref, () => ({ save: () => save(false), reset }))
 
   return (
     <form className="ai-form" onSubmit={submit} noValidate>
