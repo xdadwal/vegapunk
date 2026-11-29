@@ -58,3 +58,15 @@ body {
 .skip-link:focus {
   transform: none;
 }
+
+/* A field that cannot be edited is greyed with its label and hint, the way a disabled button
+   or switch is, so text boxes, lists and text areas all look off in the same way. */
+.vp-root .vp-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vp-root .vp-field:has(.vp-input:disabled) > .vp-label,
+.vp-root .vp-field:has(.vp-input:disabled) > .vp-hint {
+  opacity: 0.5;
+}
