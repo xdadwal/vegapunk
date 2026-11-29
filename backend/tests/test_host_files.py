@@ -14,6 +14,7 @@ def test_public_surface_is_exactly_the_read_methods():
         "cpu_times",
         "swap",
         "cpu_model",
+        "timezone",
         "filesystems",
         "disk_counters",
         "net_counters",
@@ -147,3 +148,38 @@ def test_the_default_mount_table_is_this_processes_own():
 
     default = inspect.signature(HostFiles.__init__).parameters["mountinfo"].default
     assert default == Path("/proc/self/mountinfo")
+
+
+# ---- the host's time zone
+def test_timezone_from_etc_timezone(tmp_path):
+    files = host_files(tmp_path)
+    assert files.timezone() is None  # this fake host says nothing
+    write(tmp_path / "root/etc/timezone", "Europe/Berlin\n")
+    assert files.timezone() == "Europe/Berlin"
+
+
+def test_timezone_from_where_localtime_points(tmp_path):
+    files = host_files(tmp_path)
+    (tmp_path / "root/etc").mkdir(parents=True)
+    (tmp_path / "root/etc/localtime").symlink_to("/usr/share/zoneinfo/America/Argentina/Ushuaia")
+    assert files.timezone() == "America/Argentina/Ushuaia"
+    write(tmp_path / "root/etc/timezone", "Etc/UTC\n")  # the named file wins
+    assert files.timezone() == "Etc/UTC"
+
+
+@pytest.mark.parametrize(
+    "text", ["../../etc/passwd", "Europe/Berlin; rm", "a b", "x" * 65, "/Europe/Berlin", "9zone"]
+)
+def test_a_timezone_that_is_not_a_zone_name_is_not_known(tmp_path, text):
+    files = host_files(tmp_path)
+    write(tmp_path / "root/etc/timezone", text + "\n")
+    assert files.timezone() is None
+
+
+def test_a_localtime_that_is_a_file_or_points_elsewhere_is_not_known(tmp_path):
+    files = host_files(tmp_path)
+    write(tmp_path / "root/etc/localtime", "TZif2 binary")
+    assert files.timezone() is None
+    (tmp_path / "root/etc/localtime").unlink()
+    (tmp_path / "root/etc/localtime").symlink_to("/somewhere/else")
+    assert files.timezone() is None

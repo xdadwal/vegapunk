@@ -14,7 +14,7 @@ import { StatusBadge } from '../components/StatusBadge'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
 import { RANGES } from '../ranges'
 import type { RangeId } from '../ranges'
-import { formatAgo, formatBytes, formatDayTime, formatUptime, percentValue } from '../format'
+import { formatAgo, formatBytes, formatDayTime, formatUptime, percentValue, zoneLabel } from '../format'
 import type { ContainerDetail as Detail } from '../types'
 import { usePolling } from '../usePolling'
 import './overview.css'
@@ -88,7 +88,7 @@ export default function ContainerDetail() {
           term: 'Started',
           value:
             data.started_at && now
-              ? `${formatDayTime(data.started_at)} UTC (${formatAgo(data.started_at, now)})`
+              ? `${formatDayTime(data.started_at)} ${zoneLabel(new Date(data.started_at))} (${formatAgo(data.started_at, now)})`
               : null,
         },
         {

@@ -11,7 +11,7 @@ import { EvidenceLog } from '../components/EvidenceLog'
 import { PageHeader } from '../components/PageHeader'
 import { Spinner } from '../components/Spinner'
 import { StatusBadge } from '../components/StatusBadge'
-import { formatClockSafe } from '../format'
+import { formatClockSafe, zoneLabel } from '../format'
 import type { FindingDetail as Detail, FindingStatus, Status } from '../types'
 import { usePolling } from '../usePolling'
 import './findings.css'
@@ -112,7 +112,7 @@ export default function FindingDetail() {
           <h2 id="evidence-h">Evidence</h2>
           <EvidenceLog
             lines={data.evidence}
-            title={hasLog ? `docker logs ${data.subject} · times in UTC` : undefined}
+            title={hasLog ? `docker logs ${data.subject} · times in ${zoneLabel()}` : undefined}
           />
         </section>
         <section className="page-section" aria-labelledby="fix-h">

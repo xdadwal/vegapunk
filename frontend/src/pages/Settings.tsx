@@ -11,7 +11,8 @@ import { PageHeader } from '../components/PageHeader'
 import { Select } from '../components/Select'
 import { Spinner } from '../components/Spinner'
 import { Switch } from '../components/Switch'
-import { formatClock, formatHour } from '../format'
+import { formatClock, formatHour, zoneLabel } from '../format'
+import { useDisplay } from '../display-context'
 import type { AiSettings, CheckSettings } from '../types'
 import { usePolling } from '../usePolling'
 import './overview.css'
@@ -56,7 +57,10 @@ function TurnOff({ onDone }: { onDone: () => void }) {
   )
 }
 
-const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: formatHour(hour) }))
+/** The hours of the day, as they fall in the time zone in use (they are stored in UTC). */
+function hourOptions() {
+  return Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: formatHour(hour) }))
+}
 
 function ChecksSection() {
   const { request } = useAuth()
@@ -130,8 +134,8 @@ function ChecksSection() {
           }}
         />
         <Select
-          label="Time of day (UTC)"
-          options={HOUR_OPTIONS}
+          label="Time of day"
+          options={hourOptions()}
           value={String(hour)}
           disabled={!enabled}
           onChange={(e) => {
@@ -173,6 +177,59 @@ function ChecksSection() {
     <section className="vp-card profile-section" aria-labelledby="checks-h">
       <h2 id="checks-h">Checks</h2>
       {body}
+    </section>
+  )
+}
+
+/** Every IANA zone the browser knows, with UTC first. */
+function knownZones(): string[] {
+  const listed = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
+  return ['UTC', ...listed.filter((z) => z !== 'UTC')]
+}
+
+function TimeZoneSection() {
+  const { request } = useAuth()
+  const { settings, reload } = useDisplay()
+  const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const chosen = settings?.timezone ?? ''
+  const host = settings?.host_timezone ?? null
+
+  async function choose(timezone: string) {
+    setSaving(true)
+    setFailure(null)
+    try {
+      await request('/settings/display', { method: 'PUT', body: { timezone: timezone || null } })
+      reload()
+    } catch (error) {
+      setFailure(error instanceof ApiError ? error.detail : "Couldn't save the time zone.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const zones = knownZones()
+  const options = [
+    { value: '', label: host ? `The host's time zone (${host})` : "The host's time zone (not known, so UTC)" },
+    ...[...new Set(chosen ? [chosen, ...zones] : zones)].map((z) => ({ value: z, label: z })),
+  ]
+  return (
+    <section className="vp-card profile-section" aria-labelledby="zone-h">
+      <h2 id="zone-h">Time zone</h2>
+      <div className="profile-form">
+        <p className="page-note">
+          Times on every screen are shown in this time zone, now {zoneLabel()}. The agent&apos;s own answers still give
+          times in UTC.
+        </p>
+        <Select
+          label="Time zone"
+          options={options}
+          value={chosen}
+          disabled={saving || !settings}
+          onChange={(e) => void choose(e.target.value)}
+        />
+        {failure && <Alert tone="danger" title={failure} />}
+      </div>
     </section>
   )
 }
@@ -234,6 +291,7 @@ export default function Settings() {
       </section>
 
       <ChecksSection />
+      <TimeZoneSection />
     </div>
   )
 }

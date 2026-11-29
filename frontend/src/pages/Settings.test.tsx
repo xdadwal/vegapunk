@@ -139,7 +139,7 @@ describe('Settings checks', () => {
     const box = await section()
     expect(within(box).getByRole('switch', { name: 'Run a check every day' })).toBeChecked()
     expect(within(box).getByRole('switch', { name: 'Watch for problems in the background' })).not.toBeChecked()
-    expect(within(box).getByLabelText('Time of day (UTC)')).toHaveValue('14')
+    expect(within(box).getByLabelText('Time of day')).toHaveValue('14')
     expect(within(box).getByRole('option', { name: '2:00 AM UTC' })).toBeInTheDocument()
     expect(within(box).getAllByRole('option')).toHaveLength(24)
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
@@ -149,7 +149,7 @@ describe('Settings checks', () => {
   it('disables the hour while the daily switch is off, whatever the watch switch says', async () => {
     checks({ enabled: false, hour: 2, watch_enabled: true })
     const box = await section()
-    const hour = within(box).getByLabelText('Time of day (UTC)')
+    const hour = within(box).getByLabelText('Time of day')
     expect(hour).toBeDisabled()
     await userEvent.click(within(box).getByRole('switch', { name: 'Watch for problems in the background' }))
     expect(hour).toBeDisabled()
@@ -164,7 +164,7 @@ describe('Settings checks', () => {
     const box = await section()
     const daily = within(box).getByRole('switch', { name: 'Run a check every day' })
     const watch = within(box).getByRole('switch', { name: 'Watch for problems in the background' })
-    const hour = within(box).getByLabelText('Time of day (UTC)')
+    const hour = within(box).getByLabelText('Time of day')
     expect(within(box).getAllByRole('switch')).toHaveLength(2)
     expect(daily.compareDocumentPosition(hour) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(hour.compareDocumentPosition(watch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -175,7 +175,7 @@ describe('Settings checks', () => {
       'PUT /settings/checks': { body: { enabled: true, hour: 5, watch_enabled: true } },
     })
     const box = await section()
-    await userEvent.selectOptions(within(box).getByLabelText('Time of day (UTC)'), '5')
+    await userEvent.selectOptions(within(box).getByLabelText('Time of day'), '5')
     await userEvent.click(within(box).getByRole('button', { name: 'Save' }))
     expect(await within(box).findByRole('status')).toHaveTextContent('Saved.')
     expect(api.sent('PUT /settings/checks')).toEqual([{ enabled: true, hour: 5, watch_enabled: true }])
@@ -232,5 +232,82 @@ describe('Settings checks', () => {
     await userEvent.click(await within(box).findByRole('button', { name: 'Retry' }))
     expect(await within(box).findByRole('switch', { name: 'Run a check every day' })).toBeChecked()
     expect(calls).toBe(2)
+  })
+})
+
+describe('Settings time zone', () => {
+  const display = (timezone: string | null, host_timezone: string | null) => ({
+    timezone,
+    host_timezone,
+    effective: timezone ?? host_timezone ?? 'UTC',
+  })
+  const zoneBox = async () =>
+    (await screen.findByRole('heading', { level: 2, name: 'Time zone' })).closest('section') as HTMLElement
+
+  it("uses the host's time zone until one is chosen", async () => {
+    settingsPage(CONFIGURED, { 'GET /settings/display': { body: display(null, 'Europe/Berlin') } })
+    const box = await zoneBox()
+    const select = within(box).getByLabelText('Time zone')
+    expect(select).toHaveValue('')
+    expect(within(box).getByRole('option', { name: "The host's time zone (Europe/Berlin)" })).toBeInTheDocument()
+    expect(within(box).getByRole('option', { name: 'Europe/Paris' })).toBeInTheDocument()
+    expect(within(box).getByRole('option', { name: 'UTC' })).toBeInTheDocument()
+    expect(box).toHaveTextContent(/shown in this time zone, now (GMT\+[12]|CES?T)/)
+  })
+
+  it('says so when the host does not report a time zone', async () => {
+    settingsPage(CONFIGURED)
+    const box = await zoneBox()
+    expect(within(box).getByRole('option', { name: "The host's time zone (not known, so UTC)" })).toBeInTheDocument()
+    expect(box).toHaveTextContent('now UTC')
+  })
+
+  it('saves a chosen zone and shows every time in it from then on', async () => {
+    let current = display(null, null)
+    const { sent } = settingsPage(
+      { ...CONFIGURED, key_rejected_at: '2026-01-10T09:42:00Z' },
+      {
+        'GET /settings/display': () => ({ body: current }),
+        'PUT /settings/display': ({ body }) => {
+          current = display((body as { timezone: string | null }).timezone, null)
+          return { body: current }
+        },
+      },
+    )
+    expect(await screen.findByText(/paused since 9:42 AM UTC/)).toBeVisible()
+    // Browsers list India's zone under its old or its new name; either is the same zone.
+    const india = within(await zoneBox()).getByRole<HTMLOptionElement>('option', { name: /^Asia\/(Kolkata|Calcutta)$/ })
+    await userEvent.selectOptions(within(await zoneBox()).getByLabelText('Time zone'), india.value)
+    expect(await screen.findByText(/paused since 3:12 PM GMT\+5:30/)).toBeVisible()
+    expect(sent('PUT /settings/display')).toEqual([{ timezone: india.value }])
+    expect(within(await zoneBox()).getByLabelText('Time zone')).toHaveValue(india.value)
+    // the daily check's hour is stored in UTC and shown as it falls in the chosen zone
+    const checks = (await screen.findByRole('heading', { level: 2, name: 'Checks' })).closest('section') as HTMLElement
+    expect(await within(checks).findByRole('option', { name: '7:30 AM GMT+5:30' })).toHaveValue('2')
+
+    await userEvent.selectOptions(within(await zoneBox()).getByLabelText('Time zone'), '')
+    expect(await screen.findByText(/paused since 9:42 AM UTC/)).toBeVisible()
+    expect(sent('PUT /settings/display')[1]).toEqual({ timezone: null })
+  })
+
+  it('keeps a saved zone the browser does not list, and shows why a save failed', async () => {
+    settingsPage(CONFIGURED, {
+      'GET /settings/display': { body: display('Mars/Olympus_Mons', null) },
+      'PUT /settings/display': { status: 422, body: { detail: "That isn't a time zone name, such as Europe/Berlin." } },
+    })
+    const box = await zoneBox()
+    expect(within(box).getByLabelText('Time zone')).toHaveValue('Mars/Olympus_Mons')
+    expect(box).toHaveTextContent('now UTC') // a zone the browser does not know falls back to UTC
+    await userEvent.selectOptions(within(box).getByLabelText('Time zone'), 'UTC')
+    expect(await within(box).findByText("That isn't a time zone name, such as Europe/Berlin.")).toBeVisible()
+  })
+
+  it('shows times in UTC when the setting cannot be read', async () => {
+    settingsPage(
+      { ...CONFIGURED, key_rejected_at: '2026-01-10T09:42:00Z' },
+      { 'GET /settings/display': { status: 500, body: { detail: 'boom' } } },
+    )
+    expect(await screen.findByText(/paused since 9:42 AM UTC/)).toBeVisible()
+    expect(within(await zoneBox()).getByLabelText('Time zone')).toBeDisabled()
   })
 })

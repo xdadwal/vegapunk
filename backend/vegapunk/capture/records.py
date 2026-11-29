@@ -99,6 +99,7 @@ class HostInventory:
 
     cpu_model: str | None
     filesystems: tuple[FilesystemInfo, ...]
+    timezone: str | None = None  # an IANA name, such as Europe/Berlin
 
 
 Record = HostFacts | HostSample | ContainerList | ContainerSample | HostReadings | HostInventory

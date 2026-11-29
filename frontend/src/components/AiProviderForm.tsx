@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
-import { formatDayTime } from '../format'
+import { formatDayTime, zoneLabel } from '../format'
 import type { AiSettings } from '../types'
 import { Alert } from './Alert'
 import { Button } from './Button'
@@ -185,7 +185,7 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
           </div>
           {listed?.fetchedAt && (
             <div id={listedId} className="vp-hint">
-              Listed by the server on {formatDayTime(listed.fetchedAt)} UTC.
+              Listed by the server on {formatDayTime(listed.fetchedAt)} {zoneLabel(new Date(listed.fetchedAt))}.
             </div>
           )}
         </div>

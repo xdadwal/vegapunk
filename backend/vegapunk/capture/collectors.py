@@ -239,6 +239,7 @@ class HostDetailCollector:
         inventory = HostInventory(
             cpu_model=files.cpu_model(),
             filesystems=tuple(FilesystemInfo(f.mount, f.device, f.fstype) for f in filesystems),
+            timezone=files.timezone(),
         )
         return [inventory, HostReadings(tuple(out))]
 

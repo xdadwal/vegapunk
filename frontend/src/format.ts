@@ -3,40 +3,69 @@ function plain(text: string): string {
   return text.replace(/[  ]/g, ' ')
 }
 
-const clock = new Intl.DateTimeFormat('en-US', {
-  hour: 'numeric',
-  minute: '2-digit',
-  hour12: true,
-  timeZone: 'UTC',
-  timeZoneName: 'short',
-})
+/** The time zone every time is shown in: the one chosen in Settings, by default the host's.
+ * Module state, set once by the app's frame before any page renders (`AppLayout`). */
+let zone = 'UTC'
 
-const clockOnly = new Intl.DateTimeFormat('en-US', {
-  hour: 'numeric',
-  minute: '2-digit',
-  hour12: true,
-  timeZone: 'UTC',
-})
+const FORMATS = {
+  clock: { hour: 'numeric', minute: '2-digit', hour12: true, timeZoneName: 'short' },
+  clockOnly: { hour: 'numeric', minute: '2-digit', hour12: true },
+  seconds: { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true },
+  dayOnly: { month: 'short', day: 'numeric' },
+  zoneName: { hour: 'numeric', timeZoneName: 'short' },
+} satisfies Record<string, Intl.DateTimeFormatOptions>
 
-const dayOnly = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  timeZone: 'UTC',
-})
+const formatters = new Map<string, Intl.DateTimeFormat>()
 
-/** "3:12 PM UTC": 12-hour clock with the zone named. Every time is UTC until a time zone setting exists. */
+function formatter(kind: keyof typeof FORMATS): Intl.DateTimeFormat {
+  const key = `${zone} ${kind}`
+  let found = formatters.get(key)
+  if (!found) {
+    found = new Intl.DateTimeFormat('en-US', { ...FORMATS[kind], timeZone: zone })
+    formatters.set(key, found)
+  }
+  return found
+}
+
+/** Use this IANA time zone from now on. A name the browser does not know falls back to UTC.
+ * Returns the zone in use. */
+export function setTimeZone(next: string): string {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: next })
+    zone = next
+  } catch {
+    zone = 'UTC'
+  }
+  return zone
+}
+
+/** The zone's short name at a moment (it changes with daylight saving): "UTC", "GMT+5:30", "PST". */
+export function zoneLabel(at: Date = new Date()): string {
+  const part = formatter('zoneName')
+    .formatToParts(at)
+    .find((p) => p.type === 'timeZoneName')
+  return part ? plain(part.value) : zone
+}
+
+/** "3:12 PM UTC": 12-hour clock with the zone named. */
 export function formatClock(iso: string): string {
-  return plain(clock.format(new Date(iso)))
+  return plain(formatter('clock').format(new Date(iso)))
+}
+
+/** "1:48:02 PM", or a dash for a time that cannot be read. */
+export function formatSeconds(iso: string): string {
+  if (Number.isNaN(new Date(iso).getTime())) return '—'
+  return plain(formatter('seconds').format(new Date(iso)))
 }
 
 /** "3:12 PM", for chart axes where the zone is stated once elsewhere. */
 export function formatTime(iso: string): string {
-  return plain(clockOnly.format(new Date(iso)))
+  return plain(formatter('clockOnly').format(new Date(iso)))
 }
 
 /** "Nov 26", for chart axes over days. */
 export function formatDay(iso: string): string {
-  return plain(dayOnly.format(new Date(iso)))
+  return plain(formatter('dayOnly').format(new Date(iso)))
 }
 
 /** "Nov 26, 3:00 PM", for reading a single point on a chart that spans days. */
@@ -105,9 +134,11 @@ export function formatAgo(iso: string, now: Date): string {
   return `${plural(Math.floor(seconds / 86400), 'day')} ago`
 }
 
-/** "2:00 AM UTC", for an hour of the day (0 to 23). */
+/** "2:00 AM UTC": an hour of the day in UTC (0 to 23), as it falls today in the zone in use. */
 export function formatHour(hour: number): string {
-  return formatClock(new Date(Date.UTC(2000, 0, 1, hour)).toISOString())
+  const today = new Date()
+  today.setUTCHours(hour, 0, 0, 0)
+  return formatClock(today.toISOString())
 }
 
 /** Like formatClock, but an unparsable string is shown as it came instead of throwing. */

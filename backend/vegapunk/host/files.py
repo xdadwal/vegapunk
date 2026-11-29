@@ -50,6 +50,8 @@ REAL_FILESYSTEMS = frozenset(
 _NOT_A_DISK = re.compile(r"^(loop|ram|zram|nbd|sr|fd)\d")
 # Interfaces that are a container's or the kernel's own, not the host's links.
 _NOT_A_LINK = re.compile(r"^(lo$|veth)")
+# An IANA time zone name: Region/City, Region/Area/City, or a single word such as UTC.
+ZONE = re.compile(r"^(?=.{1,64}$)[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$")
 _OCTAL = re.compile(r"\\([0-7]{3})")
 
 
@@ -157,6 +159,20 @@ class HostFiles:
             if key.strip().lower() == "model name" and _name(value):
                 return _name(value)
         return None
+
+    def timezone(self) -> str | None:
+        """The host's time zone as an IANA name such as Europe/Berlin, from /etc/timezone or
+        where /etc/localtime points. None when neither says."""
+        named = (_text(self._root / "etc" / "timezone") or "").strip()
+        if not named:
+            try:
+                target = os.readlink(self._root / "etc" / "localtime")
+            except OSError:
+                return None
+            _, found, named = target.partition("zoneinfo/")
+            if not found:
+                return None
+        return named if ZONE.match(named) else None
 
     def filesystems(self) -> list[Filesystem]:
         """The host's real filesystems, one per device (at its shortest mount point), with
