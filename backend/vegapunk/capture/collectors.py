@@ -11,15 +11,23 @@ from vegapunk.capture.records import (
     ContainerList,
     ContainerObservation,
     ContainerSample,
+    FilesystemInfo,
     HostFacts,
+    HostInventory,
+    HostReadings,
     HostSample,
+    Reading,
     Record,
 )
 from vegapunk.config import Settings
 from vegapunk.host.docker import DockerError, DockerHost
+from vegapunk.host.files import HostFiles
 from vegapunk.host.system import SystemHost
 
 SOURCES = ("host", "docker")
+# The deeper host readings. Not in SOURCES, which the screens treat as required: this one
+# exists only where the host is mounted, and the Host screen reports it on its own.
+DETAIL_SOURCE = "host_detail"
 
 
 class Collector(Protocol):
@@ -169,8 +177,77 @@ class DockerCollector:
         )
 
 
+class HostDetailCollector:
+    """Everything `HostFiles` can read: load, each core, swap, filesystems, disks, network
+    and temperatures. Its own source, so a failure here never stops the host's totals.
+
+    Counters since boot (CPU time, bytes moved) become rates by comparing with the previous
+    reading, kept in memory: the first cycle gives none of those, and neither does a counter
+    that went backwards (a device that was replaced, or a reboot).
+    """
+
+    name = DETAIL_SOURCE
+
+    def __init__(self, files: HostFiles) -> None:
+        self._files = files
+        self._at: datetime | None = None
+        self._cpu: dict[str, tuple[int, int]] = {}
+        self._disk: dict[str, tuple[int, int]] = {}
+        self._net: dict[str, tuple[int, int]] = {}
+
+    def collect(self, now: datetime) -> list[Record]:
+        files = self._files
+        if not files.available():
+            raise RuntimeError(
+                "The host's /proc is not mounted. See the install guide for the host mounts."
+            )
+        out: list[Reading] = []
+        load = files.load()
+        if load is not None:
+            out += [Reading(f"load{n}", "", v) for n, v in zip((1, 5, 15), load, strict=True)]
+        swap = files.swap()
+        if swap is not None:
+            out += [Reading("swap_used", "", swap[0]), Reading("swap_total", "", swap[1])]
+        filesystems = files.filesystems()
+        for fs in filesystems:
+            out += [
+                Reading("fs_used", fs.mount, fs.used),
+                Reading("fs_total", fs.mount, fs.total),
+                Reading("fs_pct", fs.mount, round(fs.used / fs.total * 100, 2)),
+            ]
+        out += [Reading("temp", name, value) for name, value in files.temperatures().items()]
+
+        elapsed = (now - self._at).total_seconds() if self._at is not None else 0.0
+        cpu, disk, net = files.cpu_times(), files.disk_counters(), files.net_counters()
+        for core, (busy, total) in cpu.items():
+            before = self._cpu.get(core)
+            if before is not None and total > before[1] and busy >= before[0]:
+                share = (busy - before[0]) / (total - before[1]) * 100
+                out.append(Reading("cpu_core", core, round(min(100.0, share), 2)))
+        if elapsed > 0:
+            for name, pair, known, metrics in (
+                *((n, p, self._disk, ("disk_read", "disk_write")) for n, p in disk.items()),
+                *((n, p, self._net, ("net_rx", "net_tx")) for n, p in net.items()),
+            ):
+                before = known.get(name)
+                if before is None or pair[0] < before[0] or pair[1] < before[1]:
+                    continue
+                for metric, new, old in zip(metrics, pair, before, strict=True):
+                    out.append(Reading(metric, name, round((new - old) / elapsed, 1)))
+        self._at, self._cpu, self._disk, self._net = now, cpu, disk, net
+
+        inventory = HostInventory(
+            cpu_model=files.cpu_model(),
+            filesystems=tuple(FilesystemInfo(f.mount, f.device, f.fstype) for f in filesystems),
+        )
+        return [inventory, HostReadings(tuple(out))]
+
+
 def build_collectors(settings: Settings) -> list[Collector]:
-    return [
+    collectors: list[Collector] = [
         HostCollector(SystemHost(settings.disk_path)),
         DockerCollector(DockerHost(settings.docker_url)),
     ]
+    if settings.host_root is not None:
+        collectors.append(HostDetailCollector(HostFiles(settings.host_root)))
+    return collectors

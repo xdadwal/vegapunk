@@ -53,4 +53,52 @@ class ContainerSample:
     mem_limit: int | None
 
 
-Record = HostFacts | HostSample | ContainerList | ContainerSample
+# The readings a host can give beyond its three totals. Rates are per second; an instance
+# names the core, mount point, disk, interface or sensor, and is "" for the whole host.
+METRICS = (
+    "load1",
+    "load5",
+    "load15",
+    "cpu_core",  # percent, per core
+    "swap_used",  # bytes
+    "swap_total",
+    "fs_used",  # bytes, per mount point
+    "fs_total",
+    "fs_pct",
+    "disk_read",  # bytes per second, per disk
+    "disk_write",
+    "net_rx",  # bytes per second, per interface
+    "net_tx",
+    "temp",  # degrees Celsius, per sensor
+)
+
+
+@dataclass(frozen=True)
+class Reading:
+    metric: str  # one of METRICS
+    instance: str
+    value: float
+
+
+@dataclass(frozen=True)
+class HostReadings:
+    values: tuple[Reading, ...]
+
+
+@dataclass(frozen=True)
+class FilesystemInfo:
+    mount: str
+    device: str
+    fstype: str
+
+
+@dataclass(frozen=True)
+class HostInventory:
+    """What the host is made of. A complete listing: a stored filesystem missing from it
+    is forgotten."""
+
+    cpu_model: str | None
+    filesystems: tuple[FilesystemInfo, ...]
+
+
+Record = HostFacts | HostSample | ContainerList | ContainerSample | HostReadings | HostInventory

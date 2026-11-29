@@ -23,6 +23,14 @@ Vegapunk is maintained in spare time. Reports are handled on a best-effort basis
 - **The optional [socket proxy](docs/socket-proxy.md)** narrows this. Vegapunk no longer gets the socket, and the proxy refuses every request that is not a `GET` or `HEAD` to the parts of the Docker API Vegapunk reads. It does not make access read-only in every sense: it still lets through reads of files inside any container, every container's details (which include its environment variables), and `GET /containers/<id>/attach/ws`, which can send input to a container started with its input open. The page lists exactly what it does and does not prevent.
 - The container runs as an unprivileged user (uid 10001), not root.
 
+### The host mounts
+
+- **The default install mounts the host's `/proc`, `/sys` and `/` into the container, read-only** (decided 2026-11-29). They are what the Host screen reads: load, each CPU core, swap, every filesystem, disk and network rates, temperatures.
+- **What that exposes.** The web process can open any file on the host that is readable by everyone (uid 10001 is not root, so files limited to root or to a group it is not in stay closed), and can see the list of the host's processes with their command lines. Nothing can be written through these mounts.
+- **What Vegapunk actually reads.** One module (`backend/vegapunk/host/files.py`) reads a fixed list of files under `/proc` and `/sys` and asks each real filesystem for its size. It takes no path or name from a request or from the agent, so neither can choose a file to read; a test pins its methods. As with the Docker socket, this is a promise made by Vegapunk's code: if someone found a way to make Vegapunk read other paths, the mounts would allow it.
+- **To do without them,** remove the three mount lines and `VEGAPUNK_HOST_ROOT` from `compose.yaml`. The totals on Overview (CPU, memory, storage) do not need them; the Host screen then shows only those.
+- **Names read from the host** (mount points, devices, interfaces, sensor labels) are stored and shown. They are kept to printable characters and 120 characters.
+
 ### Signing in
 
 - **One admin account.** There are no other users or roles. Until the admin account is created, anyone who can reach Vegapunk can create it, so create it as soon as Vegapunk first starts.

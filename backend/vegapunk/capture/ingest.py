@@ -10,9 +10,12 @@ from datetime import datetime
 
 from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.capture.records import (
+    METRICS,
     ContainerList,
     ContainerSample,
     HostFacts,
+    HostInventory,
+    HostReadings,
     HostSample,
     Record,
 )
@@ -94,6 +97,27 @@ def _store_container_sample(conn: sqlite3.Connection, ts: int, r: ContainerSampl
     )
 
 
+def _store_readings(conn: sqlite3.Connection, host_id: int, ts: int, r: HostReadings) -> None:
+    for reading in r.values:
+        if reading.metric not in METRICS:
+            raise ValueError(f"Unknown metric: {reading.metric}")
+    conn.executemany(
+        "INSERT OR REPLACE INTO host_series (host_id, metric, instance, res, ts, value) "
+        "VALUES (?, ?, ?, 0, ?, ?)",
+        [(host_id, v.metric, v.instance, ts, float(v.value)) for v in r.values],
+    )
+
+
+def _store_inventory(conn: sqlite3.Connection, host_id: int, at: str, r: HostInventory) -> None:
+    conn.execute("UPDATE hosts SET cpu_model = ? WHERE id = ?", (r.cpu_model, host_id))
+    conn.execute("DELETE FROM host_filesystems WHERE host_id = ?", (host_id,))
+    conn.executemany(
+        "INSERT OR REPLACE INTO host_filesystems (host_id, mount, device, fstype, last_seen_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        [(host_id, f.mount, f.device, f.fstype, at) for f in r.filesystems],
+    )
+
+
 def ingest(
     conn: sqlite3.Connection,
     observed_at: datetime,
@@ -120,5 +144,9 @@ def ingest(
                     _store_container_list(conn, host_id, ts, at, record)
                 case ContainerSample():
                     _store_container_sample(conn, ts, record)
+                case HostReadings():
+                    _store_readings(conn, host_id, ts, record)
+                case HostInventory():
+                    _store_inventory(conn, host_id, at, record)
                 case _:
                     raise TypeError(f"Unknown record type: {type(record).__name__}")

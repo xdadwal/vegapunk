@@ -72,9 +72,12 @@ services:
   vegapunk:
     environment:
       VEGAPUNK_DOCKER_URL: tcp://socket-proxy:2375
-    # The same data volume as without the proxy, and no Docker socket.
+    # The same data volume and host mounts as without the proxy, and no Docker socket.
     volumes: !override
       - vegapunk-data:/data
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
     group_add: !reset []
     depends_on:
       socket-proxy:

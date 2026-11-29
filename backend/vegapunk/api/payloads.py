@@ -17,7 +17,7 @@ from vegapunk.api.queries import (
     live_container_rows,
     z,
 )
-from vegapunk.capture.collectors import SOURCES
+from vegapunk.capture.collectors import DETAIL_SOURCE, SOURCES
 from vegapunk.capture.hosts import LOCAL_HOST_ID, list_hosts
 
 # Docker's own rule for container names. A "/" can never appear, which matters because an
@@ -134,6 +134,134 @@ def host_metrics_payload(
             }
             for r in rows
         ],
+    }
+
+
+MAX_SERIES_INSTANCES = 16
+
+
+def _named(values: dict, *metrics: str) -> list[dict]:
+    """Rows of per-instance readings: [{"name": instance, metric: value, ...}], by name."""
+    names = sorted({name for metric in metrics for name in values.get(metric, {})})
+    return [{"name": n, **{m: values.get(m, {}).get(n) for m in metrics}} for n in names]
+
+
+def _whole(value: float | None) -> int | None:
+    """Bytes are stored as REAL like every reading, and shown as whole numbers."""
+    return None if value is None else int(value)
+
+
+def host_detail_payload(
+    conn: sqlite3.Connection,
+    *,
+    interval: int,
+    now: datetime,
+    configured: bool,
+    host_id: int = LOCAL_HOST_ID,
+) -> dict:
+    """The newest deeper readings of a host: load, swap, each core, filesystem, disk,
+    interface and sensor. `configured` says whether this Vegapunk was given the host's
+    mounts at all; `available` whether there are recent readings to show."""
+    facts = conn.execute("SELECT cpu_model FROM hosts WHERE id = ?", (host_id,)).fetchone()
+    status = conn.execute(
+        "SELECT last_error FROM capture_status WHERE host_id = ? AND source = ?",
+        (host_id, DETAIL_SOURCE),
+    ).fetchone()
+    newest = conn.execute(
+        "SELECT MAX(ts) FROM host_series WHERE host_id = ? AND res = 0", (host_id,)
+    ).fetchone()[0]
+    fresh = newest is not None and newest >= now.timestamp() - STALE_AFTER_INTERVALS * interval
+    values: dict[str, dict[str, float]] = {}
+    if fresh:
+        rows = conn.execute(
+            "SELECT metric, instance, value FROM host_series "
+            "WHERE host_id = ? AND res = 0 AND ts = ?",
+            (host_id, newest),
+        )
+        for row in rows:
+            values.setdefault(row["metric"], {})[row["instance"]] = row["value"]
+
+    def whole(metric: str) -> float | None:
+        return values.get(metric, {}).get("")
+
+    kinds = {
+        r["mount"]: r
+        for r in conn.execute("SELECT * FROM host_filesystems WHERE host_id = ?", (host_id,))
+    }
+    filesystems = [
+        {
+            "mount": row["name"],
+            "device": kinds[row["name"]]["device"] if row["name"] in kinds else None,
+            "fstype": kinds[row["name"]]["fstype"] if row["name"] in kinds else None,
+            "used": _whole(row["fs_used"]),
+            "total": _whole(row["fs_total"]),
+        }
+        for row in _named(values, "fs_used", "fs_total")
+    ]
+    cores = sorted(values.get("cpu_core", {}).items(), key=lambda i: (len(i[0]), i[0]))
+    return {
+        "configured": configured,
+        "available": fresh,
+        "error": status["last_error"] if status is not None else None,
+        "observed_at": from_ts(newest) if fresh else None,
+        "cpu_model": facts["cpu_model"] if facts else None,
+        "load": None
+        if whole("load1") is None
+        else {"1": whole("load1"), "5": whole("load5"), "15": whole("load15")},
+        "swap": None
+        if whole("swap_total") is None
+        else {"used": _whole(whole("swap_used")), "total": _whole(whole("swap_total"))},
+        "cores": [{"name": name, "pct": pct} for name, pct in cores],
+        "filesystems": filesystems,
+        "disks": _named(values, "disk_read", "disk_write"),
+        "interfaces": _named(values, "net_rx", "net_tx"),
+        "temperatures": _named(values, "temp"),
+    }
+
+
+def host_series_payload(
+    conn: sqlite3.Connection,
+    *,
+    metric: str,
+    range_: str,
+    interval: int,
+    host_id: int = LOCAL_HOST_ID,
+) -> dict:
+    """One metric's history, a series per instance. At most MAX_SERIES_INSTANCES series:
+    the instances with the highest recent values, so a host with many of something still
+    gets a chart it can read. `metric` must already be one of `records.METRICS`."""
+    newest = conn.execute(
+        "SELECT MAX(ts) FROM host_series WHERE host_id = ? AND metric = ? AND res = 0",
+        (host_id, metric),
+    ).fetchone()[0]
+    ranked = conn.execute(
+        "SELECT instance FROM host_series WHERE host_id = ? AND metric = ? AND res = 0 "
+        "AND ts = ? ORDER BY value DESC, instance LIMIT ?",
+        (host_id, metric, newest, MAX_SERIES_INSTANCES),
+    ).fetchall()
+    resolution = interval
+    instances = []
+    for row in ranked:
+        resolution, rows = series(
+            conn,
+            table="host_series",
+            key_sql="host_id = ? AND metric = ? AND instance = ?",
+            key_params=(host_id, metric, row["instance"]),
+            columns=("value",),
+            range_=range_,
+            raw_interval=interval,
+        )
+        points = [
+            {"ts": r["ts"], "value": None if r["value"] is None else round(r["value"], 2)}
+            for r in rows
+        ]
+        instances.append({"instance": row["instance"], "points": points})
+    instances.sort(key=lambda i: (len(i["instance"]), i["instance"]))
+    return {
+        "metric": metric,
+        "range": range_,
+        "resolution_seconds": resolution,
+        "instances": instances,
     }
 
 

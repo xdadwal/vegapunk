@@ -16,7 +16,7 @@ Vegapunk is a single server that runs on your homelab host. It periodically capt
 
 - A web interface for one host: its CPU, memory and storage, and each container's status, restarts, CPU and memory, with history for trends.
 - An agent that watches that data, raises findings (a diagnosis with the evidence behind it and a suggested fix in words), and answers your questions in a chat. It uses an AI provider you choose.
-- One container on the host it watches, with the host's Docker socket mounted. There is no separate agent to install.
+- One container on the host it watches, with the host's Docker socket mounted, and the host's `/proc`, `/sys` and `/` mounted read-only for host detail (optional; see [SECURITY.md](SECURITY.md#the-host-mounts)). There is no separate agent to install.
 
 **What it isn't (yet):**
 
