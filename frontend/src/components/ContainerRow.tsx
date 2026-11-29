@@ -15,6 +15,12 @@ export function ContainerRow({ container }: { container: ContainerItem }) {
         </div>
         <div className="vp-service-meta vp-mono">{container.image}</div>
         <div className="vp-service-meta">{usageText(container)}</div>
+        {container.repo && (
+          <div className="vp-service-meta">
+            {container.repo.owner}/{container.repo.name}
+            {container.repo.update === 'available' && ' · newer release available'}
+          </div>
+        )}
       </div>
       <div className="vp-service-status" role="cell">
         <StatusBadge status={container.status} />

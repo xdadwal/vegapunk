@@ -10,6 +10,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Added
 
+- GitHub repositories. Link repositories in Settings (public ones need no token); each container is matched to one by its image or name, and you can choose another or none on the container's page. The container shows the repository's latest release beside the running tag and says when a newer one exists. Vegapunk only reads from GitHub and never updates a container.
 - Capture of more about the host: load, each CPU core, swap, every real filesystem, disk and network rates, and temperatures where the host has sensors. `compose.yaml` now mounts the host's `/proc`, `/sys` and `/` read-only for this; see SECURITY.md, and remove the mounts to do without.
 - The agent can read the host's load, cores, swap, filesystems, disk and network rates and temperatures, and their history. The background watch raises a finding when a real filesystem is 90% full or more.
 - The host can be given a name of your own ("Rename" on the Host screen), shown instead of the name it reports. Under Docker Desktop that reported name is always `docker-desktop`.

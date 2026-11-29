@@ -21,6 +21,7 @@ import type { AiSettings, CheckSettings } from '../types'
 import { usePolling } from '../usePolling'
 import './overview.css'
 import './profile.css'
+import { GitHubSection } from './SettingsGitHub'
 
 type SectionProps = { ref: Ref<SectionHandle>; onDirty: (dirty: boolean) => void }
 
@@ -180,6 +181,7 @@ function GeneralSection({ ref, onDirty }: SectionProps) {
 const TABS = [
   { id: 'ai', label: 'AI provider' },
   { id: 'checks', label: 'Checks' },
+  { id: 'github', label: 'GitHub' },
   { id: 'general', label: 'General' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
@@ -223,7 +225,12 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   const navigate = useNavigate()
   const asked = params.get('tab')
   const tab: TabId = TABS.some((t) => t.id === asked) ? (asked as TabId) : 'ai'
-  const [dirty, setDirty] = useState<Record<TabId, boolean>>({ ai: false, checks: false, general: false })
+  const [dirty, setDirty] = useState<Record<TabId, boolean>>({
+    ai: false,
+    checks: false,
+    github: false,
+    general: false,
+  })
   const [saving, setSaving] = useState(false)
   // Saving a new time zone redraws the page in it; "Saved." comes back through the address's state.
   const [outcome, setOutcome] = useState<Outcome | null>(
@@ -231,8 +238,9 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   )
   const ai = useRef<SectionHandle>(null)
   const checks = useRef<SectionHandle>(null)
+  const github = useRef<SectionHandle>(null)
   const general = useRef<SectionHandle>(null)
-  const sections = { ai, checks, general }
+  const sections = { ai, checks, github, general }
 
   const mark = useCallback((id: TabId, value: boolean) => {
     setDirty((current) => (current[id] === value ? current : { ...current, [id]: value }))
@@ -240,6 +248,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   }, [])
   const markAi = useCallback((value: boolean) => mark('ai', value), [mark])
   const markChecks = useCallback((value: boolean) => mark('checks', value), [mark])
+  const markGitHub = useCallback((value: boolean) => mark('github', value), [mark])
   const markGeneral = useCallback((value: boolean) => mark('general', value), [mark])
 
   const changed = TABS.filter((t) => dirty[t.id])
@@ -326,6 +335,15 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
         className="vp-card profile-section"
       >
         <ChecksSection ref={checks} onDirty={markChecks} />
+      </section>
+      <section
+        role="tabpanel"
+        id="settings-panel-github"
+        aria-labelledby="settings-tab-github"
+        hidden={tab !== 'github'}
+        className="vp-card profile-section"
+      >
+        <GitHubSection ref={github} onDirty={markGitHub} />
       </section>
       <section
         role="tabpanel"

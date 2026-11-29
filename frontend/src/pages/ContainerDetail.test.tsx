@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { GIB, detailPayload } from '../test-fixtures'
+import { GIB, detailPayload, gitHubState, repo } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 
 const MIB = 1024 ** 2
@@ -13,6 +13,103 @@ function detail(routes: Parameters<typeof stubApi>[0]) {
     ...routes,
   })
 }
+
+describe('Container detail: repository', () => {
+  const linked = (over = {}) => ({ ...repo(), running: '2.0.0', update: 'available' as const, ...over })
+  const page = (repo_link: object, extra: Parameters<typeof stubApi>[0] = {}) => {
+    const api = detail({
+      'GET /containers/web?range=1h': { body: detailPayload({ name: 'web', repo_link } as never) },
+      'GET /github': { body: gitHubState() },
+      ...extra,
+    })
+    renderApp('/containers/web')
+    return api
+  }
+  const section = async () =>
+    (await screen.findByRole('heading', { level: 2, name: 'Repository' })).closest('section') as HTMLElement
+
+  it('shows the matched repository, its latest release and the running tag', async () => {
+    page({ mode: 'auto', repo: linked() })
+    const box = await section()
+    expect(within(box).getByRole('link', { name: 'Acme/Web' })).toHaveAttribute('href', 'https://github.com/Acme/Web')
+    expect(box).toHaveTextContent('matched automatically')
+    expect(box).toHaveTextContent('Latest release v2.1.0, Nov 20 · running 2.0.0')
+    expect(within(box).getByRole('link', { name: 'v2.1.0' })).toHaveAttribute(
+      'href',
+      'https://github.com/Acme/Web/releases/tag/v2.1.0',
+    )
+    expect(within(box).getByText('A newer release is available')).toBeVisible()
+    expect(box).toHaveTextContent('Vegapunk does not update containers.')
+    expect(await within(box).findByLabelText('Repository')).toHaveValue('auto')
+  })
+
+  it('does not flag a release when the running tag is current or not a version', async () => {
+    page({ mode: 'manual', repo: linked({ running: 'latest', update: 'unknown' }) })
+    const box = await section()
+    expect(box).toHaveTextContent('chosen by you')
+    expect(within(box).queryByText('A newer release is available')).not.toBeInTheDocument()
+    expect(await within(box).findByLabelText('Repository')).toHaveValue('1')
+  })
+
+  it('says so when nothing matches, and when you chose none', async () => {
+    page({ mode: 'auto', repo: null })
+    expect(await within(await section()).findByText('No linked repository matches this container.')).toBeVisible()
+  })
+
+  it('lets you choose another repository, none, or automatic, saving at once', async () => {
+    let link: object = { mode: 'auto', repo: linked() }
+    const { sent } = page(link, {
+      'GET /containers/web?range=1h': () => ({ body: detailPayload({ name: 'web', repo_link: link } as never) }),
+      'PUT /containers/web/repo': ({ body }) => {
+        link =
+          (body as { mode: string }).mode === 'none' ? { mode: 'none', repo: null } : { mode: 'manual', repo: linked() }
+        return { body: link }
+      },
+    })
+    const box = await section()
+    const select = await within(box).findByLabelText('Repository')
+    expect(select).toHaveAccessibleDescription(/^Automatic matches this container's image or name/)
+    expect(
+      within(box)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Automatic', 'None', 'Acme/Web'])
+    await userEvent.selectOptions(select, 'None')
+    expect(await within(box).findByText('No repository, by your choice.')).toBeVisible()
+    await userEvent.selectOptions(within(box).getByLabelText('Repository'), 'Acme/Web')
+    expect(await within(box).findByText('chosen by you')).toBeVisible()
+    expect(sent('PUT /containers/web/repo')).toEqual([{ mode: 'none' }, { mode: 'manual', repo_id: 1 }])
+  })
+
+  it('shows why a choice could not be saved', async () => {
+    page(
+      { mode: 'auto', repo: linked() },
+      {
+        'PUT /containers/web/repo': { status: 422, body: { detail: "That repository isn't linked." } },
+      },
+    )
+    const box = await section()
+    await userEvent.selectOptions(await within(box).findByLabelText('Repository'), 'None')
+    expect(await within(box).findByText("That repository isn't linked.")).toBeVisible()
+  })
+
+  it('points to Settings when no repositories are linked at all', async () => {
+    page({ mode: 'auto', repo: null }, { 'GET /github': { body: gitHubState({ repos: [] }) } })
+    const box = await section()
+    expect(await within(box).findByRole('link', { name: 'Link one in Settings' })).toHaveAttribute(
+      'href',
+      '/settings?tab=github',
+    )
+    expect(within(box).queryByLabelText('Repository')).not.toBeInTheDocument()
+  })
+
+  it('has no repository section when the server sends no link', async () => {
+    detail({ 'GET /containers/web?range=1h': { body: detailPayload({ name: 'web' }) } })
+    renderApp('/containers/web')
+    await screen.findByLabelText('Container facts')
+    expect(screen.queryByRole('heading', { name: 'Repository' })).not.toBeInTheDocument()
+  })
+})
 
 describe('Container detail', () => {
   it('offers to ask the agent about the container', async () => {

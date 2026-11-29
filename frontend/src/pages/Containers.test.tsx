@@ -50,6 +50,15 @@ function list(items = [DB, CACHE, WEB], extra: Parameters<typeof stubApi>[0] = {
 }
 
 describe('Containers', () => {
+  it("names a container's linked repository and flags a newer release", async () => {
+    const repo = { owner: 'Acme', name: 'Web', url: 'https://github.com/Acme/Web' }
+    list([{ ...WEB, repo: { ...repo, update: 'available' } }, { ...DB, repo: { ...repo, update: 'current' } }, CACHE])
+    renderApp('/containers')
+    const rows = await screen.findAllByRole('row')
+    expect(rows.filter((r) => r.textContent?.includes('Acme/Web'))).toHaveLength(2)
+    expect(rows.filter((r) => r.textContent?.includes('Acme/Web · newer release available'))).toHaveLength(1)
+  })
+
   it('makes each whole row a link target, through the name', async () => {
     list()
     renderApp('/containers')

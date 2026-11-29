@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { CONFIGURED, SOURCE_NEVER, aiSettings, hostPayload, metricsPayload } from '../test-fixtures'
+import { CONFIGURED, SOURCE_NEVER, aiSettings, gitHubState, hostPayload, metricsPayload, repo } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 
 function settingsPage(payload: object | (() => object), extra: Parameters<typeof stubApi>[0] = {}, path = '/settings') {
@@ -22,7 +22,7 @@ function settingsPage(payload: object | (() => object), extra: Parameters<typeof
 const saveButton = () => screen.getByRole('button', { name: 'Save' })
 
 /** Open a tab and give its panel. Only the open tab's panel can be reached. */
-async function openTab(name: 'AI provider' | 'Checks' | 'General'): Promise<HTMLElement> {
+async function openTab(name: 'AI provider' | 'Checks' | 'GitHub' | 'General'): Promise<HTMLElement> {
   await userEvent.click(await screen.findByRole('tab', { name: new RegExp(`^${name}`) }))
   return screen.getByRole('tabpanel', { name: new RegExp(`^${name}`) })
 }
@@ -41,7 +41,7 @@ describe('Settings', () => {
     expect(await screen.findByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByLabelText('Base URL')).toHaveValue('https://api.example.com/v1')
     expect(screen.queryByText('AI is off')).not.toBeInTheDocument()
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['AI provider', 'Checks', 'General'])
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['AI provider', 'Checks', 'GitHub', 'General'])
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1) // the other panels are hidden
   })
 
@@ -62,9 +62,9 @@ describe('Settings', () => {
     expect(checks).toHaveAttribute('aria-selected', 'true')
     checks.focus()
     await userEvent.keyboard('{ArrowRight}')
-    expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tab', { name: 'General' })).toHaveFocus()
-    await userEvent.keyboard('{ArrowRight}')
+    expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveFocus()
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
@@ -565,5 +565,149 @@ describe('Settings time zone', () => {
     settingsPage(REJECTED, { 'GET /settings/display': { status: 500, body: { detail: 'boom' } } })
     expect(await screen.findByText(/paused since 9:42 AM UTC/)).toBeVisible()
     expect(within(await openTab('General')).getByLabelText('Time zone')).toBeDisabled()
+  })
+})
+
+describe('Settings GitHub', () => {
+  it('explains the optional token and says when nothing is linked', async () => {
+    settingsPage(CONFIGURED)
+    const box = await openTab('GitHub')
+    const token = await within(box).findByLabelText('GitHub token')
+    expect(token).toHaveAttribute('type', 'password')
+    expect(token).toHaveAccessibleDescription(
+      /^Optional\. Without one, only public repositories can be read, at 60 requests an hour\./,
+    )
+    expect(within(box).getByText('No repositories are linked yet.')).toBeVisible()
+    expect(within(box).queryByRole('button', { name: 'Remove token' })).not.toBeInTheDocument()
+    expect(within(box).getByRole('button', { name: 'Add repository' })).toBeDisabled()
+  })
+
+  it('lists linked repositories with their release and containers', async () => {
+    settingsPage(CONFIGURED, {
+      'GET /github': {
+        body: gitHubState({
+          repos: [
+            { ...repo(), containers: ['web', 'web-2'] },
+            {
+              ...repo({ id: 2, owner: 'acme', name: 'api', url: 'https://github.com/acme/api', description: null }),
+              latest: null,
+              private: true,
+              error: "GitHub's request limit is used up.",
+              containers: [],
+            },
+          ],
+        }),
+      },
+    })
+    const box = await openTab('GitHub')
+    const list = await within(box).findByRole('list', { name: 'Linked repositories' })
+    const [web, api] = within(list).getAllByRole('listitem')
+    expect(within(web).getByRole('link', { name: 'Acme/Web' })).toHaveAttribute('href', 'https://github.com/Acme/Web')
+    expect(web).toHaveTextContent('The web app')
+    expect(web).toHaveTextContent('Latest release v2.1.0, Nov 20 · Linked to web, web-2')
+    expect(within(web).getByRole('link', { name: 'web-2' })).toHaveAttribute('href', '/containers/web-2')
+    expect(api).toHaveTextContent('acme/api (private)')
+    expect(api).toHaveTextContent('No release published · Not linked to a container')
+    expect(api).toHaveTextContent("Last check failed: GitHub's request limit is used up.")
+  })
+
+  it('adds a repository at once, without Save, and clears the box', async () => {
+    const { sent } = settingsPage(CONFIGURED, { 'POST /github/repos': { status: 201, body: gitHubState() } })
+    const box = await openTab('GitHub')
+    await userEvent.type(await within(box).findByLabelText('Add a repository'), ' acme/web ')
+    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    expect(await within(box).findByRole('link', { name: 'Acme/Web' })).toBeVisible()
+    expect(sent('POST /github/repos')).toEqual([{ repo: 'acme/web' }])
+    expect(within(box).getByLabelText('Add a repository')).toHaveValue('')
+    expect(saveButton()).toBeDisabled()
+  })
+
+  it('shows why a repository could not be added and keeps what was typed', async () => {
+    settingsPage(CONFIGURED, {
+      'POST /github/repos': {
+        status: 422,
+        body: {
+          detail: "GitHub has no such repository, or it can't be read. A private repository needs a GitHub token.",
+        },
+      },
+    })
+    const box = await openTab('GitHub')
+    await userEvent.type(await within(box).findByLabelText('Add a repository'), 'acme/secret')
+    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    expect(await within(box).findByText(/A private repository needs a GitHub token\./)).toBeVisible()
+    expect(within(box).getByLabelText('Add a repository')).toHaveValue('acme/secret')
+  })
+
+  it('checks and removes a repository', async () => {
+    let state = gitHubState()
+    const { sent } = settingsPage(CONFIGURED, {
+      'GET /github': () => ({ body: state }),
+      'POST /github/repos/1/check': () => {
+        state = gitHubState({
+          repos: [{ ...repo(), containers: ['web'], latest: { ...repo().latest!, tag: 'v3.0.0' } }],
+        })
+        return { body: state }
+      },
+      'DELETE /github/repos/1': () => {
+        state = gitHubState({ repos: [] })
+        return { status: 204 }
+      },
+    })
+    const box = await openTab('GitHub')
+    await userEvent.click(await within(box).findByRole('button', { name: 'Check Acme/Web now' }))
+    expect(await within(box).findByText(/Latest release v3\.0\.0/)).toBeVisible()
+    await userEvent.click(within(box).getByRole('button', { name: 'Remove Acme/Web' }))
+    expect(await within(box).findByText('No repositories are linked yet.')).toBeVisible()
+    expect(sent('DELETE /github/repos/1')).toHaveLength(1)
+  })
+
+  it('saves a typed token with the page Save, shows it masked, and can remove it', async () => {
+    let state = gitHubState({ repos: [] })
+    const { sent } = settingsPage(CONFIGURED, {
+      'GET /github': () => ({ body: state }),
+      'PUT /github/token': ({ body }) => {
+        const token = (body as { token: string | null }).token
+        state = gitHubState({ repos: [], token_saved: token !== null, token_hint: token ? 'git…1234' : null })
+        return { body: state }
+      },
+    })
+    const box = await openTab('GitHub')
+    await userEvent.type(await within(box).findByLabelText('GitHub token'), 'github_pat_abc1234')
+    expect(screen.getByText('Unsaved changes in GitHub.')).toBeVisible()
+    expect(sent('PUT /github/token')).toHaveLength(0)
+    await userEvent.click(saveButton())
+    expect(await screen.findByText('Saved.')).toBeVisible()
+    expect(sent('PUT /github/token')).toEqual([{ token: 'github_pat_abc1234' }])
+    const token = within(box).getByLabelText('GitHub token')
+    expect(token).toHaveValue('')
+    expect(token).toHaveAttribute('placeholder', 'git••••••••••••1234')
+    expect(token).toHaveAccessibleDescription('Saved token. Type a new one to replace it.')
+
+    await userEvent.click(within(box).getByRole('button', { name: 'Remove token' }))
+    await vi.waitFor(() => expect(sent('PUT /github/token')[1]).toEqual({ token: null }))
+    expect(await within(box).findByLabelText('GitHub token')).not.toHaveAttribute('placeholder')
+  })
+
+  it('Reset clears a typed token, and a refused token shows why', async () => {
+    settingsPage(CONFIGURED, { 'PUT /github/token': { status: 422, body: { detail: "That isn't a GitHub token." } } })
+    const box = await openTab('GitHub')
+    const token = await within(box).findByLabelText('GitHub token')
+    await userEvent.type(token, 'x')
+    await userEvent.click(saveButton())
+    expect(await within(box).findByText("That isn't a GitHub token.")).toBeVisible()
+    expect(screen.getByText("Couldn't save GitHub.")).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(token).toHaveValue('')
+    expect(within(box).queryByText("That isn't a GitHub token.")).not.toBeInTheDocument()
+  })
+
+  it('retries loading from its own tab', async () => {
+    let calls = 0
+    settingsPage(CONFIGURED, {
+      'GET /github': () => (++calls === 1 ? { status: 500, body: { detail: 'nope' } } : { body: gitHubState() }),
+    })
+    const box = await openTab('GitHub')
+    await userEvent.click(await within(box).findByRole('button', { name: 'Retry' }))
+    expect(await within(box).findByRole('link', { name: 'Acme/Web' })).toBeVisible()
   })
 })

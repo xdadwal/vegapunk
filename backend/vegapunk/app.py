@@ -12,6 +12,7 @@ from vegapunk.api.agent import router as agent_router
 from vegapunk.api.containers import router as containers_router
 from vegapunk.api.findings import router as findings_router
 from vegapunk.api.findings import settings_router as check_settings_router
+from vegapunk.api.github import router as github_router
 from vegapunk.api.host import router as host_router
 from vegapunk.api.settings import router as settings_router
 from vegapunk.auth.routes import router as auth_router
@@ -20,6 +21,8 @@ from vegapunk.capture.scheduler import Scheduler
 from vegapunk.config import Settings
 from vegapunk.crypto import load_or_create_key
 from vegapunk.db import connect, migrate, prepare_data_dir
+from vegapunk.github.client import GitHub
+from vegapunk.github.refresh import Refresher
 from vegapunk.host.docker import DockerHost
 from vegapunk.watch.runner import Runner
 
@@ -36,6 +39,7 @@ def create_app(
     make_provider=None,
     docker: DockerHost | None = None,
     make_agent=None,
+    make_github=None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -56,6 +60,7 @@ def create_app(
         finally:
             conn.close()
         scheduler = None
+        refresher = None
         app.state.runner = None
         if settings.capture:
             scheduler = Scheduler(
@@ -68,6 +73,8 @@ def create_app(
                 settings, host, app.state.crypto_key, app.state.started_at, make_agent
             )
             app.state.runner.start()
+            refresher = Refresher(settings.db_path, app.state.crypto_key, app.state.make_github)
+            refresher.start()
         try:
             yield
         finally:
@@ -75,12 +82,16 @@ def create_app(
             await app.state.operator.shutdown()
             if app.state.runner is not None:
                 await app.state.runner.stop()
+            if refresher is not None:
+                await refresher.stop()
             if scheduler is not None:
                 scheduler.stop()
 
     app = FastAPI(title="Vegapunk", lifespan=lifespan)
     app.state.settings = settings
     app.state.make_provider = make_provider or _default_provider
+    # Builds the one client that talks to GitHub, given the saved token (or None).
+    app.state.make_github = make_github or GitHub
     app.include_router(auth_router)
     app.include_router(host_router)
     app.include_router(containers_router)
@@ -88,6 +99,7 @@ def create_app(
     app.include_router(agent_router)
     app.include_router(findings_router)
     app.include_router(check_settings_router)
+    app.include_router(github_router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

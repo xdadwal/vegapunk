@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router'
 
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
+import { ContainerRepo } from '../components/ContainerRepo'
 import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
@@ -157,6 +158,15 @@ export default function ContainerDetail() {
           <div className="vp-card">
             <DescriptionList label="Container facts" items={facts} />
           </div>
+
+          {data.repo_link && (
+            <section className="page-section" aria-labelledby="repo-h">
+              <h2 id="repo-h">Repository</h2>
+              <div className="vp-card">
+                <ContainerRepo container={name} link={data.repo_link} onChanged={() => void reload()} />
+              </div>
+            </section>
+          )}
 
           <section className="page-section" aria-labelledby="cpu-h">
             <h2 id="cpu-h">CPU, {phrase}</h2>

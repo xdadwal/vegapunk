@@ -8,6 +8,7 @@ from vegapunk.api.payloads import NAME, container_payload, containers_payload, u
 from vegapunk.api.queries import container_row_by_name
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
+from vegapunk.github import store as github
 
 router = APIRouter(prefix="/api")
 Admin_ = Annotated[Admin, Depends(require_admin)]
@@ -15,9 +16,19 @@ Admin_ = Annotated[Admin, Depends(require_admin)]
 
 @router.get("/containers")
 def containers(conn: Db, request: Request, _: Admin_) -> dict:
-    return containers_payload(
+    payload = containers_payload(
         conn, interval=request.app.state.settings.capture_interval, now=utcnow()
     )
+    # Each container's linked repository, added here and not in the payload, which the
+    # agent's own tools also read.
+    repos = github.list_repos(conn)
+    if not repos:
+        return payload
+    for item in payload["items"]:
+        repo = github.link_for(conn, item["name"], item["image"], repos)["repo"]
+        if repo is not None:
+            item["repo"] = {k: repo[k] for k in ("owner", "name", "url", "update")}
+    return payload
 
 
 @router.get("/containers/{name}")
@@ -35,4 +46,9 @@ def container(conn: Db, request: Request, name: str, _: Admin_, range: Range = "
     # not in the payload, which the agent's own tools also read.
     found = container_row_by_name(conn, name) if NAME.match(name) else None
     asked = conversation_for_container(conn, found[0]["id"]) if found else None
-    return {**payload, "conversation_id": asked["id"] if asked else None}
+    return {
+        **payload,
+        "conversation_id": asked["id"] if asked else None,
+        # The GitHub repository this container goes with, and how that was chosen.
+        "repo_link": github.link_for(conn, payload["name"], payload["image"]),
+    }

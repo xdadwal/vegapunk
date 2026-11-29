@@ -5,9 +5,11 @@ import type {
   FindingDetail,
   FindingItem,
   FindingList,
+  GitHubState,
   Host,
   HostDetail,
   HostSeries,
+  Repo,
   Source,
 } from './types'
 
@@ -142,6 +144,31 @@ export function hostSeries(metric: string, instances: Record<string, (number | n
       points: values.map((value, i) => ({ ts: new Date(start + i * 15_000).toISOString(), value })),
     })),
   }
+}
+
+export function repo(over: Partial<Repo> = {}): Repo {
+  return {
+    id: 1,
+    owner: 'Acme',
+    name: 'Web',
+    url: 'https://github.com/Acme/Web',
+    description: 'The web app',
+    default_branch: 'main',
+    private: false,
+    latest: {
+      tag: 'v2.1.0',
+      name: 'Release v2.1.0',
+      published_at: '2026-11-20T10:00:00Z',
+      url: 'https://github.com/Acme/Web/releases/tag/v2.1.0',
+    },
+    checked_at: '2026-11-29T10:00:00Z',
+    error: null,
+    ...over,
+  }
+}
+
+export function gitHubState(over: Partial<GitHubState> = {}): GitHubState {
+  return { token_saved: false, token_hint: null, repos: [{ ...repo(), containers: ['web'] }], ...over }
 }
 
 export function aiSettings(over: Partial<AiSettings> = {}): AiSettings {
