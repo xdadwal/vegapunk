@@ -41,6 +41,8 @@ class LoadedAi:
     key_hint: str | None
     key_rejected_at: datetime | None
     key_unreadable: bool
+    # Off: the settings are kept, but the agent answers nothing and nothing is sent.
+    active: bool = True
 
 
 def normalise_base_url(value: str) -> str:
@@ -99,6 +101,7 @@ def load_ai(conn: sqlite3.Connection, crypto_key: bytes) -> LoadedAi | None:
         key_hint=hint,
         key_rejected_at=datetime.fromisoformat(rejected) if rejected else None,
         key_unreadable=unreadable,
+        active=bool(row["active"]),
     )
 
 
@@ -111,9 +114,11 @@ def save_ai(
     instructions: str,
     api_key: "str | None | _Keep",
     now: datetime,
+    active: bool | None = None,
 ) -> None:
     """Save the settings. `api_key`: KEEP leaves the stored key, None removes it, a string
-    replaces it. A stored key is only kept for the base URL it was saved with."""
+    replaces it. A stored key is only kept for the base URL it was saved with. `active`:
+    None leaves the switch as it is (on, for settings saved for the first time)."""
     url = normalise_base_url(base_url)
     model = model.strip()
     if not 1 <= len(model) <= MAX_MODEL:
@@ -135,14 +140,15 @@ def save_ai(
             encrypted, hint = None, None
         else:
             encrypted, hint = encrypt(crypto_key, checked_key), key_hint(checked_key)
+        switch = active if active is not None else (bool(existing["active"]) if existing else True)
         conn.execute(
             "INSERT INTO ai_settings (id, base_url, model, instructions, api_key_encrypted, "
-            "key_hint, key_rejected_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, NULL, ?) "
+            "key_hint, key_rejected_at, updated_at, active) VALUES (1, ?, ?, ?, ?, ?, NULL, ?, ?) "
             "ON CONFLICT (id) DO UPDATE SET base_url = excluded.base_url, model = excluded.model, "
             "instructions = excluded.instructions, api_key_encrypted = excluded.api_key_encrypted, "
             "key_hint = excluded.key_hint, key_rejected_at = NULL, "
-            "updated_at = excluded.updated_at",
-            (url, model, instructions, encrypted, hint, now.isoformat()),
+            "updated_at = excluded.updated_at, active = excluded.active",
+            (url, model, instructions, encrypted, hint, now.isoformat(), int(switch)),
         )
 
 

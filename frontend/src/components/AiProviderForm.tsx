@@ -10,6 +10,7 @@ import { Button } from './Button'
 import { Input } from './Input'
 import type { SectionHandle } from './section'
 import { Select } from './Select'
+import { Switch } from './Switch'
 import { Textarea } from './Textarea'
 import './AiProviderForm.css'
 
@@ -55,6 +56,10 @@ export function AiProviderForm({
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState(initial.model)
   const [instructions, setInstructions] = useState(initial.instructions)
+  // The agent's switch, offered once a provider is saved and the page has its own Save.
+  const wasActive = initial.active !== false
+  const [active, setActive] = useState(wasActive)
+  const switchable = embedded && initial.configured
   const [tested, setTested] = useState<Listed | null>(null)
   const [other, setOther] = useState(false)
   const [busy, setBusy] = useState<'test' | 'refresh' | 'save' | null>(null)
@@ -117,6 +122,7 @@ export function AiProviderForm({
     setFailure(null)
     setSaved(false)
     const body: Record<string, unknown> = { base_url: baseUrl, model, instructions }
+    if (switchable) body.active = active
     if (removeKey) body.remove_key = true
     else if (typedKey) body.api_key = typedKey
     try {
@@ -138,13 +144,19 @@ export function AiProviderForm({
     if (!embedded) void save(false)
   }
 
-  const dirty = urlChanged || typedKey !== '' || model !== initial.model || instructions !== initial.instructions
+  const dirty =
+    urlChanged ||
+    typedKey !== '' ||
+    model !== initial.model ||
+    instructions !== initial.instructions ||
+    (switchable && active !== wasActive)
   useEffect(() => onDirty?.(dirty), [dirty, onDirty])
   function reset() {
     setBaseUrl(initial.base_url)
     setApiKey('')
     setModel(initial.model)
     setInstructions(initial.instructions)
+    setActive(wasActive)
     setOther(false)
     setTest(null)
     setFailure(null)
@@ -155,6 +167,16 @@ export function AiProviderForm({
     <form className="ai-form" onSubmit={submit} noValidate>
       {failure && <Alert tone="danger" title={failure} />}
       {saved && !embedded && <Alert tone="success" title="Saved." />}
+      {switchable && (
+        <Switch
+          label="Is active?"
+          checked={active}
+          onChange={(value) => {
+            setActive(value)
+            edited()
+          }}
+        />
+      )}
       <Input
         label="Base URL"
         mono

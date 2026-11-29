@@ -77,7 +77,7 @@ class _Seen:
 
 def _provider(conn: sqlite3.Connection, crypto_key: bytes) -> _Provider:
     loaded = store.load_ai(conn, crypto_key)
-    if loaded is None:
+    if loaded is None or not loaded.active:
         return _Provider(None, "off", None)
     row = conn.execute("SELECT updated_at FROM ai_settings WHERE id = 1").fetchone()
     updated = row["updated_at"] if row else None

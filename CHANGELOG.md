@@ -21,6 +21,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Changed
 
+- "Turn off AI" in Settings is now an "Is active?" switch. Switching it off pauses chat, the daily check and the background watch but keeps the provider's settings and key; before, turning AI off deleted them.
 - Settings is split into tabs (AI provider, Checks, General) with one Save button for the whole page, and a Reset button that discards unsaved changes. A tab with unsaved changes is marked "edited".
 - The daily check can start on any half hour, chosen from a list shown in your time zone.
 - A new conversation's title is written by the AI provider after its first answer, instead of being the question cut short. This is one extra short request per new conversation.

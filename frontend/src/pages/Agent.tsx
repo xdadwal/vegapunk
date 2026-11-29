@@ -284,7 +284,8 @@ export default function Agent() {
 
   const loadingHistory = cParam !== null && cParam !== ownId && loaded?.id !== cParam
   const here = loaded && loaded.id === cParam ? loaded : null
-  const aiOff = settings.data !== undefined && !settings.data.configured
+  const aiOff = settings.data !== undefined && (!settings.data.configured || settings.data.active === false)
+  const switchedOff = settings.data?.configured === true && settings.data.active === false
   const rejectedAt = settings.data?.key_rejected_at ?? null
   const rejected = rejectedNow || rejectedAt !== null
   const blocked =
@@ -565,14 +566,16 @@ export default function Agent() {
         {header}
         <EmptyState
           icon={CircleAlert}
-          title="AI is off"
+          title={switchedOff ? 'The agent is switched off' : 'AI is off'}
           action={
             <Link className="vp-btn vp-btn-primary" to="/settings">
               Open Settings
             </Link>
           }
         >
-          Connect an AI provider to chat with the agent. Monitoring keeps working without it.
+          {switchedOff
+            ? 'Turn on “Is active?” in Settings to chat with the agent. Monitoring keeps working without it.'
+            : 'Connect an AI provider to chat with the agent. Monitoring keeps working without it.'}
         </EmptyState>
       </div>
     )

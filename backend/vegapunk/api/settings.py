@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from logpose import AuthError, ProviderError
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from vegapunk.ai import store
 from vegapunk.ai.redact import scrub_secret
@@ -33,6 +33,8 @@ class AiIn(BaseModel):
     instructions: str = ""
     api_key: str | None = None
     remove_key: bool = False
+    # The agent's on/off switch. Left out, it stays as it is.
+    active: StrictBool | None = None
 
 
 class TestIn(BaseModel):
@@ -45,6 +47,7 @@ def _payload(conn, loaded: store.LoadedAi | None) -> dict:
     if loaded is None:
         return {
             "configured": False,
+            "active": False,
             "base_url": DEFAULT_BASE_URL,
             "model": "",
             "instructions": "",
@@ -58,6 +61,8 @@ def _payload(conn, loaded: store.LoadedAi | None) -> dict:
     kept = store.load_models(conn, loaded.config.base_url)
     return {
         "configured": True,
+        # Off: the provider's settings are kept, and nothing is asked of it.
+        "active": loaded.active,
         "base_url": loaded.config.base_url,
         "model": loaded.config.model,
         "instructions": loaded.config.instructions,
@@ -90,6 +95,7 @@ def put_ai(body: AiIn, conn: Db, request: Request, _: Admin_) -> dict:
             instructions=body.instructions,
             api_key=key,
             now=datetime.now(UTC),
+            active=body.active,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None

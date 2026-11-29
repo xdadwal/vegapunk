@@ -183,7 +183,10 @@ def test_check_started(api):
 @pytest.mark.parametrize(
     "kwargs, message",
     [
-        ({"skipped": "off"}, "Connect an AI provider first."),
+        (
+            {"skipped": "off"},
+            "The agent is off. Connect an AI provider, or switch it on, in Settings.",
+        ),
         ({"running": True}, BUSY),
         ({"started": False}, BUSY),
         ({"skipped": "key_rejected"}, "Your AI provider rejected the API key."),

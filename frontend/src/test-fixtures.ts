@@ -147,6 +147,7 @@ export function hostSeries(metric: string, instances: Record<string, (number | n
 export function aiSettings(over: Partial<AiSettings> = {}): AiSettings {
   return {
     configured: false,
+    active: false,
     base_url: 'https://api.openai.com/v1',
     model: '',
     instructions: '',
@@ -163,6 +164,7 @@ export function aiSettings(over: Partial<AiSettings> = {}): AiSettings {
 /** AI settings as they look once a provider has been saved. */
 export const CONFIGURED = aiSettings({
   configured: true,
+  active: true,
   base_url: 'https://api.example.com/v1',
   model: 'gpt-x',
   instructions: 'The media stack lives on tank.',
