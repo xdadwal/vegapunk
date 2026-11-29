@@ -96,7 +96,10 @@ def test_chat_without_ai_settings_is_409_ai_off(settings):
     with client:
         r = chat(client)
         assert r.status_code == 409
-        assert r.json() == {"detail": "Connect an AI provider first.", "code": "ai_off"}
+        assert r.json() == {
+            "detail": "The agent is off. Connect an AI provider, or switch it on, in Settings.",
+            "code": "ai_off",
+        }
         assert client.get("/api/agent/conversations").json() == {"items": []}
 
 

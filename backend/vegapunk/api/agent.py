@@ -105,7 +105,11 @@ async def chat(body: ChatIn, request: Request, _: Admin_):
         )
     except OperatorOff:
         return JSONResponse(
-            {"detail": "Connect an AI provider first.", "code": "ai_off"}, status_code=409
+            {
+                "detail": "The agent is off. Connect an AI provider, or switch it on, in Settings.",
+                "code": "ai_off",
+            },
+            status_code=409,
         )
     except OperatorBusy:
         return _busy("The agent is already answering.")

@@ -224,3 +224,22 @@ def test_end_to_end_the_title_reaches_history(settings):
     assert naming["messages"][0] == {"role": "system", "content": TITLE_RULES}
     assert not naming.get("tools")  # no tools offered, and no empty list a server might refuse
     assert naming.get("max_tokens", naming.get("max_completion_tokens")) == 256
+
+
+# ---- the agent switched off
+def test_a_switched_off_agent_answers_nothing_and_asks_the_provider_nothing(settings, db_path):
+    from vegapunk.ai.operator import OperatorOff
+
+    save_config(settings, active=False)
+    provider = FakeProvider([Turn.text("x")])
+    op = make_operator(settings, provider)
+
+    async def go():
+        gen = op.chat("hello", None)
+        with pytest.raises(OperatorOff):
+            await gen.__anext__()
+
+    asyncio.run(go())
+    assert provider.requests == [] and titles(settings) == []
+    save_config(settings, active=True)
+    assert asyncio.run(collect(op, "hello"))[-1]["type"] == "done"

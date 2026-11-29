@@ -158,7 +158,8 @@ export default function Findings() {
       {list.error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
       {checks.skipped === 'off' && (
         <Alert tone="info" title="The agent is off">
-          Connect an AI provider in {settings} so it can check for problems. Monitoring keeps working without it.
+          Connect an AI provider in {settings}, or switch the agent on there, so it can check for problems. Monitoring
+          keeps working without it.
         </Alert>
       )}
       {checks.skipped === 'key_rejected' && (

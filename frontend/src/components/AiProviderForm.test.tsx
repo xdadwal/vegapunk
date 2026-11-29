@@ -228,6 +228,15 @@ describe('AiProviderForm', () => {
     expect(screen.getByLabelText('API key')).toHaveValue('')
   })
 
+  it('has no on/off switch and sends none when it is not part of a page with its own Save', async () => {
+    const { sent } = renderForm(CONFIGURED, { 'PUT /settings/ai': () => ({ body: CONFIGURED }) })
+    await field('Base URL')
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Saved.')
+    expect(sent('PUT /settings/ai')[0]).not.toHaveProperty('active')
+  })
+
   it('uses the submit label it is given', async () => {
     renderForm(aiSettings(), {}, { submitLabel: 'Save and continue' })
     expect(await screen.findByRole('button', { name: 'Save and continue' })).toBeVisible()

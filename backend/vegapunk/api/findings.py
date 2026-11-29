@@ -102,7 +102,7 @@ def _list(conn, status: str | None, q: str | None, runner_status: dict | None) -
 
 
 _CONFLICTS = {
-    "off": "Connect an AI provider first.",
+    "off": "The agent is off. Connect an AI provider, or switch it on, in Settings.",
     "key_rejected": "Your AI provider rejected the API key.",
     "unsupported": "Your AI provider can't give structured answers, so checks can't run.",
 }

@@ -889,6 +889,24 @@ def test_no_provider_means_skipped_off_and_nothing_called(settings, db_path, sig
     assert outcomes(settings) == []
 
 
+def test_a_switched_off_agent_is_skipped_like_no_provider_and_resumes_when_on(world, signals):
+    save_config(world, active=False)
+    clock, inv = Clock(), Investigator([])
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(world, inv, clock)
+        await r.tick()
+        off = await r.status()
+        assert inv.calls == [] and off["skipped"] == "off"
+        save_config(world, active=True)
+        await r.tick()
+        return await r.status()
+
+    status = run(go())
+    assert len(inv.calls) == 1 and status["skipped"] is None
+
+
 def test_a_key_rejected_during_a_run_is_marked_and_skips_until_a_key_is_saved(world, signals):
     clock = Clock()
     inv = Investigator(InvestigationError("key_rejected", "Your AI provider rejected the API key."))

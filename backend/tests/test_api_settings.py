@@ -65,6 +65,7 @@ def test_settings_require_sign_in(client):
 def test_unconfigured_defaults(api):
     assert api.get("/api/settings/ai").json() == {
         "configured": False,
+        "active": False,
         "base_url": "https://api.openai.com/v1",
         "model": "",
         "instructions": "",
@@ -407,3 +408,57 @@ def test_a_time_zone_that_is_not_a_zone_name_is_422(api, bad):
     api.put("/api/settings/display", json={"timezone": "Asia/Kolkata"})
     assert api.put("/api/settings/display", json={"timezone": bad}).status_code == 422
     assert api.get("/api/settings/display").json()["timezone"] == "Asia/Kolkata"
+
+
+# ---- the agent's on/off switch
+def test_the_agent_is_on_once_saved_and_the_switch_keeps_everything_else(api, conn):
+    assert api.put("/api/settings/ai", json=body()).json()["active"] is True
+    off = api.put(
+        "/api/settings/ai",
+        json={"base_url": URL, "model": "gpt-x", "instructions": "", "active": False},
+    )
+    assert off.status_code == 200
+    got = api.get("/api/settings/ai").json()
+    assert (got["active"], got["configured"], got["key_saved"], got["model"]) == (
+        False,
+        True,
+        True,
+        "gpt-x",
+    )
+    assert SECRET not in off.text
+    # saving something else without the switch leaves it off
+    kept = api.put("/api/settings/ai", json={"base_url": URL, "model": "gpt-y", "instructions": ""})
+    assert (kept.json()["active"], kept.json()["model"]) == (False, "gpt-y")
+    on = api.put(
+        "/api/settings/ai",
+        json={"base_url": URL, "model": "gpt-y", "instructions": "", "active": True},
+    )
+    assert on.json()["active"] is True and on.json()["key_saved"] is True
+
+
+@pytest.mark.parametrize("bad", ["yes", 1, 0, "false"])
+def test_the_switch_must_be_true_or_false(api, bad):
+    assert api.put("/api/settings/ai", json=body(active=bad)).status_code == 422
+
+
+def test_settings_saved_before_the_switch_existed_are_on(conn):
+    from datetime import UTC, datetime
+
+    from cryptography.fernet import Fernet
+
+    from vegapunk.ai.store import load_ai, save_ai
+
+    key = Fernet.generate_key()
+    args = {"base_url": URL, "model": "m", "instructions": "", "api_key": None}
+    save_ai(conn, key, **args, now=datetime.now(UTC))
+    assert load_ai(conn, key).active is True
+    save_ai(conn, key, **args, now=datetime.now(UTC), active=False)
+    assert load_ai(conn, key).active is False
+    save_ai(conn, key, **args, now=datetime.now(UTC))
+    assert load_ai(conn, key).active is False
+
+
+def test_the_connection_can_still_be_tested_while_the_agent_is_off(api, fake):
+    api.put("/api/settings/ai", json=body(active=False))
+    assert api.post("/api/settings/ai/test", json={"base_url": URL}).json()["ok"] is True
+    assert fake.built[-1]["api_key"] == SECRET

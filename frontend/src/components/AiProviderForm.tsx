@@ -10,6 +10,7 @@ import { Button } from './Button'
 import { Input } from './Input'
 import type { SectionHandle } from './section'
 import { Select } from './Select'
+import { Switch } from './Switch'
 import { Textarea } from './Textarea'
 import './AiProviderForm.css'
 
@@ -55,6 +56,13 @@ export function AiProviderForm({
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState(initial.model)
   const [instructions, setInstructions] = useState(initial.instructions)
+  // The agent's switch, offered once a provider is saved and the page has its own Save.
+  const wasActive = initial.active !== false
+  const [active, setActive] = useState(wasActive)
+  const switchable = embedded && initial.configured
+  // Switched off, the fields under the switch cannot be edited: there is nothing to configure
+  // for an agent that is off. It follows the switch as it is flipped, before Save.
+  const off = switchable && !active
   const [tested, setTested] = useState<Listed | null>(null)
   const [other, setOther] = useState(false)
   const [busy, setBusy] = useState<'test' | 'refresh' | 'save' | null>(null)
@@ -117,6 +125,7 @@ export function AiProviderForm({
     setFailure(null)
     setSaved(false)
     const body: Record<string, unknown> = { base_url: baseUrl, model, instructions }
+    if (switchable) body.active = active
     if (removeKey) body.remove_key = true
     else if (typedKey) body.api_key = typedKey
     try {
@@ -138,13 +147,19 @@ export function AiProviderForm({
     if (!embedded) void save(false)
   }
 
-  const dirty = urlChanged || typedKey !== '' || model !== initial.model || instructions !== initial.instructions
+  const dirty =
+    urlChanged ||
+    typedKey !== '' ||
+    model !== initial.model ||
+    instructions !== initial.instructions ||
+    (switchable && active !== wasActive)
   useEffect(() => onDirty?.(dirty), [dirty, onDirty])
   function reset() {
     setBaseUrl(initial.base_url)
     setApiKey('')
     setModel(initial.model)
     setInstructions(initial.instructions)
+    setActive(wasActive)
     setOther(false)
     setTest(null)
     setFailure(null)
@@ -155,7 +170,18 @@ export function AiProviderForm({
     <form className="ai-form" onSubmit={submit} noValidate>
       {failure && <Alert tone="danger" title={failure} />}
       {saved && !embedded && <Alert tone="success" title="Saved." />}
+      {switchable && (
+        <Switch
+          label="Enabled"
+          checked={active}
+          onChange={(value) => {
+            setActive(value)
+            edited()
+          }}
+        />
+      )}
       <Input
+        disabled={off}
         label="Base URL"
         mono
         autoComplete="off"
@@ -171,6 +197,7 @@ export function AiProviderForm({
         hint="Any OpenAI-compatible server, such as OpenAI, Ollama or vLLM."
       />
       <Input
+        disabled={off}
         label="API key"
         type="password"
         mono
@@ -188,6 +215,7 @@ export function AiProviderForm({
         <div className="vp-field">
           <div className="ai-model">
             <Select
+              disabled={off}
               label="Model"
               value={typing ? OTHER : model}
               aria-describedby={listed?.fetchedAt ? listedId : undefined}
@@ -204,7 +232,7 @@ export function AiProviderForm({
               ]}
             />
             <Button
-              disabled={busy !== null}
+              disabled={busy !== null || off}
               loading={busy === 'refresh'}
               aria-label="Refresh the model list"
               onClick={() => void testConnection('refresh')}
@@ -221,6 +249,7 @@ export function AiProviderForm({
       )}
       {(!choices || typing) && (
         <Input
+          disabled={off}
           label={choices ? 'Model name' : 'Model'}
           mono
           autoComplete="off"
@@ -236,6 +265,7 @@ export function AiProviderForm({
         />
       )}
       <Textarea
+        disabled={off}
         label="Instructions"
         value={instructions}
         onChange={(e) => {
@@ -249,11 +279,11 @@ export function AiProviderForm({
         {secondaryAction}
         <span className="ai-actions-spacer" />
         {initial.key_saved && (
-          <Button disabled={busy !== null} onClick={() => void save(true)}>
+          <Button disabled={busy !== null || off} onClick={() => void save(true)}>
             Remove key
           </Button>
         )}
-        <Button disabled={busy !== null} loading={busy === 'test'} onClick={() => void testConnection('test')}>
+        <Button disabled={busy !== null || off} loading={busy === 'test'} onClick={() => void testConnection('test')}>
           Test connection
         </Button>
         {!embedded && (

@@ -22,45 +22,6 @@ import { usePolling } from '../usePolling'
 import './overview.css'
 import './profile.css'
 
-const CONFIRM_FOR_MS = 5_000
-
-function TurnOff({ onDone }: { onDone: () => void }) {
-  const { request } = useAuth()
-  const [confirming, setConfirming] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<string | null>(null)
-
-  // The confirmation lapses on its own, so a stray click later does not turn AI off.
-  useEffect(() => {
-    if (!confirming) return
-    const timer = setTimeout(() => setConfirming(false), CONFIRM_FOR_MS)
-    return () => clearTimeout(timer)
-  }, [confirming])
-
-  async function turnOff() {
-    if (!confirming) return setConfirming(true)
-    setBusy(true)
-    try {
-      await request('/settings/ai', { method: 'DELETE' })
-      onDone()
-    } catch (error) {
-      setFailure(error instanceof ApiError ? error.detail : "Couldn't reach the server.")
-      setConfirming(false)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="profile-form">
-      {failure && <Alert tone="danger" title={failure} />}
-      <Button variant={confirming ? 'danger' : 'secondary'} loading={busy} onClick={() => void turnOff()}>
-        {confirming ? 'Confirm: turn off AI' : 'Turn off AI'}
-      </Button>
-    </div>
-  )
-}
-
 type SectionProps = { ref: Ref<SectionHandle>; onDirty: (dirty: boolean) => void }
 
 function ChecksSection({ ref, onDirty }: SectionProps) {
@@ -313,6 +274,12 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
           The agent chat is paused until you connect a provider.
         </Alert>
       )}
+      {data.configured && data.active === false && (
+        <Alert tone="info" title="The agent is switched off">
+          Chat, the daily check and the background watch are paused, and nothing is sent to your AI provider. Its
+          settings are kept. Turn on “Enabled” and save to resume.
+        </Alert>
+      )}
       {data.key_rejected_at && (
         <Alert tone="danger" title="Your AI provider rejected the API key">
           The agent chat has been paused since {formatClock(data.key_rejected_at)}. Monitoring keeps working. Save a
@@ -345,7 +312,6 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
           initial={data}
           onSaved={reload}
         />
-        {data.configured && <TurnOff onDone={reload} />}
       </section>
       <section
         role="tabpanel"

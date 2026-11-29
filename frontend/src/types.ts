@@ -184,6 +184,8 @@ export type StoredMessage = {
 
 export type AiSettings = {
   configured: boolean
+  /** The agent's switch. Off, the provider's settings are kept and nothing is asked of it. */
+  active?: boolean
   base_url: string
   model: string
   instructions: string

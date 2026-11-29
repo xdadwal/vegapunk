@@ -121,7 +121,7 @@ def build_agent(
 
 
 class OperatorOff(Exception):
-    """No AI provider is saved."""
+    """No AI provider is saved, or the agent is switched off."""
 
 
 class OperatorBusy(Exception):
@@ -539,7 +539,7 @@ class Operator:
         one, or one is started. If more than one is given, the first of those wins.
         """
         loaded = await self._db(lambda c: store.load_ai(c, self._crypto_key))
-        if loaded is None:
+        if loaded is None or not loaded.active:
             raise OperatorOff
         existing = await self._existing(conversation_id) if conversation_id is not None else None
         about: dict | None = None

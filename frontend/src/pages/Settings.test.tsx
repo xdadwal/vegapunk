@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { CONFIGURED, SOURCE_NEVER, aiSettings, hostPayload, metricsPayload } from '../test-fixtures'
@@ -108,6 +108,7 @@ describe('Settings', () => {
         base_url: 'https://api.example.com/v1',
         model: 'gpt-x',
         instructions: 'The media stack lives on tank.',
+        active: true,
         api_key: 'sk-new-key-123456',
       },
     ])
@@ -132,39 +133,95 @@ describe('Settings', () => {
     expect(await screen.findByText("The saved API key can't be read. Enter it again.")).toBeVisible()
   })
 
-  it('turns AI off only after the confirmation step', async () => {
-    let state: object = CONFIGURED
-    const { sent } = settingsPage(() => state, {
-      'DELETE /settings/ai': () => {
-        state = aiSettings()
-        return { status: 204 }
-      },
-    })
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Turn off AI' }))
-    expect(sent('DELETE /settings/ai')).toHaveLength(0)
-    await user.click(screen.getByRole('button', { name: 'Confirm: turn off AI' }))
-    expect(await screen.findByText('AI is off')).toBeVisible()
-    expect(sent('DELETE /settings/ai')).toHaveLength(1)
-    expect(await screen.findByLabelText('Base URL')).toHaveValue('https://api.openai.com/v1')
+  it('has an "Enabled" switch in place of a Turn off button, on while the agent is on', async () => {
+    settingsPage(CONFIGURED)
+    const toggle = await screen.findByRole('switch', { name: 'Enabled' })
+    expect(toggle).toBeChecked()
+    expect(screen.queryByRole('button', { name: /Turn off AI/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('The agent is switched off')).not.toBeInTheDocument()
   })
 
-  it('cancels the confirmation after five seconds', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      settingsPage(CONFIGURED)
-      const turnOff = await screen.findByRole('button', { name: 'Turn off AI' })
-      await act(async () => {
-        turnOff.click()
-      })
-      expect(screen.getByRole('button', { name: 'Confirm: turn off AI' })).toBeVisible()
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5_100)
-      })
-      expect(screen.getByRole('button', { name: 'Turn off AI' })).toBeVisible()
-    } finally {
-      vi.useRealTimers()
-    }
+  it('switches the agent off with Save, keeping its settings, and on again the same way', async () => {
+    let state = CONFIGURED
+    const { sent } = settingsPage(() => state, {
+      'PUT /settings/ai': ({ body }) => {
+        state = { ...CONFIGURED, active: (body as { active: boolean }).active }
+        return { body: state }
+      },
+    })
+    const toggle = await screen.findByRole('switch', { name: 'Enabled' })
+    await userEvent.click(toggle)
+    expect(toggle).not.toBeChecked()
+    expect(sent('PUT /settings/ai')).toHaveLength(0) // nothing happens until Save
+    expect(screen.getByText('Unsaved changes in AI provider.')).toBeVisible()
+    await userEvent.click(saveButton())
+    expect(await screen.findByText('The agent is switched off')).toBeVisible()
+    expect(sent('PUT /settings/ai')).toEqual([
+      {
+        base_url: 'https://api.example.com/v1',
+        model: 'gpt-x',
+        instructions: 'The media stack lives on tank.',
+        active: false,
+      },
+    ])
+    expect(sent('DELETE /settings/ai')).toHaveLength(0)
+    expect(screen.getByLabelText('Base URL')).toHaveValue('https://api.example.com/v1') // nothing was forgotten
+    expect(screen.getByRole('switch', { name: 'Enabled' })).not.toBeChecked()
+
+    await userEvent.click(screen.getByRole('switch', { name: 'Enabled' }))
+    await userEvent.click(saveButton())
+    await vi.waitFor(() => expect(screen.queryByText('The agent is switched off')).not.toBeInTheDocument())
+    expect(sent('PUT /settings/ai')[1]).toMatchObject({ active: true })
+  })
+
+  it('shows the switch off for an agent that is off, and Reset puts a flipped switch back', async () => {
+    settingsPage({ ...CONFIGURED, active: false })
+    const toggle = await screen.findByRole('switch', { name: 'Enabled' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText('The agent is switched off')).toBeVisible()
+    await userEvent.click(toggle)
+    expect(saveButton()).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(toggle).not.toBeChecked()
+    expect(saveButton()).toBeDisabled()
+  })
+
+  it('disables the fields under the switch while it is off, as soon as it is flipped', async () => {
+    settingsPage({ ...CONFIGURED, models: ['gpt-x', 'gpt-y'], models_fetched_at: '2026-11-28T14:05:00Z' })
+    const toggle = await screen.findByRole('switch', { name: 'Enabled' })
+    const fields = () => [
+      screen.getByLabelText('Base URL'),
+      screen.getByLabelText('API key'),
+      screen.getByLabelText('Model'),
+      screen.getByLabelText('Instructions'),
+      screen.getByRole('button', { name: 'Refresh the model list' }),
+      screen.getByRole('button', { name: 'Test connection' }),
+      screen.getByRole('button', { name: 'Remove key' }),
+    ]
+    for (const field of fields()) expect(field).toBeEnabled()
+    await userEvent.click(toggle)
+    for (const field of fields()) expect(field).toBeDisabled()
+    expect(toggle).toBeEnabled()
+    expect(saveButton()).toBeEnabled() // switching off is itself a change to save
+    await userEvent.click(toggle)
+    for (const field of fields()) expect(field).toBeEnabled()
+  })
+
+  it('opens with the fields disabled when the agent is saved as off, and Reset keeps them so', async () => {
+    settingsPage({ ...CONFIGURED, active: false })
+    await screen.findByRole('switch', { name: 'Enabled' })
+    expect(screen.getByLabelText('Base URL')).toBeDisabled()
+    expect(screen.getByLabelText('Base URL')).toHaveValue('https://api.example.com/v1') // still shown
+    await userEvent.click(screen.getByRole('switch', { name: 'Enabled' }))
+    expect(screen.getByLabelText('Base URL')).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(screen.getByLabelText('Base URL')).toBeDisabled()
+  })
+
+  it('has no switch until a provider is saved', async () => {
+    settingsPage(aiSettings())
+    await screen.findByLabelText('Base URL')
+    expect(screen.queryByRole('switch', { name: 'Enabled' })).not.toBeInTheDocument()
   })
 
   it('shows a retryable error when settings cannot be loaded', async () => {
