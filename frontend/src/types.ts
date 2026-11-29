@@ -15,6 +15,8 @@ export type Capture = {
 }
 
 export type Host = {
+  /** The host's name in URLs: `local` is the host Vegapunk runs on. */
+  key?: string | null
   /** The server's clock; relative times are measured against it, not the browser's. */
   now: string
   hostname: string | null

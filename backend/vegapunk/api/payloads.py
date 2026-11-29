@@ -18,6 +18,7 @@ from vegapunk.api.queries import (
     z,
 )
 from vegapunk.capture.collectors import SOURCES
+from vegapunk.capture.hosts import LOCAL_HOST_ID, list_hosts
 
 # Docker's own rule for container names. A "/" can never appear, which matters because an
 # encoded slash is decoded before routing and could not be matched there anyway.
@@ -26,9 +27,10 @@ _ORDER = {"offline": 0, "degraded": 1, "unknown": 2, "online": 3}
 
 
 def _sources(
-    conn: sqlite3.Connection, *, interval: int, started_at: datetime, now: datetime
+    conn: sqlite3.Connection, host_id: int, *, interval: int, started_at: datetime, now: datetime
 ) -> dict:
-    rows = {r["source"]: r for r in conn.execute("SELECT * FROM capture_status")}
+    found = conn.execute("SELECT * FROM capture_status WHERE host_id = ?", (host_id,))
+    rows = {r["source"]: r for r in found}
     out = {}
     for name in SOURCES:
         row = rows.get(name)
@@ -44,15 +46,34 @@ def _sources(
     return out
 
 
-def host_payload(
-    conn: sqlite3.Connection, *, interval: int, started_at: datetime, now: datetime
-) -> dict:
-    facts = conn.execute("SELECT * FROM host WHERE id = 1").fetchone()
-    latest = conn.execute(
-        "SELECT * FROM host_metrics WHERE res = 0 ORDER BY ts DESC LIMIT 1"
-    ).fetchone()
-    statuses = [item(r, now=now, interval=interval)["status"] for r in live_container_rows(conn)]
+def hosts_payload(conn: sqlite3.Connection) -> dict:
+    """The hosts there are. One today; the list is what a screen for several would read."""
     return {
+        "items": [
+            {"key": row["key"], "hostname": row["hostname"], "os": row["os"]}
+            for row in list_hosts(conn)
+        ]
+    }
+
+
+def host_payload(
+    conn: sqlite3.Connection,
+    *,
+    interval: int,
+    started_at: datetime,
+    now: datetime,
+    host_id: int = LOCAL_HOST_ID,
+) -> dict:
+    facts = conn.execute("SELECT * FROM hosts WHERE id = ?", (host_id,)).fetchone()
+    latest = conn.execute(
+        "SELECT * FROM host_metrics WHERE host_id = ? AND res = 0 ORDER BY ts DESC LIMIT 1",
+        (host_id,),
+    ).fetchone()
+    statuses = [
+        item(r, now=now, interval=interval)["status"] for r in live_container_rows(conn, host_id)
+    ]
+    return {
+        "key": facts["key"] if facts else None,
         # The server's clock, so "4s ago" and uptime are right whatever the browser's says.
         "now": z(now),
         "hostname": facts["hostname"] if facts else None,
@@ -78,7 +99,7 @@ def host_payload(
         },
         "capture": {
             "interval_seconds": interval,
-            "sources": _sources(conn, interval=interval, started_at=started_at, now=now),
+            "sources": _sources(conn, host_id, interval=interval, started_at=started_at, now=now),
         },
     }
 
@@ -89,12 +110,14 @@ def _pct(used, total) -> float | None:
     return round(used / total * 100, 1)
 
 
-def host_metrics_payload(conn: sqlite3.Connection, *, range_: str, interval: int) -> dict:
+def host_metrics_payload(
+    conn: sqlite3.Connection, *, range_: str, interval: int, host_id: int = LOCAL_HOST_ID
+) -> dict:
     resolution, rows = series(
         conn,
         table="host_metrics",
-        key_sql="1 = 1",
-        key_params=(),
+        key_sql="host_id = ?",
+        key_params=(host_id,),
         columns=("cpu_pct", "mem_used", "mem_total", "disk_used", "disk_total"),
         range_=range_,
         raw_interval=interval,

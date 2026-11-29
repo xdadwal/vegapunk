@@ -29,14 +29,14 @@ def rows(conn, table):
 
 def test_host_records_are_stored_and_updated(conn):
     ingest(conn, T0, [FACTS, host_sample()])
-    host = conn.execute("SELECT * FROM host").fetchone()
+    host = conn.execute("SELECT * FROM hosts").fetchone()
     assert (host["hostname"], host["cpu_count"], host["mem_total"]) == ("nas", 8, 16_000)
     assert host["boot_time"] == (T0 - timedelta(days=3)).isoformat()
     sample = conn.execute("SELECT * FROM host_metrics").fetchone()
     assert (sample["res"], sample["ts"], sample["cpu_pct"]) == (0, int(T0.timestamp()), 10.0)
     newer_boot = T0 + timedelta(minutes=5)
     ingest(conn, T0 + timedelta(seconds=15), [host_sample(boot=newer_boot)])
-    host = conn.execute("SELECT * FROM host").fetchone()
+    host = conn.execute("SELECT * FROM hosts").fetchone()
     assert host["hostname"] == "nas"  # facts untouched by a sample
     assert host["boot_time"] == newer_boot.isoformat()
 
@@ -93,7 +93,9 @@ def test_ingesting_the_same_records_twice_changes_nothing(conn):
         ContainerSample("a", 5.0, 1, 2),
     ]
     ingest(conn, T0, records)
-    before = {t: rows(conn, t) for t in ("host", "host_metrics", "containers", "container_metrics")}
+    before = {
+        t: rows(conn, t) for t in ("hosts", "host_metrics", "containers", "container_metrics")
+    }
     ingest(conn, T0, records)
     assert {t: rows(conn, t) for t in before} == before
 

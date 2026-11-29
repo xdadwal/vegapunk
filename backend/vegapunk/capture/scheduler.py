@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from vegapunk.capture.collectors import Collector
+from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.capture.ingest import ingest
 from vegapunk.capture.rollup import prune, rollup
 from vegapunk.db import connect, transaction
@@ -30,8 +31,10 @@ class Scheduler:
         collectors: Sequence[Collector],
         interval: int,
         clock: Callable[[], datetime] = _utcnow,
+        host_id: int = LOCAL_HOST_ID,
     ) -> None:
         self._db_path = db_path
+        self._host_id = host_id  # the host these collectors read
         self._collectors = tuple(collectors)
         self._interval = interval
         self._clock = clock
@@ -64,21 +67,22 @@ class Scheduler:
             records = collector.collect(now)
         except Exception as exc:
             log.warning("Capture from %s failed: %s", collector.name, exc)
-            self._failed(conn, collector.name, now, str(exc) or type(exc).__name__)
+            self._failed(conn, self._host_id, collector.name, now, str(exc) or type(exc).__name__)
             return False
         try:
-            ingest(conn, now, records)
+            ingest(conn, now, records, host_id=self._host_id)
         except Exception as exc:
             log.exception("Capture from %s could not be stored", collector.name)
-            self._failed(conn, collector.name, now, f"Couldn't store data: {exc}")
+            self._failed(conn, self._host_id, collector.name, now, f"Couldn't store data: {exc}")
             return False
         with transaction(conn):
             conn.execute(
-                "INSERT INTO capture_status (source, last_attempt_at, last_success_at, last_error) "
-                "VALUES (?, ?, ?, NULL) ON CONFLICT (source) DO UPDATE SET "
+                "INSERT INTO capture_status "
+                "(host_id, source, last_attempt_at, last_success_at, last_error) "
+                "VALUES (?, ?, ?, ?, NULL) ON CONFLICT (host_id, source) DO UPDATE SET "
                 "last_attempt_at = excluded.last_attempt_at, "
                 "last_success_at = excluded.last_success_at, last_error = NULL",
-                (collector.name, now.isoformat(), now.isoformat()),
+                (self._host_id, collector.name, now.isoformat(), now.isoformat()),
             )
         return True
 
@@ -93,13 +97,16 @@ class Scheduler:
             log.exception("Capture maintenance failed")
 
     @staticmethod
-    def _failed(conn: sqlite3.Connection, source: str, now: datetime, error: str) -> None:
+    def _failed(
+        conn: sqlite3.Connection, host_id: int, source: str, now: datetime, error: str
+    ) -> None:
         with transaction(conn):
             conn.execute(
-                "INSERT INTO capture_status (source, last_attempt_at, last_success_at, last_error) "
-                "VALUES (?, ?, NULL, ?) ON CONFLICT (source) DO UPDATE SET "
+                "INSERT INTO capture_status "
+                "(host_id, source, last_attempt_at, last_success_at, last_error) "
+                "VALUES (?, ?, ?, NULL, ?) ON CONFLICT (host_id, source) DO UPDATE SET "
                 "last_attempt_at = excluded.last_attempt_at, last_error = excluded.last_error",
-                (source, now.isoformat(), error),
+                (host_id, source, now.isoformat(), error),
             )
 
     def _loop(self) -> None:

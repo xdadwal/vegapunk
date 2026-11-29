@@ -45,14 +45,16 @@ def set_status(conn, source, at, error=None):
     with transaction(conn):
         if error is None:
             conn.execute(
-                "INSERT INTO capture_status VALUES (?, ?, ?, NULL) ON CONFLICT (source) DO UPDATE "
+                "INSERT INTO capture_status (source, last_attempt_at, last_success_at, last_error) "
+                "VALUES (?, ?, ?, NULL) ON CONFLICT (host_id, source) DO UPDATE "
                 "SET last_attempt_at = excluded.last_attempt_at, "
                 "last_success_at = excluded.last_success_at, last_error = NULL",
                 (source, at.isoformat(), at.isoformat()),
             )
         else:
             conn.execute(
-                "INSERT INTO capture_status VALUES (?, ?, NULL, ?) ON CONFLICT (source) DO UPDATE "
+                "INSERT INTO capture_status (source, last_attempt_at, last_success_at, last_error) "
+                "VALUES (?, ?, NULL, ?) ON CONFLICT (host_id, source) DO UPDATE "
                 "SET last_attempt_at = excluded.last_attempt_at, last_error = excluded.last_error",
                 (source, at.isoformat(), error),
             )

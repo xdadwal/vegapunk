@@ -3,6 +3,7 @@
 import sqlite3
 from datetime import datetime
 
+from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.capture.status import container_status
 from vegapunk.timefmt import from_ts, z  # noqa: F401  (re-exported)
 
@@ -18,8 +19,8 @@ _WITH_LATEST_SAMPLE = (
 # A name can briefly belong to two live rows (an old container and its replacement). Only the
 # most recently seen one counts.
 _LIVE = (
-    "WHERE c.removed_at IS NULL AND c.id = (SELECT c2.id FROM containers c2 "
-    "WHERE c2.name = c.name AND c2.removed_at IS NULL "
+    "WHERE c.host_id = ? AND c.removed_at IS NULL AND c.id = (SELECT c2.id FROM containers c2 "
+    "WHERE c2.host_id = c.host_id AND c2.name = c.name AND c2.removed_at IS NULL "
     "ORDER BY c2.last_seen_at DESC, c2.first_seen_at DESC, c2.id DESC LIMIT 1)"
 )
 
@@ -48,22 +49,26 @@ def item(row: sqlite3.Row, *, now: datetime, interval: int, removed: bool = Fals
     }
 
 
-def live_container_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    return conn.execute(_WITH_LATEST_SAMPLE + _LIVE).fetchall()
+def live_container_rows(
+    conn: sqlite3.Connection, host_id: int = LOCAL_HOST_ID
+) -> list[sqlite3.Row]:
+    return conn.execute(_WITH_LATEST_SAMPLE + _LIVE, (host_id,)).fetchall()
 
 
-def container_row_by_name(conn: sqlite3.Connection, name: str) -> tuple[sqlite3.Row, bool] | None:
-    """The live container with this name, else the most recently seen removed one."""
+def container_row_by_name(
+    conn: sqlite3.Connection, name: str, host_id: int = LOCAL_HOST_ID
+) -> tuple[sqlite3.Row, bool] | None:
+    """The host's live container with this name, else its most recently seen removed one."""
     live = conn.execute(
-        _WITH_LATEST_SAMPLE + "WHERE c.name = ? AND c.removed_at IS NULL "
+        _WITH_LATEST_SAMPLE + "WHERE c.host_id = ? AND c.name = ? AND c.removed_at IS NULL "
         "ORDER BY c.last_seen_at DESC, c.first_seen_at DESC, c.id DESC LIMIT 1",
-        (name,),
+        (host_id, name),
     ).fetchone()
     if live is not None:
         return live, False
     gone = conn.execute(
-        _WITH_LATEST_SAMPLE + "WHERE c.name = ? AND c.removed_at IS NOT NULL "
+        _WITH_LATEST_SAMPLE + "WHERE c.host_id = ? AND c.name = ? AND c.removed_at IS NOT NULL "
         "ORDER BY c.last_seen_at DESC, c.id DESC LIMIT 1",
-        (name,),
+        (host_id, name),
     ).fetchone()
     return (gone, True) if gone is not None else None

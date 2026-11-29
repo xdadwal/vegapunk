@@ -139,7 +139,7 @@ def test_prune_never_touches_the_host_row_or_live_containers(conn):
     host(conn, T, 10)
     container(conn, T, 10)
     prune(conn, T + timedelta(days=400))
-    assert conn.execute("SELECT count(*) FROM host").fetchone()[0] == 1
+    assert conn.execute("SELECT count(*) FROM hosts").fetchone()[0] == 1
     assert conn.execute("SELECT count(*) FROM containers").fetchone()[0] == 1
 
 
