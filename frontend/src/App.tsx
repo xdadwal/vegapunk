@@ -10,6 +10,7 @@ import Containers from './pages/Containers'
 import FindingDetail from './pages/FindingDetail'
 import Findings from './pages/Findings'
 import History from './pages/History'
+import HostPage from './pages/Host'
 import LoadError from './pages/LoadError'
 import Overview from './pages/Overview'
 import Profile from './pages/Profile'
@@ -54,6 +55,7 @@ function AppRoutes() {
             <Route path="/agent/history" element={<History />} />
             <Route path="/containers" element={<Containers />} />
             <Route path="/containers/:name" element={<ContainerDetail />} />
+            <Route path="/hosts/:host" element={<HostPage />} />
             <Route path="/findings" element={<Findings />} />
             <Route path="/findings/:id" element={<FindingDetail />} />
             <Route path="/profile" element={<Profile />} />

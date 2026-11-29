@@ -102,7 +102,15 @@ export default function Overview() {
 
   return (
     <div className="page-stack">
-      <PageHeader title="Overview" description={description || undefined} />
+      <PageHeader
+        title="Overview"
+        description={description || undefined}
+        actions={
+          <Link className="vp-btn vp-btn-secondary" to="/hosts/local">
+            Host details
+          </Link>
+        }
+      />
       {host.error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
       <CaptureAlerts capture={h.capture} />
       <NeedsAttention list={findings.data} />
