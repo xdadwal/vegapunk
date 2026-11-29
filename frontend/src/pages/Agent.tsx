@@ -574,7 +574,7 @@ export default function Agent() {
           }
         >
           {switchedOff
-            ? 'Turn on “Is active?” in Settings to chat with the agent. Monitoring keeps working without it.'
+            ? 'Turn on “Enabled” in Settings to chat with the agent. Monitoring keeps working without it.'
             : 'Connect an AI provider to chat with the agent. Monitoring keeps working without it.'}
         </EmptyState>
       </div>

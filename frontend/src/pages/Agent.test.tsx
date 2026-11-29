@@ -498,7 +498,7 @@ describe('Agent page: the agent switched off', () => {
   it('says the agent is switched off, and where to turn it on', async () => {
     agentPage({ settings: { ...CONFIGURED, active: false } })
     expect(await screen.findByText('The agent is switched off')).toBeVisible()
-    expect(screen.getByText(/Turn on “Is active\?” in Settings to chat with the agent\./)).toBeVisible()
+    expect(screen.getByText(/Turn on “Enabled” in Settings to chat with the agent\./)).toBeVisible()
     expect(screen.getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/settings')
     expect(screen.queryByLabelText('Message the agent')).not.toBeInTheDocument()
   })

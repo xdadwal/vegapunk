@@ -277,7 +277,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
       {data.configured && data.active === false && (
         <Alert tone="info" title="The agent is switched off">
           Chat, the daily check and the background watch are paused, and nothing is sent to your AI provider. Its
-          settings are kept. Turn on “Is active?” and save to resume.
+          settings are kept. Turn on “Enabled” and save to resume.
         </Alert>
       )}
       {data.key_rejected_at && (
