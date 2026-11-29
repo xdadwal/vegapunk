@@ -55,6 +55,17 @@ const rows = () => {
     : []
 }
 
+describe('History: conversations about a host', () => {
+  it('says which host a conversation is about', async () => {
+    historyPage([
+      { ...ITEMS[0], host_key: 'local', host_name: 'Mac mini' },
+      { ...ITEMS[1], host_key: 'local', host_name: null },
+    ])
+    expect(await screen.findByText('About host: Mac mini')).toHaveClass('vp-service-meta')
+    expect(screen.getByText('About the host')).toBeVisible()
+  })
+})
+
 describe('History: conversations about a container', () => {
   it('says which container a conversation is about', async () => {
     historyPage([{ ...ITEMS[0], container_name: 'web' }, ITEMS[1]])

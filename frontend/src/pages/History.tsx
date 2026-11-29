@@ -148,6 +148,11 @@ export default function History() {
                     {c.finding_id === null && c.container_name && (
                       <div className="vp-service-meta">About container: {c.container_name}</div>
                     )}
+                    {c.finding_id === null && !c.container_name && c.host_key && (
+                      <div className="vp-service-meta">
+                        {c.host_name ? `About host: ${c.host_name}` : 'About the host'}
+                      </div>
+                    )}
                     <div className="vp-service-meta">
                       {formatDayTime(c.updated_at)} UTC
                       {c.answering && (

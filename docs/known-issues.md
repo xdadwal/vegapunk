@@ -28,7 +28,7 @@ CPU cores match only because Docker Desktop gives the VM every core. The **Stora
 
 On a Linux host the numbers are the machine's. That is the supported target, but it is **not yet verified on Linux** (see 2).
 
-The [install guide](install.md#docker-desktop-shows-the-wrong-memory-storage-or-host-name) now says that Docker Desktop reports the VM and that Storage is not meaningful there. Still open: a small note on the Overview when the host's OS is `Docker Desktop` (not done, awaiting a decision).
+The [install guide](install.md#docker-desktop-shows-the-wrong-memory-storage-or-host-name) now says that Docker Desktop reports the VM and that Storage is not meaningful there. The Host screen says so too, in a note shown when the host's OS is `Docker Desktop` (decided 2026-11-29), and the host can be renamed there. The host mounts do not change this: they are the VM's `/proc`, `/sys` and `/`. Reading the Mac or Windows machine itself would need something running on it outside Docker (a host agent, a native install, or SSH); that was considered on 2026-11-29 and left out. Still open: the same note on the Overview.
 
 ### 2. Not verified on a real Linux host
 

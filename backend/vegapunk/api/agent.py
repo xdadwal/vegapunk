@@ -17,6 +17,7 @@ from vegapunk.ai.operator import (
     UnknownContainer,
     UnknownConversation,
     UnknownFinding,
+    UnknownHost,
 )
 from vegapunk.api.security import AppHeader
 from vegapunk.auth.admin import Admin
@@ -42,6 +43,10 @@ ContainerName = Annotated[
 ]
 
 
+# A host's key, as `capture.hosts.KEY`.
+HostKey = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
+
+
 class ChatIn(BaseModel):
     message: Message
     conversation_id: str | None = None
@@ -49,6 +54,8 @@ class ChatIn(BaseModel):
     finding_id: FindingId | None = None
     # Ask about this container, by name. Ignored when `conversation_id` is given.
     container: ContainerName | None = None
+    # Ask about this host, by key. Ignored when `conversation_id` is given.
+    host: HostKey | None = None
 
 
 def _line(event: dict) -> bytes:
@@ -94,7 +101,7 @@ async def chat(body: ChatIn, request: Request, _: Admin_):
     # are proper HTTP errors before any response has started.
     try:
         answer = await operator.start_answer(
-            body.message, body.conversation_id, body.finding_id, body.container
+            body.message, body.conversation_id, body.finding_id, body.container, body.host
         )
     except OperatorOff:
         return JSONResponse(
@@ -106,6 +113,8 @@ async def chat(body: ChatIn, request: Request, _: Admin_):
         return _gone()
     except UnknownFinding:
         return JSONResponse({"detail": "That finding no longer exists."}, status_code=404)
+    except UnknownHost:
+        return JSONResponse({"detail": "That host no longer exists."}, status_code=404)
     except UnknownContainer:
         return JSONResponse({"detail": "That container no longer exists."}, status_code=404)
     return _stream(answer)

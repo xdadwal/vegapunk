@@ -88,7 +88,7 @@ export default function Overview() {
   const { host: hostSource, docker } = h.capture.sources
   const starting = !h.latest && [hostSource, docker].every((s) => !s.ok && !s.error && !s.last_success_at)
   const description = [
-    h.hostname,
+    h.name || h.hostname,
     h.os,
     h.docker_version && `Docker ${h.docker_version}`,
     h.boot_time && `up ${formatUptime(h.boot_time, now)}`,

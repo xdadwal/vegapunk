@@ -1,12 +1,16 @@
 import { CircleAlert, Cpu, Gauge, HardDrive, MemoryStick } from 'lucide-react'
 import { useState } from 'react'
+import type { FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
 
+import { ApiError } from '../api'
+import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { cx } from '../components/cx'
 import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
+import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
 import { Spinner } from '../components/Spinner'
@@ -36,6 +40,8 @@ import './overview.css'
 const MAX_LINES = 4
 const COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)']
 const HIGH = 90
+// What Docker reports as the operating system when it is Docker Desktop's own VM.
+const DOCKER_DESKTOP = 'Docker Desktop'
 
 function share(used: number, total: number): number | null {
   return total > 0 ? (used / total) * 100 : null
@@ -114,9 +120,60 @@ function Bar({ value, label }: { value: number; label: string }) {
 
 const rate = (value: number | null) => (value === null ? '—' : formatRate(value))
 
+type RenameProps = { host: string; current: string | null; reported: string | null; onDone: (saved: boolean) => void }
+
+/** Give the host a name of your own. The host reports its own, but that is not always the one
+ * you know it by: under Docker Desktop it is always "docker-desktop". */
+function RenameHost({ host, current, reported, onDone }: RenameProps) {
+  const { request } = useAuth()
+  const [name, setName] = useState(current ?? '')
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setFailure(null)
+    try {
+      await request(`/hosts/${encodeURIComponent(host)}`, { method: 'PUT', body: { name: name.trim() || null } })
+      onDone(true)
+    } catch (error) {
+      setFailure(error instanceof ApiError ? error.detail : "Couldn't reach the server.")
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="vp-card host-rename" onSubmit={save} noValidate>
+      <Input
+        label="Name for this host"
+        autoComplete="off"
+        maxLength={60}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        error={failure ?? undefined}
+        hint={
+          reported
+            ? `The host calls itself ${reported}. Leave this empty to show that.`
+            : "Leave this empty to show the host's own name."
+        }
+      />
+      <div className="host-rename-actions">
+        <Button type="submit" variant="primary" loading={busy}>
+          Save
+        </Button>
+        <Button disabled={busy} onClick={() => onDone(false)}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 export default function HostPage() {
   const { host: key = '' } = useParams()
   const [range, setRange] = useState<RangeId>('1h')
+  const [renaming, setRenaming] = useState(false)
   const base = `/hosts/${encodeURIComponent(key)}`
   const host = usePolling<Host>(base)
   const detail = usePolling<HostDetail>(`${base}/detail`)
@@ -176,6 +233,7 @@ export default function HostPage() {
   const dateAxis = range === '7d' || range === '30d'
   const swapShare = d?.swap ? share(d.swap.used, d.swap.total) : null
   const facts = [
+    ...(h.name ? [{ term: 'Name', value: h.name }] : []),
     { term: 'Host name', value: h.hostname, mono: true },
     { term: 'Operating system', value: h.os },
     { term: 'Kernel', value: h.kernel, mono: true },
@@ -192,7 +250,38 @@ export default function HostPage() {
 
   return (
     <div className="page-stack">
-      <PageHeader title={h.hostname ?? 'Host'} mono={Boolean(h.hostname)} description={h.os ?? undefined} />
+      <PageHeader
+        title={h.name || h.hostname || 'Host'}
+        mono={!h.name && Boolean(h.hostname)}
+        description={[h.name ? h.hostname : null, h.os].filter(Boolean).join(' · ') || undefined}
+        actions={
+          <>
+            <Button onClick={() => setRenaming(true)}>Rename</Button>
+            {/* One conversation per host: carry it on if it exists, otherwise start it. */}
+            <Link
+              className="vp-btn vp-btn-secondary"
+              to={
+                h.conversation_id
+                  ? `/agent?c=${encodeURIComponent(h.conversation_id)}`
+                  : `/agent?host=${encodeURIComponent(key)}`
+              }
+            >
+              {h.conversation_id ? 'Continue with the agent' : 'Ask agent about this host'}
+            </Link>
+          </>
+        }
+      />
+      {renaming && (
+        <RenameHost
+          host={key}
+          current={h.name ?? null}
+          reported={h.hostname}
+          onDone={(saved) => {
+            setRenaming(false)
+            if (saved) void host.reload()
+          }}
+        />
+      )}
       {host.error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
       <CaptureAlerts capture={h.capture} />
       {d?.error && (
@@ -204,6 +293,13 @@ export default function HostPage() {
         <Alert tone="info" title="Only the totals are captured">
           Filesystems, disks, network, load and temperatures need the host mounted read-only into Vegapunk. The install
           guide has the three lines to add to compose.yaml.
+        </Alert>
+      )}
+      {h.os === DOCKER_DESKTOP && (
+        <Alert tone="info" title="This is Docker Desktop's virtual machine, not your computer">
+          Docker Desktop runs containers inside a small Linux machine of its own, and that machine is all Vegapunk can
+          see. The name, processor, memory, filesystems, disks and network on this page are its, not your
+          computer&apos;s. What each container uses is real. Rename the host to show your computer&apos;s name.
         </Alert>
       )}
       <RangeTabs value={range} onChange={setRange} />

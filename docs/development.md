@@ -269,6 +269,6 @@ These are open items in [known-issues.md](known-issues.md) that are well defined
 - **Verify on a real Linux host** (known issue 2). Install with the `DOCKER_GID` line, check the Overview's figures against the machine, and report what you find. No code needed.
 - **Make the watch thresholds tunable** (known issue 7). They are constants in `backend/vegapunk/watch/rules.py`. This needs a short design discussion first (which settings, where in Settings).
 - **Try other models and providers** (known issues 6 and 8): a hosted provider or Ollama, for chat and for findings. Report how they handle the tools and the findings' JSON schema.
-- **Note on the Overview for Docker Desktop** (known issue 1): a small note when the host's OS is Docker Desktop. It is awaiting a decision, so propose wording in an issue first.
+- **Note on the Overview for Docker Desktop** (known issue 1): the Host screen has the note (`pages/Host.tsx`); the Overview does not yet.
 - **Check the pages in a browser** (known issue 3): the drawer, charts at phone width, and keyboard use of the account menu and chart.
 - **The backend test warning** (known issue 5): the deprecation warning from Starlette's test client in every run.

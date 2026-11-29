@@ -17,6 +17,10 @@ export type Capture = {
 export type Host = {
   /** The host's name in URLs: `local` is the host Vegapunk runs on. */
   key?: string | null
+  /** The administrator's own name for the host, shown instead of `hostname` when set. */
+  name?: string | null
+  /** The conversation with the agent about this host, if one was started (by-key route only). */
+  conversation_id?: string | null
   /** The server's clock; relative times are measured against it, not the browser's. */
   now: string
   hostname: string | null
@@ -130,7 +134,15 @@ export type Step = { id?: string; label: string; status: StepStatus }
 
 /** One line of the chat stream. */
 export type ChatEvent =
-  | { type: 'conversation'; id: string; title: string; finding_id: number | null; container_name?: string | null }
+  | {
+      type: 'conversation'
+      id: string
+      title: string
+      finding_id: number | null
+      container_name?: string | null
+      host_key?: string | null
+      host_name?: string | null
+    }
   | { type: 'text'; text: string }
   | { type: 'step'; id: string; label: string; status: StepStatus }
   | { type: 'done'; usage: { input_tokens: number; output_tokens: number } }
@@ -147,6 +159,10 @@ export type Conversation = {
   /** The container the conversation is about, when it was started from one (null once that
    * container's history is pruned). */
   container_name?: string | null
+  /** The host the conversation is about, when it was started from one: its key for links, and
+   * what it is called (null if it has reported no name yet). */
+  host_key?: string | null
+  host_name?: string | null
   /** The agent is answering in it right now; the answer can be followed at `/stream`. */
   answering?: boolean
 }

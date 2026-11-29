@@ -50,7 +50,7 @@ def hosts_payload(conn: sqlite3.Connection) -> dict:
     """The hosts there are. One today; the list is what a screen for several would read."""
     return {
         "items": [
-            {"key": row["key"], "hostname": row["hostname"], "os": row["os"]}
+            {"key": row["key"], "name": row["name"], "hostname": row["hostname"], "os": row["os"]}
             for row in list_hosts(conn)
         ]
     }
@@ -74,6 +74,8 @@ def host_payload(
     ]
     return {
         "key": facts["key"] if facts else None,
+        # The administrator's own name for the host, shown instead of `hostname` when set.
+        "name": facts["name"] if facts else None,
         # The server's clock, so "4s ago" and uptime are right whatever the browser's says.
         "now": z(now),
         "hostname": facts["hostname"] if facts else None,

@@ -77,3 +77,14 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.host-rename {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.host-rename-actions {
+  display: flex;
+  gap: var(--space-2);
+}

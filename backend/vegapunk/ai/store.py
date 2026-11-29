@@ -225,15 +225,16 @@ def add_conversation(
     now: datetime,
     finding_id: int | None = None,
     container_id: str | None = None,
+    host_id: int | None = None,
 ) -> None:
-    """Add a conversation, linked to a finding when `finding_id` is given, or to a container
-    when `container_id` (its Docker id) is. A finding or a container has at most one
-    conversation: a second one raises `sqlite3.IntegrityError`."""
+    """Add a conversation, linked to a finding when `finding_id` is given, to a container
+    when `container_id` (its Docker id) is, or to a host when `host_id` is. Each of those
+    has at most one conversation: a second one raises `sqlite3.IntegrityError`."""
     with transaction(conn):
         conn.execute(
             "INSERT INTO conversations (id, title, created_at, updated_at, finding_id, "
-            "container_id) VALUES (?, ?, ?, ?, ?, ?)",
-            (id, title, now.isoformat(), now.isoformat(), finding_id, container_id),
+            "container_id, host_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (id, title, now.isoformat(), now.isoformat(), finding_id, container_id, host_id),
         )
 
 
@@ -244,9 +245,9 @@ def touch_conversation(conn: sqlite3.Connection, id: str, now: datetime) -> None
 
 _SELECT = (
     "SELECT c.id, c.title, c.updated_at, c.finding_id, f.title AS finding_title, "
-    "k.name AS container_name "
+    "k.name AS container_name, h.key AS host_key, COALESCE(h.name, h.hostname) AS host_name "
     "FROM conversations c LEFT JOIN findings f ON f.id = c.finding_id "
-    "LEFT JOIN containers k ON k.id = c.container_id"
+    "LEFT JOIN containers k ON k.id = c.container_id LEFT JOIN hosts h ON h.id = c.host_id"
 )
 
 
@@ -259,6 +260,9 @@ def _item(row: sqlite3.Row) -> dict:
         "finding_title": row["finding_title"],
         # The container the conversation is about, by name (None once its row is pruned).
         "container_name": row["container_name"],
+        # The host the conversation is about: its key for links, and what it is called.
+        "host_key": row["host_key"],
+        "host_name": row["host_name"],
     }
 
 
@@ -281,6 +285,12 @@ def conversation_for_finding(conn: sqlite3.Connection, finding_id: int) -> dict 
 def conversation_for_container(conn: sqlite3.Connection, container_id: str) -> dict | None:
     """The conversation linked to this container (by Docker id), if there is one."""
     row = conn.execute(f"{_SELECT} WHERE c.container_id = ?", (container_id,)).fetchone()
+    return _item(row) if row else None
+
+
+def conversation_for_host(conn: sqlite3.Connection, host_id: int) -> dict | None:
+    """The conversation linked to this host, if there is one."""
+    row = conn.execute(f"{_SELECT} WHERE c.host_id = ?", (host_id,)).fetchone()
     return _item(row) if row else None
 
 

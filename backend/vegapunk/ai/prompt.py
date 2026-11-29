@@ -81,6 +81,11 @@ running a command nobody asked about or that the fix does not need.
 def _host_line(host: dict | None) -> str | None:
     facts = host or {}
     name, os_name = facts.get("hostname"), facts.get("os")
+    given = facts.get("name")  # the administrator's own name for the host
+    if given and name and given != name:
+        detail = f"it reports its name as {name}" + (f"; {os_name}" if os_name else "")
+        return f"Host: {given} ({detail})"
+    name = given or name
     if not name:
         return None
     return f"Host: {name} ({os_name})" if os_name else f"Host: {name}"
@@ -97,6 +102,7 @@ def build_system_prompt(
     instructions: str,
     finding: dict | None = None,
     container: dict | None = None,
+    about_host: bool = False,
 ) -> str:
     """The fixed rules, the host's name and OS when known, and the administrator's own
     instructions about this host when there are any. With `finding` (from
@@ -111,8 +117,16 @@ def build_system_prompt(
         parts.append(_finding_section(finding))
     if container is not None:
         parts.append(_container_section(container))
+    if about_host:
+        parts.append(_ABOUT_HOST)
     return "\n\n".join(p for p in parts if p)
 
+
+_ABOUT_HOST = """\
+This conversation is about the host itself. The administrator opened it from the host's \
+page, so "it", "this host" or a question that names no container means the host: its CPU, \
+memory, load, filesystems, disks, network and temperatures. Read them with host_overview, \
+host_details, host_metrics and host_history before you answer about them."""
 
 _STATUS = {"open": "Needs you (open)", "resolved": "Resolved", "reviewed": "Reviewed"}
 _TRIGGER = {"scheduled": "scheduled check", "watch": "background watch"}

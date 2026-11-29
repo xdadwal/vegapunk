@@ -1,7 +1,9 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 
+from vegapunk.ai.store import conversation_for_host
 from vegapunk.api.metrics import Range
 from vegapunk.api.payloads import (
     host_detail_payload,
@@ -13,7 +15,7 @@ from vegapunk.api.payloads import (
 )
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
-from vegapunk.capture.hosts import host_by_key
+from vegapunk.capture.hosts import clean_name, host_by_key, rename_host
 
 router = APIRouter(prefix="/api")
 Admin_ = Annotated[Admin, Depends(require_admin)]
@@ -50,15 +52,39 @@ def hosts(conn: Db, _: Admin_) -> dict:
     return hosts_payload(conn)
 
 
-@router.get("/hosts/{key}")
-def one_host(key: str, conn: Db, request: Request, _: Admin_) -> dict:
-    return host_payload(
+def _one_host(conn, request: Request, host_id: int) -> dict:
+    payload = host_payload(
         conn,
         interval=request.app.state.settings.capture_interval,
         started_at=request.app.state.started_at,
         now=utcnow(),
-        host_id=_host_id(conn, key),
+        host_id=host_id,
     )
+    # The conversation with the agent about this host, if one was started. Added here and not
+    # in the payload, which the agent's own tools also read.
+    asked = conversation_for_host(conn, host_id)
+    return {**payload, "conversation_id": asked["id"] if asked else None}
+
+
+@router.get("/hosts/{key}")
+def one_host(key: str, conn: Db, request: Request, _: Admin_) -> dict:
+    return _one_host(conn, request, _host_id(conn, key))
+
+
+class HostIn(BaseModel):
+    # What to call the host on screen. Empty or null goes back to the host's own name.
+    name: str | None = None
+
+
+@router.put("/hosts/{key}")
+def rename(key: str, body: HostIn, conn: Db, request: Request, _: Admin_) -> dict:
+    host_id = _host_id(conn, key)
+    try:
+        name = clean_name(body.name)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    rename_host(conn, host_id, name)
+    return _one_host(conn, request, host_id)
 
 
 @router.get("/hosts/{key}/metrics")

@@ -225,6 +225,8 @@ def test_conversation_list_is_newest_first(conn):
         "finding_id",
         "finding_title",
         "container_name",
+        "host_key",
+        "host_name",
     }
     assert (items[0]["finding_id"], items[0]["finding_title"]) == (None, None)
     assert items[0]["container_name"] is None

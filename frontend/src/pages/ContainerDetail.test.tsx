@@ -124,7 +124,10 @@ describe('Container detail', () => {
     })
     renderApp('/containers/my-app_1.web')
     expect(await screen.findByRole('heading', { level: 1, name: 'my-app_1.web' })).toBeVisible()
-    expect(fetchMock).toHaveBeenCalledWith('/api/containers/my-app_1.web?range=1h', expect.anything())
+    // The heading comes from the address, so it can be on screen before the request is made.
+    await vi.waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/api/containers/my-app_1.web?range=1h', expect.anything()),
+    )
   })
 
   it('shows a not-found state for an unknown name', async () => {
