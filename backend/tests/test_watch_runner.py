@@ -122,9 +122,9 @@ def check_row(settings) -> dict:
     return rows(settings, "SELECT * FROM check_settings WHERE id = 1")[0]
 
 
-def set_check(settings, *, enabled=True, hour=2, last_run_at=None, watch=True):
+def set_check(settings, *, enabled=True, hour=2, last_run_at=None, watch=True, minute=0):
     def write(c):
-        save_check_settings(c, enabled, hour, watch_enabled=watch)
+        save_check_settings(c, enabled, hour, watch_enabled=watch, minute=minute)
         c.execute(
             "UPDATE check_settings SET last_run_at = ? WHERE id = 1",
             (last_run_at.isoformat() if last_run_at else None,),
@@ -640,6 +640,24 @@ def test_on_a_fresh_install_the_first_tick_records_the_time_and_runs_nothing(wor
     run(runner(world, inv, clock).tick())
     assert inv.calls == []
     assert datetime.fromisoformat(check_row(world)["last_run_at"]) == clock()
+
+
+def test_the_daily_check_can_start_on_the_half_hour(world, signals):
+    set_check(world, hour=2, minute=30, last_run_at=T0 - timedelta(hours=10))
+    clock, inv = Clock(T0.replace(hour=2, minute=0, second=5)), Investigator([])
+
+    async def go():
+        r = runner(world, inv, clock)
+        await r.tick()
+        assert inv.calls == []  # 02:00 is not its time
+        clock.at = T0.replace(hour=2, minute=29, second=55)
+        await r.tick()
+        assert inv.calls == []
+        clock.at = T0.replace(hour=2, minute=30, second=5)
+        await r.tick()
+        assert len(inv.calls) == 1
+
+    run(go())
 
 
 def test_the_daily_check_runs_at_the_first_tick_at_or_after_the_hour_once_a_day(world, signals):

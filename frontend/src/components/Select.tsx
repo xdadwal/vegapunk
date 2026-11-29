@@ -8,10 +8,11 @@ type Option = { value: string; label: string }
 type Props = Omit<SelectHTMLAttributes<HTMLSelectElement>, 'children'> & {
   label: string
   options: Option[]
+  hint?: string
 }
 
 /** A labelled native dropdown for a short, fixed list. */
-export function Select({ label, options, className, id, ...rest }: Props) {
+export function Select({ label, options, hint, className, id, ...rest }: Props) {
   const generated = useId()
   const fieldId = id ?? generated
   return (
@@ -20,7 +21,12 @@ export function Select({ label, options, className, id, ...rest }: Props) {
         {label}
       </label>
       <div className="vp-select-wrap">
-        <select {...rest} id={fieldId} className="vp-input vp-select">
+        <select
+          aria-describedby={hint ? `${fieldId}-hint` : undefined}
+          {...rest}
+          id={fieldId}
+          className="vp-input vp-select"
+        >
           {options.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
@@ -28,6 +34,11 @@ export function Select({ label, options, className, id, ...rest }: Props) {
           ))}
         </select>
       </div>
+      {hint && (
+        <div id={`${fieldId}-hint`} className="vp-hint">
+          {hint}
+        </div>
+      )}
     </div>
   )
 }

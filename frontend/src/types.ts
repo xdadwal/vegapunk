@@ -216,6 +216,7 @@ export type FindingItem = {
 export type FindingChecks = {
   enabled: boolean
   hour: number
+  minute?: number
   watch_enabled: boolean
   last_run_at: string | null
   last_error: string | null
@@ -233,4 +234,5 @@ export type FindingDetail = FindingItem & {
   evidence: EvidenceLine[]
 }
 
-export type CheckSettings = { enabled: boolean; hour: number; watch_enabled: boolean }
+/** The daily check starts at `hour`:`minute` UTC; `minute` is 0 or 30. */
+export type CheckSettings = { enabled: boolean; hour: number; minute?: number; watch_enabled: boolean }

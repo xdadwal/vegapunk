@@ -39,8 +39,9 @@ class FindingDraft:
 @dataclass(frozen=True)
 class CheckSettings:
     enabled: bool  # the daily check
-    hour: int
+    hour: int  # when it starts, in UTC
     watch_enabled: bool  # signal-triggered investigations
+    minute: int = 0  # 0 or 30
 
 
 def upsert_finding(
@@ -170,24 +171,34 @@ def open_count(conn: sqlite3.Connection) -> int:
 
 def load_check_settings(conn: sqlite3.Connection) -> CheckSettings:
     row = conn.execute(
-        "SELECT enabled, hour, watch_enabled FROM check_settings WHERE id = 1"
+        "SELECT enabled, hour, minute, watch_enabled FROM check_settings WHERE id = 1"
     ).fetchone()
     return CheckSettings(
-        enabled=bool(row["enabled"]), hour=row["hour"], watch_enabled=bool(row["watch_enabled"])
+        enabled=bool(row["enabled"]),
+        hour=row["hour"],
+        watch_enabled=bool(row["watch_enabled"]),
+        minute=row["minute"],
     )
 
 
 def save_check_settings(
-    conn: sqlite3.Connection, enabled: bool, hour: int, watch_enabled: bool = True
+    conn: sqlite3.Connection,
+    enabled: bool,
+    hour: int,
+    watch_enabled: bool = True,
+    minute: int = 0,
 ) -> None:
     if isinstance(hour, bool) or not isinstance(hour, int) or not 0 <= hour <= 23:
         raise ValueError("Hour must be a whole number from 0 to 23.")
+    if isinstance(minute, bool) or minute not in (0, 30):
+        raise ValueError("Minute must be 0 or 30.")
     if not isinstance(watch_enabled, bool):
         raise ValueError("The watch switch must be true or false.")
     with transaction(conn):
         conn.execute(
-            "UPDATE check_settings SET enabled = ?, hour = ?, watch_enabled = ? WHERE id = 1",
-            (int(enabled), hour, int(watch_enabled)),
+            "UPDATE check_settings SET enabled = ?, hour = ?, minute = ?, watch_enabled = ? "
+            "WHERE id = 1",
+            (int(enabled), hour, minute, int(watch_enabled)),
         )
 
 
@@ -284,11 +295,12 @@ class CheckState:
     watch_enabled: bool
     last_run_at: datetime | None
     last_error: str | None
+    minute: int = 0
 
 
 def load_check_state(conn: sqlite3.Connection) -> CheckState:
     row = conn.execute(
-        "SELECT enabled, hour, watch_enabled, last_run_at, last_error "
+        "SELECT enabled, hour, minute, watch_enabled, last_run_at, last_error "
         "FROM check_settings WHERE id = 1"
     ).fetchone()
     last = row["last_run_at"]
@@ -298,6 +310,7 @@ def load_check_state(conn: sqlite3.Connection) -> CheckState:
         watch_enabled=bool(row["watch_enabled"]),
         last_run_at=datetime.fromisoformat(last) if last else None,
         last_error=row["last_error"],
+        minute=row["minute"],
     )
 
 

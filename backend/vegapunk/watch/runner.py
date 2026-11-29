@@ -292,7 +292,7 @@ class Runner:
             return False
         if now - check.last_run_at > timedelta(hours=24):
             return True  # the server was down at the hour: catch up once
-        mark = now.replace(hour=check.hour, minute=0, second=0, microsecond=0)
+        mark = now.replace(hour=check.hour, minute=check.minute, second=0, microsecond=0)
         # Only when this process was up at the hour; a later start waits for the catch-up.
         first = self._first_tick or now
         return first <= mark <= now and check.last_run_at < mark
