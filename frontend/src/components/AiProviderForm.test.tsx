@@ -237,6 +237,13 @@ describe('AiProviderForm', () => {
     expect(sent('PUT /settings/ai')[0]).not.toHaveProperty('active')
   })
 
+  it('says what to type for the model while no list is known', async () => {
+    renderForm(aiSettings())
+    expect(await field('Model')).toHaveAccessibleDescription(
+      'The model’s name as your server knows it. Test connection lists the ones it offers.',
+    )
+  })
+
   it('uses the submit label it is given', async () => {
     renderForm(aiSettings(), {}, { submitLabel: 'Save and continue' })
     expect(await screen.findByRole('button', { name: 'Save and continue' })).toBeVisible()

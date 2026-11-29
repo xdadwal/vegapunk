@@ -21,7 +21,7 @@ describe('Finding detail', () => {
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
     expect(within(crumbs).getByRole('link', { name: 'Findings' })).toHaveAttribute('href', '/findings')
     expect(within(crumbs).getByText('web · web')).toBeVisible()
-    expect(screen.getByText(/^on web · since 3:00 PM UTC · Found by background watch$/)).toBeVisible()
+    expect(screen.getByText(/^on web · since 3:00 PM UTC · Found by investigation$/)).toBeVisible()
     for (const name of ['Diagnosis', 'Evidence', 'Suggested fix']) {
       expect(screen.getByRole('heading', { level: 2, name })).toBeVisible()
     }

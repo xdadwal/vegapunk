@@ -211,7 +211,7 @@ def test_the_finding_section_has_every_field_after_the_usual_prompt():
         "Web keeps restarting",
         "1:44 PM UTC",
         "3:12 PM UTC",
-        "background watch",
+        "investigation",
         "It runs out of memory and is killed.",
         "Raise its memory limit.",
         "- log, 3:11 PM UTC on 27 Nov 2026: FATAL: out of memory",

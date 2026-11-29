@@ -70,3 +70,20 @@ body {
 .vp-root .vp-field:has(.vp-input:disabled) > .vp-hint {
   opacity: 0.5;
 }
+
+/* A switch with a line under it saying what it does. The line starts under the label, past
+   the switch itself (36px wide, then the gap). */
+.vp-root .vp-switch-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.vp-root .vp-switch-hint {
+  padding-left: calc(36px + var(--space-3));
+}
+
+.vp-root .vp-switch-block:has(.vp-switch:disabled) .vp-label,
+.vp-root .vp-switch-block:has(.vp-switch:disabled) .vp-hint {
+  opacity: 0.5;
+}

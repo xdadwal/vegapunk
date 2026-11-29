@@ -91,7 +91,7 @@ export default function FindingDetail() {
   const status: FindingStatus = reviewed === data.id && data.status === 'open' ? 'reviewed' : data.status
   const badge = BADGE[status]
   const firstWord = data.title.split(/\s+/)[0]
-  const trigger = data.trigger === 'scheduled' ? 'scheduled check' : 'background watch'
+  const trigger = data.trigger === 'scheduled' ? 'scheduled check' : 'investigation'
   const hasLog = data.evidence.some((line) => line.source === 'log')
 
   return (
