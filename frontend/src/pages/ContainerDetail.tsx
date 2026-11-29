@@ -63,6 +63,19 @@ export default function ContainerDetail() {
   }
 
   const now = data ? new Date(data.now) : null
+  // One conversation per container: carry it on if it exists, otherwise start it.
+  const askAgent = data && (
+    <Link
+      className="vp-btn vp-btn-secondary"
+      to={
+        data.conversation_id
+          ? `/agent?c=${encodeURIComponent(data.conversation_id)}`
+          : `/agent?container=${encodeURIComponent(name)}`
+      }
+    >
+      {data.conversation_id ? 'Continue with the agent' : 'Ask agent about this container'}
+    </Link>
+  )
   const running = !data?.removed && data?.state === 'running'
   const facts = data
     ? [
@@ -87,7 +100,13 @@ export default function ContainerDetail() {
 
   return (
     <div className="page-stack">
-      <PageHeader title={name} mono breadcrumbs={crumbs} meta={data && <StatusBadge status={data.status} />} />
+      <PageHeader
+        title={name}
+        mono
+        breadcrumbs={crumbs}
+        meta={data && <StatusBadge status={data.status} />}
+        actions={askAgent}
+      />
       <RangeTabs value={range} onChange={setRange} />
 
       {loading || !data || !now ? (

@@ -73,6 +73,8 @@ export type ContainerMetrics = {
 }
 
 export type ContainerDetail = ContainerItem & {
+  /** The conversation with the agent about this container, if one was started. */
+  conversation_id: string | null
   now: string
   metrics: ContainerMetrics
 }
@@ -83,7 +85,7 @@ export type Step = { id?: string; label: string; status: StepStatus }
 
 /** One line of the chat stream. */
 export type ChatEvent =
-  | { type: 'conversation'; id: string; title: string; finding_id: number | null }
+  | { type: 'conversation'; id: string; title: string; finding_id: number | null; container_name?: string | null }
   | { type: 'text'; text: string }
   | { type: 'step'; id: string; label: string; status: StepStatus }
   | { type: 'done'; usage: { input_tokens: number; output_tokens: number } }
@@ -97,6 +99,9 @@ export type Conversation = {
   updated_at: string
   finding_id: number | null
   finding_title: string | null
+  /** The container the conversation is about, when it was started from one (null once that
+   * container's history is pruned). */
+  container_name?: string | null
   /** The agent is answering in it right now; the answer can be followed at `/stream`. */
   answering?: boolean
 }

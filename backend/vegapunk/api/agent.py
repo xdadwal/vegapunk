@@ -14,6 +14,7 @@ from vegapunk.ai.operator import (
     Answer,
     OperatorBusy,
     OperatorOff,
+    UnknownContainer,
     UnknownConversation,
     UnknownFinding,
 )
@@ -35,11 +36,19 @@ Message = Annotated[
 FindingId = Annotated[StrictInt, Field(ge=1, le=2**63 - 1)]  # SQLite's integer range
 
 
+# Docker's own rule for a container name (as `api.payloads.NAME`), and no longer than it allows.
+ContainerName = Annotated[
+    str, StringConstraints(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$", max_length=255)
+]
+
+
 class ChatIn(BaseModel):
     message: Message
     conversation_id: str | None = None
     # Ask about this finding. Ignored when `conversation_id` is given.
     finding_id: FindingId | None = None
+    # Ask about this container, by name. Ignored when `conversation_id` is given.
+    container: ContainerName | None = None
 
 
 def _line(event: dict) -> bytes:
@@ -84,7 +93,9 @@ async def chat(body: ChatIn, request: Request, _: Admin_):
     # Every check that can fail happens before the answer's first event, so those failures
     # are proper HTTP errors before any response has started.
     try:
-        answer = await operator.start_answer(body.message, body.conversation_id, body.finding_id)
+        answer = await operator.start_answer(
+            body.message, body.conversation_id, body.finding_id, body.container
+        )
     except OperatorOff:
         return JSONResponse(
             {"detail": "Connect an AI provider first.", "code": "ai_off"}, status_code=409
@@ -95,6 +106,8 @@ async def chat(body: ChatIn, request: Request, _: Admin_):
         return _gone()
     except UnknownFinding:
         return JSONResponse({"detail": "That finding no longer exists."}, status_code=404)
+    except UnknownContainer:
+        return JSONResponse({"detail": "That container no longer exists."}, status_code=404)
     return _stream(answer)
 
 

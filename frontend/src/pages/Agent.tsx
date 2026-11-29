@@ -17,7 +17,7 @@ import { Textarea } from '../components/Textarea'
 import { applyEvent, finish, fromStored } from '../chatState'
 import type { Msg } from '../chatState'
 import { formatClock } from '../format'
-import type { AiSettings, ChatEvent, ConversationDetail, FindingDetail } from '../types'
+import type { AiSettings, ChatEvent, ContainerDetail, ConversationDetail, FindingDetail } from '../types'
 import { usePolling } from '../usePolling'
 import './agent.css'
 import './overview.css'
@@ -25,6 +25,7 @@ import './overview.css'
 const MAX_MESSAGE = 4_000
 // The server gives the agent the finding itself, so the question need not repeat it.
 const STARTER = "What's going on here, and what should I check first?"
+const CONTAINER_STARTER = "What's going on with this container, and what should I check first?"
 const BUSY = 'The agent is already answering. Wait for it to finish.'
 const THINKING: Msg = { role: 'assistant', text: '', steps: [], status: 'thinking' }
 const STOPPED: ChatEvent = { type: 'error', code: 'stopped', message: 'Stopped.' }
@@ -35,8 +36,17 @@ type Loaded =
   | { id: string; kind: 'gone' }
   | { id: string; kind: 'error'; detail: string }
 type Notice = { tone: 'warning' | 'danger'; text: string }
-/** The finding the conversation on screen is about. `title` is null when the server doesn't know it. */
-type About = { id: string; title: string | null }
+/** What the conversation on screen is about: a finding (`title` is null when the server doesn't
+ * know it) or a container. */
+type About = { kind: 'finding'; id: string; title: string | null } | { kind: 'container'; name: string }
+
+/** What a stored conversation or a chat event says the conversation is about. */
+function aboutOf(link: { finding_id: number | null; finding_title?: string | null; container_name?: string | null }) {
+  if (link.finding_id != null)
+    return { kind: 'finding', id: String(link.finding_id), title: link.finding_title ?? null } satisfies About
+  if (link.container_name) return { kind: 'container', name: link.container_name } satisfies About
+  return null
+}
 
 /** A finding id as the chat API takes it: a positive integer, or nothing. */
 function findingNumber(id: string): number | undefined {
@@ -77,6 +87,7 @@ export default function Agent() {
   const [params, setParams] = useSearchParams()
   const cParam = params.get('c')
   const aboutParam = params.get('about')
+  const containerParam = params.get('container')
   const settings = usePolling<AiSettings>('/settings/ai', { intervalMs: 30_000 })
 
   const [messages, setMessages] = useState<Msg[]>([])
@@ -119,9 +130,7 @@ export default function Agent() {
         if (ignore) return
         const stored = fromStored(detail.messages)
         setMessages(detail.answering ? [...stored, THINKING] : stored)
-        setAbout(
-          detail.finding_id != null ? { id: String(detail.finding_id), title: detail.finding_title ?? null } : null,
-        )
+        setAbout(aboutOf(detail))
         setLoaded({ id: cParam, kind: 'ok', unavailable: !detail.available })
         if (detail.answering) following = followRef.current(cParam)
       },
@@ -156,7 +165,7 @@ export default function Agent() {
           setParams({ c: finding.conversation_id }, { replace: true })
           return
         }
-        setAbout({ id: String(finding.id), title: finding.title })
+        setAbout({ kind: 'finding', id: String(finding.id), title: finding.title })
         if (!hasSent.current) setDraft((current) => (current === '' ? STARTER : current))
         setParams(
           (current) => {
@@ -176,6 +185,37 @@ export default function Agent() {
       ignore = true
     }
   }, [aboutParam, cParam, setParams])
+
+  // Arriving from a container (?container=<name>): the same, for that container.
+  useEffect(() => {
+    if (!containerParam || cParam || aboutParam) return
+    let ignore = false
+    requestRef.current<ContainerDetail>(`/containers/${encodeURIComponent(containerParam)}`).then(
+      (container) => {
+        if (ignore) return
+        if (container.conversation_id) {
+          setParams({ c: container.conversation_id }, { replace: true })
+          return
+        }
+        setAbout({ kind: 'container', name: container.name })
+        if (!hasSent.current) setDraft((current) => (current === '' ? CONTAINER_STARTER : current))
+        setParams(
+          (current) => {
+            const next = new URLSearchParams(current)
+            next.delete('container')
+            return next
+          },
+          { replace: true },
+        )
+      },
+      () => {
+        if (!ignore) setAbout(null)
+      },
+    )
+    return () => {
+      ignore = true
+    }
+  }, [containerParam, cParam, aboutParam, setParams])
 
   // The address lost its conversation (the Agent link in the side nav, or New conversation):
   // show an empty thread, so what is on screen is what the next message goes to.
@@ -307,7 +347,7 @@ export default function Agent() {
     followRef.current = follow
   })
 
-  /** Asking about a finding can carry on the conversation it already has: show what was said
+  /** Asking about a finding or a container can carry on the conversation it already has: show what was said
    * in it before this exchange (the thread from `offset` on). */
   async function showEarlier(id: string, offset: number) {
     const detail = await loadDetail(id)
@@ -366,7 +406,8 @@ export default function Agent() {
     hasSent.current = true
     const before = messages
     const conversationId = ownId ?? cParam
-    const findingId = !conversationId && about ? findingNumber(about.id) : undefined
+    const findingId = !conversationId && about?.kind === 'finding' ? findingNumber(about.id) : undefined
+    const container = !conversationId && about?.kind === 'container' ? about.name : undefined
     setMessages([...before, { role: 'user', text, steps: [] }, THINKING])
     setDraft('')
     setStreaming(true)
@@ -378,9 +419,12 @@ export default function Agent() {
     let attach: string | null = null
     try {
       await streamChat(
-        findingId === undefined
-          ? { message: text, conversation_id: conversationId }
-          : { message: text, conversation_id: conversationId, finding_id: findingId },
+        {
+          message: text,
+          conversation_id: conversationId,
+          ...(findingId !== undefined && { finding_id: findingId }),
+          ...(container !== undefined && { container }),
+        },
         (event) => {
           started = true
           if (event.type === 'conversation') {
@@ -389,11 +433,12 @@ export default function Agent() {
             if (stopWhenKnown.current === controller) void stopOnServer(event.id, controller)
             setOwnId(event.id)
             setParams({ c: event.id }, { replace: true })
-            const linked = event.finding_id
+            const linked = aboutOf(event)
+            // Keep a finding's title, which the event does not carry.
             setAbout((current) =>
-              linked == null ? null : current?.id === String(linked) ? current : { id: String(linked), title: null },
+              linked?.kind === 'finding' && current?.kind === 'finding' && current.id === linked.id ? current : linked,
             )
-            if (conversationId === null && linked != null) void showEarlier(event.id, before.length)
+            if (conversationId === null && linked) void showEarlier(event.id, before.length)
           }
           watch(event)
         },
@@ -545,7 +590,15 @@ export default function Agent() {
         </EmptyState>
       )}
 
-      {about && (
+      {about?.kind === 'container' && (
+        <div className="agent-finding" data-testid="agent-container">
+          <span className="agent-finding-text">
+            This conversation is about a container: <span className="vp-mono">{about.name}</span>
+          </span>{' '}
+          <Link to={`/containers/${encodeURIComponent(about.name)}`}>View container</Link>
+        </div>
+      )}
+      {about?.kind === 'finding' && (
         <div className="agent-finding" data-testid="agent-finding">
           <span className="agent-finding-text">
             {about.title

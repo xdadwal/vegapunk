@@ -93,6 +93,7 @@ def test_the_conversation_event_names_its_finding(ready):
         "id": linked["id"],
         "title": "About: Web keeps restarting",
         "finding_id": fid,
+        "container_name": None,
     }
     assert plain["finding_id"] is None and plain["title"] == "Anything wrong?"
 
@@ -273,6 +274,7 @@ def test_the_api_exposes_the_link_both_ways(settings):
             "updated_at",
             "finding_id",
             "finding_title",
+            "container_name",
             "answering",
         }
         assert (listed[cid]["finding_id"], listed[cid]["finding_title"]) == (

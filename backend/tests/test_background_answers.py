@@ -201,7 +201,7 @@ def test_stop_when_nothing_runs_is_false(ready):
 def test_an_unexpected_error_ends_the_answer_with_an_error_event(ready, caplog):
     op = make_operator(ready, FakeProvider([]))
 
-    async def broken(message, conversation_id, finding_id=None):
+    async def broken(message, conversation_id, finding_id=None, container=None):
         yield {"type": "conversation", "id": "b" * 32, "title": "x", "finding_id": None}
         raise RuntimeError("unexpected")
 

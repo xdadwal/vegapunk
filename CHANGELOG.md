@@ -8,8 +8,13 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Added
+
+- Container detail has "Ask agent about this container". It starts one conversation per container, which the agent is told is about that container, and later visits continue it.
+
 ### Changed
 
+- A new conversation's title is written by the AI provider after its first answer, instead of being the question cut short. This is one extra short request per new conversation.
 - Settings shows the saved API key masked in its field, with the first three and last four characters visible for keys of 20 characters or more.
 - The model list from "Test connection" is kept, so the Model dropdown stays after a reload. "Refresh" fetches it again, and "Other…" takes a model the server does not list.
 

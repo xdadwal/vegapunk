@@ -55,6 +55,14 @@ const rows = () => {
     : []
 }
 
+describe('History: conversations about a container', () => {
+  it('says which container a conversation is about', async () => {
+    historyPage([{ ...ITEMS[0], container_name: 'web' }, ITEMS[1]])
+    expect(await screen.findByText('About container: web')).toHaveClass('vp-service-meta')
+    expect(screen.getAllByText(/^About container/)).toHaveLength(1)
+  })
+})
+
 describe('History: conversations about a finding', () => {
   it('says which finding a conversation is about, as text, keeping the row link', async () => {
     historyPage([{ ...ITEMS[0], finding_id: 7, finding_title: 'web keeps <b>restarting</b>' }, ITEMS[1]])

@@ -76,6 +76,7 @@ def test_prompt_never_contains_secrets_by_construction():
     assert set(inspect.signature(build_system_prompt).parameters) == {
         "host",
         "instructions",
+        "container",
         "finding",
     }
 
