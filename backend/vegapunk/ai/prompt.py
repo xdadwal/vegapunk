@@ -129,7 +129,7 @@ memory, load, filesystems, disks, network and temperatures. Read them with host_
 host_details, host_metrics and host_history before you answer about them."""
 
 _STATUS = {"open": "Needs you (open)", "resolved": "Resolved", "reviewed": "Reviewed"}
-_TRIGGER = {"scheduled": "scheduled check", "watch": "background watch"}
+_TRIGGER = {"scheduled": "scheduled check", "watch": "investigation"}
 
 _FINDING_INTRO = """\
 This conversation is about one finding that Vegapunk raised. It is described between the \

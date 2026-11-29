@@ -137,6 +137,9 @@ describe('Settings', () => {
     settingsPage(CONFIGURED)
     const toggle = await screen.findByRole('switch', { name: 'Enabled' })
     expect(toggle).toBeChecked()
+    expect(toggle).toHaveAccessibleDescription(
+      'Off pauses chat, the daily check and investigations, and nothing is sent to your AI provider. These settings are kept.',
+    )
     expect(screen.queryByRole('button', { name: /Turn off AI/ })).not.toBeInTheDocument()
     expect(screen.queryByText('The agent is switched off')).not.toBeInTheDocument()
   })
@@ -381,7 +384,7 @@ describe('Settings checks', () => {
     checks({ enabled: true, hour: 14, minute: 30, watch_enabled: false })
     const box = await section()
     expect(within(box).getByRole('switch', { name: 'Run a check every day' })).toBeChecked()
-    expect(within(box).getByRole('switch', { name: 'Watch for problems in the background' })).not.toBeChecked()
+    expect(within(box).getByRole('switch', { name: 'Investigation' })).not.toBeChecked()
     expect(within(box).getByLabelText('Time of day')).toHaveValue('14:30')
   })
 
@@ -408,7 +411,7 @@ describe('Settings checks', () => {
     const box = await section()
     const time = within(box).getByLabelText('Time of day')
     expect(time).toBeDisabled()
-    await userEvent.click(within(box).getByRole('switch', { name: 'Watch for problems in the background' }))
+    await userEvent.click(within(box).getByRole('switch', { name: 'Investigation' }))
     expect(time).toBeDisabled()
     await userEvent.click(within(box).getByRole('switch', { name: 'Run a check every day' }))
     expect(time).toBeEnabled()
@@ -418,7 +421,7 @@ describe('Settings checks', () => {
     checks()
     const box = await section()
     const daily = within(box).getByRole('switch', { name: 'Run a check every day' })
-    const watch = within(box).getByRole('switch', { name: 'Watch for problems in the background' })
+    const watch = within(box).getByRole('switch', { name: 'Investigation' })
     const time = within(box).getByLabelText('Time of day')
     expect(within(box).getAllByRole('switch')).toHaveLength(2)
     expect(daily.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -430,7 +433,7 @@ describe('Settings checks', () => {
       'PUT /settings/checks': { body: { enabled: true, hour: 2, minute: 0, watch_enabled: false } },
     })
     const box = await section()
-    const watch = within(box).getByRole('switch', { name: 'Watch for problems in the background' })
+    const watch = within(box).getByRole('switch', { name: 'Investigation' })
     await userEvent.click(watch)
     expect(watch).not.toBeChecked()
     await userEvent.click(saveButton())
@@ -451,14 +454,14 @@ describe('Settings checks', () => {
   it('explains what each switch does', async () => {
     checks()
     const box = await section()
-    expect(
-      within(box).getByText(
-        /The background watch uses simple rules to notice a restart loop, a memory kill, sustained high use or filling storage, and only then asks your AI provider, at most 20 times a day\./,
-      ),
-    ).toBeVisible()
-    expect(
-      within(box).getByText(/A daily check asks your AI provider to review every container and the host\./),
-    ).toBeVisible()
+    // each switch says what it does and what it costs, as its own description
+    expect(within(box).getByRole('switch', { name: 'Run a check every day' })).toHaveAccessibleDescription(
+      'Once a day the agent reviews every container and the host, and reports what it finds. One request to your AI provider a day.',
+    )
+    expect(within(box).getByRole('switch', { name: 'Investigation' })).toHaveAccessibleDescription(
+      /^When a restart loop, a memory kill, sustained high CPU or memory, or filling storage is noticed, the agent investigates it and reports a finding\. At most 20 requests to your AI provider a day, and one every 6 hours for the same container or the host\.$/,
+    )
+    expect(within(box).queryByText(/background watch/i)).not.toBeInTheDocument()
   })
 
   it('retries loading the checks from their own tab', async () => {

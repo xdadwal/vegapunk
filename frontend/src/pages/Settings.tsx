@@ -97,12 +97,12 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
 
   return (
     <div className="profile-form">
-      <p className="page-note">
-        A daily check asks your AI provider to review every container and the host. The background watch uses simple
-        rules to notice a restart loop, a memory kill, sustained high use or filling storage, and only then asks your AI
-        provider, at most 20 times a day.
-      </p>
-      <Switch label="Run a check every day" checked={enabled} onChange={setEnabled} />
+      <Switch
+        label="Run a check every day"
+        checked={enabled}
+        onChange={setEnabled}
+        hint="Once a day the agent reviews every container and the host, and reports what it finds. One request to your AI provider a day."
+      />
       <Select
         label="Time of day"
         options={halfHours().map((slot) => ({ value: `${slot.hour}:${slot.minute}`, label: slot.label }))}
@@ -111,7 +111,12 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
         onChange={(e) => setTime(e.target.value)}
         hint={`In ${zoneLabel()}, the time zone chosen under General.`}
       />
-      <Switch label="Watch for problems in the background" checked={watch} onChange={setWatch} />
+      <Switch
+        label="Investigation"
+        checked={watch}
+        onChange={setWatch}
+        hint="When a restart loop, a memory kill, sustained high CPU or memory, or filling storage is noticed, the agent investigates it and reports a finding. At most 20 requests to your AI provider a day, and one every 6 hours for the same container or the host."
+      />
       {failure && <Alert tone="danger" title={failure} />}
     </div>
   )
@@ -276,8 +281,8 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
       )}
       {data.configured && data.active === false && (
         <Alert tone="info" title="The agent is switched off">
-          Chat, the daily check and the background watch are paused, and nothing is sent to your AI provider. Its
-          settings are kept. Turn on “Enabled” and save to resume.
+          Chat, the daily check and investigations are paused, and nothing is sent to your AI provider. Its settings are
+          kept. Turn on “Enabled” and save to resume.
         </Alert>
       )}
       {data.key_rejected_at && (

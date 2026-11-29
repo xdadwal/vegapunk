@@ -50,7 +50,7 @@ backend/              Python 3.12, FastAPI, SQLite (uv, ruff, pytest)
     __main__.py       the command line: `reset-password` and `version`
     host/             the only code that talks to Docker (docker.py) or the system (system.py)
     capture/          collectors, records, ingest, the scheduler, rollups, container status
-    watch/            the background watch: rules, the runner, investigations, findings storage
+    watch/            investigation (called the background watch in code): rules, the runner, findings storage
     ai/               the agent: operator, tools, gate, prompt, settings store, redaction
     api/              API routes and the payloads they return
     auth/             the admin account, passwords, sessions, sign-in routes

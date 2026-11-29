@@ -173,6 +173,7 @@ export function AiProviderForm({
       {switchable && (
         <Switch
           label="Enabled"
+          hint="Off pauses chat, the daily check and investigations, and nothing is sent to your AI provider. These settings are kept."
           checked={active}
           onChange={(value) => {
             setActive(value)
@@ -261,7 +262,11 @@ export function AiProviderForm({
             setModel(e.target.value)
             edited()
           }}
-          hint={choices ? 'A model the server did not list.' : undefined}
+          hint={
+            choices
+              ? 'A model the server did not list.'
+              : 'The model\u2019s name as your server knows it. Test connection lists the ones it offers.'
+          }
         />
       )}
       <Textarea
