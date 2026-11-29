@@ -1,5 +1,5 @@
-import { useId, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import { useEffect, useId, useImperativeHandle, useState } from 'react'
+import type { FormEvent, ReactNode, Ref } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
@@ -8,6 +8,7 @@ import type { AiSettings } from '../types'
 import { Alert } from './Alert'
 import { Button } from './Button'
 import { Input } from './Input'
+import type { SectionHandle } from './section'
 import { Select } from './Select'
 import { Textarea } from './Textarea'
 import './AiProviderForm.css'
@@ -17,6 +18,11 @@ type Props = {
   onSaved: (saved: AiSettings) => void
   submitLabel?: string
   secondaryAction?: ReactNode
+  /** Part of a page with its own Save button: no Save here, and `ref.save()` saves it. */
+  embedded?: boolean
+  ref?: Ref<SectionHandle>
+  /** Told whenever there start or stop being changes to save. */
+  onDirty?: (dirty: boolean) => void
 }
 
 type Outcome = { tone: 'success' | 'danger'; text: string }
@@ -35,7 +41,15 @@ function normalise(url: string): string {
 }
 
 /** The one form for the AI provider, used by Setup step 2 and by Settings. */
-export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', secondaryAction }: Props) {
+export function AiProviderForm({
+  initial,
+  onSaved,
+  submitLabel = 'Save',
+  secondaryAction,
+  embedded = false,
+  ref,
+  onDirty,
+}: Props) {
   const { request } = useAuth()
   const [baseUrl, setBaseUrl] = useState(initial.base_url)
   const [apiKey, setApiKey] = useState('')
@@ -98,7 +112,7 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
     }
   }
 
-  async function save(removeKey: boolean) {
+  async function save(removeKey: boolean): Promise<boolean> {
     setBusy('save')
     setFailure(null)
     setSaved(false)
@@ -110,8 +124,10 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
       setApiKey('')
       setSaved(true)
       onSaved(result)
+      return true
     } catch (error) {
       setFailure(error instanceof ApiError ? error.detail : "Couldn't reach the server.")
+      return false
     } finally {
       setBusy(null)
     }
@@ -119,13 +135,17 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    void save(false)
+    if (!embedded) void save(false)
   }
+
+  const dirty = urlChanged || typedKey !== '' || model !== initial.model || instructions !== initial.instructions
+  useEffect(() => onDirty?.(dirty), [dirty, onDirty])
+  useImperativeHandle(ref, () => ({ save: () => save(false) }))
 
   return (
     <form className="ai-form" onSubmit={submit} noValidate>
       {failure && <Alert tone="danger" title={failure} />}
-      {saved && <Alert tone="success" title="Saved." />}
+      {saved && !embedded && <Alert tone="success" title="Saved." />}
       <Input
         label="Base URL"
         mono
@@ -227,9 +247,11 @@ export function AiProviderForm({ initial, onSaved, submitLabel = 'Save', seconda
         <Button disabled={busy !== null} loading={busy === 'test'} onClick={() => void testConnection('test')}>
           Test connection
         </Button>
-        <Button type="submit" variant="primary" disabled={busy !== null} loading={busy === 'save'}>
-          {submitLabel}
-        </Button>
+        {!embedded && (
+          <Button type="submit" variant="primary" disabled={busy !== null} loading={busy === 'save'}>
+            {submitLabel}
+          </Button>
+        )}
       </div>
     </form>
   )

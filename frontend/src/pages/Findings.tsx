@@ -66,7 +66,7 @@ function FindingRow({ finding }: { finding: FindingItem }) {
 }
 
 function emptyDescription(checks: FindingChecks): string {
-  const daily = `The agent checks once a day at ${formatHour(checks.hour)}`
+  const daily = `The agent checks once a day at ${formatHour(checks.hour, checks.minute ?? 0)}`
   if (checks.enabled && checks.watch_enabled)
     return `${daily} and watches for restarts, memory kills, high use and filling storage.`
   if (checks.enabled) return `${daily}. The background watch is off. Turn it on in Settings.`

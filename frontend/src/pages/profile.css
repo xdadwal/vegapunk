@@ -29,3 +29,20 @@
 .profile-form .vp-btn {
   align-self: flex-start;
 }
+
+.settings-save {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.settings-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.profile-section[hidden] {
+  display: none;
+}

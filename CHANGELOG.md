@@ -21,6 +21,8 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Changed
 
+- Settings is split into tabs (AI provider, Checks, General) with one Save button for the whole page. A tab with unsaved changes is marked "edited".
+- The daily check can start on any half hour, chosen from a list shown in your time zone.
 - A new conversation's title is written by the AI provider after its first answer, instead of being the question cut short. This is one extra short request per new conversation.
 - Settings shows the saved API key masked in its field, with the first three and last four characters visible for keys of 20 characters or more.
 - The model list from "Test connection" is kept, so the Model dropdown stays after a reload. "Refresh" fetches it again, and "Other…" takes a model the server does not list.

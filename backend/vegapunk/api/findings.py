@@ -30,6 +30,7 @@ class ChecksIn(BaseModel):
     enabled: StrictBool
     hour: StrictInt
     watch_enabled: StrictBool
+    minute: StrictInt = 0  # 0 or 30
 
 
 def _finding_id(raw: str) -> int:
@@ -53,6 +54,7 @@ def _checks(conn, runner_status: dict | None) -> dict:
         return {
             "enabled": state.enabled,
             "hour": state.hour,
+            "minute": state.minute,
             "watch_enabled": state.watch_enabled,
             "last_run_at": z(state.last_run_at) if ran else None,
             "last_error": state.last_error,
@@ -63,6 +65,7 @@ def _checks(conn, runner_status: dict | None) -> dict:
     return {
         "enabled": state.enabled,
         "hour": state.hour,
+        "minute": state.minute,
         "watch_enabled": state.watch_enabled,
         "last_run_at": runner_status["last_run_at"] if ran else None,
         # The runner marks a run as interrupted when it starts; hide that during a run.
@@ -143,13 +146,18 @@ def get_checks(conn: Db, _: Admin_) -> dict:
 
 def _check_settings(conn) -> dict:
     s = findings.load_check_settings(conn)
-    return {"enabled": s.enabled, "hour": s.hour, "watch_enabled": s.watch_enabled}
+    return {
+        "enabled": s.enabled,
+        "hour": s.hour,
+        "minute": s.minute,
+        "watch_enabled": s.watch_enabled,
+    }
 
 
 @settings_router.put("/checks")
 def put_checks(body: ChecksIn, conn: Db, _: Admin_) -> dict:
     try:
-        findings.save_check_settings(conn, body.enabled, body.hour, body.watch_enabled)
+        findings.save_check_settings(conn, body.enabled, body.hour, body.watch_enabled, body.minute)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     return _check_settings(conn)

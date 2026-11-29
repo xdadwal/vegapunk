@@ -13,6 +13,7 @@ const FORMATS = {
   seconds: { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true },
   dayOnly: { month: 'short', day: 'numeric' },
   zoneName: { hour: 'numeric', timeZoneName: 'short' },
+  local24: { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' },
 } satisfies Record<string, Intl.DateTimeFormatOptions>
 
 const formatters = new Map<string, Intl.DateTimeFormat>()
@@ -134,11 +135,29 @@ export function formatAgo(iso: string, now: Date): string {
   return `${plural(Math.floor(seconds / 86400), 'day')} ago`
 }
 
-/** "2:00 AM UTC": an hour of the day in UTC (0 to 23), as it falls today in the zone in use. */
-export function formatHour(hour: number): string {
+function todayAtUtc(hour: number, minute: number): Date {
   const today = new Date()
-  today.setUTCHours(hour, 0, 0, 0)
-  return formatClock(today.toISOString())
+  today.setUTCHours(hour, minute, 0, 0)
+  return today
+}
+
+/** "2:00 AM UTC": a time of day kept in UTC, as it falls today in the zone in use. */
+export function formatHour(hour: number, minute = 0): string {
+  return formatClock(todayAtUtc(hour, minute).toISOString())
+}
+
+/** The half hours of the day, to pick a daily time from. Each is kept in UTC (`hour`, `minute`)
+ * and labelled as it falls today in the zone in use ("7:00 AM"), in that zone's order. */
+export function halfHours(): { hour: number; minute: number; label: string }[] {
+  const slots = Array.from({ length: 48 }, (_, i) => {
+    const hour = Math.floor(i / 2)
+    const minute = (i % 2) * 30
+    const at = todayAtUtc(hour, minute)
+    const parts = formatter('local24').formatToParts(at)
+    const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0)
+    return { hour, minute, label: formatTime(at.toISOString()), order: (part('hour') % 24) * 60 + part('minute') }
+  })
+  return slots.sort((a, b) => a.order - b.order).map(({ hour, minute, label }) => ({ hour, minute, label }))
 }
 
 /** Like formatClock, but an unparsable string is shown as it came instead of throwing. */

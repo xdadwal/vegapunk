@@ -83,6 +83,7 @@ def test_list_reports_checks(api):
     assert checks == {
         "enabled": True,
         "hour": checks["hour"],
+        "minute": 0,
         "watch_enabled": True,
         "last_run_at": "2026-11-27T03:00:00Z",
         "last_error": None,
@@ -209,14 +210,24 @@ def test_check_settings_round_trip(api):
     assert api.get("/api/settings/checks").json() == {
         "enabled": True,
         "hour": 2,
+        "minute": 0,
         "watch_enabled": True,
     }
-    saved = {"enabled": False, "hour": 5, "watch_enabled": False}
+    saved = {"enabled": False, "hour": 5, "minute": 30, "watch_enabled": False}
     r = api.put("/api/settings/checks", json=saved)
     assert r.status_code == 200 and r.json() == saved
     assert api.get("/api/settings/checks").json() == saved
+    assert api.get("/api/findings").json()["checks"]["minute"] == 30
+    # a client that does not know about minutes means "on the hour"
     again = {"enabled": True, "hour": 5, "watch_enabled": True}
-    assert api.put("/api/settings/checks", json=again).json() == again
+    assert api.put("/api/settings/checks", json=again).json() == {**again, "minute": 0}
+
+
+@pytest.mark.parametrize("minute", [15, 60, -30, True, "30", 30.0])
+def test_a_check_minute_other_than_0_or_30_is_422(api, minute):
+    body = {"enabled": True, "hour": 5, "minute": minute, "watch_enabled": True}
+    assert api.put("/api/settings/checks", json=body).status_code == 422
+    assert api.get("/api/settings/checks").json()["minute"] == 0
 
 
 @pytest.mark.parametrize(
