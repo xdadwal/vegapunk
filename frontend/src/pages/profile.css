@@ -53,3 +53,32 @@
 .profile-section[hidden] {
   display: none;
 }
+
+.settings-subhead {
+  margin: var(--space-4) 0 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.settings-repos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-repos .vp-service-name,
+.settings-repos .vp-service-meta {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.settings-repo-error {
+  color: var(--danger);
+}
+
+.settings-repo-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}

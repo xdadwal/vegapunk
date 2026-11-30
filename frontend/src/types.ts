@@ -102,6 +102,35 @@ export type HostMetrics = {
   }[]
 }
 
+/** A GitHub repository linked in Settings, with what was last read about it. */
+export type Repo = {
+  id: number
+  owner: string
+  name: string
+  url: string
+  description: string | null
+  default_branch: string | null
+  private: boolean
+  latest: { tag: string; name: string | null; published_at: string | null; url: string | null } | null
+  checked_at: string | null
+  /** Why the last check of it failed, if it did. */
+  error: string | null
+}
+
+/** A repository as a container sees it: `running` is the image's tag, and `update` whether the
+ * latest release is newer (`unknown` when either is not a version number). */
+export type LinkedRepo = Repo & { running: string | null; update: 'available' | 'current' | 'unknown' }
+
+/** A container's repository and how it was chosen. */
+export type RepoLink = { mode: 'auto' | 'manual' | 'none'; repo: LinkedRepo | null }
+
+/** The GitHub tab: the token's state (never the token) and the linked repositories. */
+export type GitHubState = {
+  token_saved: boolean
+  token_hint: string | null
+  repos: (Repo & { containers: string[] })[]
+}
+
 export type ContainerItem = {
   id: string
   name: string
@@ -115,6 +144,8 @@ export type ContainerItem = {
   cpu_pct: number | null
   mem_used: number | null
   mem_limit: number | null
+  /** The linked repository, in lists: enough to name it and flag a newer release. */
+  repo?: { owner: string; name: string; url: string; update: LinkedRepo['update'] }
 }
 
 export type ContainerMetrics = {
@@ -131,6 +162,7 @@ export type ContainerMetrics = {
 export type ContainerDetail = ContainerItem & {
   /** The conversation with the agent about this container, if one was started. */
   conversation_id: string | null
+  repo_link?: RepoLink
   now: string
   metrics: ContainerMetrics
 }

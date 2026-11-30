@@ -48,6 +48,14 @@ Vegapunk is maintained in spare time. Reports are handled on a best-effort basis
 - **The API key is never returned by the API.** Settings shows only a hint, with the rest masked: the first three and last four characters for keys of 20 characters or more, the last four for keys of 12 to 19, and nothing for shorter keys. That hint is stored unencrypted in the database, as is the list of model names the provider last returned. Errors from the provider have the key removed before they are shown.
 - **A saved key is only sent to the base URL it was saved for.** Changing the base URL requires entering the key again, and "Test connection" against a different address does not use the saved key.
 
+### GitHub
+
+- **Optional, and off until you link a repository.** Vegapunk contacts GitHub only for repositories you add in Settings, and only `api.github.com`. Every request is a read (`GET`); the address is fixed in the code, not taken from a setting.
+- **What GitHub learns:** the names of the repositories you linked, from your server's address, each time one is added and every six hours after that.
+- **The token is optional.** Without one only public repositories can be read. A token is stored encrypted the same way as the AI provider's key, is never returned by the API (only a masked hint), and is removed from error messages. Give it the least it needs: a fine-grained token with read-only access to Contents, Issues and Metadata for the repositories you link.
+- **What is stored:** each repository's name, description, default branch and latest release, and which repository you chose for a container.
+- **Vegapunk does not update anything.** "A newer release is available" is information; containers are never changed.
+
 ### What reaches the AI provider
 
 - **Your questions, and what the agent reads to answer them.** About the host: its name, OS, kernel, Docker version, CPU count, boot time, current and past CPU, memory and storage use, and, with the host mounts, its load, swap, per-core CPU, filesystems (mount points, devices, sizes), disk and network rates and temperatures, how many containers are running or need attention, and the status of Vegapunk's own capture (including its last error). About containers: their ids, names, images, states, health, status, restart counts, start times, current and past CPU and memory use, and container log lines. The daily check and the background watch send the same kinds of data. Your instructions in Settings are part of what is sent, and so is a finding's text when you open a chat from it.
@@ -71,7 +79,7 @@ Everything is in the data volume (`/data` in the container):
 
 - `vegapunk.db`: the admin account (with the password hash), session hashes, captured host and container data (names, images, states, restart counts, CPU, memory, storage history), findings with the log lines they cite as evidence (redacted), the AI provider settings with the encrypted API key and your instructions, and the list of conversations.
 - `conversations.db`: the content of each conversation, including what the agent's tools returned while answering. A conversation's content, including the redacted log lines the agent read, stays in `conversations.db` until you delete the conversation. After a year without a new message Vegapunk stops showing its messages (the conversation stays listed in History), but does not erase them.
-- `secret.key`: the key that decrypts the saved API key.
+- `secret.key`: the key that decrypts the saved API key and the GitHub token.
 
 **Logs are not collected.** Vegapunk does not capture or keep container logs. The agent reads them live from Docker when it needs them. A finding keeps the redacted lines it cites as evidence. A chat keeps the redacted lines the agent read, as part of the conversation, until you delete it.
 

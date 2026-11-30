@@ -126,6 +126,7 @@ def test_payload_functions_return_what_the_routes_return(signed_in, conn):
     route_one.pop("now"), built_one.pop("now")
     # Only the route adds the link to the agent's conversation; the tools never see it.
     assert route_one.pop("conversation_id") is None
+    assert route_one.pop("repo_link") == {"mode": "auto", "repo": None}
     assert built_one == route_one
     assert container_payload(conn, "nope", range_="1h", interval=15, now=utcnow()) is None
     assert container_payload(conn, "a/b", range_="1h", interval=15, now=utcnow()) is None
