@@ -48,6 +48,8 @@ def _state(conn) -> dict:
             linked[repo["id"]].append(row["name"])
     return {
         **store.token_state(conn),
+        # What the token can read, as GitHub last listed it, to pick repositories from.
+        **store.available(conn),
         "repos": [{**r, "containers": sorted(linked[r["id"]])} for r in repos],
     }
 
@@ -59,10 +61,46 @@ def get_github(conn: Db, _: Admin_) -> dict:
 
 @router.put("/github/token")
 def put_token(body: TokenIn, conn: Db, request: Request, _: Admin_) -> dict:
+    """Save or forget the token. A new token is tried first, by listing what it can read:
+    one GitHub rejects is not saved, and the list is kept to pick repositories from. The
+    list belongs to its token, so it goes when the token does."""
+    token = body.token.strip() if isinstance(body.token, str) else None
+    listed = None
+    if token:
+        client = request.app.state.make_github(token)
+        try:
+            listed = client.my_repos()
+        except GitHubError as exc:
+            if "rejected the token" in str(exc):
+                raise HTTPException(422, str(exc)) from None
+            # GitHub could not be asked just now: keep the token, and list later.
+        finally:
+            client.close()
     try:
         store.save_token(conn, request.app.state.crypto_key, body.token)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    if listed is None:
+        store.clear_available(conn)
+    else:
+        store.save_available(conn, listed, datetime.now(UTC))
+    return _state(conn)
+
+
+@router.post("/github/available")
+def refresh_available(conn: Db, request: Request, _: Admin_, __: None = AppHeader) -> dict:
+    """Ask GitHub again which repositories the saved token can read."""
+    client, token = _client(conn, request)
+    try:
+        if token is None:
+            raise HTTPException(422, "Save a GitHub token first.")
+        try:
+            listed = client.my_repos()
+        except GitHubError as exc:
+            raise HTTPException(422, scrub_secret(str(exc), token)) from None
+    finally:
+        client.close()
+    store.save_available(conn, listed, datetime.now(UTC))
     return _state(conn)
 
 

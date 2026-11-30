@@ -701,6 +701,125 @@ describe('Settings GitHub', () => {
     expect(within(box).queryByText("That isn't a GitHub token.")).not.toBeInTheDocument()
   })
 
+  const WITH_TOKEN = gitHubState({
+    token_saved: true,
+    token_hint: 'git…1234',
+    available: [
+      { owner: 'Acme', name: 'Web', private: false },
+      { owner: 'acme', name: 'api', private: false },
+      { owner: 'acme', name: 'secret', private: true },
+    ],
+    available_fetched_at: '2026-11-30T14:05:00Z',
+  })
+
+  it('offers the repositories the token can read, without the ones already linked', async () => {
+    settingsPage(CONFIGURED, { 'GET /github': { body: WITH_TOKEN } })
+    const box = await openTab('GitHub')
+    const select = await within(box).findByLabelText('Add a repository')
+    expect(select.tagName).toBe('SELECT')
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Choose a repository', 'acme/api', 'acme/secret (private)', 'Other…'])
+    expect(select).toHaveAccessibleDescription(
+      'The repositories your token can read, listed by GitHub on Nov 30, 2:05 PM UTC. Other… takes any public repository by name.',
+    )
+    expect(within(box).getByRole('button', { name: 'Add repository' })).toBeDisabled()
+    expect(within(box).queryByLabelText('Repository name')).not.toBeInTheDocument()
+  })
+
+  it('adds the picked repository and returns the list to its start', async () => {
+    let state = WITH_TOKEN
+    const { sent } = settingsPage(CONFIGURED, {
+      'GET /github': () => ({ body: state }),
+      'POST /github/repos': () => {
+        const api = {
+          ...repo({ id: 2, owner: 'acme', name: 'api', url: 'https://github.com/acme/api' }),
+          containers: [],
+        }
+        state = { ...WITH_TOKEN, repos: [...WITH_TOKEN.repos, api] }
+        return { status: 201, body: state }
+      },
+    })
+    const box = await openTab('GitHub')
+    await userEvent.selectOptions(await within(box).findByLabelText('Add a repository'), 'acme/api')
+    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    expect(await within(box).findByRole('link', { name: 'acme/api' })).toBeVisible()
+    expect(sent('POST /github/repos')).toEqual([{ repo: 'acme/api' }])
+    const select = within(box).getByLabelText('Add a repository')
+    expect(select).toHaveValue('')
+    expect(within(select).queryByRole('option', { name: 'acme/api' })).not.toBeInTheDocument()
+  })
+
+  it('takes a repository that is not listed under "Other…"', async () => {
+    const { sent } = settingsPage(CONFIGURED, {
+      'GET /github': { body: WITH_TOKEN },
+      'POST /github/repos': { status: 201, body: WITH_TOKEN },
+    })
+    const box = await openTab('GitHub')
+    await userEvent.selectOptions(await within(box).findByLabelText('Add a repository'), 'Other…')
+    await userEvent.type(within(box).getByLabelText('Repository name'), 'docker/compose')
+    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    await vi.waitFor(() => expect(sent('POST /github/repos')).toEqual([{ repo: 'docker/compose' }]))
+  })
+
+  it('refreshes the list on demand', async () => {
+    let state = WITH_TOKEN
+    const { sent } = settingsPage(CONFIGURED, {
+      'GET /github': () => ({ body: state }),
+      'POST /github/available': () => {
+        state = {
+          ...WITH_TOKEN,
+          available: [...WITH_TOKEN.available!, { owner: 'acme', name: 'new', private: false }],
+          available_fetched_at: '2026-12-01T09:30:00Z',
+        }
+        return { body: state }
+      },
+    })
+    const box = await openTab('GitHub')
+    await userEvent.click(await within(box).findByRole('button', { name: 'Refresh the repository list' }))
+    expect(await within(box).findByRole('option', { name: 'acme/new' })).toBeInTheDocument()
+    expect(within(box).getByLabelText('Add a repository')).toHaveAccessibleDescription(
+      /listed by GitHub on Dec 1, 9:30 AM UTC/,
+    )
+    expect(sent('POST /github/available')).toHaveLength(1)
+  })
+
+  it('says so when every listed repository is linked, and why a refresh failed', async () => {
+    settingsPage(CONFIGURED, {
+      'GET /github': { body: { ...WITH_TOKEN, available: [{ owner: 'acme', name: 'web', private: false }] } },
+      'POST /github/available': { status: 422, body: { detail: "Couldn't reach GitHub." } },
+    })
+    const box = await openTab('GitHub')
+    const select = await within(box).findByLabelText('Add a repository')
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Every listed repository is linked', 'Other…'])
+    await userEvent.click(within(box).getByRole('button', { name: 'Refresh the repository list' }))
+    expect(await within(box).findByText("Couldn't reach GitHub.")).toBeVisible()
+  })
+
+  it('offers to list repositories when a token is saved but GitHub was never asked', async () => {
+    settingsPage(CONFIGURED, {
+      'GET /github': { body: gitHubState({ token_saved: true, token_hint: 'git…1234', available: null, repos: [] }) },
+      'POST /github/available': { body: { ...WITH_TOKEN, repos: [] } },
+    })
+    const box = await openTab('GitHub')
+    expect((await within(box).findByLabelText('Add a repository')).tagName).toBe('INPUT')
+    await userEvent.click(within(box).getByRole('button', { name: 'Refresh the repository list' }))
+    expect((await within(box).findByLabelText('Add a repository')).tagName).toBe('SELECT')
+  })
+
+  it('has no list and no refresh without a token', async () => {
+    settingsPage(CONFIGURED)
+    const box = await openTab('GitHub')
+    expect((await within(box).findByLabelText('Add a repository')).tagName).toBe('INPUT')
+    expect(within(box).queryByRole('button', { name: 'Refresh the repository list' })).not.toBeInTheDocument()
+  })
+
   it('retries loading from its own tab', async () => {
     let calls = 0
     settingsPage(CONFIGURED, {

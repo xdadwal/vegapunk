@@ -23,6 +23,7 @@ NAME = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$")
 MAX_PATH = 400
 MAX_FILE_BYTES = 400_000  # larger files are not read
 MAX_QUERY = 100
+MAX_LISTED = 300  # repositories offered to pick from
 
 
 class GitHubError(Exception):
@@ -143,6 +144,29 @@ class GitHub:
             else None,
             "url": data.get("html_url") if isinstance(data.get("html_url"), str) else None,
         }
+
+    def my_repos(self, limit: int = MAX_LISTED) -> list[dict]:
+        """The repositories the token can read, by name. Needs a token: there is no "my
+        repositories" for an anonymous caller."""
+        if not self._authenticated:
+            raise GitHubError("Listing your repositories needs a GitHub token.")
+        out: list[dict] = []
+        for page in range(1, limit // 100 + 2):
+            data = self._get("/user/repos", {"per_page": 100, "page": page, "sort": "full_name"})
+            rows = data if isinstance(data, list) else []
+            for item in rows:
+                owner = (item.get("owner") or {}).get("login") if isinstance(item, dict) else None
+                name = item.get("name") if isinstance(item, dict) else None
+                if (
+                    isinstance(owner, str)
+                    and isinstance(name, str)
+                    and OWNER.match(owner)
+                    and NAME.match(name)
+                ):
+                    out.append({"owner": owner, "name": name, "private": bool(item.get("private"))})
+            if len(rows) < 100 or len(out) >= limit:
+                break
+        return out[:limit]
 
     def releases(self, owner: str, name: str, limit: int = 5) -> list[dict]:
         """The newest releases, newest first, with their notes."""

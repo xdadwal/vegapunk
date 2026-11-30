@@ -82,3 +82,24 @@
   flex-direction: column;
   gap: var(--space-3);
 }
+
+.settings-repo-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.settings-repo-pick > .vp-field {
+  flex: 1;
+  min-width: min(100%, 260px);
+}
+
+/* The button sits beside the list, level with it and not with its label. */
+.settings-repo-pick > .vp-btn {
+  margin-top: calc(18px + var(--space-1));
+}
+
+.settings-repo-pick > .vp-btn:only-child {
+  margin-top: 0;
+}

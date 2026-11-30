@@ -128,6 +128,9 @@ export type RepoLink = { mode: 'auto' | 'manual' | 'none'; repo: LinkedRepo | nu
 export type GitHubState = {
   token_saved: boolean
   token_hint: string | null
+  /** The repositories the token can read, as GitHub last listed them; null if never listed. */
+  available?: { owner: string; name: string; private: boolean }[] | null
+  available_fetched_at?: string | null
   repos: (Repo & { containers: string[] })[]
 }
 

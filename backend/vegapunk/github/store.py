@@ -1,5 +1,6 @@
 """Linked repositories, the optional token, and which repository a container goes with."""
 
+import json
 import re
 import sqlite3
 from datetime import datetime
@@ -67,6 +68,33 @@ def token_state(conn: sqlite3.Connection) -> dict:
     row = conn.execute("SELECT token_encrypted, token_hint FROM github_settings").fetchone()
     saved = row is not None and row["token_encrypted"] is not None
     return {"token_saved": saved, "token_hint": row["token_hint"] if saved else None}
+
+
+# ---- what the token can read, to pick from
+def save_available(conn: sqlite3.Connection, repos: list[dict], now: datetime) -> None:
+    rows = [
+        {"owner": r["owner"], "name": r["name"], "private": bool(r.get("private"))} for r in repos
+    ]
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO github_available (id, repos, fetched_at) VALUES (1, ?, ?) "
+            "ON CONFLICT (id) DO UPDATE SET repos = excluded.repos, "
+            "fetched_at = excluded.fetched_at",
+            (json.dumps(rows), now.isoformat()),
+        )
+
+
+def clear_available(conn: sqlite3.Connection) -> None:
+    with transaction(conn):
+        conn.execute("DELETE FROM github_available")
+
+
+def available(conn: sqlite3.Connection) -> dict:
+    """{"available": the list or None if it was never fetched, "available_fetched_at"}."""
+    row = conn.execute("SELECT repos, fetched_at FROM github_available WHERE id = 1").fetchone()
+    if row is None:
+        return {"available": None, "available_fetched_at": None}
+    return {"available": json.loads(row["repos"]), "available_fetched_at": z(row["fetched_at"])}
 
 
 # ---- the repositories
