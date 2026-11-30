@@ -7,14 +7,16 @@ import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
+import { Select } from '../components/Select'
 import type { SectionHandle } from '../components/section'
 import { Spinner } from '../components/Spinner'
-import { formatDay } from '../format'
+import { formatDay, formatDayTime, zoneLabel } from '../format'
 import type { GitHubState } from '../types'
 
 type Props = { ref: Ref<SectionHandle>; onDirty: (dirty: boolean) => void }
 
 const MASK = '•'.repeat(12)
+const OTHER = ' other' // not a repository: their names have no spaces
 
 function detail(error: unknown): string {
   return error instanceof ApiError ? error.detail : "Couldn't reach the server."
@@ -30,6 +32,7 @@ export function GitHubSection({ ref, onDirty }: Props) {
   const [token, setToken] = useState('')
   const [tokenFailure, setTokenFailure] = useState<string | null>(null)
   const [adding, setAdding] = useState('')
+  const [pick, setPick] = useState('') // a listed repository, OTHER to type one, or nothing yet
   const [busy, setBusy] = useState<string | null>(null) // 'add', 'token', or a repository's id
   const [failure, setFailure] = useState<string | null>(null)
 
@@ -85,12 +88,21 @@ export function GitHubSection({ ref, onDirty }: Props) {
     }
   }
 
+  // What the token can read and is not linked yet, to pick from. Without a list (no token,
+  // or GitHub was never asked) a repository is typed.
+  const linked = new Set((state?.repos ?? []).map((r) => `${r.owner}/${r.name}`.toLowerCase()))
+  const listed = state?.available ?? null
+  const choices = (listed ?? []).filter((r) => !linked.has(`${r.owner}/${r.name}`.toLowerCase()))
+  const typing = listed === null || pick === OTHER
+  const chosen = typing ? adding.trim() : pick
+
   async function add(event: FormEvent) {
     event.preventDefault()
-    const ok = await act('add', () =>
-      request<GitHubState>('/github/repos', { method: 'POST', body: { repo: adding.trim() } }),
-    )
-    if (ok) setAdding('')
+    const ok = await act('add', () => request<GitHubState>('/github/repos', { method: 'POST', body: { repo: chosen } }))
+    if (ok) {
+      setAdding('')
+      setPick('')
+    }
   }
 
   if (!state) {
@@ -207,18 +219,55 @@ export function GitHubSection({ ref, onDirty }: Props) {
         </ul>
       )}
       <form className="settings-repo-add" onSubmit={(e) => void add(e)} noValidate>
-        <Input
-          label="Add a repository"
-          mono
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder="owner/name"
-          value={adding}
-          onChange={(e) => setAdding(e.target.value)}
-          hint="owner/name, or its github.com address. It is added at once, after GitHub confirms it can be read."
-        />
-        <Button type="submit" disabled={busy !== null || adding.trim() === ''} loading={busy === 'add'}>
+        {state.token_saved && (
+          <div className="settings-repo-pick">
+            {listed !== null && (
+              <Select
+                label="Add a repository"
+                value={pick}
+                onChange={(e) => setPick(e.target.value)}
+                options={[
+                  {
+                    value: '',
+                    label: choices.length > 0 ? 'Choose a repository' : 'Every listed repository is linked',
+                  },
+                  ...choices.map((r) => ({
+                    value: `${r.owner}/${r.name}`,
+                    label: `${r.owner}/${r.name}${r.private ? ' (private)' : ''}`,
+                  })),
+                  { value: OTHER, label: 'Other…' },
+                ]}
+                hint={
+                  state.available_fetched_at
+                    ? `The repositories your token can read, listed by GitHub on ${formatDayTime(state.available_fetched_at)} ${zoneLabel(new Date(state.available_fetched_at))}. Other… takes any public repository by name.`
+                    : undefined
+                }
+              />
+            )}
+            <Button
+              disabled={busy !== null}
+              loading={busy === 'list'}
+              aria-label="Refresh the repository list"
+              onClick={() => void act('list', () => request<GitHubState>('/github/available', { method: 'POST' }))}
+            >
+              {listed === null ? 'List my repositories' : 'Refresh'}
+            </Button>
+          </div>
+        )}
+        {typing && (
+          <Input
+            label={listed === null ? 'Add a repository' : 'Repository name'}
+            mono
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="owner/name"
+            value={adding}
+            onChange={(e) => setAdding(e.target.value)}
+            hint="owner/name, or its github.com address. It is added at once, after GitHub confirms it can be read."
+          />
+        )}
+        <Button type="submit" disabled={busy !== null || chosen === ''} loading={busy === 'add'}>
           Add repository
         </Button>
       </form>

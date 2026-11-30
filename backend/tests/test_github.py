@@ -33,6 +33,9 @@ class FakeHub:
         )
         self.requests: list[httpx.Request] = []
         self.fail: httpx.Response | Exception | None = None
+        self.more: list[dict] = []  # extra rows for the list of what the token can read
+        # Public repositories a fine-grained token was given. None: every one of them.
+        self.granted: set[str] | None = None
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -46,10 +49,27 @@ class FakeHub:
             raise self.fail
         if self.fail is not None:
             return self.fail
+        authed = request.headers.get("authorization") == f"Bearer {TOKEN}"
+        if request.url.path == "/user/repos":
+            if not authed:
+                return httpx.Response(401, json={"message": "Bad credentials"})
+            page = int(request.url.params.get("page", "1"))
+            rows = [
+                {
+                    "name": k.split("/")[1],
+                    "owner": {"login": k.split("/")[0]},
+                    "private": bool(v.get("private")),
+                }
+                for k, v in sorted(self.repos.items())
+            ] + self.more
+            return httpx.Response(200, json=rows[(page - 1) * 100 : page * 100])
         parts = request.url.path.strip("/").split("/")
+        if parts[3:] == ["collaborators"]:
+            full = "/".join(parts[1:3]).lower()
+            given = self.granted is None or full in self.granted
+            return httpx.Response(200 if authed and given else 403, json=[])
         key = next((k for k in self.repos if k.lower() == "/".join(parts[1:3]).lower()), None)
         repo = self.repos.get(key) if key else None
-        authed = request.headers.get("authorization") == f"Bearer {TOKEN}"
         if repo is None or (repo.get("private") and not authed):
             return httpx.Response(404, json={"message": "Not Found"})
         owner, name = key.split("/")
@@ -96,6 +116,7 @@ def test_public_surface_is_exactly_the_read_methods():
         "directory",
         "file",
         "search_code",
+        "my_repos",
     }
 
 
@@ -468,7 +489,13 @@ def test_github_routes_require_sign_in(client):
 
 
 def test_nothing_linked_at_first(api):
-    assert api.get("/api/github").json() == {"token_saved": False, "token_hint": None, "repos": []}
+    assert api.get("/api/github").json() == {
+        "token_saved": False,
+        "token_hint": None,
+        "available": None,
+        "available_fetched_at": None,
+        "repos": [],
+    }
 
 
 def test_adding_a_repo_asks_github_first_and_reads_its_release(api, hub):
@@ -589,3 +616,110 @@ def test_checking_a_repo_now_needs_the_app_header(api, hub):
     checked = api.post(f"/api/github/repos/{repo['id']}/check")
     assert checked.status_code == 200 and checked.json()["repos"][0]["latest"]["tag"] == "v3.0.0"
     assert api.post("/api/github/repos/999/check").status_code == 404
+
+
+# ---- what the token can read
+def test_my_repos_needs_a_token_and_reads_every_page(hub):
+    with pytest.raises(GitHubError, match="needs a GitHub token"):
+        hub.make(None).my_repos()
+    assert hub.requests == []
+    hub.more = [{"name": f"r{i:03d}", "owner": {"login": "acme"}} for i in range(150)]
+    hub.more += [{"name": "../bad", "owner": {"login": "acme"}}, {"name": "x"}, "junk"]
+    listed = hub.make(TOKEN).my_repos()
+    assert len(listed) == 153 and listed[0] == {"owner": "Acme", "name": "Web", "private": False}
+    assert {"owner": "acme", "name": "secret", "private": True} in listed
+    assert not any(r["name"] == "../bad" for r in listed)  # a name that is not GitHub's is dropped
+    pages = [r.url.params["page"] for r in hub.requests if r.url.path == "/user/repos"]
+    assert pages == ["1", "2"]
+    assert len(hub.make(TOKEN).my_repos(limit=100)) == 100
+
+
+def test_saving_a_token_lists_what_it_can_read(api, hub):
+    saved = api.put("/api/github/token", json={"token": TOKEN}).json()
+    assert saved["available"] == [
+        {"owner": "Acme", "name": "Web", "private": False},
+        {"owner": "acme", "name": "api", "private": False},
+        {"owner": "acme", "name": "secret", "private": True},
+    ]
+    assert saved["available_fetched_at"].endswith("Z")
+    assert api.get("/api/github").json()["available"] == saved["available"]
+
+
+def test_a_token_github_rejects_is_not_saved(api):
+    r = api.put("/api/github/token", json={"token": "github_pat_wrong"})
+    assert r.status_code == 422 and r.json()["detail"] == "GitHub rejected the token."
+    assert api.get("/api/github").json()["token_saved"] is False
+
+
+def test_a_token_is_still_saved_when_github_cannot_be_asked(api, hub):
+    hub.fail = httpx.ConnectError("down")
+    saved = api.put("/api/github/token", json={"token": TOKEN})
+    assert saved.status_code == 200 and saved.json()["token_saved"] is True
+    assert saved.json()["available"] is None
+
+
+def test_the_list_is_refreshed_on_demand_and_goes_with_the_token(api, hub):
+    assert api.post("/api/github/available").status_code == 403  # needs the app header
+    api.headers["X-Requested-With"] = "vegapunk"
+    none = api.post("/api/github/available")
+    assert none.status_code == 422 and none.json()["detail"] == "Save a GitHub token first."
+    api.put("/api/github/token", json={"token": TOKEN})
+    hub.repos["acme/new"] = {"release": None}
+    again = api.post("/api/github/available").json()
+    assert {"owner": "acme", "name": "new", "private": False} in again["available"]
+    hub.fail = httpx.ConnectError(f"down {TOKEN}")
+    failed = api.post("/api/github/available")
+    assert failed.status_code == 422 and failed.json()["detail"] == "Couldn't reach GitHub."
+    assert len(api.get("/api/github").json()["available"]) == 4  # the last list is kept
+    hub.fail = None
+    cleared = api.put("/api/github/token", json={"token": None}).json()
+    assert cleared["available"] is None and cleared["available_fetched_at"] is None
+
+
+def test_a_fine_grained_token_lists_only_the_repositories_it_was_given(hub):
+    # GitHub lists every public repository of the token's owner; only two were selected.
+    hub.more = [{"name": f"r{i:02d}", "owner": {"login": "acme"}} for i in range(20)]
+    hub.granted = {"acme/web", "acme/r07"}
+    listed = hub.make(TOKEN).my_repos()
+    assert [(r["owner"], r["name"], r["private"]) for r in listed] == [
+        ("Acme", "Web", False),
+        ("acme", "secret", True),  # a private one is only listed when it was given
+        ("acme", "r07", False),
+    ]
+    probes = [r for r in hub.requests if r.url.path.endswith("/collaborators")]
+    assert len(probes) == 22 and all(r.method == "GET" for r in probes)
+    assert not any("secret" in r.url.path for r in probes)  # private ones are not asked
+
+
+def test_a_classic_token_is_not_probed(hub):
+    classic = "ghp_classicclassicclassic1234"
+    client = GitHub(
+        classic,
+        transport=httpx.MockTransport(
+            lambda request: (
+                httpx.Response(
+                    200, json=[{"name": "web", "owner": {"login": "acme"}, "private": False}]
+                )
+                if request.url.path == "/user/repos"
+                else httpx.Response(500)
+            )
+        ),
+    )
+    assert client.my_repos() == [{"owner": "acme", "name": "web", "private": False}]
+
+
+@pytest.mark.parametrize(
+    "response,text",
+    [
+        (httpx.Response(403, headers={"x-ratelimit-remaining": "0"}), "request limit is used up"),
+        (httpx.Response(401), "GitHub rejected the token."),
+    ],
+)
+def test_a_probe_that_cannot_be_trusted_fails_the_listing(response, text):
+    def handle(request):
+        if request.url.path == "/user/repos":
+            return httpx.Response(200, json=[{"name": "web", "owner": {"login": "acme"}}])
+        return response
+
+    with pytest.raises(GitHubError, match=text):
+        GitHub(TOKEN, transport=httpx.MockTransport(handle)).my_repos()
