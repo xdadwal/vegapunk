@@ -87,7 +87,16 @@ def hub():
 # ---- the client
 def test_public_surface_is_exactly_the_read_methods():
     public = {n for n in vars(GitHub) if not n.startswith("_")}
-    assert public == {"close", "repo", "latest_release"}
+    assert public == {
+        "close",
+        "repo",
+        "latest_release",
+        "releases",
+        "issues",
+        "directory",
+        "file",
+        "search_code",
+    }
 
 
 def test_the_host_is_fixed_and_every_request_is_a_get(hub):

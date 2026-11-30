@@ -6,9 +6,11 @@ before they are put in a path. A test pins the public methods, as for Docker. Er
 short sentences safe to show people, and never contain the token.
 """
 
+import base64
 import re
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -16,6 +18,11 @@ API = "https://api.github.com"
 TIMEOUT_SECONDS = 10
 OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 NAME = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$")
+
+
+MAX_PATH = 400
+MAX_FILE_BYTES = 400_000  # larger files are not read
+MAX_QUERY = 100
 
 
 class GitHubError(Exception):
@@ -27,6 +34,21 @@ def check_names(owner: str, name: str) -> None:
         raise GitHubError("That isn't a GitHub owner name.")
     if not (isinstance(name, str) and NAME.match(name)):
         raise GitHubError("That isn't a GitHub repository name.")
+
+
+def repo_path(path: str) -> str:
+    """A path inside a repository, ready for a URL: each part quoted, and none of them
+    empty, `.` or `..`. `""` is the top. Raises GitHubError."""
+    if not isinstance(path, str) or len(path) > MAX_PATH or not path.isprintable():
+        raise GitHubError("That isn't a path in a repository.")
+    parts = [p for p in path.strip().strip("/").split("/") if p != ""]
+    if any(p in (".", "..") or "\\" in p for p in parts):
+        raise GitHubError("That isn't a path in a repository.")
+    return "/".join(quote(p, safe="") for p in parts)
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
 
 
 class GitHub:
@@ -121,3 +143,146 @@ class GitHub:
             else None,
             "url": data.get("html_url") if isinstance(data.get("html_url"), str) else None,
         }
+
+    def releases(self, owner: str, name: str, limit: int = 5) -> list[dict]:
+        """The newest releases, newest first, with their notes."""
+        check_names(owner, name)
+        data = self._get(f"/repos/{owner}/{name}/releases", {"per_page": max(1, min(limit, 20))})
+        out = []
+        for item in data if isinstance(data, list) else []:
+            if isinstance(item, dict) and isinstance(item.get("tag_name"), str):
+                out.append(
+                    {
+                        "tag": item["tag_name"],
+                        "name": _text(item.get("name")),
+                        "published_at": _text(item.get("published_at")),
+                        "prerelease": bool(item.get("prerelease")),
+                        "notes": _text(item.get("body")) or "",
+                    }
+                )
+        return out
+
+    def issues(self, owner: str, name: str, limit: int = 15) -> list[dict]:
+        """Open issues, most recently updated first. Pull requests are left out."""
+        check_names(owner, name)
+        data = self._get(
+            f"/repos/{owner}/{name}/issues",
+            # GitHub lists pull requests among issues. A full page is asked for, so that a
+            # repository with many open pull requests still yields its issues.
+            {"state": "open", "sort": "updated", "per_page": 100},
+        )
+        out = []
+        for item in data if isinstance(data, list) else []:
+            if not isinstance(item, dict) or "pull_request" in item:
+                continue
+            labels = [
+                label["name"]
+                for label in item.get("labels") or []
+                if isinstance(label, dict) and isinstance(label.get("name"), str)
+            ]
+            out.append(
+                {
+                    "number": item.get("number") if isinstance(item.get("number"), int) else None,
+                    "title": _text(item.get("title")) or "",
+                    "labels": labels[:10],
+                    "updated_at": _text(item.get("updated_at")),
+                    "comments": item.get("comments")
+                    if isinstance(item.get("comments"), int)
+                    else 0,
+                    "body": _text(item.get("body")) or "",
+                }
+            )
+            if len(out) >= limit:
+                break
+        return out
+
+    def directory(
+        self, owner: str, name: str, path: str = "", ref: str | None = None
+    ) -> list[dict]:
+        """What is in a folder: each entry's name, path, type (file, dir, ...) and size."""
+        check_names(owner, name)
+        data = self._contents(owner, name, path, ref)
+        if not isinstance(data, list):
+            raise GitHubError("That path is a file, not a folder.")
+        return [
+            {
+                "name": str(item.get("name") or ""),
+                "path": str(item.get("path") or ""),
+                "type": str(item.get("type") or ""),
+                "size": item.get("size") if isinstance(item.get("size"), int) else 0,
+            }
+            for item in data
+            if isinstance(item, dict)
+        ]
+
+    def file(self, owner: str, name: str, path: str, ref: str | None = None) -> str:
+        """A text file's content. Raises GitHubError for a folder, a binary file, or one
+        over MAX_FILE_BYTES."""
+        check_names(owner, name)
+        data = self._contents(owner, name, path, ref)
+        if isinstance(data, list):
+            raise GitHubError("That path is a folder, not a file.")
+        if not isinstance(data, dict) or data.get("type") != "file":
+            raise GitHubError("That path is not a file.")
+        size = data.get("size") if isinstance(data.get("size"), int) else 0
+        if size > MAX_FILE_BYTES or data.get("encoding") != "base64":
+            raise GitHubError(f"That file is too large to read ({size:,} bytes).")
+        try:
+            raw = base64.b64decode(data.get("content") or "", validate=False)
+        except ValueError:
+            raise GitHubError("GitHub's answer could not be read.") from None
+        if b"\0" in raw[:8000]:
+            raise GitHubError("That file is not text.")
+        return raw.decode("utf-8", errors="replace")
+
+    def _contents(self, owner: str, name: str, path: str, ref: str | None) -> Any:
+        quoted = repo_path(path)
+        params = {"ref": ref} if ref else None
+        return self._get(f"/repos/{owner}/{name}/contents/{quoted}".rstrip("/"), params)
+
+    def search_code(self, owner: str, name: str, query: str, limit: int = 20) -> list[dict]:
+        """Files in this repository whose content matches `query`, with the matching
+        fragments. GitHub only searches code for a signed-in caller, so this needs a token.
+
+        The search is held to this one repository: anything in the query that could name
+        another (a `repo:` or `org:` qualifier) is taken out, and results from anywhere
+        else are dropped."""
+        check_names(owner, name)
+        if not self._authenticated:
+            raise GitHubError("Searching code needs a GitHub token. Add one in Settings.")
+        words = " ".join(str(query).replace(":", " ").split())[:MAX_QUERY]
+        if not words:
+            raise GitHubError("Enter something to search for.")
+        full = f"{owner}/{name}".lower()
+        try:
+            response = self._client.get(
+                "/search/code",
+                params={"q": f"{words} repo:{owner}/{name}", "per_page": max(1, min(limit, 30))},
+                headers={"Accept": "application/vnd.github.text-match+json"},
+            )
+        except httpx.HTTPError:
+            raise GitHubError("Couldn't reach GitHub.") from None
+        if response.status_code != 200:
+            if response.status_code == 401:
+                raise GitHubError("GitHub rejected the token.")
+            if response.headers.get("x-ratelimit-remaining") == "0":
+                raise GitHubError(self._limit_message(response.headers.get("x-ratelimit-reset")))
+            raise GitHubError(f"GitHub could not search ({response.status_code}).")
+        try:
+            items = response.json().get("items") or []
+        except (ValueError, AttributeError):
+            raise GitHubError("GitHub's answer could not be read.") from None
+        out = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            where = (item.get("repository") or {}).get("full_name")
+            if not isinstance(where, str) or where.lower() != full:
+                continue
+            fragments = [
+                m["fragment"]
+                for m in item.get("text_matches") or []
+                if isinstance(m, dict) and isinstance(m.get("fragment"), str)
+            ]
+            out.append({"path": str(item.get("path") or ""), "fragments": fragments[:3]})
+        return out

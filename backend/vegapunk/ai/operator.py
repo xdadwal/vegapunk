@@ -48,6 +48,7 @@ from vegapunk.api.queries import container_row_by_name
 from vegapunk.capture.hosts import LOCAL_HOST_ID, host_by_key, shown_name
 from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.watch.findings import get_finding
 
@@ -192,6 +193,16 @@ def step_label(name: Any, args: Any) -> str:
                 return f"Read the {phrase} of CPU and memory for `{target}`"
             case "host_metrics":
                 return "Read the host's CPU, memory and storage history"
+            case "repo_info" if target:
+                return f"Read the repository and releases for `{target}`"
+            case "repo_issues" if target:
+                return f"Read the open issues of the repository for `{target}`"
+            case "repo_files" if target:
+                return f"Listed files in the repository for `{target}`"
+            case "repo_file" if target:
+                return f"Read a file from the repository for `{target}`"
+            case "repo_search" if target:
+                return f"Searched the code of the repository for `{target}`"
             case "host_details":
                 return "Read the host's load, filesystems, disks, network and temperatures"
             case "host_history":
@@ -343,7 +354,9 @@ class Operator:
         crypto_key: bytes,
         started_at: datetime,
         make_agent: Callable[..., Agent] | None = None,
+        repos: RepoAccess | None = None,
     ) -> None:
+        self._repos = repos  # opens a container's linked GitHub repository for the tools
         self._settings = settings
         self._docker = docker
         self._crypto_key = crypto_key
@@ -607,6 +620,7 @@ class Operator:
                         interval=self._settings.capture_interval,
                         started_at=self._started_at,
                         host_mounted=self._settings.host_root is not None,
+                        repos=self._repos,
                     ),
                     on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), MAX_TOOL_CALLS),
                     max_iterations=MAX_ITERATIONS,

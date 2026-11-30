@@ -39,6 +39,7 @@ from vegapunk.ai.redact import redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
+from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.timefmt import z
 from vegapunk.watch.findings import (
@@ -110,6 +111,7 @@ class InvestigationAgentFactory:
     started_at: datetime
     host: dict | None
     make_agent: Callable[..., Agent] = default_make_agent
+    repos: RepoAccess | None = None
 
     @property
     def secret(self) -> str | None:
@@ -133,6 +135,7 @@ class InvestigationAgentFactory:
                 interval=self.settings.capture_interval,
                 started_at=self.started_at,
                 host_mounted=self.settings.host_root is not None,
+                repos=self.repos,
             ),
             on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), MAX_TOOL_CALLS),
             max_iterations=MAX_ITERATIONS,
@@ -151,10 +154,11 @@ def investigation_agent_factory(
     started_at: datetime,
     host: dict | None,
     make_agent: Callable[..., Agent] = default_make_agent,
+    repos: RepoAccess | None = None,
 ) -> InvestigationAgentFactory:
     """The factory `investigate` calls once, with a throwaway database path and what the
     prompt needs to know about this check."""
-    return InvestigationAgentFactory(config, settings, docker, started_at, host, make_agent)
+    return InvestigationAgentFactory(config, settings, docker, started_at, host, make_agent, repos)
 
 
 _NOT_GIVEN: Any = object()
