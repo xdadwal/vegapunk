@@ -8,6 +8,7 @@ short sentences safe to show people, and never contain the token.
 
 import base64
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -24,6 +25,8 @@ MAX_PATH = 400
 MAX_FILE_BYTES = 400_000  # larger files are not read
 MAX_QUERY = 100
 MAX_LISTED = 300  # repositories offered to pick from
+FINE_GRAINED = "github_pat_"
+PROBES_AT_ONCE = 8
 
 
 class GitHubError(Exception):
@@ -64,6 +67,8 @@ class GitHub:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         self._authenticated = bool(token)
+        # A fine-grained token is granted particular repositories; a classic one is not.
+        self._fine_grained = bool(token) and token.startswith(FINE_GRAINED)
         # Redirects are not followed: a renamed repository is reported, not chased.
         self._client = httpx.Client(
             base_url=API,
@@ -146,8 +151,14 @@ class GitHub:
         }
 
     def my_repos(self, limit: int = MAX_LISTED) -> list[dict]:
-        """The repositories the token can read, by name. Needs a token: there is no "my
-        repositories" for an anonymous caller."""
+        """The repositories the token was given, by name. Needs a token: there is no "my
+        repositories" for an anonymous caller.
+
+        GitHub's list is of everything the token's owner can see, which for a fine-grained
+        token includes every public repository of theirs, selected for the token or not,
+        and GitHub has no call that lists a token's own selection. So each public one is
+        asked a question only a granted repository answers (`_granted`); a private one is
+        only ever listed when it was granted."""
         if not self._authenticated:
             raise GitHubError("Listing your repositories needs a GitHub token.")
         out: list[dict] = []
@@ -166,7 +177,38 @@ class GitHub:
                     out.append({"owner": owner, "name": name, "private": bool(item.get("private"))})
             if len(rows) < 100 or len(out) >= limit:
                 break
-        return out[:limit]
+        out = out[:limit]
+        if not self._fine_grained:
+            return out
+        public = [r for r in out if not r["private"]]
+        with ThreadPoolExecutor(max_workers=PROBES_AT_ONCE) as pool:
+            granted = dict(
+                zip(
+                    ((r["owner"], r["name"]) for r in public),
+                    pool.map(lambda r: self._granted(r["owner"], r["name"]), public),
+                    strict=True,
+                )
+            )
+        return [r for r in out if r["private"] or granted[(r["owner"], r["name"])]]
+
+    def _granted(self, owner: str, name: str) -> bool:
+        """Whether a fine-grained token was given this repository. Its collaborators can be
+        listed (one is asked for, and not kept) only through a token that was; a public
+        repository the token was not given answers 403. A repository its owner cannot push
+        to answers 403 too, so one of those is left out even when it was selected."""
+        try:
+            response = self._client.get(
+                f"/repos/{owner}/{name}/collaborators", params={"per_page": 1}
+            )
+        except httpx.HTTPError:
+            raise GitHubError("Couldn't reach GitHub.") from None
+        if response.status_code == 200:
+            return True
+        if response.headers.get("x-ratelimit-remaining") == "0":
+            raise GitHubError(self._limit_message(response.headers.get("x-ratelimit-reset")))
+        if response.status_code == 401:
+            raise GitHubError("GitHub rejected the token.")
+        return False
 
     def releases(self, owner: str, name: str, limit: int = 5) -> list[dict]:
         """The newest releases, newest first, with their notes."""
