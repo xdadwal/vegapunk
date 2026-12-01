@@ -12,28 +12,34 @@ const USERNAME = /^[a-z0-9_-]{1,32}$/
 const MIN_PASSWORD = 10
 
 export default function Setup() {
-  const { request, refresh } = useAuth()
+  const { request, refresh, state } = useAuth()
+  const tokenRequired = state.status === 'needs-setup' && state.tokenRequired
+  const [token, setToken] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
-  const [errors, setErrors] = useState<{ username?: string; password?: string; confirm?: string }>({})
+  const [errors, setErrors] = useState<{ token?: string; username?: string; password?: string; confirm?: string }>({})
   const [failure, setFailure] = useState<ApiError | null>(null)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     const found = {
+      token: !tokenRequired || token.trim() ? undefined : 'Enter the setup token.',
       username: USERNAME.test(username) ? undefined : 'Use 1 to 32 lowercase letters, numbers, dashes or underscores.',
       password: [...password].length >= MIN_PASSWORD ? undefined : `Use at least ${MIN_PASSWORD} characters.`,
       confirm: password === confirm ? undefined : "The two passwords don't match.",
     }
     setErrors(found)
     setFailure(null)
-    if (found.username || found.password || found.confirm) return
+    if (found.token || found.username || found.password || found.confirm) return
 
     setBusy(true)
     try {
-      await request('/setup/admin', { method: 'POST', body: { username, password } })
+      await request('/setup/admin', {
+        method: 'POST',
+        body: tokenRequired ? { username, password, setup_token: token.trim() } : { username, password },
+      })
       await refresh()
     } catch (error) {
       setFailure(error instanceof ApiError ? error : new ApiError(0, "Couldn't reach the server."))
@@ -64,6 +70,19 @@ export default function Setup() {
                   </Button>
                 )
               }
+            />
+          )}
+          {tokenRequired && (
+            <Input
+              label="Setup token"
+              mono
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              hint="Proves you run this server. Vegapunk printed it when it started: run “docker logs vegapunk” on the host."
+              error={errors.token}
             />
           )}
           <Input

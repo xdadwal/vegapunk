@@ -24,6 +24,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Changed
 
+- Creating the admin account now needs a setup token, which Vegapunk prints when it starts without an account (`docker logs vegapunk`). Before, whoever reached a new install first could create it.
 - The background watch is now called Investigation on screen. Switches and fields in Settings say what they do, and what they cost, in a line under each.
 - "Turn off AI" in Settings is now an "Enabled" switch. Switching it off pauses chat, the daily check and the background watch but keeps the provider's settings and key; before, turning AI off deleted them.
 - Settings is split into tabs (AI provider, Checks, General) with one Save button for the whole page, and a Reset button that discards unsaved changes. A tab with unsaved changes is marked "edited".
@@ -31,6 +32,11 @@ All notable changes to Vegapunk are recorded here. The format follows
 - A new conversation's title is written by the AI provider after its first answer, instead of being the question cut short. This is one extra short request per new conversation.
 - Settings shows the saved API key masked in its field, with the first three and last four characters visible for keys of 20 characters or more.
 - The model list from "Test connection" is kept, so the Model dropdown stays after a reload. "Refresh" fetches it again, and "Other…" takes a model the server does not list.
+
+### Fixed
+
+- `httpx`, which the GitHub client uses, is now declared as a dependency; it was only installed because another package needs it.
+- `SECURITY.md` said the agent has no tool that reaches the network and named six tools. It now describes the repository tools' requests to GitHub and all thirteen tools.
 
 ## [0.1.0] - 2026-11-27
 

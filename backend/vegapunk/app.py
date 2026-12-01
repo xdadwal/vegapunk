@@ -15,6 +15,8 @@ from vegapunk.api.findings import settings_router as check_settings_router
 from vegapunk.api.github import router as github_router
 from vegapunk.api.host import router as host_router
 from vegapunk.api.settings import router as settings_router
+from vegapunk.auth import admin as admin_store
+from vegapunk.auth import setup_token
 from vegapunk.auth.routes import router as auth_router
 from vegapunk.capture.collectors import Collector, build_collectors
 from vegapunk.capture.scheduler import Scheduler
@@ -61,8 +63,13 @@ def create_app(
         conn = connect(settings.db_path)
         try:
             migrate(conn)
+            needs_admin = admin_store.get_admin(conn) is None
         finally:
             conn.close()
+        app.state.setup_token = None
+        if settings.setup_token and needs_admin:
+            app.state.setup_token = setup_token.new_token()
+            setup_token.announce(app.state.setup_token)
         scheduler = None
         refresher = None
         app.state.runner = None

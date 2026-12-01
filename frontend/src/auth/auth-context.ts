@@ -5,7 +5,8 @@ export type Admin = { username: string; display_name: string; created_at: string
 export type AuthState =
   | { status: 'loading' }
   | { status: 'error' }
-  | { status: 'needs-setup' }
+  /** `tokenRequired`: creating the account needs the token the server printed when it started. */
+  | { status: 'needs-setup'; tokenRequired: boolean }
   | { status: 'signed-out' }
   | { status: 'signed-in'; admin: Admin }
 

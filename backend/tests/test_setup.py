@@ -4,12 +4,18 @@ from vegapunk.auth.passwords import hash_password, verify_password
 
 
 def test_status_before_and_after_setup(client):
-    assert client.get("/api/setup/status").json() == {"admin_created": False}
+    assert client.get("/api/setup/status").json() == {
+        "admin_created": False,
+        "token_required": False,
+    }
     r = client.post("/api/setup/admin", json={"username": "admin", "password": "correct horse"})
     assert r.status_code == 201
     assert r.json()["username"] == "admin"
     assert r.json()["display_name"] == "admin"
-    assert client.get("/api/setup/status").json() == {"admin_created": True}
+    assert client.get("/api/setup/status").json() == {
+        "admin_created": True,
+        "token_required": False,
+    }
 
 
 def test_second_setup_is_rejected_and_changes_nothing(client, conn):
@@ -31,7 +37,10 @@ def test_second_setup_is_rejected_and_changes_nothing(client, conn):
 )
 def test_invalid_input_is_rejected(client, body):
     assert client.post("/api/setup/admin", json=body).status_code == 422
-    assert client.get("/api/setup/status").json() == {"admin_created": False}
+    assert client.get("/api/setup/status").json() == {
+        "admin_created": False,
+        "token_required": False,
+    }
 
 
 def test_password_is_stored_hashed(client, conn):

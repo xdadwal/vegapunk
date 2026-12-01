@@ -78,6 +78,14 @@ docker exec vegapunk python -m vegapunk version
 
 The first time you open Vegapunk it asks you to create the admin account: a username and a password of at least 10 characters. There is only one account.
 
+It also asks for the **setup token**, so that nobody else on your network can create the account before you do. Vegapunk prints it when it starts with no account:
+
+```sh
+docker logs vegapunk 2>&1 | grep "Setup token"
+```
+
+The token is not stored. If Vegapunk restarts before you create the account it prints a new one, and the old one stops working. Once the account exists no token is printed or asked for.
+
 Next it asks for an AI provider for the agent. You can skip this and add one later in Settings; monitoring works without it. Any server that speaks the OpenAI API works: enter its base URL, an API key if it needs one, and a model, and use "Test connection" to list the models it offers. The list is kept, so the Model dropdown is still there when you come back; "Refresh" fetches it again. The [README](../README.md#the-agent) has the details, including what is sent to the provider.
 
 Some base URLs:

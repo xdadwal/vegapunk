@@ -57,7 +57,7 @@ On Linux, start it this way instead, so it can read the Docker socket:
 DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose up -d --build
 ```
 
-Then open http://localhost:8000 and create the admin account. If port 8000 is taken, set `VEGAPUNK_PORT` (for example `VEGAPUNK_PORT=8080`).
+Then open http://localhost:8000 and create the admin account. It asks for a setup token, which Vegapunk printed when it started: `docker logs vegapunk` shows it. If port 8000 is taken, set `VEGAPUNK_PORT` (for example `VEGAPUNK_PORT=8080`).
 
 - [Install guide](docs/install.md): configuration, backups, upgrading, uninstalling and troubleshooting.
 - [Read-only Docker socket proxy](docs/socket-proxy.md) (optional).

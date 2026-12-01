@@ -13,6 +13,9 @@ class Settings:
     # Ask the AI provider for a conversation's title. Off unless built by `load_settings`, so
     # tests that script a model's turns get no extra request unless they ask.
     agent_titles: bool = False
+    # Creating the admin account needs the token printed at startup. Off unless built by
+    # `load_settings`, so tests can create the account without reading the output.
+    setup_token: bool = False
     capture_interval: int = 15
     docker_url: str = "unix:///var/run/docker.sock"
     disk_path: Path = Path("/")
@@ -52,6 +55,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         secure_cookies=env.get("VEGAPUNK_SECURE_COOKIES") == "1",
         capture=True,
         agent_titles=True,
+        setup_token=True,
         capture_interval=_interval(env),
         docker_url=env.get("VEGAPUNK_DOCKER_URL", "unix:///var/run/docker.sock"),
         disk_path=Path(env.get("VEGAPUNK_DISK_PATH", "/")),
