@@ -40,6 +40,24 @@ def _describe(exc: BaseException, url: str) -> str:
     return str(exc) or type(exc).__name__
 
 
+MAX_LOG_BYTES = 1_000_000
+
+
+def _newest_bytes(chunks, limit: int) -> bytes:
+    """The newest `limit` bytes of a stream, from a whole line after any cut."""
+    buf = bytearray()
+    cut = False
+    for chunk in chunks:
+        buf += chunk
+        if len(buf) > limit:
+            del buf[: len(buf) - limit]
+            cut = True
+    if cut:
+        newline = buf.find(b"\n")
+        del buf[: newline + 1 if newline >= 0 else len(buf)]
+    return bytes(buf)
+
+
 class DockerHost:
     def __init__(self, url: str, client: Any = None) -> None:
         self._url = url
@@ -90,11 +108,22 @@ class DockerHost:
 
         def logs(c):
             try:
-                raw = c.containers.get(container_id).logs(
-                    tail=tail, timestamps=True, stdout=True, stderr=True
+                stream = c.containers.get(container_id).logs(
+                    tail=tail,
+                    timestamps=True,
+                    stdout=True,
+                    stderr=True,
+                    stream=True,
+                    follow=False,
                 )
             except docker.errors.NotFound:
                 return None
+            try:
+                raw = _newest_bytes(stream, MAX_LOG_BYTES)
+            finally:
+                close = getattr(stream, "close", None)
+                if close is not None:
+                    close()
             lines = raw.decode("utf-8", errors="replace").split("\n")
             if lines and lines[-1] == "":
                 lines.pop()
