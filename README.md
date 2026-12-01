@@ -20,7 +20,7 @@ Vegapunk is a single server that runs on your homelab host. It periodically capt
 
 **What it isn't (yet):**
 
-- It doesn't change anything. Vegapunk only reads and reports: it can't start, stop or restart containers, and the agent can't run commands. Managing containers is planned for later.
+- It changes nothing by itself. Vegapunk reads and reports. The one exception is a fix: a finding can carry one, and only after you approve it does the agent start, stop or restart that container (host and repository fixes are not available yet). The agent can't run commands.
 - It watches one host, the one it runs on. Multiple hosts are out of scope.
 - It manages Docker containers only, with one admin account and no other users.
 
@@ -57,7 +57,7 @@ On Linux, start it this way instead, so it can read the Docker socket:
 DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose up -d --build
 ```
 
-Then open http://localhost:8000 and create the admin account. If port 8000 is taken, set `VEGAPUNK_PORT` (for example `VEGAPUNK_PORT=8080`).
+Then open http://localhost:8000 and create the admin account. It asks for a setup token, which Vegapunk printed when it started: `docker logs vegapunk` shows it. If port 8000 is taken, set `VEGAPUNK_PORT` (for example `VEGAPUNK_PORT=8080`).
 
 - [Install guide](docs/install.md): configuration, backups, upgrading, uninstalling and troubleshooting.
 - [Read-only Docker socket proxy](docs/socket-proxy.md) (optional).
@@ -65,7 +65,7 @@ Then open http://localhost:8000 and create the admin account. If port 8000 is ta
 
 ## The agent
 
-Vegapunk has an agent you can ask about your host: "Is anything wrong right now?", "Why is a container restarting?". It answers by reading what Vegapunk has captured, plus a container's live logs. **It only reads. It can't start, stop or change anything.**
+Vegapunk has an agent you can ask about your host: "Is anything wrong right now?", "Why is a container restarting?". It answers by reading what Vegapunk has captured, plus a container's live logs. **In chat it only reads. It can't start, stop or change anything.**
 
 It runs on your own AI provider. After you create the admin account, Vegapunk asks for one; you can skip that and add it later in Settings.
 
@@ -115,7 +115,7 @@ Contributions, ideas, and bug reports are welcome — feel free to open an issue
 
 ## Project status and roadmap
 
-Vegapunk 0.1.0 is the first version: observer only, on one Docker host. The [roadmap](docs/plans/roadmap.md) shows how it was built and what is planned after it (container management and agent actions behind permission levels, a published image); what changed in each version is in the [changelog](CHANGELOG.md), and what is known to be wrong or unverified (including Linux) is in [known issues](docs/known-issues.md).
+Vegapunk 0.1.0 is the first version: observer by default, on one Docker host. The [roadmap](docs/plans/roadmap.md) shows how it was built and what is planned after it (host and repository fixes, permission levels, a published image); what changed in each version is in the [changelog](CHANGELOG.md), and what is known to be wrong or unverified (including Linux) is in [known issues](docs/known-issues.md).
 
 ## License
 

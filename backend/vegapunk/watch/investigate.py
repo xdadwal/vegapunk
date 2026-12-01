@@ -15,7 +15,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from logpose import (
     Agent,
@@ -34,11 +34,12 @@ from pydantic import BaseModel
 
 from vegapunk.ai.gate import make_gate
 from vegapunk.ai.operator import RECALL_TOOL, build_agent, default_make_agent
-from vegapunk.ai.prompt import build_investigation_prompt
+from vegapunk.ai.prompt import build_investigation_prompt, build_proposal_prompt
 from vegapunk.ai.redact import redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
+from vegapunk.fixes.store import MAX_PROMPT, MAX_SUMMARY, FixDraft, Kind
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.timefmt import z
@@ -85,6 +86,12 @@ class InvestigationError(Exception):
         self.message = message
 
 
+class ReportedFix(BaseModel):
+    kind: str
+    summary: str
+    prompt: str
+
+
 class ReportedFinding(BaseModel):
     """One finding as the model writes it. Lengths are enforced after parsing: strict JSON
     schemas may reject `maxLength`."""
@@ -94,6 +101,7 @@ class ReportedFinding(BaseModel):
     diagnosis: str
     log_lines: list[str]
     suggested_fix: str
+    fix: ReportedFix | None = None
 
 
 class CheckReport(BaseModel):
@@ -118,17 +126,28 @@ class InvestigationAgentFactory:
         return self.config.api_key
 
     def __call__(
-        self, db_path: Path, *, focus_summary: str | None, open_subjects: Sequence[str]
+        self,
+        db_path: Path,
+        *,
+        focus_summary: str | None = None,
+        open_subjects: Sequence[str] = (),
+        finding: dict | None = None,
     ) -> Agent:
-        return build_agent(
-            self.make_agent,
-            config=self.config,
-            system=build_investigation_prompt(
+        """With `finding`, the agent is asked for a fix to that finding instead of a check."""
+        system = (
+            build_proposal_prompt(self.host, self.config.instructions, finding)
+            if finding is not None
+            else build_investigation_prompt(
                 self.host,
                 self.config.instructions,
                 focus_summary=focus_summary,
                 open_subjects=open_subjects,
-            ),
+            )
+        )
+        return build_agent(
+            self.make_agent,
+            config=self.config,
+            system=system,
             tools=build_tools(
                 self.settings.db_path,
                 self.docker,
@@ -201,19 +220,47 @@ async def investigate(
     secret = _secret_for(agent_factory, secret)
     open_subjects = sorted({str(f["subject"]) for f in open_findings if f.get("subject")})
     reads: dict[str, list[str]] = {}
-    output: CheckReport | None = None
+
+    def keep_logs(name: str, args: dict, content: str) -> None:
+        target = args.get("name")
+        if name == LOGS_TOOL and isinstance(target, str):
+            reads.setdefault(target, []).append(content)
+
+    output = await run_structured(
+        agent_factory,
+        _request(focus),
+        CheckReport,
+        secret=secret,
+        on_result=keep_logs,
+        focus_summary=focus.summary if focus else None,
+        open_subjects=open_subjects,
+    )
+    if not isinstance(output, CheckReport):
+        raise InvestigationError("error", "The check ended without an answer.")
+    return _drafts(output, reads, focus=focus, subjects=subjects)
+
+
+async def run_structured(
+    agent_factory: AgentFactory,
+    request: str,
+    output_type: type[BaseModel],
+    *,
+    secret: str | None,
+    on_result: Callable[[str, dict, str], None] | None = None,
+    **factory_kwargs: Any,
+) -> BaseModel | None:
+    """One run of a check-shaped agent that answers as `output_type`: its output, or None
+    when it ended without one. `on_result(tool name, arguments, text)` sees each tool result
+    that did not fail. Errors become InvestigationError, with `secret` scrubbed from them."""
+    output: BaseModel | None = None
     # logpose keeps no session here, but writes run records to its database: keep that
     # file in a directory that is deleted when the run ends.
     with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
         agent: Agent | None = None
         try:
-            agent = agent_factory(
-                Path(scratch) / "logpose.db",
-                focus_summary=focus.summary if focus else None,
-                open_subjects=open_subjects,
-            )
+            agent = agent_factory(Path(scratch) / "logpose.db", **factory_kwargs)
             pending: list[tuple[str, str, dict]] = []  # tool calls awaiting their results
-            stream = agent.stream(_request(focus), output_type=CheckReport)
+            stream = agent.stream(request, output_type=output_type)
             async with aclosing(stream) as events:
                 async for event in events:
                     if isinstance(event, ToolCall):
@@ -223,10 +270,8 @@ async def investigate(
                         call = _take(pending, event.id)
                         if call is None or event.is_error or not isinstance(event.content, str):
                             continue
-                        _, name, args = call
-                        target = args.get("name")
-                        if name == LOGS_TOOL and isinstance(target, str):
-                            reads.setdefault(target, []).append(event.content)
+                        if on_result is not None:
+                            on_result(call[1], call[2], event.content)
                     elif isinstance(event, RunEnd):
                         output = event.result.output
         except AuthError:
@@ -255,9 +300,7 @@ async def investigate(
             if agent is not None:
                 with contextlib.suppress(Exception):
                     await agent.aclose()
-    if not isinstance(output, CheckReport):
-        raise InvestigationError("error", "The check ended without an answer.")
-    return _drafts(output, reads, focus=focus, subjects=subjects)
+    return output
 
 
 def _take(pending: list[tuple[str, str, dict]], id: str) -> tuple[str, str, dict] | None:
@@ -321,6 +364,25 @@ def _text(value: str, limit: int) -> str:
     return redact(value.strip())[:limit].strip()
 
 
+def _fix(item: ReportedFinding) -> FixDraft | None:
+    return fix_draft(item.subject, item.fix)
+
+
+def fix_draft(subject: str, fix: ReportedFix | None) -> FixDraft | None:
+    """The fix the model reported for a finding about `subject`, or None when it is dropped."""
+    if fix is None:
+        return None
+    if fix.kind not in ("container", "host", "repository"):
+        return None  # a kind we do not know drops the fix, not the report
+    summary = _text(fix.summary, MAX_SUMMARY)
+    prompt = _text(fix.prompt, MAX_PROMPT)
+    if not summary or not prompt:
+        return None
+    if subject.strip() == HOST and fix.kind != "host":
+        return None  # a finding about the host can only get a host fix
+    return FixDraft(cast(Kind, fix.kind), summary, prompt)
+
+
 def _drafts(
     report: CheckReport,
     reads: dict[str, list[str]],
@@ -352,6 +414,7 @@ def _drafts(
                 diagnosis=_text(item.diagnosis, MAX_DIAGNOSIS),
                 suggested_fix=_text(item.suggested_fix, MAX_FIX),
                 evidence=tuple(evidence),
+                fix=_fix(item),
             )
         )
         if len(drafts) == MAX_FINDINGS:

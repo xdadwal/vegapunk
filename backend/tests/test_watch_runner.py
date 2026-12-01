@@ -12,6 +12,7 @@ import os
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -24,6 +25,7 @@ from vegapunk.ai import store
 from vegapunk.app import create_app as create_vegapunk
 from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.fixes.store import FixDraft
 from vegapunk.watch import findings as findings_module
 from vegapunk.watch import rules
 from vegapunk.watch.findings import (
@@ -1213,3 +1215,99 @@ def test_the_app_starts_and_stops_the_runner_with_capture(tmp_path):
         assert isinstance(runner_, Runner)
         assert runner_.loop_running
     assert not runner_.loop_running
+
+
+# ---- fixes
+def fixed(subject, kind="container"):
+    d = draft(subject)
+    return replace(d, fix=FixDraft(kind, "Restart it.", "Restart it and check it is up."))
+
+
+def fix_rows(settings):
+    return rows(settings, "SELECT * FROM fixes ORDER BY id")
+
+
+def test_a_finding_with_a_fix_stores_it(world, signals):
+    clock, inv = Clock(), Investigator([fixed("web")])
+    signals.now = [RESTART]
+    r = runner(world, inv, clock)
+    run(r.tick())
+    (fix,) = fix_rows(world)
+    (finding,) = open_findings(world)
+    assert (fix["finding_id"], fix["kind"], fix["status"]) == (
+        finding["id"],
+        "container",
+        "proposed",
+    )
+    assert (fix["target_id"], fix["target_name"]) == ("a", "web")
+    # the same open finding again does not add another
+    clock.advance(hours=7)
+    run(r.tick())
+    assert len(fix_rows(world)) == 1
+
+
+def test_a_host_fix_targets_the_host(world, signals):
+    clock = Clock()
+    inv = Investigator([fixed("host", "host")])
+    signals.now = [Signal("disk:host", "disk", "host", "Storage at 93%.")]
+    run(runner(world, inv, clock).tick())
+    (fix,) = fix_rows(world)
+    assert (fix["kind"], fix["target_id"], fix["target_name"]) == ("host", None, "host")
+
+
+def test_a_container_fix_for_a_missing_container_is_skipped(world, signals):
+    clock = Clock()
+    inv = Investigator([fixed("ghost")])
+    signals.now = [RESTART]
+    run(runner(world, inv, clock).tick())
+    assert fix_rows(world) == []
+
+
+def test_a_fix_that_cannot_be_stored_keeps_the_finding_and_finishes_the_run(
+    world, signals, monkeypatch
+):
+    def boom(*a, **k):
+        raise RuntimeError("secret container text")
+
+    monkeypatch.setattr("vegapunk.watch.runner.fixes.propose", boom)
+    clock, inv = Clock(), Investigator([fixed("web")])
+    signals.now = [RESTART]
+    run(runner(world, inv, clock).tick())
+    assert len(open_findings(world)) == 1
+    assert fix_rows(world) == []
+    assert outcomes(world) == [("restart_loop:web", "watch", "finding")]
+
+
+def test_a_rejected_fix_is_not_proposed_again_by_a_new_investigation(world, signals):
+    from tests.agent_helpers import FakeProvider, Turn, agent_factory
+    from vegapunk.fixes import store as fixes_store
+
+    clock, inv = Clock(), Investigator([fixed("web")])
+    asked = FakeProvider(
+        [Turn.text(json.dumps({"fix": {"kind": "container", "summary": "S.", "prompt": "P."}}))]
+    )
+    r = runner(world, inv, clock, make_agent=agent_factory(asked))
+
+    async def check():
+        assert await r.run_check_now() is True
+        await r._check_task
+
+    run(check())
+    (fix,) = fix_rows(world)
+    db(world, lambda c: fixes_store.decide(c, fix["id"], "rejected", T0))
+    # the daily check finds the same open finding and drafts a fix for it again
+    clock.advance(hours=1)
+    run(check())
+    assert len(inv.calls) == 2 and len(open_findings(world)) == 1
+    assert [f["status"] for f in fix_rows(world)] == ["rejected"]
+
+    # another fix comes only when the administrator asks for one
+    async def ask():
+        assert await r.propose_fix_now(fix["finding_id"]) is True
+        await asyncio.wait([r._propose_task])
+
+    run(ask())
+    assert [(f["status"], f["summary"]) for f in fix_rows(world)] == [
+        ("rejected", "Restart it."),
+        ("proposed", "S."),
+    ]

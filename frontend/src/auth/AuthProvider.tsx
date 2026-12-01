@@ -7,8 +7,10 @@ import type { Admin, Auth, AuthState } from './auth-context'
 
 async function loadState(): Promise<AuthState> {
   try {
-    const { admin_created } = await api<{ admin_created: boolean }>('/setup/status')
-    if (!admin_created) return { status: 'needs-setup' }
+    const { admin_created, token_required } = await api<{ admin_created: boolean; token_required?: boolean }>(
+      '/setup/status',
+    )
+    if (!admin_created) return { status: 'needs-setup', tokenRequired: token_required === true }
     try {
       return { status: 'signed-in', admin: await api<Admin>('/me') }
     } catch (error) {

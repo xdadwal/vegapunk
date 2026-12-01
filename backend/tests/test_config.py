@@ -55,3 +55,8 @@ def test_conversations_live_beside_the_database():
     s = Settings(data_dir=Path("d"), static_dir=None, secure_cookies=False)
     assert s.conversations_path == Path("d/conversations.db")
     assert s.db_path == Path("d/vegapunk.db")
+
+
+def test_the_setup_token_is_asked_for_only_by_the_real_server(tmp_path):
+    assert load_settings({}).setup_token is True
+    assert Settings(data_dir=tmp_path, static_dir=None, secure_cookies=False).setup_token is False

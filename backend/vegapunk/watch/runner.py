@@ -25,6 +25,9 @@ from vegapunk.ai.operator import Operator, default_make_agent
 from vegapunk.ai.store import AiConfig
 from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.fixes import store as fixes
+from vegapunk.fixes.propose import propose_fix
+from vegapunk.fixes.store import FixDraft
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.timefmt import z
@@ -117,6 +120,7 @@ class Runner:
         self._lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._check_task: asyncio.Task | None = None
+        self._propose_task: asyncio.Task | None = None
         self._first_tick: datetime | None = None
         self._known: set[str] = set()  # keys seen firing, or with an open finding
         # When a tick first saw a known key not firing; gone again once it fires. Absence is
@@ -173,8 +177,8 @@ class Runner:
         return self._task is not None and not self._task.done()
 
     async def stop(self) -> None:
-        tasks = [t for t in (self._task, self._check_task) if t is not None]
-        self._task = self._check_task = None
+        tasks = [t for t in (self._task, self._check_task, self._propose_task) if t is not None]
+        self._task = self._check_task = self._propose_task = None
         for task in tasks:
             task.cancel()
         for task in tasks:
@@ -342,7 +346,16 @@ class Runner:
             items = [(k, d) for k, d in keyed if not self._review_quiet(conn, k, done)]
             outcome = "finding" if items else "discarded" if len(keyed) < len(drafts) else "nothing"
             if items:
-                findings.store_findings(conn, items, trigger=trigger, now=done)
+                ids = findings.store_findings(conn, items, trigger=trigger, now=done)
+                for finding_id, (_, d) in zip(ids, items, strict=True):
+                    # One fix per finding from investigations: after it is rejected or ends,
+                    # another comes only when the administrator asks ("Propose a fix").
+                    if d.fix is not None and fixes.latest_for(conn, finding_id) is None:
+                        try:
+                            self._propose(conn, finding_id, d.subject, d.fix, done)
+                        except Exception as exc:
+                            # By type only: the message may hold container text.
+                            log.error("A fix could not be stored: %s", type(exc).__name__)
             findings.finish_investigation(conn, run_id, outcome)
             if focus is None:
                 findings.set_check_error(conn, None)
@@ -350,6 +363,18 @@ class Runner:
         await self._db(finish)
         self._watch_error = None
         return True
+
+    @staticmethod
+    def _propose(
+        conn: sqlite3.Connection, finding_id: int, subject: str, fix: FixDraft, now: datetime
+    ) -> None:
+        """Store a fix for a finding about `subject`; a container fix needs the live container."""
+        target_id = None
+        if fix.kind != "host":
+            target_id = fixes.current_container_id(conn, subject)
+            if target_id is None:
+                return  # no container to act on
+        fixes.propose(conn, finding_id, fix, target_id=target_id, target_name=subject, now=now)
 
     @staticmethod
     def _review_quiet(conn: sqlite3.Connection, key: str, now: datetime) -> bool:
@@ -388,15 +413,9 @@ class Runner:
             self._unsupported_for = updated_at
             self._skipped = "unsupported"
 
-    async def _investigate(
-        self,
-        config: AiConfig,
-        focus: Signal | None,
-        open_findings: list[dict],
-        subjects: Collection[str],
-    ) -> list[FindingDraft]:
+    async def _factory(self, config: AiConfig):
         host = await self._db(Operator._host_facts)
-        factory = investigation_agent_factory(
+        return investigation_agent_factory(
             config=config,
             settings=self._settings,
             docker=self._docker,
@@ -405,6 +424,15 @@ class Runner:
             make_agent=self._make_agent,
             repos=self._repos,
         )
+
+    async def _investigate(
+        self,
+        config: AiConfig,
+        focus: Signal | None,
+        open_findings: list[dict],
+        subjects: Collection[str],
+    ) -> list[FindingDraft]:
+        factory = await self._factory(config)
         return await investigate(
             factory, focus=focus, open_findings=open_findings, subjects=subjects
         )
@@ -431,6 +459,68 @@ class Runner:
 
         self._check_task = asyncio.get_running_loop().create_task(check())
         return True
+
+    async def propose_fix_now(self, finding_id: int) -> bool:
+        """Ask the agent for a fix to an open finding that has none, in the background. False
+        when an investigation is already running or the provider cannot be used. It shares
+        the runner's lock, but not the cooldowns or the daily cap."""
+        if self._lock.locked():
+            return False
+        provider = await self._db(lambda c: _provider(c, self._crypto_key))
+        config = self._usable(provider)
+        if config is None or self._lock.locked():
+            return False
+        await self._lock.acquire()  # free and unawaited above: taken at once
+
+        async def propose():
+            try:
+                await self._propose_now(config, finding_id)
+            except InvestigationError as exc:
+                log.error("A fix could not be proposed: %s", exc.code)
+                await self._provider_failed(exc.code)
+            except Exception as exc:
+                # By type only: an exception's text or traceback may hold container log text.
+                log.error("A fix could not be proposed: %s", type(exc).__name__)
+            finally:
+                self._lock.release()
+
+        self._propose_task = asyncio.get_running_loop().create_task(propose())
+        return True
+
+    async def _propose_now(self, config: AiConfig, finding_id: int) -> None:
+        def wanted(conn):
+            found = findings.get_finding(conn, finding_id)
+            if found is None or found["status"] != "open":
+                return None
+            live = fixes.latest_for(conn, finding_id)
+            return None if live and live["status"] in fixes.LIVE else found
+
+        finding = await self._db(wanted)
+        if finding is None:
+            return  # it closed, or got a fix, since it was asked for
+        draft = await propose_fix(await self._factory(config), finding)
+        if draft is None:
+            return
+        done = self._clock()
+        await self._db(lambda c: self._propose(c, finding_id, finding["subject"], draft, done))
+
+    async def _provider_failed(self, code: str) -> None:
+        """A rejected key or a provider without structured answers stops checks too."""
+        now = self._clock()
+
+        def write(conn):
+            if code == "key_rejected":
+                store.mark_key_rejected(conn, now)
+            return _provider(conn, self._crypto_key).updated_at
+
+        if code not in ("key_rejected", "unsupported"):
+            return
+        updated_at = await self._db(write)
+        if code == "key_rejected":
+            self._skipped = "key_rejected"
+        else:
+            self._unsupported_for = updated_at
+            self._skipped = "unsupported"
 
     async def status(self) -> dict:
         def read(conn):

@@ -1,5 +1,5 @@
 import { CircleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { ApiError } from '../api'
@@ -8,6 +8,7 @@ import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { EvidenceLog } from '../components/EvidenceLog'
+import { FixPanel } from '../components/FixPanel'
 import { PageHeader } from '../components/PageHeader'
 import { Spinner } from '../components/Spinner'
 import { StatusBadge } from '../components/StatusBadge'
@@ -26,9 +27,24 @@ const BADGE: Record<FindingStatus, { status: Status; label: string }> = {
 export default function FindingDetail() {
   const { id = '' } = useParams()
   const { request } = useAuth()
+  const [proposing, setProposing] = useState(false)
+  const [fetched, setFetched] = useState<Detail['fix']>(null)
+  const fastPoll = proposing || fetched?.status === 'approved' || fetched?.status === 'running'
   const { data, error, loading, reload } = usePolling<Detail>(`/findings/${encodeURIComponent(id)}`, {
-    intervalMs: 30_000,
+    intervalMs: fastPoll ? 2_000 : 30_000,
   })
+  const fix = data?.fix ?? null
+  if (fix !== fetched) {
+    setFetched(fix)
+    // Only a new fix ends the wait: an old one (rejected, or ended) is still shown meanwhile.
+    if (fix && fix.id !== fetched?.id) setProposing(false)
+  }
+  // A proposal that never shows up must not keep the page polling fast for ever.
+  useEffect(() => {
+    if (!proposing) return
+    const timer = setTimeout(() => setProposing(false), 120_000)
+    return () => clearTimeout(timer)
+  }, [proposing])
   const [reviewed, setReviewed] = useState<string | null>(null)
   const [marking, setMarking] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -119,7 +135,15 @@ export default function FindingDetail() {
           <h2 id="fix-h">Suggested fix</h2>
           <p className="finding-text">{data.suggested_fix || "The agent didn't suggest a fix."}</p>
           <p className="page-note">Written by the agent from the logs. Check it before acting on it.</p>
-          <p className="page-note">Vegapunk doesn&apos;t change anything on your host.</p>
+          <p className="page-note">Vegapunk changes nothing unless you approve a fix below.</p>
+          <FixPanel
+            findingId={data.id}
+            findingOpen={status === 'open'}
+            fix={fix}
+            onChange={() => void reload()}
+            proposing={proposing}
+            onProposed={() => setProposing(true)}
+          />
         </section>
       </article>
       {status === 'resolved' && data.resolved_at && (

@@ -1,0 +1,218 @@
+"""Fixes and their steps, in SQLite."""
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+
+from vegapunk.ai.redact import redact
+from vegapunk.capture.hosts import LOCAL_HOST_ID
+from vegapunk.db import transaction
+from vegapunk.timefmt import z
+
+Kind = Literal["container", "host", "repository"]
+LIVE = ("proposed", "approved", "running")
+
+MAX_SUMMARY = 400
+MAX_PROMPT = 4_000
+MAX_REPORT = 1_200
+MAX_TITLE = 120
+MAX_STEP_INPUT = 300
+MAX_STEP_OUTPUT = 2_000
+INTERRUPTED = "Interrupted: Vegapunk restarted while this fix ran."
+
+_LIVE_SQL = "('proposed', 'approved', 'running')"
+_COLUMNS = (
+    "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
+    "prompt_edited, status, report, created_at, decided_at, started_at, finished_at"
+)
+
+
+@dataclass(frozen=True)
+class FixDraft:
+    kind: Kind
+    summary: str
+    prompt: str
+
+
+def _cut(text: str, limit: int) -> str:
+    return redact(text)[:limit]
+
+
+def propose(
+    conn: sqlite3.Connection,
+    finding_id: int,
+    draft: FixDraft,
+    *,
+    target_id: str | None,
+    target_name: str,
+    now: datetime,
+) -> int | None:
+    """Store a proposed fix. None when the finding already has a live one."""
+    with transaction(conn):
+        row = conn.execute("SELECT title FROM findings WHERE id = ?", (finding_id,)).fetchone()
+        if row is None:
+            return None
+        live = conn.execute(
+            f"SELECT 1 FROM fixes WHERE finding_id = ? AND status IN {_LIVE_SQL}", (finding_id,)
+        ).fetchone()
+        if live:
+            return None
+        cur = conn.execute(
+            "INSERT INTO fixes (finding_id, finding_title, kind, target_id, target_name, "
+            "summary, prompt, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?)",
+            (
+                finding_id,
+                _cut(row["title"], MAX_TITLE),
+                draft.kind,
+                target_id,
+                _cut(target_name, MAX_TITLE),
+                _cut(draft.summary, MAX_SUMMARY),
+                _cut(draft.prompt, MAX_PROMPT),
+                z(now),
+            ),
+        )
+        return cur.lastrowid
+
+
+def current_container_id(conn: sqlite3.Connection, name: str) -> str | None:
+    """The id of the container now called `name` on this host: the one a container fix
+    targets when proposed, and must still be when approved."""
+    row = conn.execute(
+        "SELECT id FROM containers WHERE host_id = ? AND name = ? AND removed_at IS NULL "
+        "ORDER BY last_seen_at DESC, first_seen_at DESC, id DESC LIMIT 1",
+        (LOCAL_HOST_ID, name),
+    ).fetchone()
+    return row["id"] if row else None
+
+
+def get(conn: sqlite3.Connection, fix_id: int) -> dict | None:
+    row = conn.execute(f"SELECT {_COLUMNS} FROM fixes WHERE id = ?", (fix_id,)).fetchone()
+    return _payload(conn, row) if row else None
+
+
+def latest_for(conn: sqlite3.Connection, finding_id: int) -> dict | None:
+    row = conn.execute(
+        f"SELECT {_COLUMNS} FROM fixes WHERE finding_id = ? ORDER BY id DESC LIMIT 1",
+        (finding_id,),
+    ).fetchone()
+    return _payload(conn, row) if row else None
+
+
+def _payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    out = dict(row)
+    out["prompt_edited"] = bool(out["prompt_edited"])
+    out["steps"] = [
+        {**dict(s), "ok": bool(s["ok"])}
+        for s in conn.execute(
+            "SELECT position, at, tool, input, output, ok FROM fix_steps "
+            "WHERE fix_id = ? ORDER BY position",
+            (out["id"],),
+        )
+    ]
+    return out
+
+
+def edit_prompt(conn: sqlite3.Connection, fix_id: int, prompt: str) -> bool:
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET prompt = ?, prompt_edited = 1 WHERE id = ? AND status = 'proposed'",
+            (_cut(prompt, MAX_PROMPT), fix_id),
+        )
+        return cur.rowcount == 1
+
+
+def decide(
+    conn: sqlite3.Connection,
+    fix_id: int,
+    status: Literal["approved", "rejected"],
+    now: datetime,
+) -> bool:
+    """True only for the caller that moved the fix out of proposed."""
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET status = ?, decided_at = ? WHERE id = ? AND status = 'proposed'",
+            (status, z(now), fix_id),
+        )
+        return cur.rowcount == 1
+
+
+def start(conn: sqlite3.Connection, fix_id: int, now: datetime) -> bool:
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET status = 'running', started_at = ? "
+            "WHERE id = ? AND status = 'approved'",
+            (z(now), fix_id),
+        )
+        return cur.rowcount == 1
+
+
+def add_step(
+    conn: sqlite3.Connection,
+    fix_id: int,
+    *,
+    tool: str,
+    input: str,
+    output: str,
+    ok: bool,
+    now: datetime,
+) -> None:
+    """Record one step of a running fix. A fix that is no longer running gets none."""
+    with transaction(conn):
+        if (
+            conn.execute(
+                "SELECT 1 FROM fixes WHERE id = ? AND status = 'running'", (fix_id,)
+            ).fetchone()
+            is None
+        ):
+            return
+        position = conn.execute(
+            "SELECT COALESCE(MAX(position), 0) + 1 FROM fix_steps WHERE fix_id = ?", (fix_id,)
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO fix_steps (fix_id, position, at, tool, input, output, ok) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                fix_id,
+                position,
+                z(now),
+                tool,
+                _cut(input, MAX_STEP_INPUT),
+                _cut(output, MAX_STEP_OUTPUT),
+                int(ok),
+            ),
+        )
+
+
+def finish(
+    conn: sqlite3.Connection,
+    fix_id: int,
+    status: Literal["done", "failed", "stopped"],
+    report: str,
+    now: datetime,
+) -> bool:
+    """End an approved or running fix. False when it had already ended (or never started),
+    so a late result never overwrites a stopped fix."""
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET status = ?, report = ?, finished_at = ? "
+            "WHERE id = ? AND status IN ('approved', 'running')",
+            (status, _cut(report, MAX_REPORT), z(now), fix_id),
+        )
+        return cur.rowcount == 1
+
+
+def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:
+    """Running and approved fixes did not survive a restart: mark them failed."""
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET status = 'failed', report = ?, finished_at = ? "
+            "WHERE status IN ('running', 'approved')",
+            (INTERRUPTED, z(now)),
+        )
+        return cur.rowcount
+
+
+def running_id(conn: sqlite3.Connection) -> int | None:
+    row = conn.execute("SELECT id FROM fixes WHERE status = 'running' LIMIT 1").fetchone()
+    return row["id"] if row else None

@@ -378,3 +378,18 @@ def test_short_runs_and_mixed_rules_are_handled():
     inside = "\n".join(prompt.split("\n")[start + 1 : end])
     assert "**bold** a_b ~x~ ==" in inside  # fewer than three are left alone
     assert "-=-=-=*_~" not in inside and "—" in inside
+
+
+def test_check_prompt_describes_fixes():
+    prompt = build_investigation_prompt(None, "").lower()
+    for phrase in [
+        "also fill `fix`",
+        "restarts, stops or starts",
+        "runs commands on the host",
+        "changes the linked repository",
+        "at most two sentences",
+        "how to check it worked",
+        "leave `fix` empty",
+    ]:
+        assert phrase in prompt, phrase
+    assert "carries out themselves" not in prompt

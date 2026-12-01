@@ -17,6 +17,7 @@ ROLLUP_KEEP = 30 * 86_400
 RESTART_KEEP = 30 * 86_400
 INVESTIGATION_KEEP = 7 * 86_400
 FINDING_KEEP = 90 * 86_400
+FIX_KEEP = 90 * 86_400
 RECENT = 600  # roll up the buckets touching the last ten minutes
 
 
@@ -83,6 +84,14 @@ def prune(conn: sqlite3.Connection, now: datetime) -> None:
             "OR (status = 'reviewed' AND reviewed_at < ?)",
             (z(now - timedelta(seconds=FINDING_KEEP)),) * 2,
         )
+        # A live fix is never pruned; the rest go 90 days after they end.
+        conn.execute(
+            "DELETE FROM fixes WHERE status NOT IN ('proposed', 'approved', 'running') "
+            "AND COALESCE(finished_at, decided_at, created_at) < ?",
+            (z(now - timedelta(seconds=FIX_KEEP)),),
+        )
+        # A proposal whose finding is gone can never be approved: it goes at once.
+        conn.execute("DELETE FROM fixes WHERE finding_id IS NULL AND status = 'proposed'")
         conn.execute(
             "DELETE FROM containers WHERE removed_at IS NOT NULL AND removed_at < ?",
             (removed_cutoff,),

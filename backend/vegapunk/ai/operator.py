@@ -96,11 +96,13 @@ def build_agent(
     run_timeout: float,
     db_path: Path | str,
     session_ttl: timedelta | None,
+    tool_timeout: float | None = None,
 ) -> Agent:
     """An agent for the saved provider, with tracing off and every limit stated.
 
     Shared by chat and by checks, so both reach the provider the same way. `session_ttl`
-    None leaves it out (a check keeps no session).
+    None leaves it out (a check keeps no session). `tool_timeout` None leaves logpose's own
+    limit in place.
     """
     kwargs: dict[str, Any] = {
         "model": config.model,
@@ -118,6 +120,8 @@ def build_agent(
     }
     if session_ttl is not None:
         kwargs["session_ttl"] = session_ttl
+    if tool_timeout is not None:
+        kwargs["tool_timeout"] = tool_timeout
     return make_agent(**kwargs)
 
 

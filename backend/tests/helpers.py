@@ -58,3 +58,18 @@ def set_status(conn, source, at, error=None):
                 "SET last_attempt_at = excluded.last_attempt_at, last_error = excluded.last_error",
                 (source, at.isoformat(), error),
             )
+
+
+class RecordingActions:
+    """Stands in for `ContainerActions` in every app a test builds without its own: it never
+    reaches Docker, does not know Vegapunk's own container, and records each action."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def run(self, container_id: str, action: str) -> str:
+        self.calls.append((container_id, action))
+        return {"start": "Started.", "stop": "Stopped."}.get(action, "Restarted.")
+
+    def own_id(self) -> str | None:
+        return None

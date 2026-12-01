@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from vegapunk.auth import admin as admin_store
-from vegapunk.auth import sessions
+from vegapunk.auth import sessions, setup_token
 from vegapunk.auth.admin import MIN_PASSWORD_LENGTH, USERNAME_PATTERN, Admin
 from vegapunk.auth.passwords import hash_password, verify_password
 from vegapunk.db import get_db, transaction
@@ -83,16 +83,37 @@ class SetupIn(BaseModel):
     username: str = Field(pattern=USERNAME_PATTERN)
     password: str = Field(min_length=MIN_PASSWORD_LENGTH)
     display_name: str | None = Field(default=None, min_length=1, max_length=64)
+    setup_token: str | None = Field(default=None, max_length=200)
+
+
+WRONG_TOKEN = (
+    "That setup token is not right. Vegapunk printed it when it started: "
+    "run `docker logs vegapunk` on the host."
+)
+
+
+def _expected_token(request: Request) -> str | None:
+    return getattr(request.app.state, "setup_token", None)
 
 
 @router.get("/setup/status")
-def setup_status(conn: Db) -> dict[str, bool]:
-    return {"admin_created": admin_store.get_admin(conn) is not None}
+def setup_status(conn: Db, request: Request) -> dict[str, bool]:
+    created = admin_store.get_admin(conn) is not None
+    return {
+        "admin_created": created,
+        "token_required": not created and _expected_token(request) is not None,
+    }
 
 
 @router.post("/setup/admin", status_code=201)
 def create_admin(body: SetupIn, conn: Db, request: Request, response: Response) -> AdminOut:
     now = _now()
+    expected = _expected_token(request)
+    # An account that exists is the 409 below whatever the token; the token guards only the
+    # first one.
+    if expected is not None and admin_store.get_admin(conn) is None:
+        if not setup_token.matches(expected, body.setup_token):
+            raise HTTPException(403, WRONG_TOKEN)
     try:
         with transaction(conn):
             admin = admin_store.create_admin(
@@ -105,6 +126,7 @@ def create_admin(body: SetupIn, conn: Db, request: Request, response: Response) 
             token = sessions.create_session(conn, now)
     except admin_store.AdminExists:
         raise HTTPException(409, "The admin account already exists.") from None
+    request.app.state.setup_token = None  # used: it opens nothing any more
     _set_session_cookie(response, request, token)
     return AdminOut.of(admin)
 

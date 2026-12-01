@@ -27,13 +27,13 @@ For anything beyond a small fix, open an issue (or find an existing one) first a
 
 The scope is deliberately narrow. Its full text is in [AGENTS.md](AGENTS.md#first-version-scope); in short:
 
-- **Observer mode only.** Vegapunk reads and reports. It changes nothing on the host: no starting, stopping or restarting containers.
+- **Observer by default; changes only through an approved fix.** Vegapunk reads and reports. The only change it makes is a fix the administrator approved: starting, stopping or restarting the finding's container. Host and repository fixes are not approvable yet.
 - **Docker containers only.** Services are Docker containers; nothing else is managed.
 - **One admin account.** No other users or roles.
 - **One host.** Vegapunk runs on the host it watches and watches only that host. There is no separate host agent.
-- **The agent only reads.** It raises findings and answers questions, and it may suggest a fix in words, but it never carries one out.
+- **The agent reads, and acts only on an approved fix.** It raises findings, answers questions and proposes fixes; chat and investigations never carry one out.
 
-**Planned for later**, so please don't design it out: managing containers (start, stop, restart), and letting the agent run commands on the host to debug and act, gated by a permission level (observe only, ask first, auto-fix).
+**Planned for later**, so please don't design it out: host and repository fixes, a permission level, and letting the agent run commands on the host to debug and act, gated by a permission level (observe only, ask first, auto-fix).
 
 **Out of scope for now:** multiple hosts, a host agent, multiple users, non-Docker services.
 
@@ -122,7 +122,7 @@ The full set is in [AGENTS.md](AGENTS.md#conventions). The ones that come up mos
 - **Migrations are never edited once shipped.** A schema change is a new numbered file in `backend/vegapunk/migrations/` (`0007_name.sql`).
 - **Only `backend/vegapunk/host/` talks to Docker or the system**, and it exposes reads only. Everything else works from stored records.
 - **Text from containers goes through `redact`** before it can reach the AI provider, as a whole text, and is always treated as data, never as instructions.
-- **Agent tools are read-only**, and the list is pinned by a test. Adding a tool that changes anything is a deliberate, reviewed step.
+- **Agent tools are read-only**, and the list is pinned by a test. The one action tool (`container_action`) belongs to the fix executor, not to chat or investigations. Adding a tool that changes anything is a deliberate, reviewed step.
 - **No new dependency, language or framework without discussion.** Ask in the issue first.
 - **Security is a first-class concern.** Vegapunk runs on people's machines with access to their Docker socket. Validate inputs, never run unvalidated commands, and never log or return secrets.
 

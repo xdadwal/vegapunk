@@ -10,6 +10,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Added
 
+- Fixes. A finding can carry a fix: a short summary and a prompt for an executor agent. Finding detail shows it (the prompt under "What the agent will be told", editable before you approve), with Approve, Reject and Stop, and "Propose a fix" when there is none. After you approve a container fix, the executor starts, stops or restarts that container (at most 15 actions, 20 reads and 10 minutes) and each action is shown as a step. Host and repository fixes can be proposed but not approved yet. Fixes need Docker `POST`, so they fail behind the socket proxy. Chat and investigations stay read-only. See SECURITY.md.
 - With a GitHub token saved, Settings lists the repositories it can read to pick from, with a Refresh button and "Other…" for any public repository. A token GitHub rejects is not saved.
 - The agent can read a container's linked GitHub repository: release notes, open issues, folders, files and (with a token) a code search, in chat and in investigations. It can reach only repositories you linked.
 - GitHub repositories. Link repositories in Settings (public ones need no token); each container is matched to one by its image or name, and you can choose another or none on the container's page. The container shows the repository's latest release beside the running tag and says when a newer one exists. Vegapunk only reads from GitHub and never updates a container.
@@ -24,6 +25,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Changed
 
+- Creating the admin account now needs a setup token, which Vegapunk prints when it starts without an account (`docker logs vegapunk`). Before, whoever reached a new install first could create it.
 - The background watch is now called Investigation on screen. Switches and fields in Settings say what they do, and what they cost, in a line under each.
 - "Turn off AI" in Settings is now an "Enabled" switch. Switching it off pauses chat, the daily check and the background watch but keeps the provider's settings and key; before, turning AI off deleted them.
 - Settings is split into tabs (AI provider, Checks, General) with one Save button for the whole page, and a Reset button that discards unsaved changes. A tab with unsaved changes is marked "edited".
@@ -31,6 +33,11 @@ All notable changes to Vegapunk are recorded here. The format follows
 - A new conversation's title is written by the AI provider after its first answer, instead of being the question cut short. This is one extra short request per new conversation.
 - Settings shows the saved API key masked in its field, with the first three and last four characters visible for keys of 20 characters or more.
 - The model list from "Test connection" is kept, so the Model dropdown stays after a reload. "Refresh" fetches it again, and "Other…" takes a model the server does not list.
+
+### Fixed
+
+- `httpx`, which the GitHub client uses, is now declared as a dependency; it was only installed because another package needs it.
+- `SECURITY.md` said the agent has no tool that reaches the network and named six tools. It now describes the repository tools' requests to GitHub and all thirteen tools.
 
 ## [0.1.0] - 2026-11-27
 

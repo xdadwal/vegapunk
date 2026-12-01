@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from vegapunk.db import transaction
+from vegapunk.fixes.store import FixDraft
 from vegapunk.timefmt import z
 
 MAX_TITLE = 120
@@ -34,6 +35,7 @@ class FindingDraft:
     diagnosis: str
     suggested_fix: str
     evidence: tuple[EvidenceLine, ...]
+    fix: FixDraft | None = None
 
 
 @dataclass(frozen=True)
@@ -141,9 +143,21 @@ def get_finding(conn: sqlite3.Connection, finding_id: int) -> dict | None:
     return {**dict(row), "evidence": [dict(e) for e in evidence]}
 
 
+FIX_CLOSED_RESOLVED = "Closed: the finding was resolved."
+FIX_CLOSED_REVIEWED = "Closed: the finding was reviewed."
+
+# A proposed fix goes with its finding; one already approved or running is left to finish.
+_CLOSE_FIXES = (
+    "UPDATE fixes SET status = 'rejected', report = ?, decided_at = ? "
+    "WHERE status = 'proposed' AND finding_id IN "
+    "(SELECT id FROM findings WHERE {where} AND status = 'open')"
+)
+
+
 def review(conn: sqlite3.Connection, finding_id: int, now: datetime) -> bool:
     """Mark an open finding reviewed. False if there is no such open finding."""
     with transaction(conn):
+        conn.execute(_CLOSE_FIXES.format(where="id = ?"), (FIX_CLOSED_REVIEWED, z(now), finding_id))
         cur = conn.execute(
             "UPDATE findings SET status = 'reviewed', reviewed_at = ? "
             "WHERE id = ? AND status = 'open'",
@@ -154,6 +168,7 @@ def review(conn: sqlite3.Connection, finding_id: int, now: datetime) -> bool:
 
 def resolve(conn: sqlite3.Connection, key: str, now: datetime) -> None:
     with transaction(conn):
+        conn.execute(_CLOSE_FIXES.format(where="key = ?"), (FIX_CLOSED_RESOLVED, z(now), key))
         conn.execute(
             "UPDATE findings SET status = 'resolved', resolved_at = ? "
             "WHERE key = ? AND status = 'open'",

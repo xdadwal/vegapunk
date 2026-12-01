@@ -70,14 +70,19 @@ def logs_call(name, id="call_1", lines=100):
     }
 
 
-def finding(subject="web", lines=(), title="The database is locked", diagnosis="d", fix="f"):
-    return {
+def finding(
+    subject="web", lines=(), title="The database is locked", diagnosis="d", fix="f", fix_plan=None
+):
+    out = {
         "subject": subject,
         "title": title,
         "diagnosis": diagnosis,
         "log_lines": list(lines),
         "suggested_fix": fix,
     }
+    if fix_plan is not None:
+        out["fix"] = fix_plan
+    return out
 
 
 def answer(*findings):
@@ -591,3 +596,65 @@ def test_the_factory_repr_does_not_show_the_key(world):
         config=config, settings=world, docker=FakeDocker(), started_at=now(), host=HOST
     )
     assert PLAIN_KEY not in repr(factory) and PLAIN_KEY not in str(factory)
+
+
+# ---- fixes
+def test_a_reported_fix_becomes_a_draft_fix(world):
+    plan = {
+        "kind": "container",
+        "summary": "Restart `web`. " + "s" * 500,
+        "prompt": "Restart web with key sk-abcdefghijklmnopqrstuvwxyz123456. " + "p" * 5000,
+    }
+    fake = FakeOpenAI(
+        script=[logs_call("web"), answer(finding(lines=["database is locked"], fix_plan=plan))]
+    )
+    (draft,) = check(world, fake)
+    assert draft.fix.kind == "container"
+    assert draft.fix.summary.startswith("Restart `web`.")
+    assert len(draft.fix.summary) <= 400
+    assert len(draft.fix.prompt) <= 4000
+    assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in draft.fix.prompt
+
+
+def test_a_finding_without_a_fix_has_none(world):
+    fake = FakeOpenAI(script=[logs_call("web"), answer(finding(lines=["database is locked"]))])
+    (draft,) = check(world, fake)
+    assert draft.fix is None
+
+
+@pytest.mark.parametrize("kind", ["container", "repository"])
+def test_a_container_or_repository_fix_for_the_host_is_dropped(world, kind):
+    focus = Signal("disk:host", "disk", "host", "Storage at 93%.")
+    plan = {"kind": kind, "summary": "Do it.", "prompt": "Do it now."}
+    fake = FakeOpenAI(script=[answer(finding(subject="host", fix_plan=plan))])
+    (draft,) = check(world, fake, focus=focus)
+    assert draft.fix is None
+    assert draft.title
+
+
+def test_a_host_fix_for_the_host_is_kept(world):
+    focus = Signal("disk:host", "disk", "host", "Storage at 93%.")
+    plan = {"kind": "host", "summary": "Prune images.", "prompt": "Run docker image prune."}
+    fake = FakeOpenAI(script=[answer(finding(subject="host", fix_plan=plan))])
+    (draft,) = check(world, fake, focus=focus)
+    assert draft.fix.kind == "host"
+
+
+@pytest.mark.parametrize("field", ["prompt", "summary"])
+def test_a_fix_with_an_empty_field_is_dropped(world, field):
+    plan = {"kind": "container", "summary": "Restart.", "prompt": "Restart it."}
+    plan[field] = "   "
+    fake = FakeOpenAI(
+        script=[logs_call("web"), answer(finding(lines=["database is locked"], fix_plan=plan))]
+    )
+    (draft,) = check(world, fake)
+    assert draft.fix is None
+
+
+def test_an_unknown_fix_kind_drops_the_fix_not_the_report(world):
+    plan = {"kind": "reboot", "summary": "Do it.", "prompt": "Do it now."}
+    fake = FakeOpenAI(
+        script=[logs_call("web"), answer(finding(lines=["database is locked"], fix_plan=plan))]
+    )
+    (draft,) = check(world, fake)
+    assert draft.fix is None

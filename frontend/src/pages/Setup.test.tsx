@@ -48,6 +48,52 @@ describe('Setup', () => {
     expect(sent('POST /setup/admin')).toEqual([{ username: 'admin', password: 'correct horse' }])
   })
 
+  it('asks for no setup token when the server does not need one', async () => {
+    stubApi({ 'GET /setup/status': { body: { admin_created: false } } })
+    renderApp('/')
+    expect(await screen.findByLabelText('Username')).toBeVisible()
+    expect(screen.queryByLabelText('Setup token')).not.toBeInTheDocument()
+  })
+
+  it('asks for the setup token, says where it is, and sends it', async () => {
+    let created = false
+    const { sent } = stubApi({
+      'GET /setup/status': () => ({ body: { admin_created: created, token_required: !created } }),
+      'POST /setup/admin': () => {
+        created = true
+        return { status: 201, body: ADMIN }
+      },
+      'GET /me': { body: ADMIN },
+      'GET /settings/ai': { body: aiSettings() },
+    })
+    renderApp('/')
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Setup token')
+    expect(field).toHaveAccessibleDescription(/docker logs vegapunk/)
+    await fill(user, 'admin', 'correct horse', 'correct horse')
+    expect(field).toHaveAccessibleDescription('Enter the setup token.')
+    expect(sent('POST /setup/admin')).toHaveLength(0)
+    await user.type(field, ' tok-123 ')
+    await user.click(screen.getByRole('button', { name: 'Create account' }))
+    expect(await screen.findByRole('heading', { name: 'Connect an AI provider' })).toBeVisible()
+    expect(sent('POST /setup/admin')).toEqual([
+      { username: 'admin', password: 'correct horse', setup_token: 'tok-123' },
+    ])
+  })
+
+  it("shows the server's message when the setup token is wrong", async () => {
+    stubApi({
+      'GET /setup/status': { body: { admin_created: false, token_required: true } },
+      'POST /setup/admin': { status: 403, body: { detail: 'That setup token is not right.' } },
+    })
+    renderApp('/')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Setup token'), 'nope')
+    await fill(user, 'admin', 'correct horse', 'correct horse')
+    expect(await screen.findByText('That setup token is not right.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Go to sign in' })).not.toBeInTheDocument()
+  })
+
   it("shows the server's message on 409 and offers a way out", async () => {
     let created = false
     stubApi({

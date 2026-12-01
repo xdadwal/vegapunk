@@ -5,6 +5,7 @@ import type {
   FindingDetail,
   FindingItem,
   FindingList,
+  Fix,
   GitHubState,
   Host,
   HostDetail,
@@ -242,6 +243,31 @@ export function findingDetail(over: Partial<FindingDetail> = {}): FindingDetail 
       { source: 'log', text: 'fatal: out of memory', at: '2026-11-26T13:48:02Z' },
       { source: 'metric', text: 'Memory at 98% of its limit', at: null },
     ],
+    fix: null,
+    ...over,
+  }
+}
+
+export function fixFixture(over: Partial<Fix> = {}): Fix {
+  return {
+    id: 7,
+    finding_id: 1,
+    finding_title: 'web keeps restarting',
+    kind: 'container',
+    target_id: 'abc123',
+    target_name: 'web',
+    summary: 'Restart web with a larger memory limit.',
+    prompt: 'Restart the web container.',
+    prompt_edited: false,
+    status: 'proposed',
+    report: null,
+    created_at: '2026-11-26T15:00:00Z',
+    decided_at: null,
+    started_at: null,
+    finished_at: null,
+    steps: [],
+    can_approve: true,
+    cannot_approve: null,
     ...over,
   }
 }

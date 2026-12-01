@@ -9,6 +9,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "docker>=7.2.0",
     "fastapi",
+    "httpx",
     "logpose",
     "psutil>=7.2.2",
     "uvicorn[standard]",

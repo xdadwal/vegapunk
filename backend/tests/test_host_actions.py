@@ -1,0 +1,140 @@
+import docker.errors
+import pytest
+
+from vegapunk.host.actions import CLIENT_TIMEOUT, TIMEOUT, ContainerActions
+from vegapunk.host.docker import DockerError
+
+
+class FakeContainer:
+    def __init__(self, calls, cid, missing=False):
+        self.id, self._calls, self._missing = cid, calls, missing
+
+    def _do(self, name, **kwargs):
+        self._calls.append((name, kwargs))
+        if self._missing:
+            raise docker.errors.NotFound("gone")
+
+    def start(self, **kwargs):
+        self._do("start", **kwargs)
+
+    def stop(self, **kwargs):
+        self._do("stop", **kwargs)
+
+    def restart(self, **kwargs):
+        self._do("restart", **kwargs)
+
+
+class FakeContainers:
+    def __init__(self, calls, missing=False, error=None):
+        self._calls, self._missing, self._error = calls, missing, error
+
+    def get(self, ref):
+        self._calls.append(("get", ref))
+        if self._error:
+            raise self._error
+        if self._missing:
+            raise docker.errors.NotFound("gone")
+        return FakeContainer(self._calls, "abc123" + "f" * 58)
+
+
+class FakeClient:
+    def __init__(self, missing=False, error=None):
+        self.calls = []
+        self.containers = FakeContainers(self.calls, missing, error)
+
+
+def test_public_methods_are_pinned():
+    assert {n for n in dir(ContainerActions) if not n.startswith("_")} == {"run", "own_id"}
+
+
+@pytest.mark.parametrize(
+    "action,call,text",
+    [
+        ("restart", ("restart", {"timeout": 30}), "Restarted."),
+        ("stop", ("stop", {"timeout": 30}), "Stopped."),
+        ("start", ("start", {}), "Started."),
+    ],
+)
+def test_each_action_calls_docker(action, call, text):
+    client = FakeClient()
+    assert ContainerActions("u", client).run("abc", action) == text
+    assert client.calls == [("get", "abc"), call]
+
+
+def test_unknown_action_is_refused():
+    client = FakeClient()
+    with pytest.raises(ValueError):
+        ContainerActions("u", client).run("abc", "kill")
+    assert client.calls == []
+
+
+def test_gone_container():
+    assert ContainerActions("u", FakeClient(missing=True)).run("abc", "start") == (
+        "The container is gone."
+    )
+
+
+def test_docker_failure_is_wrapped():
+    client = FakeClient(error=ConnectionError("boom"))
+    with pytest.raises(DockerError, match="Can't reach Docker at u"):
+        ContainerActions("u", client).run("abc", "start")
+
+
+def test_own_id(monkeypatch, tmp_path):
+    monkeypatch.setattr("socket.gethostname", lambda: "abc123")
+    client = FakeClient()
+    assert ContainerActions("u", client, tmp_path).own_id() == "abc123" + "f" * 58
+    assert client.calls == [("get", "abc123")]
+    assert ContainerActions("u", FakeClient(missing=True), tmp_path).own_id() is None
+    assert ContainerActions("u", FakeClient(error=RuntimeError("x")), tmp_path).own_id() is None
+
+
+OWN = "0123456789abcdef" * 4
+OTHER = "fedcba9876543210" * 4
+MOUNTINFO = (
+    "612 520 0:52 / / rw,relatime master:1 - overlay overlay rw,lowerdir=/x\n"
+    f"630 612 254:1 /docker/containers/{OWN}/resolv.conf /etc/resolv.conf rw - ext4 /dev/vda1 rw\n"
+    f"631 612 254:1 /docker/containers/{OWN}/hostname /etc/hostname rw - ext4 /dev/vda1 rw\n"
+    f"632 612 254:1 /docker/volumes/{OTHER}/_data /data rw - ext4 /dev/vda1 rw\n"
+)
+
+
+def test_own_id_falls_back_to_the_mount_table(tmp_path):
+    (tmp_path / "mountinfo").write_text(MOUNTINFO)
+    (tmp_path / "cgroup").write_text(f"0::/docker/{OTHER}\n")
+    actions = ContainerActions("u", FakeClient(missing=True), tmp_path)
+    assert actions.own_id() == OWN
+
+
+def test_own_id_falls_back_to_the_cgroup(tmp_path):
+    (tmp_path / "mountinfo").write_text("612 520 0:52 / / rw - overlay overlay rw\n")
+    (tmp_path / "cgroup").write_text(
+        f"12:memory:/docker/{OWN}\n0::/system.slice/docker-{OWN}.scope\n"
+    )
+    actions = ContainerActions("u", FakeClient(error=RuntimeError("down")), tmp_path)
+    assert actions.own_id() == OWN
+
+
+def test_own_id_ignores_ids_that_are_not_64_hex(tmp_path):
+    (tmp_path / "mountinfo").write_text(f"1 2 0:1 /docker/containers/{OWN}0/hostname /x rw\n")
+    (tmp_path / "cgroup").write_text(f"0::/docker/{OWN[:63]}\n0::/docker/{OWN}a\n")
+    assert ContainerActions("u", FakeClient(missing=True), tmp_path).own_id() is None
+
+
+def test_own_id_never_raises_on_unreadable_proc(tmp_path):
+    (tmp_path / "mountinfo").mkdir()  # reading a directory fails
+    assert ContainerActions("u", FakeClient(missing=True), tmp_path / "nowhere").own_id() is None
+    assert ContainerActions("u", FakeClient(missing=True), tmp_path).own_id() is None
+
+
+def test_client_timeout_outlasts_the_action(monkeypatch):
+    seen = {}
+
+    def fake(**kwargs):
+        seen.update(kwargs)
+        return FakeClient()
+
+    monkeypatch.setattr("docker.DockerClient", fake)
+    ContainerActions("unix://x").run("abc", "start")
+    assert seen == {"base_url": "unix://x", "timeout": CLIENT_TIMEOUT}
+    assert CLIENT_TIMEOUT > TIMEOUT

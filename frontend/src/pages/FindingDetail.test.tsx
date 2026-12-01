@@ -1,7 +1,7 @@
-import { screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { findingDetail } from '../test-fixtures'
+import { findingDetail, fixFixture } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 
 function page(routes: Parameters<typeof stubApi>[0]) {
@@ -28,7 +28,7 @@ describe('Finding detail', () => {
     expect(screen.getByText('The web container exits with code 137 every few minutes.')).toBeVisible()
     expect(screen.getByText('Raise the memory limit to 1 GiB.')).toBeVisible()
     expect(screen.getByText('Written by the agent from the logs. Check it before acting on it.')).toBeVisible()
-    expect(screen.getByText("Vegapunk doesn't change anything on your host.")).toBeVisible()
+    expect(screen.getByText('Vegapunk changes nothing unless you approve a fix below.')).toBeVisible()
     expect(screen.getByText('docker logs web · times in UTC')).toBeVisible()
     expect(screen.getByText('fatal: out of memory')).toBeVisible()
     expect(screen.getByText('1:48:02 PM')).toBeVisible()
@@ -202,5 +202,41 @@ describe('Finding detail', () => {
     expect(await screen.findByText("Couldn't load this finding")).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })).toBeVisible()
+  })
+
+  it('offers Propose a fix again when no fix arrives within two minutes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      page({
+        'GET /findings/f1': { body: findingDetail() },
+        'POST /findings/f1/fix': { status: 202, body: { started: true } },
+      })
+      renderApp('/findings/f1')
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      await user.click(await screen.findByRole('button', { name: 'Propose a fix' }))
+      expect(await screen.findByText('The agent is working on a fix.')).toBeVisible()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(121_000)
+      })
+      expect(await screen.findByRole('button', { name: 'Propose a fix' })).toBeEnabled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps saying the agent is working below a rejected fix until the new one arrives', async () => {
+    const old = fixFixture({ status: 'rejected', can_approve: false })
+    let current = old
+    page({
+      'GET /findings/f1': () => ({ body: findingDetail({ fix: current }) }),
+      'POST /findings/f1/fix': { status: 202, body: { started: true } },
+    })
+    renderApp('/findings/f1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Propose a fix' }))
+    // the reload after the request still has the old fix: the page keeps waiting
+    expect(await screen.findByText('The agent is working on a fix.')).toBeVisible()
+    current = fixFixture({ id: 8 })
+    await waitFor(() => expect(screen.getByText('Waiting for you')).toBeVisible(), { timeout: 4_000 })
+    expect(screen.queryByText('The agent is working on a fix.')).not.toBeInTheDocument()
   })
 })

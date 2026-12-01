@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -12,18 +13,25 @@ from vegapunk.api.agent import router as agent_router
 from vegapunk.api.containers import router as containers_router
 from vegapunk.api.findings import router as findings_router
 from vegapunk.api.findings import settings_router as check_settings_router
+from vegapunk.api.fixes import findings_router as finding_fix_router
+from vegapunk.api.fixes import router as fixes_router
 from vegapunk.api.github import router as github_router
 from vegapunk.api.host import router as host_router
 from vegapunk.api.settings import router as settings_router
+from vegapunk.auth import admin as admin_store
+from vegapunk.auth import setup_token
 from vegapunk.auth.routes import router as auth_router
 from vegapunk.capture.collectors import Collector, build_collectors
 from vegapunk.capture.scheduler import Scheduler
 from vegapunk.config import Settings
 from vegapunk.crypto import load_or_create_key
 from vegapunk.db import connect, migrate, prepare_data_dir
+from vegapunk.fixes import store as fixes_store
+from vegapunk.fixes.execute import Executor
 from vegapunk.github.access import RepoAccess
 from vegapunk.github.client import GitHub
 from vegapunk.github.refresh import Refresher
+from vegapunk.host.actions import ContainerActions
 from vegapunk.host.docker import DockerHost
 from vegapunk.watch.runner import Runner
 
@@ -41,6 +49,7 @@ def create_app(
     docker: DockerHost | None = None,
     make_agent=None,
     make_github=None,
+    make_actions=None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -61,8 +70,27 @@ def create_app(
         conn = connect(settings.db_path)
         try:
             migrate(conn)
+            # A fix that was running (or about to) did not survive the restart.
+            fixes_store.interrupt_all(conn, app.state.started_at)
+            needs_admin = admin_store.get_admin(conn) is None
         finally:
             conn.close()
+        # The one module that changes a container, used only for an approved fix.
+        actions = make_actions(settings) if make_actions else ContainerActions(settings.docker_url)
+        app.state.executor = Executor(
+            settings,
+            host,
+            actions,
+            app.state.crypto_key,
+            app.state.started_at,
+            make_agent,
+            repos,
+        )
+        app.state.executor.own_id = await asyncio.to_thread(actions.own_id)
+        app.state.setup_token = None
+        if settings.setup_token and needs_admin:
+            app.state.setup_token = setup_token.new_token()
+            setup_token.announce(app.state.setup_token)
         scheduler = None
         refresher = None
         app.state.runner = None
@@ -87,7 +115,8 @@ def create_app(
         try:
             yield
         finally:
-            # First: a running answer still needs the databases and key for its cleanup.
+            # First: a running fix or answer still needs the databases and key for its cleanup.
+            await app.state.executor.shutdown()
             await app.state.operator.shutdown()
             if app.state.runner is not None:
                 await app.state.runner.stop()
@@ -108,6 +137,8 @@ def create_app(
     app.include_router(agent_router)
     app.include_router(findings_router)
     app.include_router(check_settings_router)
+    app.include_router(finding_fix_router)
+    app.include_router(fixes_router)
     app.include_router(github_router)
 
     @app.get("/api/health")

@@ -6,7 +6,7 @@ By default Vegapunk reads Docker through the Docker socket, mounted into its con
 
 Whoever can use the Docker socket controls Docker. That means they can start any container, mount any folder of the host into it, and so act as root on the host. Mounting the socket read-only (`:ro`) does not change that: the flag stops the socket file from being replaced, not requests from being sent through it.
 
-Vegapunk only reads. All its Docker calls are in one small module that only has read operations. But that is a promise made by Vegapunk's code. If someone found a way to make Vegapunk send other requests, the socket would carry them.
+Vegapunk only reads, apart from an approved fix, which can start, stop or restart a container (see below). Its Docker reads are in one small module that only has read operations. But that is a promise made by Vegapunk's code. If someone found a way to make Vegapunk send other requests, the socket would carry them.
 
 The proxy moves most of that promise outside Vegapunk. Vegapunk no longer gets the socket. It gets the address of the proxy, which passes on only `GET` and `HEAD` requests to the parts of the API Vegapunk reads, and answers everything else with `403 Forbidden`.
 
@@ -31,6 +31,7 @@ What changes:
 
 What does not change:
 
+- **Fixes do not work behind the proxy.** Starting, stopping or restarting a container is a `POST`, which the proxy refuses with `403`, so an approved fix fails and says so. Fixes need the proxy to allow `POST`, which this file does not. The proxy stops Vegapunk's container changes, within the limits listed on this page; leave it out if you want fixes.
 - The read-only mounts of the host's `/proc`, `/sys` and `/` stay. The proxy is about Docker; see [SECURITY.md](../SECURITY.md#the-host-mounts) for those.
 
 - Vegapunk shows the same data, and the agent can read container logs as before.

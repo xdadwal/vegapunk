@@ -18,4 +18,4 @@
 - [ ] No new dependency, or it was discussed and agreed in the linked issue.
 - [ ] A schema change is a new migration file; no shipped migration was edited.
 - [ ] Secrets and redaction were considered: nothing logs, returns or stores a secret, and container text reaching the AI provider passes through `redact`.
-- [ ] It fits the first-version scope (observer only) or was agreed in an issue first.
+- [ ] It fits the first-version scope (observer by default; changes only through an approved fix) or was agreed in an issue first.

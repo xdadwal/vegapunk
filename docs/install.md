@@ -78,6 +78,14 @@ docker exec vegapunk python -m vegapunk version
 
 The first time you open Vegapunk it asks you to create the admin account: a username and a password of at least 10 characters. There is only one account.
 
+It also asks for the **setup token**, so that nobody else on your network can create the account before you do. Vegapunk prints it when it starts with no account:
+
+```sh
+docker logs vegapunk 2>&1 | grep "Setup token"
+```
+
+The token is not stored. If Vegapunk restarts before you create the account it prints a new one, and the old one stops working. Once the account exists no token is printed or asked for.
+
 Next it asks for an AI provider for the agent. You can skip this and add one later in Settings; monitoring works without it. Any server that speaks the OpenAI API works: enter its base URL, an API key if it needs one, and a model, and use "Test connection" to list the models it offers. The list is kept, so the Model dropdown is still there when you come back; "Refresh" fetches it again. The [README](../README.md#the-agent) has the details, including what is sent to the provider.
 
 Some base URLs:
@@ -88,7 +96,7 @@ Some base URLs:
 
 ## How Vegapunk reads your host
 
-- **Docker access.** Vegapunk reads container state and usage through the Docker socket. The socket gives this container control of Docker, whatever the mount flags say, so treat Vegapunk as having that power. Vegapunk only reads from it, in one small module (`backend/vegapunk/host/docker.py`) that only has read operations. To take that power away from Vegapunk's container, put the optional [read-only socket proxy](socket-proxy.md) in front of Docker.
+- **Docker access.** Vegapunk reads container state and usage through the Docker socket. The socket gives this container control of Docker, whatever the mount flags say, so treat Vegapunk as having that power. Vegapunk reads from it in one small module (`backend/vegapunk/host/docker.py`) that only has read operations; the only changes are the start, stop or restart of a container that you approve in a fix (`backend/vegapunk/host/actions.py`). To take that power away from Vegapunk's container, put the optional [read-only socket proxy](socket-proxy.md) in front of Docker; fixes then fail.
 - **`DOCKER_GID`.** The container runs as a non-root user and reaches the socket through the group that owns it. If the page says "Vegapunk can't read the Docker socket", set `DOCKER_GID` as shown in [Install](#install).
 - **What is measured.** CPU, memory and uptime come from the container's own `/proc`, which on Linux already reports the whole host. The Host screen's detail (load, each CPU core, swap, every filesystem, disk and network rates, temperatures) comes from three read-only mounts of the host in `compose.yaml`: `/proc`, `/sys` and `/`. Remove them and `VEGAPUNK_HOST_ROOT` to do without it; [SECURITY.md](../SECURITY.md#the-host-mounts) says what they expose. A filesystem mounted on the host after Vegapunk started is seen after Vegapunk restarts. Storage is the disk Docker keeps its data on; to measure another disk, mount a folder on it read-only and set `VEGAPUNK_DISK_PATH` to that path. On Docker Desktop these numbers describe Docker's VM, not your computer (see [Troubleshooting](#docker-desktop-shows-the-wrong-memory-storage-or-host-name)).
 - **How often.** Every 15 seconds; set `VEGAPUNK_CAPTURE_INTERVAL` (seconds) to change it. Detail is kept for a day and 5-minute averages for 30 days.

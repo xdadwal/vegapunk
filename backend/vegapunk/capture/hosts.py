@@ -1,8 +1,9 @@
 """Which host captured data belongs to.
 
-There is one host today, the one Vegapunk runs on. Captured data, storage and the API name
-their host all the same, so adding a second one later changes who captures, not how it is
-stored or read.
+There is one host today, the one Vegapunk runs on. Captured metrics, containers and capture
+status are stored and read by host, so a second host would not need those rewritten. Findings,
+investigations, restarts, conversations, the watch rules and the agent's tools are not keyed by
+host yet (see "Hosts" in AGENTS.md).
 """
 
 import re
