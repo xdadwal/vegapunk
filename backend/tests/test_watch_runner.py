@@ -1696,3 +1696,74 @@ def test_the_daily_check_still_stores_scheduled_findings_beside_rule_ones(world,
         RESTART.key: "off",
         "scheduled:db": "done",
     }
+
+
+def test_an_open_rule_finding_is_investigated_after_a_restart_though_its_key_was_reviewed(
+    settings, db_path, signals
+):
+    db(settings, lambda c: listing(c, T0, obs("a", "web")))
+    set_check(settings, enabled=False)
+    clock = Clock()
+    signals.now = [RESTART]
+
+    async def first_process():
+        r = runner(settings, Investigator([]), clock)
+        await r.tick()
+        (finding,) = open_findings(settings)
+        db(settings, lambda c: review(c, finding["id"], clock()))
+        signals.now = []
+        clock.advance(hours=24)
+        await r.tick()
+        clock.advance(minutes=30)
+        await r.tick()
+        signals.now = [RESTART]  # it clears and returns after the quiet
+        clock.advance(minutes=1)
+        await r.tick()
+
+    run(first_process())
+    assert [f["agent_state"] for f in open_findings(settings)] == ["off"]
+
+    save_config(settings)
+    clock.advance(seconds=15)
+    inv = Investigator([draft()])
+    run(runner(settings, inv, clock).tick())  # a new process: nothing in memory
+    assert len(inv.calls) == 1
+    assert open_findings(settings)[0]["agent_state"] == "done"
+
+
+def test_a_focus_run_is_told_only_of_findings_the_agent_has_diagnosed(world, signals):
+    db(
+        world,
+        lambda c: findings_module.upsert_finding(
+            c, draft(subject="db"), key="scheduled:db", trigger="scheduled", now=T0
+        ),
+    )
+    clock, inv = Clock(), Investigator([])
+    signals.now = [RESTART, DB_MEM]  # both get placeholders before either run
+    run(runner(world, inv, clock).tick())
+    assert [[f["key"] for f in c["open"]] for c in inv.calls] == [
+        ["scheduled:db"],
+        ["scheduled:db"],
+    ]
+
+
+def test_a_finding_reviewed_while_its_run_goes_on_is_not_reopened(world, signals):
+    clock, inv = Clock(), Investigator([draft()])
+    inv.gate = asyncio.Event()
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(world, inv, clock)
+        task = asyncio.create_task(r.tick())
+        while not inv.calls:
+            await asyncio.sleep(0.01)
+        (finding,) = open_findings(world)
+        db(world, lambda c: review(c, finding["id"], clock()))
+        inv.gate.set()
+        await task
+
+    run(go())
+    assert open_findings(world) == []
+    assert rows(world, "SELECT status, agent_state FROM findings") == [
+        {"status": "reviewed", "agent_state": "waiting"}
+    ]

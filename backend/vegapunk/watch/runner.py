@@ -300,7 +300,9 @@ class Runner:
         agent = findings.open_agent_state(conn, signal.key)
         if agent is None or agent[0] in SETTLED:
             return None  # quiet after a review, or the agent has already looked
-        blocked = self._blocked(conn, signal.key, now)
+        # An open rule finding is only made once the key is not quiet after a review, so
+        # its review quiet is not asked again (after a restart `_cleared_at` is empty).
+        blocked = self._blocked(conn, signal.key, now, quiet=False)
         if blocked == "cap" and agent != ("waiting", CAPPED):
             findings.set_placeholder(conn, signal.key, "waiting", CAPPED, now)
         return signal if blocked is None else None
@@ -338,15 +340,18 @@ class Runner:
         self._skipped = None
         return provider.config
 
-    def _blocked(self, conn: sqlite3.Connection, key: str, now: datetime) -> str | None:
+    def _blocked(
+        self, conn: sqlite3.Connection, key: str, now: datetime, *, quiet: bool = True
+    ) -> str | None:
         """Why a key may not be investigated now ("wait", "quiet" or "cap"), or None. The
-        cap is checked last, so "cap" means it is the only reason."""
+        cap is checked last, so "cap" means it is the only reason. `quiet=False` leaves out
+        the review quiet."""
         last, failed, _ = findings.investigation_counts(conn, key, now)
         if last is not None:
             wait = BACKOFF if failed is not None and failed >= last else COOLDOWN
             if now - last < wait:
                 return "wait"
-        if self._quiet(conn, key, now):
+        if quiet and self._quiet(conn, key, now):
             return "quiet"
         return "cap" if findings.watch_count(conn, now) >= DAILY_CAP else None
 
@@ -386,8 +391,10 @@ class Runner:
                 conn, key, trigger, now, focus.marker if focus else None
             )
             open_now = findings.list_findings(conn, status="open", query=None)
-            # Not the focus's own finding: that is the placeholder this run fills in.
-            open_now = [f for f in open_now if focus is None or f["key"] != focus.key]
+            if focus is not None:
+                # Only findings the agent has diagnosed: a placeholder (the focus's own among
+                # them) has no diagnosis to say "what changed since" about.
+                open_now = [f for f in open_now if f["agent_state"] == "done"]
             return run_id, open_now, _subjects(conn)
 
         run_id, open_now, subjects = await self._db(begin)
@@ -409,6 +416,11 @@ class Runner:
             # A scheduled key stays quiet for a day after its finding was reviewed, as rule
             # keys do; a draft skipped for that is neither a finding nor discarded.
             items = [(k, d) for k, d in keyed if not self._review_quiet(conn, k, done)]
+            if focus is not None:
+                # Reviewed while the run went on: the administrator closed it; do not reopen.
+                reviewed = findings.last_reviewed_at(conn, focus.key)
+                if reviewed is not None and reviewed >= now:
+                    items = [(k, d) for k, d in items if k != focus.key]
             outcome = "finding" if items else "discarded" if len(keyed) < len(drafts) else "nothing"
             if items:
                 ids = findings.store_findings(conn, items, trigger=trigger, now=done)
