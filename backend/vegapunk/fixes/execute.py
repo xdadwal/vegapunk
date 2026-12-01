@@ -45,7 +45,7 @@ from vegapunk.db import connect
 from vegapunk.fixes import store
 from vegapunk.fixes.tools import ACTION_TOOL_NAMES, build_action_tools
 from vegapunk.github.access import RepoAccess
-from vegapunk.host.actions import ContainerActions
+from vegapunk.host.actions import SUCCESS_SENTENCES, ContainerActions
 from vegapunk.host.docker import DockerHost
 from vegapunk.watch.findings import get_finding
 
@@ -67,6 +67,7 @@ TIMEOUT = "The fix took too long."
 TOO_MANY_STEPS = "The fix needed too many steps."
 PROBLEM = "The fix hit a problem."
 NO_REPORT = "The fix ended without a report."
+NO_ACTION = "The agent said it worked, but it didn't carry out any action."
 NOT_SUPPORTED = "Only fixes to a container can be carried out."
 OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
 
@@ -107,6 +108,7 @@ class Executor:
         # The running fix's tool calls that have no result yet. An action among them may
         # still be changing the container when the fix is stopped: its worker thread runs on.
         self._pending: list[tuple[str, str, dict]] = []
+        self._acted = 0  # this run's actions that returned a success sentence
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -164,6 +166,7 @@ class Executor:
             self._fix_id = fix_id
             self._stopping = False
             self._pending = []
+            self._acted = 0
             self._task = asyncio.create_task(self._run(fix_id, config))
         finally:
             self._starting = False
@@ -267,6 +270,9 @@ class Executor:
                         await agent.aclose()
         if not isinstance(output, FixReport) or not output.report.strip():
             return "failed", NO_REPORT
+        if output.worked and self._acted == 0:
+            # What the model writes is not evidence: only an action that succeeded is.
+            return "failed", f"{NO_ACTION}\n\n{output.report.strip()}"
         return ("done" if output.worked else "failed"), output.report.strip()
 
     def _agent(self, config: AiConfig, host, finding: dict, fix: dict, db_path: Path) -> Agent:
@@ -300,6 +306,8 @@ class Executor:
     async def _step(self, fix_id: int, name: str, args: dict, event: ToolResult) -> None:
         content = event.content if isinstance(event.content, str) else json.dumps(event.content)
         text = json.dumps(args, separators=(",", ":"), sort_keys=True, default=str)
+        if not event.is_error and content in SUCCESS_SENTENCES:
+            self._acted += 1
         now = datetime.now(UTC)
         await self._db(
             lambda c: store.add_step(

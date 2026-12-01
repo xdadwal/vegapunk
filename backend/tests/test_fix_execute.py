@@ -137,6 +137,27 @@ def test_worked_false_is_failed(settings, db_path):
     assert (fix["status"], fix["report"]) == ("failed", "It still does not answer.")
 
 
+def test_worked_without_any_action_is_failed(settings, db_path):
+    fid = make_fix(db_path)
+    provider = FakeProvider([report(text="I restarted `web`.")])
+    asyncio.run(run_to_end(executor(settings, provider), fid))
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "failed"
+    assert fix["report"].startswith("The agent said it worked, but it didn't carry out any action.")
+    assert "I restarted `web`." in fix["report"]
+    assert fix["steps"] == []
+
+
+def test_worked_with_a_failed_action_is_failed(settings, db_path):
+    fid = make_fix(db_path)
+    actions = FakeActions("The container is gone.")
+    provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
+    asyncio.run(run_to_end(executor(settings, provider, actions), fid))
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "failed"
+    assert fix["report"].startswith("The agent said it worked, but it didn't carry out any action.")
+
+
 def test_provider_error_fails_the_fix(settings, db_path):
     fid = make_fix(db_path)
     provider = FakeProvider([Turn.fail(ProviderError(f"bad request for {KEY}", status_code=400))])
@@ -316,7 +337,16 @@ def test_a_fix_whose_finding_was_pruned_still_runs(settings, db_path):
     finally:
         conn.close()
     calls: list[dict] = []
-    asyncio.run(run_to_end(executor(settings, FakeProvider([report()]), calls=calls), fid))
+    asyncio.run(
+        run_to_end(
+            executor(
+                settings,
+                FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()]),
+                calls=calls,
+            ),
+            fid,
+        )
+    )
     assert read_fix(db_path, fid)["status"] == "done"
     assert "Web is stuck" in calls[0]["system"]  # the title the fix kept
 
@@ -441,7 +471,11 @@ def test_own_container_is_read_again_before_a_fix_runs(settings, db_path):
 
 def test_an_unknown_own_container_warns_once_and_does_not_block(settings, db_path, caplog):
     actions = LateActions([])
-    ex = executor(settings, FakeProvider([report(), report()]), actions)
+    ex = executor(
+        settings,
+        FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()]),
+        actions,
+    )
 
     async def go():
         assert await ex.refresh_own_id() is None

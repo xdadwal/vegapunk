@@ -379,6 +379,9 @@ way to change anything, and do no more than the task needs.
 result with them (its status, metrics and recent logs) before you decide whether it worked.
 - If the task asks for something `container_action` cannot do, do not act: say so in your \
 report.
+- The fix is carried out only by calling `container_action`. Describing an action does not \
+perform it, and nothing you write changes the container. `worked` must be false unless \
+`container_action` returned success ("Started.", "Stopped." or "Restarted.") during this run.
 - End with `worked` (true only if you saw the result the task wanted) and a short `report`: \
 what you did and what you saw, in at most three sentences, in the first person and plain \
 past tense. Times are UTC on a 12-hour clock."""

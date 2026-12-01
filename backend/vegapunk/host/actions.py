@@ -28,6 +28,12 @@ _CGROUP_ID = re.compile(r"(?<![0-9a-f])([0-9a-f]{64})(?![0-9a-f])")
 MAX_PROC_READ = 256_000
 
 
+STARTED = "Started."
+STOPPED = "Stopped."
+RESTARTED = "Restarted."
+SUCCESS_SENTENCES = (STARTED, STOPPED, RESTARTED)
+
+
 class ContainerActions:
     def __init__(self, url: str, client: Any = None, proc_self: Path = PROC_SELF) -> None:
         self._url = url
@@ -46,12 +52,12 @@ class ContainerActions:
             container = self._docker().containers.get(container_id)
             if action == "start":
                 container.start()
-                return "Started."
+                return STARTED
             if action == "stop":
                 container.stop(timeout=TIMEOUT)
-                return "Stopped."
+                return STOPPED
             container.restart(timeout=TIMEOUT)
-            return "Restarted."
+            return RESTARTED
         except docker.errors.NotFound:
             return "The container is gone."
         except DockerError:
