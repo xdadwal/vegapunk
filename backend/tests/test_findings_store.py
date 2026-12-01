@@ -221,7 +221,7 @@ def test_set_placeholder_never_touches_done_or_closed_findings(conn):
         w = fmod._upsert(conn, draft(), key="w", trigger="watch", now=NOW, agent_state="waiting")
     resolve(conn, "w", NOW)
     assert set_placeholder(conn, "w", "none", "nope", NOW) is False
-    assert state(conn, w) == "waiting"
+    assert state(conn, w) == "off"  # resolved before the agent looked
     assert set_placeholder(conn, "missing", "none", "nope", NOW) is False
 
 
@@ -229,3 +229,103 @@ def test_set_placeholder_rejects_done_and_unknown_states(conn):
     for bad in ("done", "bogus"):
         with pytest.raises(ValueError):
             set_placeholder(conn, "k", bad, "t", NOW)
+
+
+def placeholder(conn, key, state_, now=NOW, title="Web is down"):
+    fact = (EvidenceLine("metric", "Restarted 4 times in 12 min.", None),)
+    d = draft(title=title, diagnosis="The agent will look into this shortly.", evidence=fact)
+    with fmod.transaction(conn):
+        return fmod._upsert(conn, d, key=key, trigger="watch", now=now, agent_state=state_)
+
+
+def test_resolving_before_the_agent_looked_says_so(conn):
+    for i, s in enumerate(("waiting", "failed", "off")):
+        fid = placeholder(conn, f"k{i}", s)
+        resolve(conn, f"k{i}", NOW)
+        row = get_finding(conn, fid)
+        assert (row["status"], row["agent_state"]) == ("resolved", "off")
+        assert row["diagnosis"] == "It cleared before the agent looked into it."
+
+
+def test_reviewing_before_the_agent_looked_says_so(conn):
+    fid = placeholder(conn, "k", "waiting")
+    assert review(conn, fid, NOW) is True
+    row = get_finding(conn, fid)
+    assert (row["status"], row["agent_state"]) == ("reviewed", "off")
+    assert row["diagnosis"] == "Reviewed before the agent looked into it."
+
+
+def test_resolve_and_review_keep_what_the_agent_wrote(conn):
+    a = up(conn, key="a")
+    resolve(conn, "a", NOW)
+    b = up(conn, key="b")
+    review(conn, b, NOW)
+    n = placeholder(conn, "n", "none")
+    resolve(conn, "n", NOW)
+    for fid, s in ((a, "done"), (b, "done")):
+        row = get_finding(conn, fid)
+        assert (row["agent_state"], row["diagnosis"]) == (s, "d")
+    assert state(conn, n) == "none"
+    assert get_finding(conn, n)["diagnosis"] == "The agent will look into this shortly."
+
+
+def reopen(conn, key, now, title="Web keeps restarting", summary="Restarted 5 times in 9 min."):
+    d = draft(title=title, diagnosis="WAIT", evidence=(EvidenceLine("metric", summary, None),))
+    with fmod.transaction(conn):
+        return fmod.reopen_recent(
+            conn, d, key=key, state="waiting", within=timedelta(hours=6), now=now
+        )
+
+
+def test_a_finding_resolved_within_the_window_is_reopened_with_a_fresh_fact_and_title(conn):
+    fid = placeholder(conn, "k", "failed")
+    resolve(conn, "k", NOW)
+    later = NOW + timedelta(hours=5, minutes=59)
+    assert reopen(conn, "k", later) == fid
+    row = get_finding(conn, fid)
+    assert (row["status"], row["resolved_at"], row["last_seen_at"]) == (
+        "open",
+        None,
+        "2026-01-01T17:59:00Z",
+    )
+    assert row["first_seen_at"] == "2026-01-01T12:00:00Z"
+    assert (row["agent_state"], row["diagnosis"]) == ("waiting", "WAIT")
+    assert row["title"] == "Web keeps restarting"
+    assert [e["text"] for e in row["evidence"]] == ["Restarted 5 times in 9 min."]
+    assert open_keys(conn) == {"k"}
+
+
+def test_a_reopened_finding_keeps_what_the_agent_wrote(conn):
+    fact = EvidenceLine("metric", "Restarted 4 times in 12 min.", None)
+    log = EvidenceLine("log", "database is locked", "2026-01-01T11:59:00Z")
+    fid = up(conn, draft(title="The database is locked", evidence=(fact, log)), key="k")
+    resolve(conn, "k", NOW)
+    assert reopen(conn, "k", NOW + timedelta(hours=1)) == fid
+    row = get_finding(conn, fid)
+    assert (row["status"], row["agent_state"], row["diagnosis"]) == ("open", "done", "d")
+    assert row["title"] == "The database is locked"  # the agent's title goes with its diagnosis
+    assert [e["text"] for e in row["evidence"]] == [
+        "Restarted 5 times in 9 min.",
+        "database is locked",
+    ]
+    n = placeholder(conn, "n", "none")
+    resolve(conn, "n", NOW)
+    assert reopen(conn, "n", NOW + timedelta(hours=1)) == n
+    assert state(conn, n) == "none"
+
+
+def test_only_the_newest_finding_resolved_within_the_window_is_reopened(conn):
+    fid = placeholder(conn, "k", "waiting")
+    resolve(conn, "k", NOW)
+    assert reopen(conn, "k", NOW + timedelta(hours=6, seconds=1)) is None  # too long ago
+    assert get_finding(conn, fid)["status"] == "resolved"
+    r = placeholder(conn, "r", "waiting")
+    review(conn, r, NOW)
+    assert reopen(conn, "r", NOW + timedelta(minutes=1)) is None  # reviewed: never
+    assert reopen(conn, "missing", NOW) is None
+    o = placeholder(conn, "o", "waiting")
+    resolve(conn, "o", NOW)
+    newer = placeholder(conn, "o", "waiting", now=NOW + timedelta(minutes=5))
+    review(conn, newer, NOW + timedelta(minutes=6))
+    assert reopen(conn, "o", NOW + timedelta(minutes=10)) is None  # newest is reviewed
+    assert get_finding(conn, o)["status"] == "resolved"

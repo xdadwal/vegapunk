@@ -34,6 +34,7 @@ from vegapunk.watch.findings import (
     get_finding,
     list_findings,
     record_investigation,
+    resolve,
     review,
     save_check_settings,
 )
@@ -288,20 +289,21 @@ def test_a_failed_investigation_backs_off_30_minutes_and_counts_toward_the_cap(w
 
 def test_after_an_answer_the_key_waits_6_hours(world, signals):
     clock, inv = Clock(), Investigator([])
+    inv.gate = asyncio.Event()
     signals.now = [RESTART]
 
     async def go():
         r = runner(world, inv, clock)
-        await r.tick()
-        signals.now = []  # it clears, its finding resolves, and it returns as a new one
-        clock.advance(seconds=15)
-        await r.tick()
-        clock.advance(minutes=30)
-        await r.tick()
+        task = asyncio.create_task(r.tick())
+        while not inv.calls:
+            await asyncio.sleep(0.01)
+        # It clears while the agent looks, so the agent's answer never reaches the finding.
+        db(world, lambda c: resolve(c, RESTART.key, clock()))
+        inv.gate.set()
+        await task
         assert open_findings(world) == []
-        signals.now = [RESTART]
-        clock.advance(hours=5, minutes=28)
-        await r.tick()
+        clock.advance(hours=5, minutes=58)
+        await r.tick()  # it returns: the finding reopens, but the key waits
         assert len(inv.calls) == 1
         assert [f["diagnosis"] for f in open_findings(world)] == [WAITING]
         clock.advance(minutes=2)  # 6 hours after the first run
@@ -1764,6 +1766,58 @@ def test_a_finding_reviewed_while_its_run_goes_on_is_not_reopened(world, signals
 
     run(go())
     assert open_findings(world) == []
-    assert rows(world, "SELECT status, agent_state FROM findings") == [
-        {"status": "reviewed", "agent_state": "waiting"}
+    assert rows(world, "SELECT status, agent_state, diagnosis FROM findings") == [
+        {
+            "status": "reviewed",
+            "agent_state": "off",
+            "diagnosis": "Reviewed before the agent looked into it.",
+        }
     ]
+
+
+def test_a_flapping_signal_keeps_one_finding_and_is_looked_at_once_per_cooldown(world, signals):
+    """Firing 15 minutes out of every 50 for 5 hours: each return within 6 hours of the
+    last clear reopens the same finding, and the agent's answer is kept."""
+    clock, inv = Clock(), Investigator([draft()])
+
+    async def go():
+        r = runner(world, inv, clock)
+        for minute in range(5 * 60):
+            signals.now = [RESTART] if minute % 50 < 15 else []
+            await r.tick()
+            clock.advance(minutes=1)
+
+    run(go())
+    every = rows(world, "SELECT id, status, agent_state, diagnosis FROM findings")
+    assert len(every) == 1
+    assert (every[0]["agent_state"], every[0]["diagnosis"]) == ("done", "diagnosis")
+    assert len(inv.calls) == 1
+    assert outcomes(world) == [("restart_loop:web", "watch", "finding")]
+    f = full(world, every[0]["id"])
+    assert [e["text"] for e in f["evidence"]] == [
+        "Restarted 4 times in 12 min.",
+        "database is locked",
+    ]
+
+
+def test_a_flapping_signal_never_leaves_a_resolved_finding_waiting(world, signals):
+    """The agent is busy with the cap all day: every episode clears before it looks."""
+    clock, inv = Clock(), Investigator([draft()])
+    for i in range(20):
+        db(world, lambda c, i=i: record_investigation(c, f"k{i}", "watch", T0, "nothing"))
+
+    async def go():
+        r = runner(world, inv, clock)
+        for minute in range(5 * 60):
+            signals.now = [RESTART] if minute % 50 < 15 else []
+            await r.tick()
+            clock.advance(minutes=1)
+
+    run(go())  # the last episode ends at 4 h 25 min and has cleared by 4 h 55 min
+    assert inv.calls == []
+    (f,) = rows(world, "SELECT status, agent_state, diagnosis FROM findings")
+    assert (f["status"], f["agent_state"], f["diagnosis"]) == (
+        "resolved",
+        "off",
+        "It cleared before the agent looked into it.",
+    )

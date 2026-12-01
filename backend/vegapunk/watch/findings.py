@@ -140,14 +140,75 @@ def _placeholder(conn: sqlite3.Connection, key: str, state: str, text: str, now:
     return cur.rowcount > 0
 
 
+LOOKED = ("done", "none")  # the agent has looked into the finding
+CLEARED_UNSEEN = "It cleared before the agent looked into it."
+REVIEWED_UNSEEN = "Reviewed before the agent looked into it."
+
+
+def reopen_recent(
+    conn: sqlite3.Connection,
+    draft: FindingDraft,
+    *,
+    key: str,
+    state: str,
+    within: timedelta,
+    now: datetime,
+) -> int | None:
+    """Reopen the key's newest finding if it was resolved within `within` of `now`, so a
+    flapping signal keeps one finding. Its fact line (the draft's metric evidence) is
+    refreshed; what the agent wrote (`done` or `none`) is kept, else the draft's title and
+    diagnosis replace the old placeholder with `state`. A reviewed finding is never reopened.
+    Returns its id, or None. Call it inside a transaction."""
+    row = conn.execute(
+        "SELECT id, status, resolved_at, agent_state FROM findings WHERE key = ? "
+        "ORDER BY id DESC LIMIT 1",
+        (key,),
+    ).fetchone()
+    if row is None or row["status"] != "resolved" or row["resolved_at"] is None:
+        return None
+    if now - datetime.fromisoformat(row["resolved_at"]) > within:
+        return None
+    finding_id = row["id"]
+    conn.execute(
+        "UPDATE findings SET status = 'open', resolved_at = NULL, last_seen_at = ? WHERE id = ?",
+        (z(now), finding_id),
+    )
+    if row["agent_state"] not in LOOKED:
+        if state not in PLACEHOLDER_STATES:
+            raise ValueError(f"Unknown agent state: {state}")
+        conn.execute(
+            "UPDATE findings SET title = ?, diagnosis = ?, agent_state = ? WHERE id = ?",
+            (draft.title[:MAX_TITLE], draft.diagnosis[:MAX_DIAGNOSIS], state, finding_id),
+        )
+    # The fact lines first, then the rest of the old evidence (the agent's log lines).
+    facts = [e for e in draft.evidence if e.source == "metric"]
+    kept = conn.execute(
+        "SELECT source, text, at FROM finding_evidence WHERE finding_id = ? AND source = 'log' "
+        "ORDER BY position",
+        (finding_id,),
+    ).fetchall()
+    lines = [(e.source, e.text[:MAX_EVIDENCE_TEXT], e.at) for e in facts]
+    lines += [(r["source"], r["text"], r["at"]) for r in kept]
+    conn.execute("DELETE FROM finding_evidence WHERE finding_id = ?", (finding_id,))
+    conn.executemany(
+        "INSERT INTO finding_evidence (finding_id, position, source, text, at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        [(finding_id, i, *line) for i, line in enumerate(lines[:MAX_EVIDENCE_LINES])],
+    )
+    return finding_id
+
+
 def write_placeholders(
     conn: sqlite3.Connection,
     new: list[tuple[str, FindingDraft, str]],
     changes: list[tuple[str, str, str]],
     now: datetime,
+    reopen_within: timedelta | None = None,
 ) -> None:
-    """In one transaction: insert rule findings, as (key, draft, agent_state), and change the
-    placeholder of open ones, as (key, agent_state, text). A `done` finding is never touched."""
+    """In one transaction: create rule findings, as (key, draft, agent_state), and change the
+    placeholder of open ones, as (key, agent_state, text). A `done` finding is never touched.
+    With `reopen_within`, a finding of the key resolved that recently is reopened instead of
+    a new one being inserted (`reopen_recent`)."""
     if not new and not changes:
         return
     with transaction(conn):
@@ -158,6 +219,10 @@ def write_placeholders(
                 "SELECT 1 FROM findings WHERE key = ? AND status = 'open'", (key,)
             ).fetchone():
                 continue  # one appeared since it was read: never overwrite it
+            if reopen_within is not None and reopen_recent(
+                conn, draft, key=key, state=state, within=reopen_within, now=now
+            ):
+                continue
             _upsert(conn, draft, key=key, trigger="watch", now=now, agent_state=state)
         for key, state, text in changes:
             _placeholder(conn, key, state, text, now)
@@ -217,14 +282,26 @@ _CLOSE_FIXES = (
 )
 
 
+# Closing a finding the agent has not looked into says so, in place of a placeholder that
+# would otherwise keep saying the agent is about to look.
+_UNSEEN = (
+    "diagnosis = CASE WHEN agent_state IN (?, ?) THEN diagnosis ELSE ? END, "
+    "agent_state = CASE WHEN agent_state IN (?, ?) THEN agent_state ELSE 'off' END"
+)
+
+
+def _unseen_args(text: str) -> tuple[str, ...]:
+    return (*LOOKED, text, *LOOKED)
+
+
 def review(conn: sqlite3.Connection, finding_id: int, now: datetime) -> bool:
     """Mark an open finding reviewed. False if there is no such open finding."""
     with transaction(conn):
         conn.execute(_CLOSE_FIXES.format(where="id = ?"), (FIX_CLOSED_REVIEWED, z(now), finding_id))
         cur = conn.execute(
-            "UPDATE findings SET status = 'reviewed', reviewed_at = ? "
+            "UPDATE findings SET status = 'reviewed', reviewed_at = ?, " + _UNSEEN + " "
             "WHERE id = ? AND status = 'open'",
-            (z(now), finding_id),
+            (z(now), *_unseen_args(REVIEWED_UNSEEN), finding_id),
         )
     return cur.rowcount > 0
 
@@ -233,9 +310,9 @@ def resolve(conn: sqlite3.Connection, key: str, now: datetime) -> None:
     with transaction(conn):
         conn.execute(_CLOSE_FIXES.format(where="key = ?"), (FIX_CLOSED_RESOLVED, z(now), key))
         conn.execute(
-            "UPDATE findings SET status = 'resolved', resolved_at = ? "
+            "UPDATE findings SET status = 'resolved', resolved_at = ?, " + _UNSEEN + " "
             "WHERE key = ? AND status = 'open'",
-            (z(now), key),
+            (z(now), *_unseen_args(CLEARED_UNSEEN), key),
         )
 
 

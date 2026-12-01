@@ -63,7 +63,7 @@ FAILED = "The agent couldn't look into this: "  # failed, + the investigation's 
 CAPPED = (  # waiting, while the daily cap holds it back
     f"The agent will look into this when the daily limit of {DAILY_CAP} investigations allows."
 )
-SETTLED = ("done", "none")  # the agent has looked: not again while the finding is open
+SETTLED = findings.LOOKED  # the agent has looked: not again while the finding is open
 
 Investigator = Callable[
     [AiConfig, Signal | None, list[dict], Collection[str]], Awaitable[list[FindingDraft]]
@@ -238,9 +238,10 @@ class Runner:
         now: datetime,
         config: AiConfig | None,
     ) -> None:
-        """Create the finding of each firing rule that has none (unless its key is quiet
-        after a review), and keep the placeholders of the others in step with whether the
-        agent can look. A placeholder that already says the right thing is left alone."""
+        """Create (or reopen, if it was resolved within COOLDOWN) the finding of each firing
+        rule that has none (unless its key is quiet after a review), and keep the placeholders
+        of the others in step with whether the agent can look. A placeholder that already
+        says the right thing is left alone."""
         if config is None:
             state, text = "off", AGENT_OFF
         elif not seen.watch_enabled:
@@ -261,7 +262,9 @@ class Runner:
                 changes.append((key, state, text))  # the agent cannot look after all
             elif current == "off" and diagnosis != text and (state == "off" or key in firing):
                 changes.append((key, state, text))  # why it cannot look changed, or it can
-        findings.write_placeholders(conn, list(new.values()), changes, now)
+        # A key that cleared and came back within the cooldown reopens its last finding, so
+        # a flapping signal keeps one finding (and the agent's answer, if it has looked).
+        findings.write_placeholders(conn, list(new.values()), changes, now, COOLDOWN)
 
     async def tick(self) -> None:
         now = self._clock()

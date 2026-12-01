@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from vegapunk.capture.ingest import ingest
 from vegapunk.capture.records import ContainerList, ContainerObservation
+from vegapunk.timefmt import z
 from vegapunk.watch.findings import record_investigation
 from vegapunk.watch.rules import RULE_TITLES, Signal, active_oom_keys, evaluate, rule_title
 
@@ -21,6 +22,7 @@ def container(
     marker=None,
     code=None,
     health=None,
+    seen="2025-12-31T12:00:00Z",
 ):
     conn.execute(
         "INSERT INTO containers (id, name, image, state, health, restart_count, first_seen_at, "
@@ -33,7 +35,7 @@ def container(
             state,
             health,
             restarts,
-            "x",
+            seen,
             "x",
             "x" if removed else None,
             oom,
@@ -516,6 +518,32 @@ def test_down_needs_an_exited_state_a_code_and_a_marker(conn):
     container(conn, "d", "d", state="exited", code=1, marker="garbage")
     container(conn, "e", "e", state="exited", code=1, marker=finished(600), removed=True)
     assert keys(conn) == set()
+
+
+def test_down_ignores_an_exit_from_before_vegapunk_first_saw_the_container(conn):
+    container(
+        conn, state="exited", code=1, marker=finished(3600), seen=z(NOW - timedelta(minutes=30))
+    )
+    assert keys(conn) == set()
+
+
+def test_down_fires_for_an_exit_after_vegapunk_first_saw_the_container(conn):
+    container(
+        conn, state="exited", code=1, marker=finished(600), seen=z(NOW - timedelta(minutes=30))
+    )
+    assert keys(conn) == {"container_down:web"}
+
+
+def test_down_needs_a_readable_first_seen_time(conn):
+    container(conn, state="exited", code=1, marker=finished(600), seen="x")
+    assert keys(conn) == set()
+
+
+def test_down_summary_names_the_date_when_the_exit_was_not_today(conn):
+    marker = (NOW - timedelta(hours=13)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    container(conn, state="exited", code=3, marker=marker, seen=z(NOW - timedelta(days=2)))
+    (s,) = evaluate(conn, NOW)
+    assert s.summary == "Stopped with exit code 3 at 11:00 PM UTC on Dec 31."
 
 
 def test_unhealthy_fires_only_for_running_and_unhealthy(conn):

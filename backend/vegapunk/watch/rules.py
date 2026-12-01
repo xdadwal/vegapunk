@@ -144,6 +144,13 @@ def _clock(at: datetime) -> str:
     return f"{at.hour % 12 or 12}:{at.minute:02d} {'AM' if at.hour < 12 else 'PM'}"
 
 
+def _when(at: datetime, now: datetime) -> str:
+    """The time of an exit, with its date ("Dec 1") when it was not today (UTC)."""
+    if at.date() == now.astimezone(UTC).date():
+        return f"{_clock(at)} UTC"
+    return f"{_clock(at)} UTC on {at.strftime('%b')} {at.day}"
+
+
 def _containers_down(conn: sqlite3.Connection, now: datetime, interval: int) -> list[Signal]:
     out = []
     for c in _current_containers(conn):
@@ -156,9 +163,15 @@ def _containers_down(conn: sqlite3.Connection, now: datetime, interval: int) -> 
         at = _finished_at(c["exit_marker"])
         if at is None or (now - at).total_seconds() < 2 * interval:
             continue
+        # Only an exit Vegapunk saw happen: an old one found on install or upgrade is history.
+        seen = _finished_at(c["first_seen_at"])
+        if seen is None or at <= seen:
+            continue
         out.append(
             _signal(
-                "container_down", c["name"], f"Stopped with exit code {code} at {_clock(at)} UTC."
+                "container_down",
+                c["name"],
+                f"Stopped with exit code {code} at {_when(at, now)}.",
             )
         )
     return out
