@@ -1,5 +1,6 @@
 """The fix routes: a finding's fix, approving, rejecting, editing, stopping and proposing."""
 
+import sqlite3
 from datetime import UTC, datetime
 
 import pytest
@@ -383,3 +384,20 @@ def test_responses_never_carry_the_key(api):
     ]
     for t in texts:
         assert KEY not in t and hint not in t
+
+
+def test_a_fix_that_cannot_start_fails_and_frees_the_finding(api, monkeypatch, caplog):
+    fix_id = add_fix(api)
+    finding_id = store.get(api.conn, fix_id)["finding_id"]
+
+    async def broken(fix_id, config):
+        raise sqlite3.OperationalError("database is locked: password=hunter2")
+
+    monkeypatch.setattr(api.executor, "start", broken)
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 500 and r.json() == {"detail": "The fix couldn't start."}
+    assert "hunter2" not in caplog.text and "OperationalError" in caplog.text
+    fix = store.get(api.conn, fix_id)
+    assert fix["status"] == "failed" and fix["report"] == "The fix couldn't start."
+    r = api.post(f"/api/findings/{finding_id}/fix")
+    assert r.status_code == 202 and api.runner.proposed == [finding_id]

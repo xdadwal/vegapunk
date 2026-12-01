@@ -127,3 +127,14 @@ def test_add_step_only_while_running(conn):
     store.finish(conn, fid, "stopped", "s", NOW)
     store.add_step(conn, fid, tool="b", input="i", output="o", ok=True, now=NOW)
     assert store.get(conn, fid)["steps"] == []
+
+
+def test_current_container_id_is_the_live_one_by_name(conn):
+    from tests.helpers import listing, obs
+
+    t = datetime(2026, 12, 1, tzinfo=UTC)
+    assert store.current_container_id(conn, "web") is None
+    listing(conn, t, obs("c1", "web"))
+    assert store.current_container_id(conn, "web") == "c1"
+    listing(conn, t, obs("c2", "db"))  # web is gone from a complete listing
+    assert store.current_container_id(conn, "web") is None

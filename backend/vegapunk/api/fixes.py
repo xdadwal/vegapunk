@@ -5,6 +5,8 @@ Approving runs every check first, in a fixed order, and the first that fails is 
 the same text `cannot_approve` shows beside the fix before anyone presses Approve.
 """
 
+import contextlib
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -17,11 +19,12 @@ from vegapunk.api.findings import _CONFLICTS, NO_SUCH, _finding_id
 from vegapunk.api.security import AppHeader
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
-from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.fixes import store
 from vegapunk.fixes.execute import ExecutorBusy
 from vegapunk.watch import findings
 from vegapunk.watch.runner import _provider
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/fixes")
 findings_router = APIRouter(prefix="/api/findings")
@@ -42,6 +45,7 @@ HAS_FIX = "This finding already has a fix."
 CHECK_BUSY = "Another check is running. Try again in a moment."
 NO_RUNNER = "Checks aren't running on this server."
 RACE_REPORT = "Another fix was running."
+COULD_NOT_START = "The fix couldn't start."
 
 _FIELDS = (
     "id finding_id finding_title kind target_id target_name summary prompt prompt_edited "
@@ -59,15 +63,6 @@ def _fix_id(raw: str) -> int:
     return int(raw)
 
 
-def _container_id(conn, name: str) -> str | None:
-    row = conn.execute(
-        "SELECT id FROM containers WHERE host_id = ? AND name = ? AND removed_at IS NULL "
-        "ORDER BY last_seen_at DESC, first_seen_at DESC, id DESC LIMIT 1",
-        (LOCAL_HOST_ID, name),
-    ).fetchone()
-    return row["id"] if row else None
-
-
 def approval(
     conn, fix: dict, *, own_id: str | None, crypto_key: bytes, busy: bool
 ) -> tuple[str | None, AiConfig | None]:
@@ -81,7 +76,10 @@ def approval(
         return HOST_LATER, None
     if fix["kind"] != "container":
         return REPOSITORY_LATER, None
-    if fix["target_id"] is None or _container_id(conn, fix["target_name"]) != fix["target_id"]:
+    if (
+        fix["target_id"] is None
+        or store.current_container_id(conn, fix["target_name"]) != fix["target_id"]
+    ):
         return CHANGED, None
     if own_id is not None and fix["target_id"] == own_id:
         return OWN_CONTAINER, None
@@ -165,6 +163,20 @@ async def approve(fix_id: str, request: Request, conn: Db, _: Admin_, __: None =
         # Another fix started between the check and now: this one never runs.
         await run_in_threadpool(store.finish, conn, fid, "failed", RACE_REPORT, datetime.now(UTC))
         raise HTTPException(409, FIX_RUNNING) from None
+    except Exception as exc:
+        # Never left approved with nothing running: that would hold the finding's one live fix
+        # until a restart. By type only: the message may hold container text.
+        log.error("A fix could not start: %s", type(exc).__name__)
+        with contextlib.suppress(Exception):
+            await run_in_threadpool(
+                store.finish, conn, fid, "failed", COULD_NOT_START, datetime.now(UTC)
+            )
+        raise HTTPException(500, COULD_NOT_START) from None
+    except BaseException:
+        # Cancelled (the client left, or shutdown): record it here, without awaiting again.
+        with contextlib.suppress(Exception):
+            store.finish(conn, fid, "failed", COULD_NOT_START, datetime.now(UTC))
+        raise
     return {"started": True}
 
 

@@ -23,7 +23,6 @@ from logpose import Agent
 from vegapunk.ai import store
 from vegapunk.ai.operator import Operator, default_make_agent
 from vegapunk.ai.store import AiConfig
-from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.fixes import store as fixes
@@ -370,14 +369,9 @@ class Runner:
         """Store a fix for a finding about `subject`; a container fix needs the live container."""
         target_id = None
         if fix.kind != "host":
-            row = conn.execute(
-                "SELECT id FROM containers WHERE host_id = ? AND name = ? AND removed_at IS NULL "
-                "ORDER BY last_seen_at DESC, first_seen_at DESC, id DESC LIMIT 1",
-                (LOCAL_HOST_ID, subject),
-            ).fetchone()
-            if row is None:
+            target_id = fixes.current_container_id(conn, subject)
+            if target_id is None:
                 return  # no container to act on
-            target_id = row["id"]
         fixes.propose(conn, finding_id, fix, target_id=target_id, target_name=subject, now=now)
 
     @staticmethod

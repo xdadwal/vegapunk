@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Literal
 
 from vegapunk.ai.redact import redact
+from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.db import transaction
 from vegapunk.timefmt import z
 
@@ -72,6 +73,17 @@ def propose(
             ),
         )
         return cur.lastrowid
+
+
+def current_container_id(conn: sqlite3.Connection, name: str) -> str | None:
+    """The id of the container now called `name` on this host: the one a container fix
+    targets when proposed, and must still be when approved."""
+    row = conn.execute(
+        "SELECT id FROM containers WHERE host_id = ? AND name = ? AND removed_at IS NULL "
+        "ORDER BY last_seen_at DESC, first_seen_at DESC, id DESC LIMIT 1",
+        (LOCAL_HOST_ID, name),
+    ).fetchone()
+    return row["id"] if row else None
 
 
 def get(conn: sqlite3.Connection, fix_id: int) -> dict | None:
