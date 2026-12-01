@@ -5,9 +5,18 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.helpers import RecordingActions
 from vegapunk.app import create_app
 from vegapunk.config import Settings
 from vegapunk.db import connect, migrate, prepare_data_dir
+
+
+@pytest.fixture(autouse=True)
+def _no_real_container_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`create_app` without `make_actions` gets `RecordingActions`, so starting an app in a
+    test never asks the real Docker for Vegapunk's own id. A test that passes
+    `make_actions` keeps its own."""
+    monkeypatch.setattr("vegapunk.app.ContainerActions", RecordingActions)
 
 
 @pytest.fixture

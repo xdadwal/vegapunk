@@ -48,7 +48,6 @@ from vegapunk.github.access import RepoAccess
 from vegapunk.host.actions import ContainerActions
 from vegapunk.host.docker import DockerHost
 from vegapunk.watch.findings import get_finding
-from vegapunk.watch.investigate import _take
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +99,7 @@ class Executor:
         self._make_agent = make_agent or default_make_agent
         self._repos = repos
         self.own_id: str | None = None  # the container Vegapunk runs in, read at startup
+        self._warned_own_id = False
         self._task: asyncio.Task | None = None
         self._fix_id: int | None = None
         self._starting = False
@@ -131,6 +131,21 @@ class Executor:
             if name in ACTION_TOOL_NAMES
         ]
         return " ".join([report, *notes])
+
+    async def refresh_own_id(self) -> str | None:
+        """The container Vegapunk runs in, read again when it is not known yet (Docker may have
+        been unreachable at startup). Still unknown, it warns once and lets fixes go on: the
+        shipped compose file sets no hostname, so it is usually found."""
+        if self.own_id is None:
+            with contextlib.suppress(Exception):
+                self.own_id = await asyncio.to_thread(self._actions.own_id)
+        if self.own_id is None and not self._warned_own_id:
+            self._warned_own_id = True
+            log.warning(
+                "Vegapunk couldn't find its own container id; a fix could stop or restart "
+                "Vegapunk's own container."
+            )
+        return self.own_id
 
     # ---- the one running fix
     def busy(self) -> bool:
@@ -207,7 +222,8 @@ class Executor:
         fix, host, finding = await self._db(lambda c: self._context(c, fix_id))
         if fix is None or fix["kind"] != "container" or not fix["target_id"]:
             return "failed", NOT_SUPPORTED
-        if self.own_id is not None and fix["target_id"] == self.own_id:
+        own_id = await self.refresh_own_id()
+        if own_id is not None and fix["target_id"] == own_id:
             return "failed", OWN_CONTAINER
         output: Any = None
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
@@ -222,9 +238,14 @@ class Executor:
                             args = event.input if isinstance(event.input, dict) else {}
                             pending.append((event.id, event.name, args))
                         elif isinstance(event, ToolResult):
-                            call = _take(pending, event.id)
+                            # Kept pending until its step is stored, so a stop meanwhile
+                            # still says the action may have completed.
+                            at = _find(pending, event.id)
+                            call = pending[at] if at is not None else None
                             if call is not None and call[1] in ACTION_TOOL_NAMES:
                                 await self._step(fix_id, call[1], call[2], event)
+                            if at is not None:
+                                del pending[at]
                         elif isinstance(event, RunEnd):
                             output = event.result.output
             except AuthError:
@@ -285,3 +306,12 @@ class Executor:
                 c, fix_id, tool=name, input=text, output=content, ok=not event.is_error, now=now
             )
         )
+
+
+def _find(pending: list[tuple[str, str, dict]], id: str) -> int | None:
+    """Where the call a result answers is in `pending`: the oldest with its id, else the
+    oldest of all (as `watch.investigate._take` picks, without removing it)."""
+    for i, call in enumerate(pending):
+        if call[0] == id:
+            return i
+    return 0 if pending else None

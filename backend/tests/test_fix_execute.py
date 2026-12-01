@@ -412,3 +412,81 @@ def test_stop_is_false_when_the_fix_already_ended(settings, db_path):
     asyncio.run(go())
     fix = read_fix(db_path, fid)
     assert (fix["status"], fix["report"]) == ("done", "It worked.")
+
+
+class LateActions(FakeActions):
+    """Docker could not say which container Vegapunk runs in at startup; later it can."""
+
+    def __init__(self, ids) -> None:
+        super().__init__()
+        self.ids = list(ids)
+        self.asked = 0
+
+    def own_id(self) -> str | None:
+        self.asked += 1
+        return self.ids.pop(0) if self.ids else None
+
+
+def test_own_container_is_read_again_before_a_fix_runs(settings, db_path):
+    fid = make_fix(db_path)
+    provider = FakeProvider([])
+    actions = LateActions(["c1"])  # the fix's target, found only now
+    ex = executor(settings, provider, actions)
+    assert ex.own_id is None
+    asyncio.run(run_to_end(ex, fid))
+    fix = read_fix(db_path, fid)
+    assert (fix["status"], fix["report"]) == ("failed", OWN_CONTAINER)
+    assert ex.own_id == "c1" and actions.asked == 1 and actions.calls == []
+
+
+def test_an_unknown_own_container_warns_once_and_does_not_block(settings, db_path, caplog):
+    actions = LateActions([])
+    ex = executor(settings, FakeProvider([report(), report()]), actions)
+
+    async def go():
+        assert await ex.refresh_own_id() is None
+        assert await ex.refresh_own_id() is None
+
+    asyncio.run(go())
+    warnings = [r for r in caplog.records if "couldn't find its own container id" in r.message]
+    assert len(warnings) == 1 and warnings[0].levelname == "WARNING"
+    assert actions.asked == 2  # read again each time, warned once
+    fid = make_fix(db_path)
+    asyncio.run(run_to_end(ex, fid))
+    assert read_fix(db_path, fid)["status"] == "done"
+
+
+def test_a_known_own_container_is_not_read_again(settings, db_path):
+    actions = LateActions(["other"])
+    ex = executor(settings, FakeProvider([]), actions)
+    ex.own_id = "mine"
+    assert asyncio.run(ex.refresh_own_id()) == "mine" and actions.asked == 0
+
+
+def test_stopping_while_a_step_is_stored_keeps_the_in_flight_note(settings, db_path, monkeypatch):
+    fid = make_fix(db_path)
+    provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
+    storing, release = threading.Event(), threading.Event()
+    real = store.add_step
+
+    def slow_add_step(*args, **kwargs):
+        storing.set()
+        release.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("vegapunk.fixes.execute.store.add_step", slow_add_step)
+
+    async def go():
+        ex = executor(settings, provider)
+        await ex.start(fid, CONFIG)
+        while not storing.is_set():
+            await asyncio.sleep(0.01)
+        try:
+            assert await ex.stop(fid) is True
+        finally:
+            release.set()
+
+    asyncio.run(go())
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "stopped"
+    assert fix["report"] == f"Stopped by the administrator. {IN_FLIGHT}"

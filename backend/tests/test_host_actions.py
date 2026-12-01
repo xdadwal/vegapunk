@@ -80,13 +80,51 @@ def test_docker_failure_is_wrapped():
         ContainerActions("u", client).run("abc", "start")
 
 
-def test_own_id(monkeypatch):
+def test_own_id(monkeypatch, tmp_path):
     monkeypatch.setattr("socket.gethostname", lambda: "abc123")
     client = FakeClient()
-    assert ContainerActions("u", client).own_id() == "abc123" + "f" * 58
+    assert ContainerActions("u", client, tmp_path).own_id() == "abc123" + "f" * 58
     assert client.calls == [("get", "abc123")]
-    assert ContainerActions("u", FakeClient(missing=True)).own_id() is None
-    assert ContainerActions("u", FakeClient(error=RuntimeError("x"))).own_id() is None
+    assert ContainerActions("u", FakeClient(missing=True), tmp_path).own_id() is None
+    assert ContainerActions("u", FakeClient(error=RuntimeError("x")), tmp_path).own_id() is None
+
+
+OWN = "0123456789abcdef" * 4
+OTHER = "fedcba9876543210" * 4
+MOUNTINFO = (
+    "612 520 0:52 / / rw,relatime master:1 - overlay overlay rw,lowerdir=/x\n"
+    f"630 612 254:1 /docker/containers/{OWN}/resolv.conf /etc/resolv.conf rw - ext4 /dev/vda1 rw\n"
+    f"631 612 254:1 /docker/containers/{OWN}/hostname /etc/hostname rw - ext4 /dev/vda1 rw\n"
+    f"632 612 254:1 /docker/volumes/{OTHER}/_data /data rw - ext4 /dev/vda1 rw\n"
+)
+
+
+def test_own_id_falls_back_to_the_mount_table(tmp_path):
+    (tmp_path / "mountinfo").write_text(MOUNTINFO)
+    (tmp_path / "cgroup").write_text(f"0::/docker/{OTHER}\n")
+    actions = ContainerActions("u", FakeClient(missing=True), tmp_path)
+    assert actions.own_id() == OWN
+
+
+def test_own_id_falls_back_to_the_cgroup(tmp_path):
+    (tmp_path / "mountinfo").write_text("612 520 0:52 / / rw - overlay overlay rw\n")
+    (tmp_path / "cgroup").write_text(
+        f"12:memory:/docker/{OWN}\n0::/system.slice/docker-{OWN}.scope\n"
+    )
+    actions = ContainerActions("u", FakeClient(error=RuntimeError("down")), tmp_path)
+    assert actions.own_id() == OWN
+
+
+def test_own_id_ignores_ids_that_are_not_64_hex(tmp_path):
+    (tmp_path / "mountinfo").write_text(f"1 2 0:1 /docker/containers/{OWN}0/hostname /x rw\n")
+    (tmp_path / "cgroup").write_text(f"0::/docker/{OWN[:63]}\n0::/docker/{OWN}a\n")
+    assert ContainerActions("u", FakeClient(missing=True), tmp_path).own_id() is None
+
+
+def test_own_id_never_raises_on_unreadable_proc(tmp_path):
+    (tmp_path / "mountinfo").mkdir()  # reading a directory fails
+    assert ContainerActions("u", FakeClient(missing=True), tmp_path / "nowhere").own_id() is None
+    assert ContainerActions("u", FakeClient(missing=True), tmp_path).own_id() is None
 
 
 def test_client_timeout_outlasts_the_action(monkeypatch):

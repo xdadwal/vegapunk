@@ -20,6 +20,7 @@ OFF = "The agent is off. Connect an AI provider, or switch it on, in Settings."
 DECIDED = "This fix has already been decided."
 NOT_OPEN = "This finding is no longer open."
 RUNNING = "Another fix is running."
+OWN = "Vegapunk can't stop or restart its own container."
 
 
 class FakeExecutor:
@@ -30,6 +31,14 @@ class FakeExecutor:
         self.running = False
         self.race = False
         self.stop_result = True
+        self.late_own_id = None  # what a second look at Docker would find
+        self.refreshed = 0
+
+    async def refresh_own_id(self):
+        self.refreshed += 1
+        if self.own_id is None:
+            self.own_id = self.late_own_id
+        return self.own_id
 
     def busy(self):
         return self.running
@@ -174,7 +183,9 @@ def test_approve_starts_once(api):
 
 
 def _resolve(api, fix_id):
-    findings.resolve(api.conn, "k1", T)
+    # Closed without touching its fix (resolving now rejects a proposed fix: see below).
+    api.conn.execute("UPDATE findings SET status = 'resolved' WHERE key = 'k1'")
+    api.conn.commit()
 
 
 def _remove(api, fix_id):
@@ -247,6 +258,21 @@ def test_approve_refuses(api, change, message):
     assert api.executor.started == []
     fix = api.get(f"/api/findings/{store.get(api.conn, fix_id)['finding_id']}").json()["fix"]
     assert fix["can_approve"] is False and fix["cannot_approve"] == message
+
+
+def test_approve_reads_the_own_container_again_when_unknown(api):
+    fix_id = add_fix(api)
+    api.executor.late_own_id = "c1"  # unknown at startup; the fix's own target
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 409 and r.json()["detail"] == OWN
+    assert api.executor.refreshed == 1 and api.executor.started == []
+    assert status(api, fix_id) == "proposed"
+
+
+def test_approve_goes_on_when_the_own_container_stays_unknown(api):
+    fix_id = add_fix(api)
+    assert api.post(f"/api/fixes/{fix_id}/approve").status_code == 202
+    assert api.executor.refreshed == 1 and api.executor.started == [fix_id]
 
 
 def test_approve_with_the_finding_gone_is_refused(api):

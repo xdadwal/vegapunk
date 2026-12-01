@@ -144,12 +144,12 @@ async def approve(fix_id: str, request: Request, conn: Db, _: Admin_, __: None =
     executor = request.app.state.executor
     crypto_key = request.app.state.crypto_key
     busy = executor.busy()
+    # Read again (off the loop) when it was unknown at startup; still unknown, it warns once.
+    own_id = await executor.refresh_own_id()
 
     def decide() -> AiConfig:
         fix = _get(conn, fid)
-        problem, config = approval(
-            conn, fix, own_id=executor.own_id, crypto_key=crypto_key, busy=busy
-        )
+        problem, config = approval(conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy)
         if problem is not None:
             raise HTTPException(409, problem)
         if not store.decide(conn, fid, "approved", datetime.now(UTC)):
