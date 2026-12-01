@@ -156,6 +156,13 @@ describe('Finding detail', () => {
     expect(await screen.findByText(label)).toBeInTheDocument()
   })
 
+  it('offers no Propose a fix while the agent cannot run', async () => {
+    page({ 'GET /findings/f1': { body: findingDetail({ agent_state: 'off', fix: null }) } })
+    renderApp('/findings/f1')
+    expect(await screen.findByText('Agent: not run')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Propose a fix' })).not.toBeInTheDocument()
+  })
+
   it('says nothing about the agent once it has a diagnosis', async () => {
     page({ 'GET /findings/f1': { body: findingDetail({ agent_state: 'done' }) } })
     renderApp('/findings/f1')

@@ -138,6 +138,30 @@ describe('FixPanel', () => {
     expect(sent('POST /findings/f1/fix')).toHaveLength(1)
   })
 
+  it('hides Propose a fix while the agent is off', () => {
+    stubApi({})
+    const { rerender } = render(
+      <AuthContext.Provider value={auth}>
+        <FixPanel findingId="f1" findingOpen fix={null} onChange={vi.fn()} agentState="off" />
+      </AuthContext.Provider>,
+    )
+    expect(screen.queryByRole('button', { name: 'Propose a fix' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Fix' })).not.toBeInTheDocument()
+    rerender(
+      <AuthContext.Provider value={auth}>
+        <FixPanel
+          findingId="f1"
+          findingOpen
+          fix={fixFixture({ status: 'rejected' })}
+          onChange={vi.fn()}
+          agentState="off"
+        />
+      </AuthContext.Provider>,
+    )
+    expect(screen.getByText('Rejected')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Propose a fix' })).not.toBeInTheDocument()
+  })
+
   it('says the agent is working while the page waits, and offers the button when it stops', () => {
     stubApi({})
     const { rerender } = render(
