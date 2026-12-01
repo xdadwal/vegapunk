@@ -140,6 +140,7 @@ export default function FindingDetail() {
             findingOpen={status === 'open'}
             fix={fix}
             onChange={() => void reload()}
+            proposing={proposing}
             onProposed={() => setProposing(true)}
           />
         </section>

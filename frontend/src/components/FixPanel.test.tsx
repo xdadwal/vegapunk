@@ -11,10 +11,10 @@ import { FixPanel } from './FixPanel'
 
 const auth = { request: api } as unknown as Auth
 
-function show(fix: Fix | null, { findingOpen = true, onChange = vi.fn() } = {}) {
+function show(fix: Fix | null, { findingOpen = true, onChange = vi.fn(), proposing = false } = {}) {
   render(
     <AuthContext.Provider value={auth}>
-      <FixPanel findingId="f1" findingOpen={findingOpen} fix={fix} onChange={onChange} />
+      <FixPanel findingId="f1" findingOpen={findingOpen} fix={fix} onChange={onChange} proposing={proposing} />
     </AuthContext.Provider>,
   )
   return onChange
@@ -71,7 +71,7 @@ describe('FixPanel', () => {
   it('says when the prompt was edited', () => {
     stubApi({})
     show(fixFixture({ prompt_edited: true }))
-    expect(screen.getByText('Edited by you')).toBeInTheDocument()
+    expect(screen.getByText('Edited by you')).toBeVisible()
   })
 
   it('rejects', async () => {
@@ -134,9 +134,43 @@ describe('FixPanel', () => {
     const propose = screen.getByRole('button', { name: 'Propose a fix' })
     expect(propose).toHaveAccessibleDescription('Asks the agent for a fix you can review before anything runs.')
     await userEvent.click(propose)
-    expect(await screen.findByText('The agent is working on a fix.')).toBeVisible()
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
     expect(sent('POST /findings/f1/fix')).toHaveLength(1)
-    expect(onChange).toHaveBeenCalled()
+  })
+
+  it('says the agent is working while the page waits, and offers the button when it stops', () => {
+    stubApi({})
+    const { rerender } = render(
+      <AuthContext.Provider value={auth}>
+        <FixPanel findingId="f1" findingOpen fix={null} onChange={vi.fn()} proposing />
+      </AuthContext.Provider>,
+    )
+    expect(screen.getByText('The agent is working on a fix.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Propose a fix' })).not.toBeInTheDocument()
+    rerender(
+      <AuthContext.Provider value={auth}>
+        <FixPanel findingId="f1" findingOpen fix={null} onChange={vi.fn()} proposing={false} />
+      </AuthContext.Provider>,
+    )
+    expect(screen.getByRole('button', { name: 'Propose a fix' })).toBeEnabled()
+  })
+
+  it('disables the other buttons while a request is in flight', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const { sent } = stubApi({
+      'POST /fixes/7/approve': async () => {
+        await gate
+        return { status: 202, body: { started: true } }
+      },
+      'POST /fixes/7/reject': { status: 204 },
+    })
+    show(fixFixture())
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled()
+    release()
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled())
+    expect(sent('POST /fixes/7/reject')).toHaveLength(0)
   })
 
   it('offers nothing when there is no fix and the finding is closed', () => {

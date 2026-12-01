@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { findingDetail } from '../test-fixtures'
@@ -202,5 +202,25 @@ describe('Finding detail', () => {
     expect(await screen.findByText("Couldn't load this finding")).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })).toBeVisible()
+  })
+
+  it('offers Propose a fix again when no fix arrives within two minutes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      page({
+        'GET /findings/f1': { body: findingDetail() },
+        'POST /findings/f1/fix': { status: 202, body: { started: true } },
+      })
+      renderApp('/findings/f1')
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      await user.click(await screen.findByRole('button', { name: 'Propose a fix' }))
+      expect(await screen.findByText('The agent is working on a fix.')).toBeVisible()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(121_000)
+      })
+      expect(await screen.findByRole('button', { name: 'Propose a fix' })).toBeEnabled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

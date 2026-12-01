@@ -60,13 +60,20 @@ function Action({
   )
 }
 
-type Props = { findingId: string; findingOpen: boolean; fix: Fix | null; onChange: () => void; onProposed?: () => void }
+type Props = {
+  findingId: string
+  findingOpen: boolean
+  fix: Fix | null
+  onChange: () => void
+  onProposed?: () => void
+  /** The page is waiting for a proposal to show up. */
+  proposing?: boolean
+}
 
-export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed }: Props) {
+export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, proposing = false }: Props) {
   const { request } = useAuth()
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
-  const [waiting, setWaiting] = useState(false)
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null)
 
   async function run(name: string, path: string, options: { method: string; body?: unknown }, after?: () => void) {
@@ -90,17 +97,17 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed }: 
       <div className="fix-panel">
         <h3 className="fix-heading">Fix</h3>
         {error}
-        {waiting ? (
+        {proposing ? (
           <p className="page-note" role="status">
             The agent is working on a fix.
           </p>
         ) : (
           <Action
             hint="Asks the agent for a fix you can review before anything runs."
+            disabled={busy !== null}
             loading={busy === 'propose'}
             onClick={() =>
               void run('propose', `/findings/${encodeURIComponent(findingId)}/fix`, { method: 'POST' }, () => {
-                setWaiting(true)
                 onProposed?.()
               })
             }
@@ -126,6 +133,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed }: 
         <span className="page-note">{target(fix)}</span>
       </div>
       <p className="finding-text">{fix.summary}</p>
+      {fix.prompt_edited && <p className="page-note">Edited by you</p>}
       <details className="fix-prompt">
         <summary>What the agent will be told</summary>
         {proposed ? (
@@ -139,7 +147,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed }: 
             />
             <Action
               hint="Keeps your changes. Nothing runs until you approve."
-              disabled={text === fix.prompt || text.trim() === ''}
+              disabled={busy !== null || text === fix.prompt || text.trim() === ''}
               loading={busy === 'save'}
               onClick={() => void run('save', base, { method: 'PUT', body: { prompt: text } }, () => setDraft(null))}
             >
@@ -149,7 +157,6 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed }: 
         ) : (
           <pre className="fix-prompt-text">{fix.prompt}</pre>
         )}
-        {fix.prompt_edited && <p className="page-note">Edited by you</p>}
       </details>
       {error}
       {proposed && (
@@ -157,7 +164,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed }: 
           <Action
             variant="primary"
             hint={fix.cannot_approve ?? 'The agent will carry this out now, using only this container.'}
-            disabled={!fix.can_approve}
+            disabled={busy !== null || !fix.can_approve}
             loading={busy === 'approve'}
             onClick={() => void run('approve', `${base}/approve`, { method: 'POST' })}
           >
@@ -165,6 +172,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed }: 
           </Action>
           <Action
             hint="Throws this proposal away. Nothing runs."
+            disabled={busy !== null}
             loading={busy === 'reject'}
             onClick={() => void run('reject', `${base}/reject`, { method: 'POST' })}
           >
@@ -175,6 +183,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed }: 
       {live && (
         <Action
           hint="Stops the agent. An action already sent to Docker may still finish."
+          disabled={busy !== null}
           loading={busy === 'stop'}
           onClick={() => void run('stop', `${base}/stop`, { method: 'POST' })}
         >
