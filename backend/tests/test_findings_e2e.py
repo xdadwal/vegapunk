@@ -22,7 +22,7 @@ from vegapunk import app as app_module
 from vegapunk.app import create_app as create_vegapunk
 from vegapunk.config import Settings
 from vegapunk.db import connect
-from vegapunk.watch.runner import Runner
+from vegapunk.watch.runner import AGENT_OFF, WATCH_OFF, Runner
 
 KEY = "sk-e2e-findings-Zq8VtW3nXr5LpK0"
 STAMP = "2026-11-27T09:58:30.123456789Z"
@@ -229,14 +229,19 @@ def test_the_watch_switch_in_settings_stops_and_restarts_signal_runs(tmp_path, m
         tick(client, runner)
         assert fake.requests == []
         page = client.get("/api/findings").json()
-        assert page["items"] == [] and page["checks"]["watch_enabled"] is False
+        (waiting,) = page["items"]  # the rule's finding, which nothing has looked into
+        assert (waiting["agent_state"], waiting["title"]) == ("off", "web keeps restarting")
+        detail = client.get(f"/api/findings/{waiting['id']}").json()
+        assert detail["diagnosis"] == WATCH_OFF
+        assert page["checks"]["watch_enabled"] is False
 
         on = client.put("/api/settings/checks", json={**current, "watch_enabled": True})
         assert on.status_code == 200
         tick(client, runner)
         assert len(fake.requests) == 3
         (item,) = client.get("/api/findings").json()["items"]
-        assert item["key"] == "restart_loop:web"
+        assert (item["key"], item["id"]) == ("restart_loop:web", waiting["id"])
+        assert (item["agent_state"], item["title"]) == ("done", "The database is locked")
 
 
 def test_a_log_line_cannot_change_a_findings_status(tmp_path, monkeypatch, logs):
@@ -279,7 +284,10 @@ def test_a_rejected_key_stops_the_watch_until_it_changes(tmp_path, monkeypatch, 
         assert len(fake.requests) == 1
         assert client.portal.call(runner.status)["skipped"] == "key_rejected"
         page = client.get("/api/findings").json()
-        assert page["items"] == [] and page["checks"]["skipped"] == "key_rejected"
+        (item,) = page["items"]
+        detail = client.get(f"/api/findings/{item['id']}").json()
+        assert (detail["agent_state"], detail["diagnosis"]) == ("off", AGENT_OFF)
+        assert page["checks"]["skipped"] == "key_rejected"
         assert client.get("/api/settings/ai").json()["key_rejected_at"] is not None
         assert client.post("/api/findings/check").status_code == 409
 
@@ -300,7 +308,10 @@ def test_a_provider_without_structured_answers_is_not_retried(tmp_path, monkeypa
         assert len(fake.requests) == 2
         assert client.portal.call(runner.status)["skipped"] == "unsupported"
         page = client.get("/api/findings").json()
-        assert page["items"] == [] and page["checks"]["skipped"] == "unsupported"
+        (item,) = page["items"]
+        detail = client.get(f"/api/findings/{item['id']}").json()
+        assert (detail["agent_state"], detail["diagnosis"]) == ("off", AGENT_OFF)
+        assert page["checks"]["skipped"] == "unsupported"
         assert client.post("/api/findings/check").status_code == 409
 
         new_restarts(settings, clock)

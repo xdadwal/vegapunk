@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from vegapunk.capture.ingest import ingest
 from vegapunk.capture.records import ContainerList, ContainerObservation
 from vegapunk.watch.findings import record_investigation
-from vegapunk.watch.rules import Signal, active_oom_keys, evaluate
+from vegapunk.watch.rules import RULE_TITLES, Signal, active_oom_keys, evaluate, rule_title
 
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 T = int(NOW.timestamp())
@@ -527,3 +527,26 @@ def test_unhealthy_fires_only_for_running_and_unhealthy(conn):
     (s,) = evaluate(conn, NOW)
     assert (s.key, s.rule) == ("container_unhealthy:a", "container_unhealthy")
     assert s.summary == "Its health check reports unhealthy."
+
+
+def test_every_rule_has_a_title_naming_its_subject():
+    def title(rule, subject):
+        return rule_title(Signal(f"{rule}:{subject}", rule, subject, "s"))
+
+    assert title("restart_loop", "web") == "web keeps restarting"
+    assert title("oom_kill", "web") == "web ran out of memory"
+    assert title("high_cpu", "host") == "Host CPU has been high"
+    assert title("high_memory", "db") == "db memory has been high"
+    assert title("high_memory", "host") == "Host memory has been high"
+    assert title("disk_filling", "host") == "Storage is filling up"
+    assert title("container_down", "web") == "web stopped with an error"
+    assert title("container_unhealthy", "web") == "web is unhealthy"
+    assert set(RULE_TITLES) == {
+        "restart_loop",
+        "oom_kill",
+        "high_cpu",
+        "high_memory",
+        "disk_filling",
+        "container_down",
+        "container_unhealthy",
+    }

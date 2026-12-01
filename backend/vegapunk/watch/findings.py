@@ -125,15 +125,56 @@ def set_placeholder(
 ) -> bool:
     """Change where the agent is on an open finding that has no investigation result yet.
     Never touches a finding whose agent_state is `done`. True if a row changed."""
+    with transaction(conn):
+        return _placeholder(conn, key, state, text, now)
+
+
+def _placeholder(conn: sqlite3.Connection, key: str, state: str, text: str, now: datetime) -> bool:
     if state not in PLACEHOLDER_STATES:
         raise ValueError(f"Unknown agent state: {state}")
-    with transaction(conn):
-        cur = conn.execute(
-            "UPDATE findings SET agent_state = ?, diagnosis = ?, last_seen_at = ? "
-            "WHERE key = ? AND status = 'open' AND agent_state != 'done'",
-            (state, text[:MAX_DIAGNOSIS], z(now), key),
-        )
+    cur = conn.execute(
+        "UPDATE findings SET agent_state = ?, diagnosis = ?, last_seen_at = ? "
+        "WHERE key = ? AND status = 'open' AND agent_state != 'done'",
+        (state, text[:MAX_DIAGNOSIS], z(now), key),
+    )
     return cur.rowcount > 0
+
+
+def write_placeholders(
+    conn: sqlite3.Connection,
+    new: list[tuple[str, FindingDraft, str]],
+    changes: list[tuple[str, str, str]],
+    now: datetime,
+) -> None:
+    """In one transaction: insert rule findings, as (key, draft, agent_state), and change the
+    placeholder of open ones, as (key, agent_state, text). A `done` finding is never touched."""
+    if not new and not changes:
+        return
+    with transaction(conn):
+        for key, draft, state in new:
+            if state not in PLACEHOLDER_STATES:
+                raise ValueError(f"Unknown agent state: {state}")
+            if conn.execute(
+                "SELECT 1 FROM findings WHERE key = ? AND status = 'open'", (key,)
+            ).fetchone():
+                continue  # one appeared since it was read: never overwrite it
+            _upsert(conn, draft, key=key, trigger="watch", now=now, agent_state=state)
+        for key, state, text in changes:
+            _placeholder(conn, key, state, text, now)
+
+
+def open_agent_state(conn: sqlite3.Connection, key: str) -> tuple[str, str] | None:
+    """(agent_state, diagnosis) of the open finding with this key, or None."""
+    row = conn.execute(
+        "SELECT agent_state, diagnosis FROM findings WHERE key = ? AND status = 'open'", (key,)
+    ).fetchone()
+    return None if row is None else (row["agent_state"], row["diagnosis"])
+
+
+def open_agent_states(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    """Open findings by key: (agent_state, diagnosis)."""
+    rows = conn.execute("SELECT key, agent_state, diagnosis FROM findings WHERE status = 'open'")
+    return {r["key"]: (r["agent_state"], r["diagnosis"]) for r in rows}
 
 
 def list_findings(conn: sqlite3.Connection, *, status: str | None, query: str | None) -> list[dict]:

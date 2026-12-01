@@ -46,6 +46,25 @@ class Signal:
     marker: str | None = None  # set by oom_kill, so the runner can record it
 
 
+# A rule finding's title until the agent writes its own. `{name}` is the subject.
+RULE_TITLES: dict[Rule, str] = {
+    "restart_loop": "{name} keeps restarting",
+    "oom_kill": "{name} ran out of memory",
+    "high_cpu": "Host CPU has been high",
+    "high_memory": "{name} memory has been high",
+    "disk_filling": "Storage is filling up",
+    "container_down": "{name} stopped with an error",
+    "container_unhealthy": "{name} is unhealthy",
+}
+HOST = "host"
+
+
+def rule_title(signal: Signal) -> str:
+    if signal.rule == "high_memory" and signal.subject == HOST:
+        return "Host memory has been high"
+    return RULE_TITLES[signal.rule].replace("{name}", signal.subject)
+
+
 def _signal(rule: Rule, subject: str, summary: str, marker: str | None = None) -> Signal:
     return Signal(f"{rule}:{subject}", rule, subject, summary, marker)
 
