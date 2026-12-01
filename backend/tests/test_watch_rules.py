@@ -11,12 +11,35 @@ MIB = 1024 * 1024
 
 
 def container(
-    conn, cid="c1", name="web", state="running", restarts=0, removed=False, oom=0, marker=None
+    conn,
+    cid="c1",
+    name="web",
+    state="running",
+    restarts=0,
+    removed=False,
+    oom=0,
+    marker=None,
+    code=None,
+    health=None,
 ):
     conn.execute(
-        "INSERT INTO containers (id, name, image, state, restart_count, first_seen_at, "
-        "last_seen_at, removed_at, oom_killed, exit_marker) VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (cid, name, "img", state, restarts, "x", "x", "x" if removed else None, oom, marker),
+        "INSERT INTO containers (id, name, image, state, health, restart_count, first_seen_at, "
+        "last_seen_at, removed_at, oom_killed, exit_marker, exit_code) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            cid,
+            name,
+            "img",
+            state,
+            health,
+            restarts,
+            "x",
+            "x",
+            "x" if removed else None,
+            oom,
+            marker,
+            code,
+        ),
     )
     conn.commit()
 
@@ -451,3 +474,56 @@ def test_a_rolled_up_or_other_hosts_filesystem_reading_is_ignored(conn):
     )
     conn.commit()
     assert keys(conn) == set()
+
+
+# container_down and container_unhealthy
+
+
+def finished(seconds_ago):
+    return (NOW - timedelta(seconds=seconds_ago)).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+
+
+def test_down_fires_after_two_intervals_with_its_summary(conn):
+    container(conn, state="exited", code=1, marker=finished(31))
+    (s,) = evaluate(conn, NOW)
+    assert (s.key, s.rule) == ("container_down:web", "container_down")
+    assert s.summary == "Stopped with exit code 1 at 11:59 AM UTC."
+
+
+def test_down_waits_for_two_intervals(conn):
+    container(conn, state="exited", code=1, marker=finished(29))
+    assert keys(conn) == set()
+    assert keys(conn, interval=10) == {"container_down:web"}
+
+
+def test_down_summary_uses_twelve_hour_clock(conn):
+    marker = (NOW - timedelta(hours=11, minutes=55)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    container(conn, state="dead", code=2, marker=marker)
+    (s,) = evaluate(conn, NOW)
+    assert s.summary == "Stopped with exit code 2 at 12:05 AM UTC."
+
+
+def test_down_ignores_clean_interrupted_killed_and_stopped_exits(conn):
+    for i, code in enumerate([0, 130, 137, 143]):
+        container(conn, f"c{i}", f"n{i}", state="exited", code=code, marker=finished(600))
+    assert keys(conn) == set()
+
+
+def test_down_needs_an_exited_state_a_code_and_a_marker(conn):
+    container(conn, "a", "a", state="running", code=1, marker=finished(600))
+    container(conn, "b", "b", state="exited", code=None, marker=finished(600))
+    container(conn, "c", "c", state="exited", code=1, marker=None)
+    container(conn, "d", "d", state="exited", code=1, marker="garbage")
+    container(conn, "e", "e", state="exited", code=1, marker=finished(600), removed=True)
+    assert keys(conn) == set()
+
+
+def test_unhealthy_fires_only_for_running_and_unhealthy(conn):
+    container(conn, "a", "a", state="running", health="unhealthy")
+    container(conn, "b", "b", state="running", health="healthy")
+    container(conn, "c", "c", state="running", health=None)
+    container(conn, "d", "d", state="exited", health="unhealthy")
+    container(conn, "e", "e", state="running", health="unhealthy", removed=True)
+    (s,) = evaluate(conn, NOW)
+    assert (s.key, s.rule) == ("container_unhealthy:a", "container_unhealthy")
+    assert s.summary == "Its health check reports unhealthy."
