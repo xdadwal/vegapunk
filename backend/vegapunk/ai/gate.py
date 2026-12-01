@@ -27,3 +27,29 @@ def make_gate(allowed: Iterable[str], max_calls: int) -> Callable[[Any], str | N
         return None
 
     return gate
+
+
+def make_split_gate(
+    reads: Iterable[str], acts: Iterable[str], *, max_reads: int, max_acts: int
+) -> Callable[[Any], str | None]:
+    """A gate with two budgets: one for read tools, one for action tools.
+
+    Like `make_gate`, make one per run. A tool on neither list is refused without using
+    either budget; a read past `max_reads` or an action past `max_acts` is refused.
+    """
+    read_names = frozenset(reads)
+    act_names = frozenset(acts)
+    used_reads = 0
+    used_acts = 0
+
+    def gate(call: Any) -> str | None:
+        nonlocal used_reads, used_acts
+        if call.name in read_names:
+            used_reads += 1
+            return BUDGET_USED if used_reads > max_reads else None
+        if call.name in act_names:
+            used_acts += 1
+            return BUDGET_USED if used_acts > max_acts else None
+        return NOT_AVAILABLE
+
+    return gate
