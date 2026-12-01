@@ -265,10 +265,36 @@ export type FindingList = { items: FindingItem[]; open_count: number; checks: Fi
 
 export type EvidenceLine = { source: 'log' | 'metric'; text: string; at: string | null }
 
+export type FixStatus = 'proposed' | 'approved' | 'running' | 'done' | 'failed' | 'rejected' | 'stopped'
+
+export type FixStep = { position: number; at: string; tool: string; input: string; output: string; ok: boolean }
+
+export type Fix = {
+  id: number
+  finding_id: number | null
+  finding_title: string
+  kind: 'container' | 'host' | 'repository'
+  target_id: string | null
+  target_name: string
+  summary: string
+  prompt: string
+  prompt_edited: boolean
+  status: FixStatus
+  report: string | null
+  created_at: string
+  decided_at: string | null
+  started_at: string | null
+  finished_at: string | null
+  steps: FixStep[]
+  can_approve: boolean
+  cannot_approve: string | null
+}
+
 export type FindingDetail = FindingItem & {
   diagnosis: string
   suggested_fix: string
   evidence: EvidenceLine[]
+  fix: Fix | null
 }
 
 /** The daily check starts at `hour`:`minute` UTC; `minute` is 0 or 30. */
