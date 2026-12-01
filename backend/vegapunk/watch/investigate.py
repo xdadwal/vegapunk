@@ -1,11 +1,17 @@
 """One investigation: a logpose run with the read-only tools that answers in a fixed shape.
 
+The run has two phases in one in-memory conversation. First the agent investigates with its
+tools and writes its conclusions in plain text, asked for no shape: asked for structured output
+from the start, some providers answer at once without calling a single tool. Then a fixed
+follow-up asks for the answer in the required shape.
+
 The model may only cite log lines. Every cited line is checked against the redacted
 `container_logs` output the tools returned during this run, for the finding's own container,
 and is kept only if it is one whole line of it. Nothing here is stored: the runner stores the
 drafts, adding the rule's own fact line to a finding about the signal's subject.
 """
 
+import asyncio
 import contextlib
 import logging
 import re
@@ -20,6 +26,7 @@ from typing import Any, cast
 from logpose import (
     Agent,
     AuthError,
+    Conversation,
     MaxIterationsError,
     OutputRefusalError,
     OutputValidationError,
@@ -61,7 +68,7 @@ SCRATCH_PREFIX = "vegapunk-check-"  # the run's temporary directory; the runner 
 MAX_ITERATIONS = 10
 MAX_TOOL_CALLS = 20
 MAX_TOKENS = 4_096
-RUN_TIMEOUT = 300
+RUN_TIMEOUT = 300  # seconds, for both phases together (and for each one inside logpose)
 MAX_FINDINGS = 5
 MIN_LINE = 12  # characters, after the timestamp: shorter lines say too little to be evidence
 HOST = "host"
@@ -202,6 +209,12 @@ def _request(focus: Signal | None) -> str:
     return f"Look into what the rule saw (subject `{focus.subject}`) now."
 
 
+ANSWER_REQUEST = (
+    "Now give what you found as the required list of findings. Use only what your tools "
+    "returned above. In log_lines, copy whole lines exactly as container_logs returned them."
+)
+
+
 async def investigate(
     agent_factory: AgentFactory,
     *,
@@ -230,6 +243,7 @@ async def investigate(
         agent_factory,
         _request(focus),
         CheckReport,
+        answer_request=ANSWER_REQUEST,
         secret=secret,
         on_result=keep_logs,
         focus_summary=focus.summary if focus else None,
@@ -245,35 +259,51 @@ async def run_structured(
     request: str,
     output_type: type[BaseModel],
     *,
+    answer_request: str,
     secret: str | None,
     on_result: Callable[[str, dict, str], None] | None = None,
     **factory_kwargs: Any,
 ) -> BaseModel | None:
     """One run of a check-shaped agent that answers as `output_type`: its output, or None
-    when it ended without one. `on_result(tool name, arguments, text)` sees each tool result
-    that did not fail. Errors become InvestigationError, with `secret` scrubbed from them."""
+    when it ended without one.
+
+    Two phases in one conversation: `request` with no output shape, so the agent investigates
+    with its tools, then `answer_request` asking for `output_type`. Tool calls in either phase
+    pass the agent's one gate (MAX_TOOL_CALLS for the whole run); MAX_ITERATIONS and logpose's
+    own run timeout apply to each phase, and RUN_TIMEOUT also bounds both phases together.
+    `on_result(tool name, arguments, text)` sees each tool result that did not fail, in either
+    phase. Errors become InvestigationError, with `secret` scrubbed from them."""
     output: BaseModel | None = None
     # logpose keeps no session here, but writes run records to its database: keep that
     # file in a directory that is deleted when the run ends.
     with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
         agent: Agent | None = None
         try:
-            agent = agent_factory(Path(scratch) / "logpose.db", **factory_kwargs)
+            agent = built = agent_factory(Path(scratch) / "logpose.db", **factory_kwargs)
+            conversation = Conversation()  # in memory only: both phases share it
             pending: list[tuple[str, str, dict]] = []  # tool calls awaiting their results
-            stream = agent.stream(request, output_type=output_type)
-            async with aclosing(stream) as events:
-                async for event in events:
-                    if isinstance(event, ToolCall):
-                        args = event.input if isinstance(event.input, dict) else {}
-                        pending.append((event.id, event.name, args))
-                    elif isinstance(event, ToolResult):
-                        call = _take(pending, event.id)
-                        if call is None or event.is_error or not isinstance(event.content, str):
-                            continue
-                        if on_result is not None:
-                            on_result(call[1], call[2], event.content)
-                    elif isinstance(event, RunEnd):
-                        output = event.result.output
+
+            async def phase(prompt: str, shape: type[BaseModel] | None) -> BaseModel | None:
+                result: BaseModel | None = None
+                stream = built.stream(prompt, conversation=conversation, output_type=shape)
+                async with aclosing(stream) as events:
+                    async for event in events:
+                        if isinstance(event, ToolCall):
+                            args = event.input if isinstance(event.input, dict) else {}
+                            pending.append((event.id, event.name, args))
+                        elif isinstance(event, ToolResult):
+                            call = _take(pending, event.id)
+                            if call is None or event.is_error or not isinstance(event.content, str):
+                                continue
+                            if on_result is not None:
+                                on_result(call[1], call[2], event.content)
+                        elif isinstance(event, RunEnd):
+                            result = event.result.output
+                return result
+
+            async with asyncio.timeout(RUN_TIMEOUT):
+                await phase(request, None)
+                output = await phase(answer_request, output_type)
         except AuthError:
             raise InvestigationError(
                 "key_rejected", "Your AI provider rejected the API key."
@@ -288,7 +318,7 @@ async def run_structured(
             raise InvestigationError(
                 "provider_error", f"The AI provider couldn't answer: {detail}"
             ) from None
-        except RunTimeoutError:
+        except (RunTimeoutError, TimeoutError):
             raise InvestigationError("timeout", "The check took too long.") from None
         except MaxIterationsError:
             raise InvestigationError("too_many_steps", "The check needed too many steps.") from None

@@ -55,8 +55,12 @@ def add_finding(settings, subject="web"):
     )
 
 
+NOTES = Turn.text("The web container stopped answering; a restart should bring it back.")
+
+
 def proposal(fix):
-    return Turn.text(json.dumps({"fix": fix}))
+    """The end of a proposal run: the agent's notes, then the fix in the fixed shape."""
+    return [NOTES, Turn.text(json.dumps({"fix": fix}))]
 
 
 FIX = {"kind": "container", "summary": "Restart web.", "prompt": "Restart `web`, check it."}
@@ -88,7 +92,7 @@ def fixes_of(settings, finding_id):
 def test_propose_stores_a_fix(world):
     finding_id = add_finding(world)
     calls: list[dict] = []
-    provider = FakeProvider([Turn.tool("container_details", {"name": "web"}), proposal(FIX)])
+    provider = FakeProvider([Turn.tool("container_details", {"name": "web"}), *proposal(FIX)])
     r = make_runner(world, provider, calls)
     assert asyncio.run(propose_and_wait(r, finding_id)) is True
     fix = fixes_of(world, finding_id)
@@ -109,14 +113,14 @@ def test_propose_stores_a_fix(world):
 
 def test_propose_none(world):
     finding_id = add_finding(world)
-    r = make_runner(world, FakeProvider([proposal(None)]))
+    r = make_runner(world, FakeProvider([*proposal(None)]))
     assert asyncio.run(propose_and_wait(r, finding_id)) is True
     assert fixes_of(world, finding_id) is None
 
 
 def test_a_fix_the_drop_rules_refuse_is_not_stored(world):
     finding_id = add_finding(world, subject="host")
-    r = make_runner(world, FakeProvider([proposal(FIX)]))  # a container fix for the host
+    r = make_runner(world, FakeProvider([*proposal(FIX)]))  # a container fix for the host
     asyncio.run(propose_and_wait(r, finding_id))
     assert fixes_of(world, finding_id) is None
 
@@ -198,7 +202,7 @@ def scripted(provider):
 
 
 def test_propose_fix_returns_a_draft():
-    out = asyncio.run(propose_fix(scripted(FakeProvider([proposal(FIX)])), FINDING, secret=None))
+    out = asyncio.run(propose_fix(scripted(FakeProvider([*proposal(FIX)])), FINDING, secret=None))
     assert out == FixDraft("container", "Restart web.", "Restart `web`, check it.")
 
 
@@ -211,7 +215,7 @@ def test_propose_fix_returns_a_draft():
     ],
 )
 def test_propose_fix_drops_what_a_check_drops(fix):
-    out = asyncio.run(propose_fix(scripted(FakeProvider([proposal(fix)])), FINDING, secret=None))
+    out = asyncio.run(propose_fix(scripted(FakeProvider([*proposal(fix)])), FINDING, secret=None))
     assert out is None
 
 
@@ -227,7 +231,30 @@ def test_a_provider_without_structured_answers_stops_checks_until_it_changes(wor
 
     finding_id = add_finding(world)
     error = StructuredOutputUnsupportedError("no schema", status_code=400)
-    r = make_runner(world, FakeProvider([Turn.fail(error)]))
+    r = make_runner(world, FakeProvider([NOTES, Turn.fail(error)]))
     asyncio.run(propose_and_wait(r, finding_id))
     assert asyncio.run(r.status())["skipped"] == "unsupported"
     assert asyncio.run(r.propose_fix_now(finding_id)) is False
+
+
+def test_a_proposal_investigates_before_it_answers():
+    provider = FakeProvider([Turn.tool("container_details", {"name": "web"}), *proposal(FIX)])
+    out = asyncio.run(propose_fix(scripted(provider), FINDING, secret=None))
+    assert out == FixDraft("container", "Restart web.", "Restart `web`, check it.")
+    assert len(provider.requests) == 3
+    assert all("response_format" not in r.extra for r in provider.requests[:2])
+    phase_two = provider.requests[2]
+    assert "response_format" in phase_two.extra
+    # the same conversation: the tool's result and the notes are there, then the follow-up
+    kinds = [type(b).__name__ for m in phase_two.messages for b in m.content]
+    assert "ToolResultBlock" in kinds
+    assert any(NOTES.message.content[0].text in str(m.content) for m in phase_two.messages)
+    assert "required shape" in str(phase_two.messages[-1].content)
+
+
+def test_a_proposal_maps_errors_in_phase_two():
+    provider = FakeProvider([NOTES, Turn.fail(AuthError("no"))])
+    with pytest.raises(InvestigationError) as caught:
+        asyncio.run(propose_fix(scripted(provider), FINDING, secret=API_KEY))
+    assert caught.value.code == "key_rejected"
+    assert len(provider.requests) == 2

@@ -1,8 +1,8 @@
 """Proposing a fix for a finding that has none, when the administrator asks for one.
 
-One short run of the investigation agent (the same read tools, limits and error mapping),
-told about the finding as data and answering in a fixed shape. Its fix passes the same drop
-rules as a fix reported by a check. Nothing here is stored: the runner stores the draft.
+One short run of the investigation agent (the same read tools, limits, two phases and error
+mapping), told about the finding as data and answering in a fixed shape. Its fix passes the
+same drop rules as a fix reported by a check. Nothing here is stored: the runner stores the draft.
 """
 
 from pydantic import BaseModel
@@ -18,6 +18,7 @@ from vegapunk.watch.investigate import (
 )
 
 REQUEST = "Propose a fix for the finding described in your instructions now."
+ANSWER_REQUEST = "Now give the fix in the required shape, or none if there is no concrete action."
 
 
 class Proposal(BaseModel):
@@ -30,7 +31,14 @@ async def propose_fix(
     """The fix the agent proposes for `finding`, or None when it proposes none (or one the
     drop rules refuse). Raises InvestigationError when the run fails."""
     secret = _secret_for(agent_factory, secret)
-    output = await run_structured(agent_factory, REQUEST, Proposal, secret=secret, finding=finding)
+    output = await run_structured(
+        agent_factory,
+        REQUEST,
+        Proposal,
+        answer_request=ANSWER_REQUEST,
+        secret=secret,
+        finding=finding,
+    )
     if not isinstance(output, Proposal):
         return None
     return fix_draft(str(finding.get("subject") or ""), output.fix)
