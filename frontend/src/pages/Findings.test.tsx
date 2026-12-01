@@ -22,6 +22,24 @@ function show(list: FindingList, extra: Parameters<typeof stubApi>[0] = {}) {
 const titles = () => screen.queryAllByRole('row').map((r) => within(r).getByRole('link').textContent)
 
 describe('Findings', () => {
+  it.each([
+    ['waiting', 'Agent: looking into it'],
+    ['off', 'Agent: not run'],
+    ['failed', "Agent: couldn't look"],
+    ['none', 'Agent: found no cause'],
+  ] as const)('says %s in the row', async (agent_state, label) => {
+    show(findingList([findingItem({ agent_state })]))
+    renderApp('/findings')
+    expect(await screen.findByText(label)).toBeInTheDocument()
+  })
+
+  it('says nothing about the agent once it has a diagnosis', async () => {
+    show(findingList([findingItem({ agent_state: 'done' })]))
+    renderApp('/findings')
+    await screen.findByText('web keeps restarting')
+    expect(screen.queryByText(/^Agent: /)).not.toBeInTheDocument()
+  })
+
   it('links each row through its title', async () => {
     show(findingList([OPEN]))
     renderApp('/findings')
