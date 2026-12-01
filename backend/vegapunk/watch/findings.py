@@ -17,7 +17,7 @@ MAX_EVIDENCE_TEXT = 300
 
 _COLUMNS = (
     "id, key, subject, title, diagnosis, suggested_fix, status, trigger, "
-    "first_seen_at, last_seen_at, resolved_at, reviewed_at"
+    "first_seen_at, last_seen_at, resolved_at, reviewed_at, agent_state"
 )
 
 
@@ -53,10 +53,11 @@ def upsert_finding(
     key: str,
     trigger: Literal["scheduled", "watch"],
     now: datetime,
+    agent_state: str = "done",
 ) -> int:
     """Update the open finding with this key, or insert one. Returns its id."""
     with transaction(conn):
-        return _upsert(conn, draft, key=key, trigger=trigger, now=now)
+        return _upsert(conn, draft, key=key, trigger=trigger, now=now, agent_state=agent_state)
 
 
 def store_findings(
@@ -78,6 +79,7 @@ def _upsert(
     key: str,
     trigger: Literal["scheduled", "watch"],
     now: datetime,
+    agent_state: str = "done",
 ) -> int:
     stamp = z(now)
     fields = (
@@ -93,15 +95,16 @@ def _upsert(
         finding_id = row["id"]
         conn.execute(
             "UPDATE findings SET subject = ?, title = ?, diagnosis = ?, suggested_fix = ?, "
-            "trigger = ?, last_seen_at = ? WHERE id = ?",
-            (*fields, trigger, stamp, finding_id),
+            "trigger = ?, last_seen_at = ?, agent_state = ? WHERE id = ?",
+            (*fields, trigger, stamp, agent_state, finding_id),
         )
         conn.execute("DELETE FROM finding_evidence WHERE finding_id = ?", (finding_id,))
     else:
         finding_id = conn.execute(
             "INSERT INTO findings (key, subject, title, diagnosis, suggested_fix, status, "
-            "trigger, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?)",
-            (key, *fields, trigger, stamp, stamp),
+            "trigger, first_seen_at, last_seen_at, agent_state) "
+            "VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)",
+            (key, *fields, trigger, stamp, stamp, agent_state),
         ).lastrowid
     conn.executemany(
         "INSERT INTO finding_evidence (finding_id, position, source, text, at) "
@@ -112,6 +115,25 @@ def _upsert(
         ],
     )
     return finding_id
+
+
+PLACEHOLDER_STATES = ("waiting", "none", "failed", "off")
+
+
+def set_placeholder(
+    conn: sqlite3.Connection, key: str, state: str, text: str, now: datetime
+) -> bool:
+    """Change where the agent is on an open finding that has no investigation result yet.
+    Never touches a finding whose agent_state is `done`. True if a row changed."""
+    if state not in PLACEHOLDER_STATES:
+        raise ValueError(f"Unknown agent state: {state}")
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE findings SET agent_state = ?, diagnosis = ?, last_seen_at = ? "
+            "WHERE key = ? AND status = 'open' AND agent_state != 'done'",
+            (state, text[:MAX_DIAGNOSIS], z(now), key),
+        )
+    return cur.rowcount > 0
 
 
 def list_findings(conn: sqlite3.Connection, *, status: str | None, query: str | None) -> list[dict]:

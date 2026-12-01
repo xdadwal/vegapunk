@@ -22,7 +22,8 @@ NO_SUCH = "No such finding."
 MAX_ID = 2**63 - 1
 
 _ITEM_FIELDS = (
-    "id key subject title status trigger first_seen_at last_seen_at reviewed_at resolved_at"
+    "id key subject title status trigger first_seen_at last_seen_at reviewed_at resolved_at "
+    "agent_state"
 ).split()
 
 

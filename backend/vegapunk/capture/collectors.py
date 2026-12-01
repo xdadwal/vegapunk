@@ -85,6 +85,13 @@ def _exit_marker(raw: str | None) -> str | None:
     return raw
 
 
+def _exit_code(state: dict) -> int | None:
+    code = state.get("ExitCode")
+    if _exit_marker(state.get("FinishedAt")) is None or isinstance(code, bool):
+        return None
+    return code if isinstance(code, int) else None
+
+
 class HostCollector:
     name = "host"
 
@@ -142,6 +149,7 @@ class DockerCollector:
                     started_at=_started_at(state.get("StartedAt")),
                     oom_killed=bool(state.get("OOMKilled", False)),
                     exit_marker=_exit_marker(state.get("FinishedAt")),
+                    exit_code=_exit_code(state),
                 )
             )
             if state["Status"] == "running":

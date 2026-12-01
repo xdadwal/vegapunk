@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from vegapunk.watch import findings as fmod
 from vegapunk.watch.findings import (
     MAX_DIAGNOSIS,
     MAX_EVIDENCE_LINES,
@@ -21,6 +22,7 @@ from vegapunk.watch.findings import (
     resolve,
     review,
     save_check_settings,
+    set_placeholder,
     upsert_finding,
     used_markers,
 )
@@ -183,3 +185,47 @@ def test_used_markers(conn):
     record_investigation(conn, "k", "watch", NOW, "nothing")
     record_investigation(conn, "o", "watch", NOW, "nothing", marker="m3")
     assert used_markers(conn, "k") == {"m1", "m2"}
+
+
+def state(conn, fid):
+    return conn.execute("SELECT agent_state FROM findings WHERE id = ?", (fid,)).fetchone()[0]
+
+
+def test_upsert_defaults_to_done_and_takes_a_given_state(conn):
+    assert state(conn, up(conn)) == "done"
+    with fmod.transaction(conn):
+        fid = fmod._upsert(conn, draft(), key="k2", trigger="watch", now=NOW, agent_state="waiting")
+    assert state(conn, fid) == "waiting"
+    with fmod.transaction(conn):
+        fmod._upsert(conn, draft(), key="k2", trigger="watch", now=NOW, agent_state="done")
+    assert state(conn, fid) == "done"
+
+
+def test_set_placeholder_updates_a_waiting_finding(conn):
+    with fmod.transaction(conn):
+        fid = fmod._upsert(conn, draft(), key="k", trigger="watch", now=NOW, agent_state="waiting")
+    later = NOW + timedelta(minutes=5)
+    assert set_placeholder(conn, "k", "failed", "x" * (MAX_DIAGNOSIS + 5), later) is True
+    row = get_finding(conn, fid)
+    assert row["agent_state"] == "failed"
+    assert len(row["diagnosis"]) == MAX_DIAGNOSIS
+    assert row["last_seen_at"].startswith("2026-01-01T12:05")
+    assert list_findings(conn, status=None, query=None)[0]["agent_state"] == "failed"
+
+
+def test_set_placeholder_never_touches_done_or_closed_findings(conn):
+    fid = up(conn, key="k")
+    assert set_placeholder(conn, "k", "failed", "nope", NOW) is False
+    assert get_finding(conn, fid)["diagnosis"] == "d"
+    with fmod.transaction(conn):
+        w = fmod._upsert(conn, draft(), key="w", trigger="watch", now=NOW, agent_state="waiting")
+    resolve(conn, "w", NOW)
+    assert set_placeholder(conn, "w", "none", "nope", NOW) is False
+    assert state(conn, w) == "waiting"
+    assert set_placeholder(conn, "missing", "none", "nope", NOW) is False
+
+
+def test_set_placeholder_rejects_done_and_unknown_states(conn):
+    for bad in ("done", "bogus"):
+        with pytest.raises(ValueError):
+            set_placeholder(conn, "k", bad, "t", NOW)
