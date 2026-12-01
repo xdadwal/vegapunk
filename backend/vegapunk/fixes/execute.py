@@ -16,22 +16,17 @@ from collections.abc import Callable
 from contextlib import aclosing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from logpose import (
     Agent,
     AuthError,
     MaxIterationsError,
-    OutputRefusalError,
-    OutputValidationError,
     ProviderError,
     RunEnd,
     RunTimeoutError,
-    StructuredOutputUnsupportedError,
     ToolCall,
     ToolResult,
 )
-from pydantic import BaseModel
 
 from vegapunk.ai import store as ai_store
 from vegapunk.ai.gate import make_split_gate
@@ -62,19 +57,13 @@ REQUEST = "Carry out the fix now."
 
 STOPPED = "Stopped by the administrator."
 KEY_REJECTED = "The AI provider rejected the API key."
-UNSUPPORTED = "The AI provider couldn't give an answer in the shape fixes need."
 TIMEOUT = "The fix took too long."
 TOO_MANY_STEPS = "The fix needed too many steps."
 PROBLEM = "The fix hit a problem."
-NO_REPORT = "The fix ended without a report."
-NO_ACTION = "The agent said it worked, but it didn't carry out any action."
+NO_REPORT = "The agent ended without a report."
+NO_ACTION = "No action was carried out."
 NOT_SUPPORTED = "Only fixes to a container can be carried out."
 OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
-
-
-class FixReport(BaseModel):
-    worked: bool
-    report: str
 
 
 class ExecutorBusy(Exception):
@@ -228,13 +217,13 @@ class Executor:
         own_id = await self.refresh_own_id()
         if own_id is not None and fix["target_id"] == own_id:
             return "failed", OWN_CONTAINER
-        output: Any = None
+        text = ""
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
             agent: Agent | None = None
             try:
                 agent = self._agent(config, host, finding, fix, Path(scratch) / "logpose.db")
                 pending = self._pending
-                stream = agent.stream(REQUEST, output_type=FixReport)
+                stream = agent.stream(REQUEST)
                 async with aclosing(stream) as events:
                     async for event in events:
                         if isinstance(event, ToolCall):
@@ -250,13 +239,11 @@ class Executor:
                             if at is not None:
                                 del pending[at]
                         elif isinstance(event, RunEnd):
-                            output = event.result.output
+                            text = event.result.text or ""
             except AuthError:
                 now = datetime.now(UTC)
                 await self._db(lambda c: ai_store.mark_key_rejected(c, now))
                 return "failed", KEY_REJECTED
-            except (StructuredOutputUnsupportedError, OutputValidationError, OutputRefusalError):
-                return "failed", UNSUPPORTED
             except ProviderError as exc:
                 detail = scrub_secret(exc.message, config.api_key)
                 return "failed", f"The AI provider couldn't answer: {detail}"
@@ -268,12 +255,13 @@ class Executor:
                 if agent is not None:
                     with contextlib.suppress(Exception):
                         await agent.aclose()
-        if not isinstance(output, FixReport) or not output.report.strip():
-            return "failed", NO_REPORT
-        if output.worked and self._acted == 0:
-            # What the model writes is not evidence: only an action that succeeded is.
-            return "failed", f"{NO_ACTION}\n\n{output.report.strip()}"
-        return ("done" if output.worked else "failed"), output.report.strip()
+        # The fix is done only if an action succeeded: what the model writes is not evidence.
+        # Structured output is not asked for, since some providers then answer at once
+        # without calling any tool.
+        report = text.strip()
+        if self._acted == 0:
+            return "failed", f"{NO_ACTION}\n\n{report}" if report else NO_ACTION
+        return "done", report or NO_REPORT
 
     def _agent(self, config: AiConfig, host, finding: dict, fix: dict, db_path: Path) -> Agent:
         reads = build_tools(

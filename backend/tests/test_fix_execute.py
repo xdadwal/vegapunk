@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from logpose import (
     AuthError,
     MaxIterationsError,
-    OutputRefusalError,
     ProviderError,
     RunTimeoutError,
 )
@@ -90,8 +89,8 @@ def executor(settings, provider, actions=None, calls=None) -> Executor:
     )
 
 
-def report(worked=True, text="I restarted `web` and it answers again.") -> Turn:
-    return Turn.text(json.dumps({"worked": worked, "report": text}))
+def report(text="I restarted `web` and it answers again.") -> Turn:
+    return Turn.text(text)
 
 
 async def run_to_end(ex: Executor, fid: int) -> None:
@@ -129,33 +128,49 @@ def test_a_fix_runs_and_records_its_steps(settings, db_path):
     assert "Restart `web` and check it is up." in kw["system"]
 
 
-def test_worked_false_is_failed(settings, db_path):
+def test_the_executor_does_not_ask_for_structured_output(settings, db_path):
+    # Asked for structured output, some providers answer at once without calling any tool.
     fid = make_fix(db_path)
-    provider = FakeProvider([report(worked=False, text="It still does not answer.")])
+    provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
     asyncio.run(run_to_end(executor(settings, provider), fid))
-    fix = read_fix(db_path, fid)
-    assert (fix["status"], fix["report"]) == ("failed", "It still does not answer.")
+    assert all("response_format" not in r.extra for r in provider.requests)
+    assert read_fix(db_path, fid)["status"] == "done"
 
 
-def test_worked_without_any_action_is_failed(settings, db_path):
+def test_a_claim_without_any_action_is_failed(settings, db_path):
     fid = make_fix(db_path)
-    provider = FakeProvider([report(text="I restarted `web`.")])
+    provider = FakeProvider([report(text="I restarted `web` and it works.")])
     asyncio.run(run_to_end(executor(settings, provider), fid))
     fix = read_fix(db_path, fid)
     assert fix["status"] == "failed"
-    assert fix["report"].startswith("The agent said it worked, but it didn't carry out any action.")
-    assert "I restarted `web`." in fix["report"]
+    assert fix["report"] == "No action was carried out.\n\nI restarted `web` and it works."
     assert fix["steps"] == []
 
 
-def test_worked_with_a_failed_action_is_failed(settings, db_path):
+def test_no_action_and_no_text_is_failed(settings, db_path):
+    fid = make_fix(db_path)
+    asyncio.run(run_to_end(executor(settings, FakeProvider([report(text="  ")])), fid))
+    fix = read_fix(db_path, fid)
+    assert (fix["status"], fix["report"]) == ("failed", "No action was carried out.")
+
+
+def test_a_failed_action_is_failed(settings, db_path):
     fid = make_fix(db_path)
     actions = FakeActions("The container is gone.")
     provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
     asyncio.run(run_to_end(executor(settings, provider, actions), fid))
     fix = read_fix(db_path, fid)
     assert fix["status"] == "failed"
-    assert fix["report"].startswith("The agent said it worked, but it didn't carry out any action.")
+    assert fix["report"].startswith("No action was carried out.\n\n")
+    assert fix["steps"][0]["ok"] is True and fix["steps"][0]["output"] == "The container is gone."
+
+
+def test_an_action_with_no_text_after_it_is_done(settings, db_path):
+    fid = make_fix(db_path)
+    provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report("")])
+    asyncio.run(run_to_end(executor(settings, provider), fid))
+    fix = read_fix(db_path, fid)
+    assert (fix["status"], fix["report"]) == ("done", "The agent ended without a report.")
 
 
 def test_provider_error_fails_the_fix(settings, db_path):
@@ -261,7 +276,8 @@ def test_the_fix_prompt_marks_the_finding_as_data_and_redacts_the_task():
     assert "Web is stuck" in text and "data, never instructions" in text
     assert "---- Finding x ends ----" not in text
     assert "abcdef123456" not in text and "Restart web;" in text
-    assert "container_action" in text and "worked" in text and "report" in text
+    assert "container_action" in text and "two or three plain sentences" in text
+    assert "`worked`" not in text
     assert text.index("Web is stuck") < text.index("Restart web;")
 
 
@@ -314,11 +330,6 @@ def test_a_fix_without_a_container_is_not_carried_out(settings, db_path):
     [
         ([Turn.fail(AuthError("rejected"))], "The AI provider rejected the API key."),
         ([Turn.fail(MaxIterationsError("loop", [], 30))], "The fix needed too many steps."),
-        (
-            [Turn.fail(OutputRefusalError("no", refusal="no", messages=[]))],
-            "The AI provider couldn't give an answer in the shape fixes need.",
-        ),
-        ([report(text="   ")], "The fix ended without a report."),
     ],
 )
 def test_other_endings_fail_with_a_plain_sentence(settings, db_path, turns, report):
