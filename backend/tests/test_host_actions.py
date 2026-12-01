@@ -1,7 +1,7 @@
 import docker.errors
 import pytest
 
-from vegapunk.host.actions import ContainerActions
+from vegapunk.host.actions import CLIENT_TIMEOUT, TIMEOUT, ContainerActions
 from vegapunk.host.docker import DockerError
 
 
@@ -82,6 +82,21 @@ def test_docker_failure_is_wrapped():
 
 def test_own_id(monkeypatch):
     monkeypatch.setattr("socket.gethostname", lambda: "abc123")
-    assert ContainerActions("u", FakeClient()).own_id() == "abc123" + "f" * 58
+    client = FakeClient()
+    assert ContainerActions("u", client).own_id() == "abc123" + "f" * 58
+    assert client.calls == [("get", "abc123")]
     assert ContainerActions("u", FakeClient(missing=True)).own_id() is None
     assert ContainerActions("u", FakeClient(error=RuntimeError("x"))).own_id() is None
+
+
+def test_client_timeout_outlasts_the_action(monkeypatch):
+    seen = {}
+
+    def fake(**kwargs):
+        seen.update(kwargs)
+        return FakeClient()
+
+    monkeypatch.setattr("docker.DockerClient", fake)
+    ContainerActions("unix://x").run("abc", "start")
+    assert seen == {"base_url": "unix://x", "timeout": CLIENT_TIMEOUT}
+    assert CLIENT_TIMEOUT > TIMEOUT

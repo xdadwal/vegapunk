@@ -11,11 +11,13 @@ from typing import Any, Literal
 import docker
 import docker.errors
 
-from vegapunk.host.docker import TIMEOUT_SECONDS, DockerError, _describe
+from vegapunk.host.docker import DockerError, _describe
 
 ContainerAction = Literal["start", "stop", "restart"]
 
 TIMEOUT = 30  # seconds Docker waits for a container to stop before killing it
+# The HTTP read timeout must outlast a stop or restart, or a slow stop looks like an outage.
+CLIENT_TIMEOUT = TIMEOUT + 10
 
 
 class ContainerActions:
@@ -25,7 +27,7 @@ class ContainerActions:
 
     def _docker(self) -> Any:
         if self._client is None:
-            self._client = docker.DockerClient(base_url=self._url, timeout=TIMEOUT_SECONDS)
+            self._client = docker.DockerClient(base_url=self._url, timeout=CLIENT_TIMEOUT)
         return self._client
 
     def run(self, container_id: str, action: ContainerAction) -> str:
