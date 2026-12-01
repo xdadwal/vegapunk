@@ -142,7 +142,6 @@ export default function FindingDetail() {
             findingId={data.id}
             findingOpen={status === 'open'}
             fix={fix}
-            agentState={data.agent_state}
             onChange={() => void reload()}
             proposing={proposing}
             onProposed={() => setProposing(true)}

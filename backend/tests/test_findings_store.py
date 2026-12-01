@@ -329,3 +329,10 @@ def test_only_the_newest_finding_resolved_within_the_window_is_reopened(conn):
     review(conn, newer, NOW + timedelta(minutes=6))
     assert reopen(conn, "o", NOW + timedelta(minutes=10)) is None  # newest is reviewed
     assert get_finding(conn, o)["status"] == "resolved"
+
+
+def test_an_oom_kill_finding_is_never_reopened(conn):
+    fid = placeholder(conn, "oom_kill:web", "waiting")
+    resolve(conn, "oom_kill:web", NOW)
+    assert reopen(conn, "oom_kill:web", NOW + timedelta(minutes=5)) is None
+    assert get_finding(conn, fid)["status"] == "resolved"

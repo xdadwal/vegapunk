@@ -158,7 +158,10 @@ def reopen_recent(
     flapping signal keeps one finding. Its fact line (the draft's metric evidence) is
     refreshed; what the agent wrote (`done` or `none`) is kept, else the draft's title and
     diagnosis replace the old placeholder with `state`. A reviewed finding is never reopened.
-    Returns its id, or None. Call it inside a transaction."""
+    Returns its id, or None. Call it inside a transaction. An out-of-memory kill is never
+    reopened: each kill has its own marker, finding and investigation."""
+    if key.startswith("oom_kill:"):
+        return None
     row = conn.execute(
         "SELECT id, status, resolved_at, agent_state FROM findings WHERE key = ? "
         "ORDER BY id DESC LIMIT 1",

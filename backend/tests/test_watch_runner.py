@@ -109,7 +109,7 @@ class Signals:
 
     def __init__(self, monkeypatch) -> None:
         self.now: list[Signal] = []
-        monkeypatch.setattr(rules, "evaluate", lambda conn, now, interval=15: list(self.now))
+        monkeypatch.setattr(rules, "evaluate", lambda conn, now, interval=15, **kw: list(self.now))
 
 
 @pytest.fixture
@@ -1821,3 +1821,12 @@ def test_a_flapping_signal_never_leaves_a_resolved_finding_waiting(world, signal
         "off",
         "It cleared before the agent looked into it.",
     )
+
+
+def test_the_runner_gives_the_rules_its_start_time(world, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        rules, "evaluate", lambda conn, now, interval=15, **kw: seen.append(kw) or []
+    )
+    run(runner(world, Investigator([]), Clock()).tick())
+    assert seen and all(kw == {"started_at": T0} for kw in seen)

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
 import { formatSeconds } from '../format'
-import type { AgentState, Fix, FixStatus, Status } from '../types'
+import type { Fix, FixStatus, Status } from '../types'
 import { Alert } from './Alert'
 import { Button } from './Button'
 import { StatusBadge } from './StatusBadge'
@@ -70,11 +70,9 @@ type Props = {
   onProposed?: () => void
   /** The page is waiting for a proposal to show up. */
   proposing?: boolean
-  /** Where the agent is on the finding; `off` means it cannot be asked for a fix. */
-  agentState?: AgentState
 }
 
-export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, proposing = false, agentState }: Props) {
+export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, proposing = false }: Props) {
   const { request } = useAuth()
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
@@ -95,9 +93,8 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
 
   const error = failure && <Alert tone="danger" title={failure} />
 
-  // Another fix can be asked for while the finding is open and its fix, if any, is history,
-  // unless the agent is off (no provider, or investigations switched off).
-  const offerAnother = findingOpen && agentState !== 'off' && (!fix || !LIVE.includes(fix.status))
+  // Another fix can be asked for while the finding is open and its fix, if any, is history.
+  const offerAnother = findingOpen && (!fix || !LIVE.includes(fix.status))
   const another =
     offerAnother &&
     (proposing ? (

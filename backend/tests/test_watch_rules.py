@@ -539,6 +539,23 @@ def test_down_needs_a_readable_first_seen_time(conn):
     assert keys(conn) == set()
 
 
+def test_down_fires_for_a_container_that_crashed_before_its_first_capture(conn):
+    # Created and crashed after this process started, between two captures.
+    started = NOW - timedelta(hours=1)
+    container(
+        conn, state="exited", code=1, marker=finished(600), seen=z(NOW - timedelta(minutes=5))
+    )
+    assert keys(conn) == set()  # no process-start allowance without started_at
+    assert keys(conn, started_at=started) == {"container_down:web"}
+
+
+def test_down_ignores_an_exit_from_before_both_first_seen_and_process_start(conn):
+    container(
+        conn, state="exited", code=1, marker=finished(7200), seen=z(NOW - timedelta(minutes=5))
+    )
+    assert keys(conn, started_at=NOW - timedelta(hours=1)) == set()
+
+
 def test_down_summary_names_the_date_when_the_exit_was_not_today(conn):
     marker = (NOW - timedelta(hours=13)).strftime("%Y-%m-%dT%H:%M:%SZ")
     container(conn, state="exited", code=3, marker=marker, seen=z(NOW - timedelta(days=2)))

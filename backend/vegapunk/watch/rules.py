@@ -69,12 +69,19 @@ def _signal(rule: Rule, subject: str, summary: str, marker: str | None = None) -
     return Signal(f"{rule}:{subject}", rule, subject, summary, marker)
 
 
-def evaluate(conn: sqlite3.Connection, now: datetime, interval: int = 15) -> list[Signal]:
+def evaluate(
+    conn: sqlite3.Connection,
+    now: datetime,
+    interval: int = 15,
+    started_at: datetime | None = None,
+) -> list[Signal]:
+    """The signals firing now. `started_at` is when this process started: an exit after it
+    counts for `container_down` even before the container's first capture."""
     ts = int(now.timestamp())
     signals: list[Signal] = []
     signals += _restart_loops(conn, ts)
     signals += _oom_kills(conn)
-    signals += _containers_down(conn, now, interval)
+    signals += _containers_down(conn, now, interval, started_at)
     signals += _containers_unhealthy(conn)
     signals += _host_sustained(conn, ts, interval)
     signals += _container_memory(conn, ts, interval)
@@ -151,7 +158,9 @@ def _when(at: datetime, now: datetime) -> str:
     return f"{_clock(at)} UTC on {at.strftime('%b')} {at.day}"
 
 
-def _containers_down(conn: sqlite3.Connection, now: datetime, interval: int) -> list[Signal]:
+def _containers_down(
+    conn: sqlite3.Connection, now: datetime, interval: int, started_at: datetime | None
+) -> list[Signal]:
     out = []
     for c in _current_containers(conn):
         # exit_code keeps the previous exit while running, so only read it once stopped.
@@ -163,9 +172,12 @@ def _containers_down(conn: sqlite3.Connection, now: datetime, interval: int) -> 
         at = _finished_at(c["exit_marker"])
         if at is None or (now - at).total_seconds() < 2 * interval:
             continue
-        # Only an exit Vegapunk saw happen: an old one found on install or upgrade is history.
+        # Only an exit Vegapunk saw happen: after the container's first capture, or after this
+        # process started (a container that crashes at once can exit before its first
+        # capture). An old one found on install or upgrade is history.
         seen = _finished_at(c["first_seen_at"])
-        if seen is None or at <= seen:
+        after_seen = seen is not None and at > seen
+        if not after_seen and (started_at is None or at <= started_at):
             continue
         out.append(
             _signal(

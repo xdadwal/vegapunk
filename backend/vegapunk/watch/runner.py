@@ -211,7 +211,9 @@ class Runner:
     ) -> tuple[_Seen, AiConfig | None]:
         """Evaluate the rules, resolve what has cleared, and give each firing rule its
         finding, all in one database visit. Returns what was seen and the usable provider."""
-        signals = rules.evaluate(conn, now, self._settings.capture_interval)
+        signals = rules.evaluate(
+            conn, now, self._settings.capture_interval, started_at=self._started_at
+        )
         agent = {
             k: v for k, v in findings.open_agent_states(conn).items() if not k.startswith(SCHEDULED)
         }
@@ -296,7 +298,9 @@ class Runner:
         away never spends a call."""
         now = self._clock()
         if recheck:
-            current = rules.evaluate(conn, now, self._settings.capture_interval)
+            current = rules.evaluate(
+                conn, now, self._settings.capture_interval, started_at=self._started_at
+            )
             signal = next((s for s in current if s.key == signal.key), None)
             if signal is None:
                 return None
