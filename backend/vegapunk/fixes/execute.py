@@ -69,6 +69,7 @@ TOO_MANY_STEPS = "The fix needed too many steps."
 PROBLEM = "The fix hit a problem."
 NO_REPORT = "The fix ended without a report."
 NOT_SUPPORTED = "Only fixes to a container can be carried out."
+OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
 
 
 class FixReport(BaseModel):
@@ -103,6 +104,9 @@ class Executor:
         self._fix_id: int | None = None
         self._starting = False
         self._stopping = False
+        # The running fix's tool calls that have no result yet. An action among them may
+        # still be changing the container when the fix is stopped: its worker thread runs on.
+        self._pending: list[tuple[str, str, dict]] = []
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -115,9 +119,18 @@ class Executor:
     async def _db(self, fn):
         return await asyncio.to_thread(self._with_db, fn)
 
-    async def _finish(self, fix_id: int, status: str, report: str) -> None:
+    async def _finish(self, fix_id: int, status: str, report: str) -> bool:
         now = datetime.now(UTC)
-        await self._db(lambda c: store.finish(c, fix_id, status, report, now))  # type: ignore[arg-type]
+        return await self._db(lambda c: store.finish(c, fix_id, status, report, now))  # type: ignore[arg-type]
+
+    def _cut_short(self, report: str) -> str:
+        """`report`, plus a sentence for each action the fix was stopped in the middle of."""
+        notes = [
+            f"A `{args.get('action')}` was in progress and may have completed."
+            for _, name, args in self._pending
+            if name in ACTION_TOOL_NAMES
+        ]
+        return " ".join([report, *notes])
 
     # ---- the one running fix
     def busy(self) -> bool:
@@ -135,22 +148,25 @@ class Executor:
                 return
             self._fix_id = fix_id
             self._stopping = False
+            self._pending = []
             self._task = asyncio.create_task(self._run(fix_id, config))
         finally:
             self._starting = False
 
     async def stop(self, fix_id: int) -> bool:
-        """Stop the fix if it is the one running here. False when it is not."""
+        """Stop the fix if it is the one running here. False when it is not, or when it
+        ended on its own before the stop could be recorded."""
         task = self._task
         if self._fix_id != fix_id or task is None or task.done():
             return False
         self._stopping = True
+        report = self._cut_short(STOPPED)
         task.cancel()
         # Recorded here, not only by the task, so it holds even if the cleanup is slow.
-        await self._finish(fix_id, "stopped", STOPPED)
+        stopped = await self._finish(fix_id, "stopped", report)
         with contextlib.suppress(TimeoutError, asyncio.CancelledError):
             await asyncio.wait_for(asyncio.shield(task), STOP_WAIT)
-        return True
+        return stopped
 
     async def shutdown(self) -> None:
         """Cancel the running fix, if any, and wait for its cleanup. It is marked failed as
@@ -167,7 +183,7 @@ class Executor:
         except asyncio.CancelledError:
             if not self._stopping:
                 with contextlib.suppress(Exception):
-                    await self._finish(fix_id, "failed", store.INTERRUPTED)
+                    await self._finish(fix_id, "failed", self._cut_short(store.INTERRUPTED))
             raise
         except Exception as exc:
             # By type only: an exception's text may hold container log text.
@@ -191,12 +207,14 @@ class Executor:
         fix, host, finding = await self._db(lambda c: self._context(c, fix_id))
         if fix is None or fix["kind"] != "container" or not fix["target_id"]:
             return "failed", NOT_SUPPORTED
+        if self.own_id is not None and fix["target_id"] == self.own_id:
+            return "failed", OWN_CONTAINER
         output: Any = None
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
             agent: Agent | None = None
             try:
                 agent = self._agent(config, host, finding, fix, Path(scratch) / "logpose.db")
-                pending: list[tuple[str, str, dict]] = []
+                pending = self._pending
                 stream = agent.stream(REQUEST, output_type=FixReport)
                 async with aclosing(stream) as events:
                     async for event in events:

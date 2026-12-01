@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -20,7 +21,7 @@ from vegapunk.ai.store import AiConfig
 from vegapunk.app import create_app
 from vegapunk.db import connect
 from vegapunk.fixes import store
-from vegapunk.fixes.execute import NOT_SUPPORTED, Executor, ExecutorBusy
+from vegapunk.fixes.execute import NOT_SUPPORTED, OWN_CONTAINER, Executor, ExecutorBusy
 from vegapunk.fixes.store import FixDraft
 from vegapunk.watch.findings import FindingDraft, upsert_finding
 
@@ -318,3 +319,96 @@ def test_a_fix_whose_finding_was_pruned_still_runs(settings, db_path):
     asyncio.run(run_to_end(executor(settings, FakeProvider([report()]), calls=calls), fid))
     assert read_fix(db_path, fid)["status"] == "done"
     assert "Web is stuck" in calls[0]["system"]  # the title the fix kept
+
+
+class BlockingActions(FakeActions):
+    """An action that runs until the test releases it, as a slow Docker restart would."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def run(self, container_id: str, action: str) -> str:
+        self.entered.set()
+        self.release.wait(10)
+        return super().run(container_id, action)
+
+
+async def until_acting(actions: BlockingActions) -> None:
+    while not actions.entered.is_set():
+        await asyncio.sleep(0.01)
+
+
+IN_FLIGHT = "A `restart` was in progress and may have completed."
+
+
+def test_stopping_during_an_action_says_it_may_have_completed(settings, db_path):
+    fid = make_fix(db_path)
+    actions = BlockingActions()
+    provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
+
+    async def go():
+        ex = executor(settings, provider, actions)
+        await ex.start(fid, CONFIG)
+        await until_acting(actions)
+        try:
+            assert await ex.stop(fid) is True
+        finally:
+            actions.release.set()
+
+    asyncio.run(go())
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "stopped"
+    assert fix["report"] == f"Stopped by the administrator. {IN_FLIGHT}"
+
+
+def test_shutdown_during_an_action_says_it_may_have_completed(settings, db_path):
+    fid = make_fix(db_path)
+    actions = BlockingActions()
+    provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
+
+    async def go():
+        ex = executor(settings, provider, actions)
+        await ex.start(fid, CONFIG)
+        await until_acting(actions)
+        try:
+            await ex.shutdown()
+        finally:
+            actions.release.set()
+
+    asyncio.run(go())
+    fix = read_fix(db_path, fid)
+    assert (fix["status"], fix["report"]) == ("failed", f"{store.INTERRUPTED} {IN_FLIGHT}")
+
+
+def test_vegapunks_own_container_is_refused(settings, db_path):
+    fid = make_fix(db_path)
+    provider = FakeProvider([])
+    ex = executor(settings, provider)
+    ex.own_id = "c1"  # the fix's target
+    asyncio.run(run_to_end(ex, fid))
+    fix = read_fix(db_path, fid)
+    assert (fix["status"], fix["report"]) == ("failed", OWN_CONTAINER) and provider.requests == []
+
+
+def test_stop_is_false_when_the_fix_already_ended(settings, db_path):
+    fid = make_fix(db_path)
+    provider = FakeProvider([Turn.hang()])
+
+    async def go():
+        ex = executor(settings, provider)
+        await ex.start(fid, CONFIG)
+        while not provider.requests:
+            await asyncio.sleep(0.01)
+        conn = connect(db_path)  # the run's own ending won the race
+        try:
+            store.finish(conn, fid, "done", "It worked.", NOW)
+        finally:
+            conn.close()
+        assert await ex.stop(fid) is False
+        assert not ex.busy()
+
+    asyncio.run(go())
+    fix = read_fix(db_path, fid)
+    assert (fix["status"], fix["report"]) == ("done", "It worked.")
