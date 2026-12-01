@@ -29,7 +29,7 @@ scheduler -> collectors (read the local host) -> ingest -> storage -> API -> web
 
 Every few seconds (15 by default) the scheduler runs each **collector**. A collector reads one source, such as Docker or the host's CPU and memory, and returns plain **records**. A single **ingest** function stores the records. The **API** and the **web interface** only ever see what is stored, so they don't know or care how it was captured.
 
-The **agent** never touches the host directly. It works through a small set of read-only **tools** (read container status, read logs, query stored metrics), and every tool call passes through one **gate** that decides whether it may run. The tools of chat and investigations only read. The executor of an approved fix also has `container_action` (start, stop or restart the fix's one container), behind its own gate with separate read and action budgets. More action tools can be added behind a gate and a permission level without changing the rest.
+The **agent** never touches the host directly. It works through a small set of **tools** (read container status, read logs, query stored metrics), and every tool call passes through one **gate** that decides whether it may run. The tools of chat and investigations only read. The executor of an approved fix also has `container_action` (start, stop or restart the fix's one container), behind its own gate with separate read and action budgets. More action tools can be added behind a gate and a permission level without changing the rest.
 
 A few rules follow from this, and reviews check them:
 
@@ -231,7 +231,7 @@ A new source of data is a new collector; nothing downstream should need to know 
 
 Tools are in `backend/vegapunk/ai/tools.py`. Each is a small typed function decorated with logpose's `@tool`, with a docstring the model reads (describe every parameter; a test checks this). A tool must:
 
-- **only read.** The first version has read-only tools only. A tool that changes anything is a deliberate, reviewed step that belongs behind the planned permission levels; discuss it first.
+- **only read.** The tools of chat and investigations only read; the executor of an approved fix also has `container_action` (`fixes/tools.py`), which is not in `build_tools()`. Another tool that changes anything is a deliberate, reviewed step that belongs behind the planned permission levels; discuss it first.
 - return something small (at most 8,000 characters) and come back with a short sentence instead of raising, so the model can explain a failure.
 - pass anything from a container through `redact`, as a whole text.
 
