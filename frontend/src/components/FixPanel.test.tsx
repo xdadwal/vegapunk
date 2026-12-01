@@ -173,6 +173,58 @@ describe('FixPanel', () => {
     expect(sent('POST /fixes/7/reject')).toHaveLength(0)
   })
 
+  it('offers another fix below a rejected one while the finding is open', async () => {
+    const { sent } = stubApi({ 'POST /findings/f1/fix': { status: 202, body: { started: true } } })
+    const onChange = show(fixFixture({ status: 'rejected', can_approve: false }))
+    expect(screen.getByText('Rejected')).toBeVisible()
+    expect(screen.getByText('Restart web with a larger memory limit.')).toBeVisible()
+    const propose = screen.getByRole('button', { name: 'Propose a fix' })
+    expect(propose).toHaveAccessibleDescription('Asks the agent for a fix you can review before anything runs.')
+    await userEvent.click(propose)
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
+    expect(sent('POST /findings/f1/fix')).toHaveLength(1)
+  })
+
+  it.each(['done', 'failed', 'stopped'] as const)('offers another fix after a %s one', (status) => {
+    stubApi({})
+    show(fixFixture({ status, can_approve: false }))
+    expect(screen.getByRole('button', { name: 'Propose a fix' })).toBeEnabled()
+  })
+
+  it('says the agent is working below an old fix while the page waits', () => {
+    stubApi({})
+    show(fixFixture({ status: 'rejected', can_approve: false }), { proposing: true })
+    expect(screen.getByText('The agent is working on a fix.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Propose a fix' })).not.toBeInTheDocument()
+  })
+
+  it.each(['proposed', 'approved', 'running'] as const)('offers no other fix while one is %s', (status) => {
+    stubApi({})
+    show(fixFixture({ status }))
+    expect(screen.queryByRole('button', { name: 'Propose a fix' })).not.toBeInTheDocument()
+  })
+
+  it('offers no other fix once the finding is closed', () => {
+    stubApi({})
+    show(fixFixture({ status: 'rejected', can_approve: false }), { findingOpen: false })
+    expect(screen.queryByRole('button', { name: 'Propose a fix' })).not.toBeInTheDocument()
+  })
+
+  it('holds Approve until an edited prompt is saved', async () => {
+    stubApi({})
+    show(fixFixture())
+    const approve = screen.getByRole('button', { name: 'Approve' })
+    expect(approve).toBeEnabled()
+    await userEvent.click(screen.getByText('What the agent will be told'))
+    const box = screen.getByRole('textbox', { name: 'Prompt' })
+    await userEvent.type(box, ' Gently.')
+    expect(approve).toBeDisabled()
+    expect(approve).toHaveAccessibleDescription('Save the prompt first, so the agent follows what you see.')
+    await userEvent.type(box, '{Backspace}'.repeat(' Gently.'.length))
+    expect(approve).toBeEnabled()
+    expect(approve).toHaveAccessibleDescription('The agent will carry this out now, using only this container.')
+  })
+
   it('offers nothing when there is no fix and the finding is closed', () => {
     stubApi({})
     show(null, { findingOpen: false })

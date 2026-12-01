@@ -20,6 +20,8 @@ const BADGE: Record<FixStatus, { status: Status; label: string }> = {
   stopped: { status: 'unknown', label: 'Stopped' },
 }
 
+const LIVE: FixStatus[] = ['proposed', 'approved', 'running']
+
 const KIND: Record<Fix['kind'], string> = {
   container: 'Container',
   host: 'Host',
@@ -91,30 +93,36 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
 
   const error = failure && <Alert tone="danger" title={failure} />
 
+  // Another fix can be asked for while the finding is open and its fix, if any, is history.
+  const offerAnother = findingOpen && (!fix || !LIVE.includes(fix.status))
+  const another =
+    offerAnother &&
+    (proposing ? (
+      <p className="page-note" role="status">
+        The agent is working on a fix.
+      </p>
+    ) : (
+      <Action
+        hint="Asks the agent for a fix you can review before anything runs."
+        disabled={busy !== null}
+        loading={busy === 'propose'}
+        onClick={() =>
+          void run('propose', `/findings/${encodeURIComponent(findingId)}/fix`, { method: 'POST' }, () => {
+            onProposed?.()
+          })
+        }
+      >
+        Propose a fix
+      </Action>
+    ))
+
   if (!fix) {
-    if (!findingOpen) return null
+    if (!offerAnother) return null
     return (
       <div className="fix-panel">
         <h3 className="fix-heading">Fix</h3>
         {error}
-        {proposing ? (
-          <p className="page-note" role="status">
-            The agent is working on a fix.
-          </p>
-        ) : (
-          <Action
-            hint="Asks the agent for a fix you can review before anything runs."
-            disabled={busy !== null}
-            loading={busy === 'propose'}
-            onClick={() =>
-              void run('propose', `/findings/${encodeURIComponent(findingId)}/fix`, { method: 'POST' }, () => {
-                onProposed?.()
-              })
-            }
-          >
-            Propose a fix
-          </Action>
-        )}
+        {another}
       </div>
     )
   }
@@ -123,6 +131,8 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const proposed = fix.status === 'proposed'
   const live = fix.status === 'approved' || fix.status === 'running'
   const text = draft && draft.id === fix.id ? draft.text : fix.prompt
+  // Approve runs the saved prompt: an unsaved edit would not be what the agent follows.
+  const unsaved = text !== fix.prompt
   const base = `/fixes/${fix.id}`
 
   return (
@@ -147,7 +157,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
             />
             <Action
               hint="Keeps your changes. Nothing runs until you approve."
-              disabled={busy !== null || text === fix.prompt || text.trim() === ''}
+              disabled={busy !== null || !unsaved || text.trim() === ''}
               loading={busy === 'save'}
               onClick={() => void run('save', base, { method: 'PUT', body: { prompt: text } }, () => setDraft(null))}
             >
@@ -163,8 +173,13 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         <div className="fix-actions">
           <Action
             variant="primary"
-            hint={fix.cannot_approve ?? 'The agent will carry this out now, using only this container.'}
-            disabled={busy !== null || !fix.can_approve}
+            hint={
+              fix.cannot_approve ??
+              (unsaved
+                ? 'Save the prompt first, so the agent follows what you see.'
+                : 'The agent will carry this out now, using only this container.')
+            }
+            disabled={busy !== null || !fix.can_approve || unsaved}
             loading={busy === 'approve'}
             onClick={() => void run('approve', `${base}/approve`, { method: 'POST' })}
           >
@@ -206,6 +221,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           ))}
         </ol>
       )}
+      {another}
     </div>
   )
 }

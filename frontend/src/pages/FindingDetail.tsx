@@ -36,7 +36,8 @@ export default function FindingDetail() {
   const fix = data?.fix ?? null
   if (fix !== fetched) {
     setFetched(fix)
-    if (fix) setProposing(false)
+    // Only a new fix ends the wait: an old one (rejected, or ended) is still shown meanwhile.
+    if (fix && fix.id !== fetched?.id) setProposing(false)
   }
   // A proposal that never shows up must not keep the page polling fast for ever.
   useEffect(() => {
@@ -134,7 +135,7 @@ export default function FindingDetail() {
           <h2 id="fix-h">Suggested fix</h2>
           <p className="finding-text">{data.suggested_fix || "The agent didn't suggest a fix."}</p>
           <p className="page-note">Written by the agent from the logs. Check it before acting on it.</p>
-          <p className="page-note">Vegapunk doesn&apos;t change anything on your host.</p>
+          <p className="page-note">Vegapunk changes nothing unless you approve a fix below.</p>
           <FixPanel
             findingId={data.id}
             findingOpen={status === 'open'}
