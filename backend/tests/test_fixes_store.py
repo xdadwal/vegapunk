@@ -138,3 +138,61 @@ def test_current_container_id_is_the_live_one_by_name(conn):
     assert store.current_container_id(conn, "web") == "c1"
     listing(conn, t, obs("c2", "db"))  # web is gone from a complete listing
     assert store.current_container_id(conn, "web") is None
+
+
+LATER = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
+
+
+def test_resolving_a_finding_closes_its_proposed_fix(conn):
+    from vegapunk.watch.findings import resolve
+
+    fix = propose(conn, finding(conn, key="a"))
+    other = propose(conn, finding(conn, key="b"))  # another finding's fix is left alone
+    resolve(conn, "a", LATER)
+    closed = store.get(conn, fix)
+    assert (closed["status"], closed["report"]) == (
+        "rejected",
+        "Closed: the finding was resolved.",
+    )
+    assert closed["decided_at"] == "2026-12-02T09:00:00Z"
+    assert store.get(conn, other)["status"] == "proposed"
+
+
+def test_reviewing_a_finding_closes_its_proposed_fix(conn):
+    from vegapunk.watch.findings import review
+
+    f = finding(conn)
+    fix = propose(conn, f)
+    assert review(conn, f, LATER)
+    closed = store.get(conn, fix)
+    assert (closed["status"], closed["report"]) == (
+        "rejected",
+        "Closed: the finding was reviewed.",
+    )
+
+
+@pytest.mark.parametrize("live", ["approved", "running"])
+def test_closing_a_finding_leaves_an_approved_or_running_fix(conn, live):
+    from vegapunk.watch.findings import resolve, review
+
+    f = finding(conn)
+    fix = propose(conn, f)
+    store.decide(conn, fix, "approved", NOW)
+    if live == "running":
+        store.start(conn, fix, NOW)
+    resolve(conn, "a", LATER)
+    assert store.get(conn, fix)["status"] == live
+    conn.execute("UPDATE findings SET status = 'open' WHERE id = ?", (f,))
+    conn.commit()
+    assert review(conn, f, LATER)
+    assert store.get(conn, fix)["status"] == live and store.get(conn, fix)["report"] is None
+
+
+def test_reviewing_a_closed_finding_touches_no_fix(conn):
+    from vegapunk.watch.findings import resolve, review
+
+    f = finding(conn)
+    fix = propose(conn, f)
+    resolve(conn, "a", LATER)
+    assert not review(conn, f, LATER)
+    assert store.get(conn, fix)["report"] == "Closed: the finding was resolved."

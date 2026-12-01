@@ -348,7 +348,9 @@ class Runner:
             if items:
                 ids = findings.store_findings(conn, items, trigger=trigger, now=done)
                 for finding_id, (_, d) in zip(ids, items, strict=True):
-                    if d.fix is not None:
+                    # One fix per finding from investigations: after it is rejected or ends,
+                    # another comes only when the administrator asks ("Propose a fix").
+                    if d.fix is not None and fixes.latest_for(conn, finding_id) is None:
                         try:
                             self._propose(conn, finding_id, d.subject, d.fix, done)
                         except Exception as exc:

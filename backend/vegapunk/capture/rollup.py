@@ -90,6 +90,8 @@ def prune(conn: sqlite3.Connection, now: datetime) -> None:
             "AND COALESCE(finished_at, decided_at, created_at) < ?",
             (z(now - timedelta(seconds=FIX_KEEP)),),
         )
+        # A proposal whose finding is gone can never be approved: it goes at once.
+        conn.execute("DELETE FROM fixes WHERE finding_id IS NULL AND status = 'proposed'")
         conn.execute(
             "DELETE FROM containers WHERE removed_at IS NOT NULL AND removed_at < ?",
             (removed_cutoff,),

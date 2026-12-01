@@ -300,7 +300,7 @@ def test_prune_drops_fixes_90_days_after_they_end(conn):
     from vegapunk.watch.findings import FindingDraft, upsert_finding
 
     ids = {}
-    for name in ("old", "recent", "live"):
+    for name in ("old", "recent", "live", "rejected", "rejected-recent"):
         f = upsert_finding(
             conn, FindingDraft(name, name, "d", "f", ()), key=name, trigger="watch", now=T
         )
@@ -310,6 +310,42 @@ def test_prune_drops_fixes_90_days_after_they_end(conn):
     for name, days in (("old", 91), ("recent", 89)):
         store.decide(conn, ids[name], "approved", T)
         store.finish(conn, ids[name], "done", "ok", T - timedelta(days=days))
+    store.decide(conn, ids["rejected"], "rejected", T - timedelta(days=91))
+    store.decide(conn, ids["rejected-recent"], "rejected", T - timedelta(days=89))
+    # A live fix is kept at any age, even created long before the cutoff.
+    conn.execute(
+        "UPDATE fixes SET created_at = ? WHERE id = ?", (_z(T - timedelta(days=400)), ids["live"])
+    )
+    conn.commit()
     prune(conn, T)
     left = {r[0] for r in conn.execute("SELECT id FROM fixes")}
-    assert left == {ids["recent"], ids["live"]}
+    assert left == {ids["recent"], ids["live"], ids["rejected-recent"]}
+
+
+def test_prune_drops_a_proposed_fix_whose_finding_was_pruned(conn):
+    from vegapunk.fixes import store
+    from vegapunk.watch.findings import FindingDraft, upsert_finding
+
+    ids = []
+    for key in ("orphan", "kept"):
+        f = upsert_finding(
+            conn, FindingDraft(key, key, "d", "f", ()), key=key, trigger="watch", now=T
+        )
+        ids.append(
+            store.propose(
+                conn,
+                f,
+                store.FixDraft("container", "s", "p"),
+                target_id=None,
+                target_name="x",
+                now=T,
+            )
+        )
+    approved = ids[1]
+    store.decide(conn, approved, "approved", T)
+    # Both lose their finding (as an old prune or a direct delete would leave them).
+    conn.execute("UPDATE fixes SET finding_id = NULL")
+    conn.commit()
+    prune(conn, T)
+    left = {r[0] for r in conn.execute("SELECT id FROM fixes")}
+    assert left == {approved}  # an approved fix may still run; only the proposal goes

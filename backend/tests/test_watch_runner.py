@@ -1276,3 +1276,38 @@ def test_a_fix_that_cannot_be_stored_keeps_the_finding_and_finishes_the_run(
     assert len(open_findings(world)) == 1
     assert fix_rows(world) == []
     assert outcomes(world) == [("restart_loop:web", "watch", "finding")]
+
+
+def test_a_rejected_fix_is_not_proposed_again_by_a_new_investigation(world, signals):
+    from tests.agent_helpers import FakeProvider, Turn, agent_factory
+    from vegapunk.fixes import store as fixes_store
+
+    clock, inv = Clock(), Investigator([fixed("web")])
+    asked = FakeProvider(
+        [Turn.text(json.dumps({"fix": {"kind": "container", "summary": "S.", "prompt": "P."}}))]
+    )
+    r = runner(world, inv, clock, make_agent=agent_factory(asked))
+
+    async def check():
+        assert await r.run_check_now() is True
+        await r._check_task
+
+    run(check())
+    (fix,) = fix_rows(world)
+    db(world, lambda c: fixes_store.decide(c, fix["id"], "rejected", T0))
+    # the daily check finds the same open finding and drafts a fix for it again
+    clock.advance(hours=1)
+    run(check())
+    assert len(inv.calls) == 2 and len(open_findings(world)) == 1
+    assert [f["status"] for f in fix_rows(world)] == ["rejected"]
+
+    # another fix comes only when the administrator asks for one
+    async def ask():
+        assert await r.propose_fix_now(fix["finding_id"]) is True
+        await asyncio.wait([r._propose_task])
+
+    run(ask())
+    assert [(f["status"], f["summary"]) for f in fix_rows(world)] == [
+        ("rejected", "Restart it."),
+        ("proposed", "S."),
+    ]
