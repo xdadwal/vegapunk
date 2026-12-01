@@ -145,7 +145,15 @@ def add_step(
     ok: bool,
     now: datetime,
 ) -> None:
+    """Record one step of a running fix. A fix that is no longer running gets none."""
     with transaction(conn):
+        if (
+            conn.execute(
+                "SELECT 1 FROM fixes WHERE id = ? AND status = 'running'", (fix_id,)
+            ).fetchone()
+            is None
+        ):
+            return
         position = conn.execute(
             "SELECT COALESCE(MAX(position), 0) + 1 FROM fix_steps WHERE fix_id = ?", (fix_id,)
         ).fetchone()[0]
@@ -170,12 +178,16 @@ def finish(
     status: Literal["done", "failed", "stopped"],
     report: str,
     now: datetime,
-) -> None:
+) -> bool:
+    """End an approved or running fix. False when it had already ended (or never started),
+    so a late result never overwrites a stopped fix."""
     with transaction(conn):
-        conn.execute(
-            "UPDATE fixes SET status = ?, report = ?, finished_at = ? WHERE id = ?",
+        cur = conn.execute(
+            "UPDATE fixes SET status = ?, report = ?, finished_at = ? "
+            "WHERE id = ? AND status IN ('approved', 'running')",
             (status, _cut(report, MAX_REPORT), z(now), fix_id),
         )
+        return cur.rowcount == 1
 
 
 def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:

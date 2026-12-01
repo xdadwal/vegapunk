@@ -308,6 +308,7 @@ def test_prune_drops_fixes_90_days_after_they_end(conn):
             conn, f, store.FixDraft("container", "s", "p"), target_id=None, target_name="x", now=T
         )
     for name, days in (("old", 91), ("recent", 89)):
+        store.decide(conn, ids[name], "approved", T)
         store.finish(conn, ids[name], "done", "ok", T - timedelta(days=days))
     prune(conn, T)
     left = {r[0] for r in conn.execute("SELECT id FROM fixes")}

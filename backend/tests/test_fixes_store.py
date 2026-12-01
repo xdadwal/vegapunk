@@ -101,3 +101,29 @@ def test_bad_status_is_refused(conn):
     fid = propose(conn, finding(conn))
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE fixes SET status = 'bogus' WHERE id = ?", (fid,))
+
+
+def test_finish_does_not_overwrite_a_finished_fix(conn):
+    fid = propose(conn, finding(conn))
+    store.decide(conn, fid, "approved", NOW)
+    store.start(conn, fid, NOW)
+    store.finish(conn, fid, "stopped", "Stopped by the administrator.", NOW)
+    store.finish(conn, fid, "done", "late", NOW)
+    fix = store.get(conn, fid)
+    assert (fix["status"], fix["report"]) == ("stopped", "Stopped by the administrator.")
+
+
+def test_finish_does_not_touch_a_proposed_fix(conn):
+    fid = propose(conn, finding(conn))
+    store.finish(conn, fid, "done", "never", NOW)
+    assert store.get(conn, fid)["status"] == "proposed"
+
+
+def test_add_step_only_while_running(conn):
+    fid = propose(conn, finding(conn))
+    store.decide(conn, fid, "approved", NOW)
+    store.add_step(conn, fid, tool="a", input="i", output="o", ok=True, now=NOW)
+    store.start(conn, fid, NOW)
+    store.finish(conn, fid, "stopped", "s", NOW)
+    store.add_step(conn, fid, tool="b", input="i", output="o", ok=True, now=NOW)
+    assert store.get(conn, fid)["steps"] == []
