@@ -62,8 +62,11 @@ _CHECK = """\
 How to do this check
 - You are doing a check, not answering a person. Look for problems on the host and its \
 containers, using your tools before you decide anything.
-- Answer only in the required shape: a list of findings. Report at most 5 findings, the most \
-serious first, and at most one per subject. Nothing wrong is an empty list.
+- First investigate with your tools, then write what you found in plain text, quoting any \
+log line you rely on exactly as container_logs returned it. You will then be asked for the \
+answer in the required shape.
+- That answer is a list of findings. Report at most 5 findings, the most serious first, and \
+at most one per subject. Nothing wrong is an empty list.
 - A finding's subject is the exact name of a container, or host for the host itself.
 - If a subject already has an open finding (they are listed below when there are any), a \
 finding you report for it again should say what changed since.
@@ -433,7 +436,9 @@ _PROPOSAL_RULES = """\
 How to propose this fix
 - You only propose a fix: you change nothing. Check the finding's subject with your read \
 tools first, since the state may have changed since the finding was written.
-- Answer only in the required shape. When one concrete action would fix the problem, fill \
+- First investigate with your tools, then write what you found and the fix you would propose \
+in plain text. You will then be asked for the fix in the required shape.
+- In that answer, when one concrete action would fix the problem, fill \
 `fix`: its kind (`container` restarts, stops or starts that finding's container; `host` runs \
 commands on the host; `repository` changes the linked repository's code), a summary of at \
 most two sentences for the administrator, and a prompt telling another agent exactly what to \

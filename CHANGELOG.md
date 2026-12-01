@@ -36,6 +36,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Fixed
 
+- The daily check and investigations now read logs and metrics before reporting; with some providers they had been answering without looking.
 - `httpx`, which the GitHub client uses, is now declared as a dependency; it was only installed because another package needs it.
 - `SECURITY.md` said the agent has no tool that reaches the network and named six tools. It now describes the repository tools' requests to GitHub and all thirteen tools.
 

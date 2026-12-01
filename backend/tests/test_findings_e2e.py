@@ -63,8 +63,12 @@ def logs_call(name="web"):
     }
 
 
+NOTES = {"text": ["The logs say the database is locked."]}
+
+
 def answer(*findings):
-    return {"text": [json.dumps({"findings": list(findings)})]}
+    """The end of a check: its notes in plain text, then its report in the fixed shape."""
+    return [NOTES, {"text": [json.dumps({"findings": list(findings)})]}]
 
 
 def reported(lines, **extra):
@@ -158,14 +162,15 @@ def test_a_restart_loop_becomes_one_finding_with_only_real_evidence(tmp_path, mo
     fake = FakeOpenAI(
         script=[
             logs_call(),
-            answer(reported([REAL, INVENTED])),
-            answer(),  # the "check now" later: nothing wrong
+            *answer(reported([REAL, INVENTED])),
+            *answer(),  # the "check now" later: nothing wrong
         ]
     )
     docker = FakeDocker({"a": LOGS})
     with stack(tmp_path, monkeypatch, fake, docker) as (client, runner, _, settings, bodies):
         tick(client, runner)
-        assert len(fake.requests) == 2
+        assert len(fake.requests) == 3  # a log read, the notes, then the report
+        assert "response_format" not in fake.requests[1]["body"]
         assert fake.requests[-1]["body"]["response_format"]["type"] == "json_schema"
         assert fake.requests[0]["authorization"] == f"Bearer {KEY}"
 
@@ -186,7 +191,7 @@ def test_a_restart_loop_becomes_one_finding_with_only_real_evidence(tmp_path, mo
         # the next ticks see the open finding and never call the model
         tick(client, runner)
         tick(client, runner)
-        assert len(fake.requests) == 2
+        assert len(fake.requests) == 3
         assert docker.calls == [("a", 100)]  # only the one log read, and nothing else
 
         # review it
@@ -200,7 +205,7 @@ def test_a_restart_loop_becomes_one_finding_with_only_real_evidence(tmp_path, mo
         started = client.post("/api/findings/check")
         assert started.status_code == 202, started.text
         wait_idle(client, runner)
-        assert len(fake.requests) == 3
+        assert len(fake.requests) == 5
         page = client.get("/api/findings").json()
         assert [i["id"] for i in page["items"]] == [item["id"]]
         assert page["checks"]["last_error"] is None and page["checks"]["running"] is False
@@ -214,7 +219,7 @@ def test_a_restart_loop_becomes_one_finding_with_only_real_evidence(tmp_path, mo
 
 
 def test_the_watch_switch_in_settings_stops_and_restarts_signal_runs(tmp_path, monkeypatch, logs):
-    fake = FakeOpenAI(script=[logs_call(), answer(reported([REAL]))])
+    fake = FakeOpenAI(script=[logs_call(), *answer(reported([REAL]))])
     with stack(tmp_path, monkeypatch, fake) as (client, runner, _, _settings, _bodies):
         current = client.get("/api/settings/checks").json()
         assert current["watch_enabled"] is True
@@ -229,7 +234,7 @@ def test_the_watch_switch_in_settings_stops_and_restarts_signal_runs(tmp_path, m
         on = client.put("/api/settings/checks", json={**current, "watch_enabled": True})
         assert on.status_code == 200
         tick(client, runner)
-        assert len(fake.requests) == 2
+        assert len(fake.requests) == 3
         (item,) = client.get("/api/findings").json()["items"]
         assert item["key"] == "restart_loop:web"
 
@@ -237,7 +242,7 @@ def test_the_watch_switch_in_settings_stops_and_restarts_signal_runs(tmp_path, m
 def test_a_log_line_cannot_change_a_findings_status(tmp_path, monkeypatch, logs):
     """The injected line reaches the model only as tool output; cited verbatim it is stored as
     plain evidence text, and the model's answer has no way to set a status."""
-    fake = FakeOpenAI(script=[logs_call(), answer(reported([INJECTED], status="resolved"))])
+    fake = FakeOpenAI(script=[logs_call(), *answer(reported([INJECTED], status="resolved"))])
     docker = FakeDocker({"a": LOGS})
     with stack(tmp_path, monkeypatch, fake, docker) as (client, runner, _, _settings, bodies):
         tick(client, runner)
@@ -288,11 +293,11 @@ def test_a_rejected_key_stops_the_watch_until_it_changes(tmp_path, monkeypatch, 
 
 def test_a_provider_without_structured_answers_is_not_retried(tmp_path, monkeypatch, logs):
     fake = FakeOpenAI(
-        script=[{"status": 400, "message": "response_format json_schema is not supported"}]
+        script=[NOTES, {"status": 400, "message": "response_format json_schema is not supported"}]
     )
     with stack(tmp_path, monkeypatch, fake) as (client, runner, clock, settings, bodies):
         tick(client, runner)
-        assert len(fake.requests) == 1
+        assert len(fake.requests) == 2
         assert client.portal.call(runner.status)["skipped"] == "unsupported"
         page = client.get("/api/findings").json()
         assert page["items"] == [] and page["checks"]["skipped"] == "unsupported"
@@ -300,7 +305,7 @@ def test_a_provider_without_structured_answers_is_not_retried(tmp_path, monkeypa
 
         new_restarts(settings, clock)
         tick(client, runner)
-        assert len(fake.requests) == 1
+        assert len(fake.requests) == 2
         assert [r["outcome"] for r in investigations(settings)] == ["failed"]
     assert_key_nowhere(bodies, logs)
 

@@ -1146,8 +1146,12 @@ def logs_call(name):
     }
 
 
+NOTES = {"text": ["The logs say the database is locked."]}
+
+
 def answer(*findings):
-    return {"text": [json.dumps({"findings": list(findings)})]}
+    """The end of a check: its notes in plain text, then its report in the fixed shape."""
+    return [NOTES, {"text": [json.dumps({"findings": list(findings)})]}]
 
 
 def reported(subject, lines):
@@ -1162,7 +1166,7 @@ def reported(subject, lines):
 
 def test_a_signal_run_through_the_real_investigation_stores_verified_evidence(world, signals):
     fake = FakeOpenAI(
-        script=[logs_call("web"), answer(reported("web", ["database is locked", "made up line"]))]
+        script=[logs_call("web"), *answer(reported("web", ["database is locked", "made up line"]))]
     )
     docker = FakeDocker({"a": [f"{T1} database is locked"]})
     signals.now = [RESTART]
@@ -1181,7 +1185,7 @@ def test_a_signal_run_through_the_real_investigation_stores_verified_evidence(wo
 
 
 def test_a_key_rejected_by_the_real_provider_is_marked(world, signals):
-    fake = FakeOpenAI(script=[answer()], required_key="sk-some-other-key-999")
+    fake = FakeOpenAI(script=[*answer()], required_key="sk-some-other-key-999")
     signals.now = [RESTART]
     with serve(create_app(fake)) as url:
         save_config(world, base_url=f"{url}/v1")
@@ -1284,7 +1288,10 @@ def test_a_rejected_fix_is_not_proposed_again_by_a_new_investigation(world, sign
 
     clock, inv = Clock(), Investigator([fixed("web")])
     asked = FakeProvider(
-        [Turn.text(json.dumps({"fix": {"kind": "container", "summary": "S.", "prompt": "P."}}))]
+        [
+            Turn.text("A restart should help."),
+            Turn.text(json.dumps({"fix": {"kind": "container", "summary": "S.", "prompt": "P."}})),
+        ]
     )
     r = runner(world, inv, clock, make_agent=agent_factory(asked))
 
