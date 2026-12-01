@@ -122,12 +122,18 @@ async def check_now(request: Request, _: Admin_, __: None = AppHeader) -> dict:
 
 
 @router.get("/{finding_id}")
-def get_one(finding_id: str, conn: Db, _: Admin_) -> dict:
+def get_one(finding_id: str, request: Request, conn: Db, _: Admin_) -> dict:
+    from vegapunk.api.fixes import latest_payload  # it imports this module
+
     found = findings.get_finding(conn, _finding_id(finding_id))
     if found is None:
         raise HTTPException(404, NO_SUCH)
     conversation = store.conversation_for_finding(conn, found["id"])
-    return {**found, "conversation_id": conversation["id"] if conversation else None}
+    return {
+        **found,
+        "conversation_id": conversation["id"] if conversation else None,
+        "fix": latest_payload(request, conn, found["id"]),
+    }
 
 
 @router.post("/{finding_id}/review", status_code=204)

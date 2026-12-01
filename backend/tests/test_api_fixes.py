@@ -1,0 +1,385 @@
+"""The fix routes: a finding's fix, approving, rejecting, editing, stopping and proposing."""
+
+from datetime import UTC, datetime
+
+import pytest
+
+from tests.conftest import CREDENTIALS
+from tests.helpers import listing, obs
+from vegapunk.ai import store as ai_store
+from vegapunk.db import connect
+from vegapunk.fixes import store
+from vegapunk.fixes.execute import ExecutorBusy
+from vegapunk.fixes.store import FixDraft
+from vegapunk.watch import findings
+
+T = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+KEY = "sk-fixes-api-key-000111222333"
+OFF = "The agent is off. Connect an AI provider, or switch it on, in Settings."
+DECIDED = "This fix has already been decided."
+NOT_OPEN = "This finding is no longer open."
+RUNNING = "Another fix is running."
+
+
+class FakeExecutor:
+    def __init__(self, own_id=None):
+        self.own_id = own_id
+        self.started: list[int] = []
+        self.stopped: list[int] = []
+        self.running = False
+        self.race = False
+        self.stop_result = True
+
+    def busy(self):
+        return self.running
+
+    async def start(self, fix_id, config):
+        if self.race:
+            raise ExecutorBusy
+        assert config.api_key == KEY
+        self.started.append(fix_id)
+
+    async def stop(self, fix_id):
+        self.stopped.append(fix_id)
+        return self.stop_result
+
+
+class FakeRunner:
+    def __init__(self, skipped=None, running=False, started=True):
+        self.skipped, self.running, self.started = skipped, running, started
+        self.proposed: list[int] = []
+
+    async def status(self):
+        return {
+            "running": self.running,
+            "last_run_at": None,
+            "last_error": None,
+            "skipped": self.skipped,
+        }
+
+    async def propose_fix_now(self, finding_id):
+        if not self.started:
+            return False
+        self.proposed.append(finding_id)
+        return True
+
+
+@pytest.fixture
+def api(client, settings):
+    assert client.post("/api/setup/admin", json=CREDENTIALS).status_code == 201
+    client.headers["X-Requested-With"] = "vegapunk"
+    body = {"base_url": "https://api.example.com/v1", "model": "m", "api_key": KEY}
+    assert client.put("/api/settings/ai", json=body).status_code == 200
+    real_executor = client.app.state.executor
+    client.executor = FakeExecutor()
+    client.app.state.executor = client.executor
+    client.runner = FakeRunner()
+    client.app.state.runner = client.runner
+    conn = connect(settings.db_path)
+    listing(conn, T, obs("c1", "web"), obs("c2", "db"))
+    client.conn = conn
+    yield client
+    client.app.state.runner = None
+    client.app.state.executor = real_executor
+    conn.close()
+
+
+def add_finding(api, subject="web", key="k1"):
+    draft = findings.FindingDraft(subject, "Web is stuck", "It stopped.", "Restart it.", ())
+    return findings.upsert_finding(api.conn, draft, key=key, trigger="watch", now=T)
+
+
+def add_fix(api, kind="container", target_id="c1", target_name="web", key="k1"):
+    fid = add_finding(api, subject=target_name, key=key)
+    return store.propose(
+        api.conn,
+        fid,
+        FixDraft(kind, "Restart web.", "Restart `web` and check it is up."),
+        target_id=target_id,
+        target_name=target_name,
+        now=T,
+    )
+
+
+def status(api, fix_id):
+    return store.get(api.conn, fix_id)["status"]
+
+
+def test_routes_require_sign_in(client):
+    for method, url in [
+        ("post", "/api/findings/1/fix"),
+        ("put", "/api/fixes/1"),
+        ("post", "/api/fixes/1/approve"),
+        ("post", "/api/fixes/1/reject"),
+        ("post", "/api/fixes/1/stop"),
+    ]:
+        assert getattr(client, method)(url).status_code == 401
+
+
+def test_finding_detail_has_its_fix(api):
+    bare = add_finding(api, subject="db", key="k2")
+    assert api.get(f"/api/findings/{bare}").json()["fix"] is None
+    fix_id = add_fix(api)
+    finding_id = store.get(api.conn, fix_id)["finding_id"]
+    fix = api.get(f"/api/findings/{finding_id}").json()["fix"]
+    assert set(fix) == {
+        "id",
+        "finding_id",
+        "finding_title",
+        "kind",
+        "target_id",
+        "target_name",
+        "summary",
+        "prompt",
+        "prompt_edited",
+        "status",
+        "report",
+        "created_at",
+        "decided_at",
+        "started_at",
+        "finished_at",
+        "steps",
+        "can_approve",
+        "cannot_approve",
+    }
+    assert fix["id"] == fix_id and fix["status"] == "proposed"
+    assert fix["can_approve"] is True and fix["cannot_approve"] is None
+    assert fix["steps"] == [] and fix["prompt_edited"] is False
+
+
+def test_finding_detail_says_why_it_cannot_be_approved(api):
+    fix_id = add_fix(api)
+    api.executor.running = True
+    fix = api.get(f"/api/findings/{store.get(api.conn, fix_id)['finding_id']}").json()["fix"]
+    assert fix["can_approve"] is False and fix["cannot_approve"] == RUNNING
+
+
+def test_a_decided_fix_has_nothing_to_approve(api):
+    fix_id = add_fix(api)
+    assert api.post(f"/api/fixes/{fix_id}/reject").status_code == 204
+    fix = api.get(f"/api/findings/{store.get(api.conn, fix_id)['finding_id']}").json()["fix"]
+    assert fix["can_approve"] is False and fix["cannot_approve"] is None
+
+
+def test_approve_starts_once(api):
+    fix_id = add_fix(api)
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 202 and r.json() == {"started": True}
+    assert api.executor.started == [fix_id]
+    assert status(api, fix_id) == "approved"
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 409 and r.json()["detail"] == DECIDED
+    assert api.executor.started == [fix_id]
+
+
+def _resolve(api, fix_id):
+    findings.resolve(api.conn, "k1", T)
+
+
+def _remove(api, fix_id):
+    listing(api.conn, T, obs("c2", "db"))
+
+
+def _recreate(api, fix_id):
+    listing(api.conn, T, obs("c9", "web"), obs("c2", "db"))
+
+
+def _own(api, fix_id):
+    api.executor.own_id = "c1"
+
+
+def _host(api, fix_id):
+    api.conn.execute("UPDATE fixes SET kind = 'host', target_id = NULL WHERE id = ?", (fix_id,))
+    api.conn.commit()
+
+
+def _repository(api, fix_id):
+    api.conn.execute("UPDATE fixes SET kind = 'repository' WHERE id = ?", (fix_id,))
+    api.conn.commit()
+
+
+def _off(api, fix_id):
+    assert (
+        api.put(
+            "/api/settings/ai",
+            json={"base_url": "https://api.example.com/v1", "model": "m", "active": False},
+        ).status_code
+        == 200
+    )
+
+
+def _rejected(api, fix_id):
+    ai_store.mark_key_rejected(api.conn, T)
+
+
+def _running(api, fix_id):
+    api.executor.running = True
+
+
+def _running_in_db(api, fix_id):
+    other = add_fix(api, target_name="db", target_id="c2", key="k2")
+    store.decide(api.conn, other, "approved", T)
+    store.start(api.conn, other, T)
+
+
+@pytest.mark.parametrize(
+    "change,message",
+    [
+        (_resolve, NOT_OPEN),
+        (_remove, "The container has changed since this fix was proposed."),
+        (_recreate, "The container has changed since this fix was proposed."),
+        (_own, "Vegapunk can't stop or restart its own container."),
+        (_host, "Host fixes come in a later version."),
+        (_repository, "Repository fixes come in a later version."),
+        (_off, OFF),
+        (_rejected, "Your AI provider rejected the API key."),
+        (_running, RUNNING),
+        (_running_in_db, RUNNING),
+    ],
+)
+def test_approve_refuses(api, change, message):
+    fix_id = add_fix(api)
+    change(api, fix_id)
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 409 and r.json()["detail"] == message
+    assert status(api, fix_id) == "proposed"
+    assert api.executor.started == []
+    fix = api.get(f"/api/findings/{store.get(api.conn, fix_id)['finding_id']}").json()["fix"]
+    assert fix["can_approve"] is False and fix["cannot_approve"] == message
+
+
+def test_approve_with_the_finding_gone_is_refused(api):
+    fix_id = add_fix(api)
+    api.conn.execute("PRAGMA foreign_keys = ON")
+    api.conn.execute("DELETE FROM findings")
+    api.conn.commit()
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 409 and r.json()["detail"] == NOT_OPEN
+
+
+def test_approve_that_loses_a_race_to_another_fix_fails_it(api):
+    fix_id = add_fix(api)
+    api.executor.race = True
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 409 and r.json()["detail"] == RUNNING
+    fix = store.get(api.conn, fix_id)
+    assert fix["status"] == "failed" and fix["report"] == "Another fix was running."
+
+
+def test_edit_prompt_marks_it_edited(api):
+    fix_id = add_fix(api)
+    r = api.put(f"/api/fixes/{fix_id}", json={"prompt": "  Restart `web` once.  "})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["prompt"] == "Restart `web` once." and body["prompt_edited"] is True
+    assert body["can_approve"] is True
+    for bad in ({"prompt": "   "}, {"prompt": "x" * 4001}, {}, {"prompt": 3}):
+        assert api.put(f"/api/fixes/{fix_id}", json=bad).status_code == 422
+    assert api.post(f"/api/fixes/{fix_id}/reject").status_code == 204
+    r = api.put(f"/api/fixes/{fix_id}", json={"prompt": "Again."})
+    assert r.status_code == 409 and r.json()["detail"] == DECIDED
+
+
+def test_reject_then_propose_again(api):
+    fix_id = add_fix(api)
+    finding_id = store.get(api.conn, fix_id)["finding_id"]
+    r = api.post(f"/api/findings/{finding_id}/fix")
+    assert r.status_code == 409 and r.json()["detail"] == "This finding already has a fix."
+    assert api.post(f"/api/fixes/{fix_id}/reject").status_code == 204
+    assert status(api, fix_id) == "rejected"
+    r = api.post(f"/api/fixes/{fix_id}/reject")
+    assert r.status_code == 409 and r.json()["detail"] == DECIDED
+    r = api.post(f"/api/findings/{finding_id}/fix")
+    assert r.status_code == 202 and r.json() == {"started": True}
+    assert api.runner.proposed == [finding_id]
+
+
+@pytest.mark.parametrize(
+    "setup,message",
+    [
+        (lambda api, f: findings.resolve(api.conn, "k1", T), NOT_OPEN),
+        (
+            lambda api, f: ai_store.mark_key_rejected(api.conn, T),
+            "Your AI provider rejected the API key.",
+        ),
+        (
+            lambda api, f: setattr(api.runner, "started", False),
+            "Another check is running. Try again in a moment.",
+        ),
+        (
+            lambda api, f: setattr(api.runner, "running", True),
+            "Another check is running. Try again in a moment.",
+        ),
+        (
+            lambda api, f: setattr(api.runner, "skipped", "unsupported"),
+            "Your AI provider can't give structured answers, so checks can't run.",
+        ),
+        (
+            lambda api, f: setattr(api.app.state, "runner", None),
+            "Checks aren't running on this server.",
+        ),
+    ],
+)
+def test_propose_conflicts(api, setup, message):
+    finding_id = add_finding(api)
+    setup(api, finding_id)
+    r = api.post(f"/api/findings/{finding_id}/fix")
+    assert r.status_code == 409 and r.json()["detail"] == message
+    assert api.runner.proposed == []
+
+
+def test_propose_unknown_finding_is_404(api):
+    for bad in ("999", "abc", "9" * 40):
+        r = api.post(f"/api/findings/{bad}/fix")
+        assert r.status_code == 404 and r.json()["detail"] == "No such finding."
+
+
+def test_stop(api):
+    fix_id = add_fix(api)
+    assert api.post(f"/api/fixes/{fix_id}/stop").status_code == 204
+    assert api.executor.stopped == [fix_id]
+    api.executor.stop_result = False
+    r = api.post(f"/api/fixes/{fix_id}/stop")
+    assert r.status_code == 409 and r.json()["detail"] == "This fix isn't running."
+
+
+@pytest.mark.parametrize("bad", ["999", "abc", "0", "-1", "9" * 40, "١"])
+def test_unknown_or_bad_fix_ids_are_404(api, bad):
+    for method, suffix, kw in [
+        ("put", "", {"json": {"prompt": "x"}}),
+        ("post", "/approve", {}),
+        ("post", "/reject", {}),
+        ("post", "/stop", {}),
+    ]:
+        r = getattr(api, method)(f"/api/fixes/{bad}{suffix}", **kw)
+        assert r.status_code == 404 and r.json()["detail"] == "No such fix."
+
+
+@pytest.mark.parametrize("suffix", ["approve", "reject", "stop", "fix"])
+def test_body_less_posts_need_the_header(api, suffix):
+    fix_id = add_fix(api)
+    url = (
+        f"/api/findings/{store.get(api.conn, fix_id)['finding_id']}/fix"
+        if suffix == "fix"
+        else f"/api/fixes/{fix_id}/{suffix}"
+    )
+    del api.headers["X-Requested-With"]
+    r = api.post(url)
+    assert r.status_code == 403 and r.json() == {"detail": "Missing request header."}
+    assert status(api, fix_id) == "proposed"
+    assert api.executor.started == [] and api.executor.stopped == []
+
+
+def test_responses_never_carry_the_key(api):
+    hint = api.get("/api/settings/ai").json()["key_hint"]
+    fix_id = add_fix(api)
+    finding_id = store.get(api.conn, fix_id)["finding_id"]
+    texts = [
+        api.get(f"/api/findings/{finding_id}").text,
+        api.put(f"/api/fixes/{fix_id}", json={"prompt": "Restart it."}).text,
+        api.post(f"/api/findings/{finding_id}/fix").text,
+        api.post(f"/api/fixes/{fix_id}/approve").text,
+        api.post(f"/api/fixes/{fix_id}/stop").text,
+    ]
+    for t in texts:
+        assert KEY not in t and hint not in t

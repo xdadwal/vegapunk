@@ -1,0 +1,220 @@
+"""The fix routes: a finding's fix, as the administrator edits, approves, rejects or stops it,
+and asking the agent to propose one.
+
+Approving runs every check first, in a fixed order, and the first that fails is the answer:
+the same text `cannot_approve` shows beside the fix before anyone presses Approve.
+"""
+
+from datetime import UTC, datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, StrictStr
+
+from vegapunk.ai.store import AiConfig
+from vegapunk.api.findings import _CONFLICTS, NO_SUCH, _finding_id
+from vegapunk.api.security import AppHeader
+from vegapunk.auth.admin import Admin
+from vegapunk.auth.routes import Db, require_admin
+from vegapunk.capture.hosts import LOCAL_HOST_ID
+from vegapunk.fixes import store
+from vegapunk.fixes.execute import ExecutorBusy
+from vegapunk.watch import findings
+from vegapunk.watch.runner import _provider
+
+router = APIRouter(prefix="/api/fixes")
+findings_router = APIRouter(prefix="/api/findings")
+Admin_ = Annotated[Admin, Depends(require_admin)]
+
+NO_SUCH_FIX = "No such fix."
+MAX_ID = 2**63 - 1
+
+DECIDED = "This fix has already been decided."
+NOT_OPEN = "This finding is no longer open."
+HOST_LATER = "Host fixes come in a later version."
+REPOSITORY_LATER = "Repository fixes come in a later version."
+CHANGED = "The container has changed since this fix was proposed."
+OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
+FIX_RUNNING = "Another fix is running."
+NOT_RUNNING = "This fix isn't running."
+HAS_FIX = "This finding already has a fix."
+CHECK_BUSY = "Another check is running. Try again in a moment."
+NO_RUNNER = "Checks aren't running on this server."
+RACE_REPORT = "Another fix was running."
+
+_FIELDS = (
+    "id finding_id finding_title kind target_id target_name summary prompt prompt_edited "
+    "status report created_at decided_at started_at finished_at steps"
+).split()
+
+
+class PromptIn(BaseModel):
+    prompt: StrictStr
+
+
+def _fix_id(raw: str) -> int:
+    if len(raw) > 19 or not raw.isascii() or not raw.isdigit() or not 0 < int(raw) <= MAX_ID:
+        raise HTTPException(404, NO_SUCH_FIX)
+    return int(raw)
+
+
+def _container_id(conn, name: str) -> str | None:
+    row = conn.execute(
+        "SELECT id FROM containers WHERE host_id = ? AND name = ? AND removed_at IS NULL "
+        "ORDER BY last_seen_at DESC, first_seen_at DESC, id DESC LIMIT 1",
+        (LOCAL_HOST_ID, name),
+    ).fetchone()
+    return row["id"] if row else None
+
+
+def approval(
+    conn, fix: dict, *, own_id: str | None, crypto_key: bytes, busy: bool
+) -> tuple[str | None, AiConfig | None]:
+    """Why `fix` cannot be approved now (None if it can), and the provider to run it with."""
+    if fix["status"] != "proposed":
+        return DECIDED, None
+    finding = findings.get_finding(conn, fix["finding_id"]) if fix["finding_id"] else None
+    if finding is None or finding["status"] != "open":
+        return NOT_OPEN, None
+    if fix["kind"] == "host":
+        return HOST_LATER, None
+    if fix["kind"] != "container":
+        return REPOSITORY_LATER, None
+    if fix["target_id"] is None or _container_id(conn, fix["target_name"]) != fix["target_id"]:
+        return CHANGED, None
+    if own_id is not None and fix["target_id"] == own_id:
+        return OWN_CONTAINER, None
+    provider = _provider(conn, crypto_key)
+    if provider.skipped is not None or provider.config is None:
+        return _CONFLICTS[provider.skipped or "off"], None
+    if busy or store.running_id(conn) is not None:
+        return FIX_RUNNING, None
+    return None, provider.config
+
+
+def fix_payload(conn, fix: dict, *, own_id: str | None, crypto_key: bytes, busy: bool) -> dict:
+    """The fix as the API shows it, with whether it can be approved now and, for a proposed
+    fix that cannot, why not."""
+    problem, _ = approval(conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy)
+    return {
+        **{k: fix[k] for k in _FIELDS},
+        "can_approve": problem is None,
+        "cannot_approve": problem if fix["status"] == "proposed" else None,
+    }
+
+
+def latest_payload(request: Request, conn, finding_id: int) -> dict | None:
+    """The finding's newest fix, for the finding's own route (called off the event loop)."""
+    fix = store.latest_for(conn, finding_id)
+    return None if fix is None else _payload(request, conn, fix)
+
+
+def _payload(request: Request, conn, fix: dict) -> dict:
+    executor = request.app.state.executor
+    return fix_payload(
+        conn,
+        fix,
+        own_id=executor.own_id,
+        crypto_key=request.app.state.crypto_key,
+        busy=executor.busy(),
+    )
+
+
+def _get(conn, fix_id: int) -> dict:
+    fix = store.get(conn, fix_id)
+    if fix is None:
+        raise HTTPException(404, NO_SUCH_FIX)
+    return fix
+
+
+@router.put("/{fix_id}")
+def edit(fix_id: str, body: PromptIn, request: Request, conn: Db, _: Admin_) -> dict:
+    fid = _fix_id(fix_id)
+    prompt = body.prompt.strip()
+    if not 0 < len(prompt) <= store.MAX_PROMPT:
+        raise HTTPException(422, f"The prompt must be 1 to {store.MAX_PROMPT} characters.")
+    _get(conn, fid)
+    if not store.edit_prompt(conn, fid, prompt):
+        raise HTTPException(409, DECIDED)
+    return _payload(request, conn, _get(conn, fid))
+
+
+@router.post("/{fix_id}/approve", status_code=202)
+async def approve(fix_id: str, request: Request, conn: Db, _: Admin_, __: None = AppHeader) -> dict:
+    fid = _fix_id(fix_id)
+    executor = request.app.state.executor
+    crypto_key = request.app.state.crypto_key
+    busy = executor.busy()
+
+    def decide() -> AiConfig:
+        fix = _get(conn, fid)
+        problem, config = approval(
+            conn, fix, own_id=executor.own_id, crypto_key=crypto_key, busy=busy
+        )
+        if problem is not None:
+            raise HTTPException(409, problem)
+        if not store.decide(conn, fid, "approved", datetime.now(UTC)):
+            raise HTTPException(409, DECIDED)
+        return config
+
+    config = await run_in_threadpool(decide)
+    try:
+        await executor.start(fid, config)
+    except ExecutorBusy:
+        # Another fix started between the check and now: this one never runs.
+        await run_in_threadpool(store.finish, conn, fid, "failed", RACE_REPORT, datetime.now(UTC))
+        raise HTTPException(409, FIX_RUNNING) from None
+    return {"started": True}
+
+
+@router.post("/{fix_id}/reject", status_code=204)
+def reject(fix_id: str, conn: Db, _: Admin_, __: None = AppHeader) -> Response:
+    fid = _fix_id(fix_id)
+    _get(conn, fid)
+    if not store.decide(conn, fid, "rejected", datetime.now(UTC)):
+        raise HTTPException(409, DECIDED)
+    return Response(status_code=204)
+
+
+@router.post("/{fix_id}/stop", status_code=204)
+async def stop(
+    fix_id: str, request: Request, conn: Db, _: Admin_, __: None = AppHeader
+) -> Response:
+    fid = _fix_id(fix_id)
+    await run_in_threadpool(_get, conn, fid)
+    if not await request.app.state.executor.stop(fid):
+        raise HTTPException(409, NOT_RUNNING)
+    return Response(status_code=204)
+
+
+@findings_router.post("/{finding_id}/fix", status_code=202)
+async def propose(
+    finding_id: str, request: Request, conn: Db, _: Admin_, __: None = AppHeader
+) -> dict:
+    fid = _finding_id(finding_id)
+    crypto_key = request.app.state.crypto_key
+
+    def check() -> None:
+        found = findings.get_finding(conn, fid)
+        if found is None:
+            raise HTTPException(404, NO_SUCH)
+        if found["status"] != "open":
+            raise HTTPException(409, NOT_OPEN)
+        live = store.latest_for(conn, fid)
+        if live is not None and live["status"] in store.LIVE:
+            raise HTTPException(409, HAS_FIX)
+        skipped = _provider(conn, crypto_key).skipped
+        if skipped is not None:
+            raise HTTPException(409, _CONFLICTS[skipped])
+
+    await run_in_threadpool(check)
+    runner = request.app.state.runner
+    if runner is None:
+        raise HTTPException(409, NO_RUNNER)
+    status = await runner.status()
+    if status["skipped"] in _CONFLICTS:
+        raise HTTPException(409, _CONFLICTS[status["skipped"]])
+    if status["running"] or not await runner.propose_fix_now(fid):
+        raise HTTPException(409, CHECK_BUSY)
+    return {"started": True}

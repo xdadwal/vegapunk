@@ -13,6 +13,8 @@ from vegapunk.api.agent import router as agent_router
 from vegapunk.api.containers import router as containers_router
 from vegapunk.api.findings import router as findings_router
 from vegapunk.api.findings import settings_router as check_settings_router
+from vegapunk.api.fixes import findings_router as finding_fix_router
+from vegapunk.api.fixes import router as fixes_router
 from vegapunk.api.github import router as github_router
 from vegapunk.api.host import router as host_router
 from vegapunk.api.settings import router as settings_router
@@ -135,6 +137,8 @@ def create_app(
     app.include_router(agent_router)
     app.include_router(findings_router)
     app.include_router(check_settings_router)
+    app.include_router(finding_fix_router)
+    app.include_router(fixes_router)
     app.include_router(github_router)
 
     @app.get("/api/health")
