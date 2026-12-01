@@ -748,9 +748,9 @@ def test_errors_in_phase_two_are_mapped_as_before(error, code):
 
 
 def test_the_run_timeout_spans_both_phases(monkeypatch):
-    monkeypatch.setattr("vegapunk.watch.investigate.RUN_TIMEOUT", 0.3)
-    slow = Turn(message=Turn.text("Looked.").message, delay=0.2)
-    provider = FakeProvider([slow, Turn(message=Turn.text('{"findings": []}').message, delay=0.2)])
+    monkeypatch.setattr("vegapunk.watch.investigate.RUN_TIMEOUT", 1.0)
+    slow = Turn(message=Turn.text("Looked.").message, delay=0.6)
+    provider = FakeProvider([slow, Turn(message=Turn.text('{"findings": []}').message, delay=0.6)])
     make = agent_factory(provider)
 
     def factory(db_path, **_):
@@ -760,3 +760,24 @@ def test_the_run_timeout_spans_both_phases(monkeypatch):
         asyncio.run(investigate(factory, focus=None, open_findings=[], subjects=ALL, secret=KEY))
     assert caught.value.code == "timeout"
     assert len(provider.requests) == 2  # each phase alone was within the limit
+
+
+def test_cancelling_a_check_in_phase_one_is_a_cancellation_not_a_timeout():
+    provider = FakeProvider([Turn.hang()])
+    make = agent_factory(provider)
+
+    def factory(db_path, **_):
+        return make(model="m", db_path=str(db_path), tracing=None)
+
+    async def go():
+        task = asyncio.create_task(
+            investigate(factory, focus=None, open_findings=[], subjects=ALL, secret=KEY)
+        )
+        while not provider.requests:  # phase 1 has asked the model
+            await asyncio.sleep(0.01)
+        task.cancel()
+        await task
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(go())
+    assert len(provider.requests) == 1

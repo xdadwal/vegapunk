@@ -281,9 +281,11 @@ async def run_structured(
         try:
             agent = built = agent_factory(Path(scratch) / "logpose.db", **factory_kwargs)
             conversation = Conversation()  # in memory only: both phases share it
-            pending: list[tuple[str, str, dict]] = []  # tool calls awaiting their results
 
             async def phase(prompt: str, shape: type[BaseModel] | None) -> BaseModel | None:
+                # Tool calls awaiting their results, per phase: a phase ends with none left
+                # open, and a result must never be matched to the other phase's call.
+                pending: list[tuple[str, str, dict]] = []
                 result: BaseModel | None = None
                 stream = built.stream(prompt, conversation=conversation, output_type=shape)
                 async with aclosing(stream) as events:
