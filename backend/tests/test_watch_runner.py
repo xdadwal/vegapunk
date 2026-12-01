@@ -12,6 +12,7 @@ import os
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -24,6 +25,7 @@ from vegapunk.ai import store
 from vegapunk.app import create_app as create_vegapunk
 from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.fixes.store import FixDraft
 from vegapunk.watch import findings as findings_module
 from vegapunk.watch import rules
 from vegapunk.watch.findings import (
@@ -1213,3 +1215,49 @@ def test_the_app_starts_and_stops_the_runner_with_capture(tmp_path):
         assert isinstance(runner_, Runner)
         assert runner_.loop_running
     assert not runner_.loop_running
+
+
+# ---- fixes
+def fixed(subject, kind="container"):
+    d = draft(subject)
+    return replace(d, fix=FixDraft(kind, "Restart it.", "Restart it and check it is up."))
+
+
+def fix_rows(settings):
+    return rows(settings, "SELECT * FROM fixes ORDER BY id")
+
+
+def test_a_finding_with_a_fix_stores_it(world, signals):
+    clock, inv = Clock(), Investigator([fixed("web")])
+    signals.now = [RESTART]
+    r = runner(world, inv, clock)
+    run(r.tick())
+    (fix,) = fix_rows(world)
+    (finding,) = open_findings(world)
+    assert (fix["finding_id"], fix["kind"], fix["status"]) == (
+        finding["id"],
+        "container",
+        "proposed",
+    )
+    assert (fix["target_id"], fix["target_name"]) == ("a", "web")
+    # the same open finding again does not add another
+    clock.advance(hours=7)
+    run(r.tick())
+    assert len(fix_rows(world)) == 1
+
+
+def test_a_host_fix_targets_the_host(world, signals):
+    clock = Clock()
+    inv = Investigator([fixed("host", "host")])
+    signals.now = [Signal("disk:host", "disk", "host", "Storage at 93%.")]
+    run(runner(world, inv, clock).tick())
+    (fix,) = fix_rows(world)
+    assert (fix["kind"], fix["target_id"], fix["target_name"]) == ("host", None, "host")
+
+
+def test_a_container_fix_for_a_missing_container_is_skipped(world, signals):
+    clock = Clock()
+    inv = Investigator([fixed("ghost")])
+    signals.now = [RESTART]
+    run(runner(world, inv, clock).tick())
+    assert fix_rows(world) == []

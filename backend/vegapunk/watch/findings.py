@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from vegapunk.db import transaction
+from vegapunk.fixes.store import FixDraft
 from vegapunk.timefmt import z
 
 MAX_TITLE = 120
@@ -34,6 +35,7 @@ class FindingDraft:
     diagnosis: str
     suggested_fix: str
     evidence: tuple[EvidenceLine, ...]
+    fix: FixDraft | None = None
 
 
 @dataclass(frozen=True)

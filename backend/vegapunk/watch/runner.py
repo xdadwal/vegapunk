@@ -23,8 +23,10 @@ from logpose import Agent
 from vegapunk.ai import store
 from vegapunk.ai.operator import Operator, default_make_agent
 from vegapunk.ai.store import AiConfig
+from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.fixes import store as fixes
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.timefmt import z
@@ -342,7 +344,10 @@ class Runner:
             items = [(k, d) for k, d in keyed if not self._review_quiet(conn, k, done)]
             outcome = "finding" if items else "discarded" if len(keyed) < len(drafts) else "nothing"
             if items:
-                findings.store_findings(conn, items, trigger=trigger, now=done)
+                ids = findings.store_findings(conn, items, trigger=trigger, now=done)
+                for finding_id, (_, d) in zip(ids, items, strict=True):
+                    if d.fix is not None:
+                        self._propose(conn, finding_id, d, done)
             findings.finish_investigation(conn, run_id, outcome)
             if focus is None:
                 findings.set_check_error(conn, None)
@@ -350,6 +355,20 @@ class Runner:
         await self._db(finish)
         self._watch_error = None
         return True
+
+    @staticmethod
+    def _propose(conn: sqlite3.Connection, finding_id: int, d: FindingDraft, now: datetime) -> None:
+        target_id = None
+        if d.fix.kind != "host":
+            row = conn.execute(
+                "SELECT id FROM containers WHERE host_id = ? AND name = ? AND removed_at IS NULL "
+                "ORDER BY last_seen_at DESC, first_seen_at DESC, id DESC LIMIT 1",
+                (LOCAL_HOST_ID, d.subject),
+            ).fetchone()
+            if row is None:
+                return  # no container to act on
+            target_id = row["id"]
+        fixes.propose(conn, finding_id, d.fix, target_id=target_id, target_name=d.subject, now=now)
 
     @staticmethod
     def _review_quiet(conn: sqlite3.Connection, key: str, now: datetime) -> bool:
