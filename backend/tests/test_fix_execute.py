@@ -22,6 +22,7 @@ from vegapunk.db import connect
 from vegapunk.fixes import store
 from vegapunk.fixes.execute import NOT_SUPPORTED, OWN_CONTAINER, Executor, ExecutorBusy
 from vegapunk.fixes.store import FixDraft
+from vegapunk.host.actions import CLIENT_TIMEOUT
 from vegapunk.watch.findings import FindingDraft, upsert_finding
 
 KEY = "sk-execute-key-000111222333"
@@ -126,6 +127,7 @@ def test_a_fix_runs_and_records_its_steps(settings, db_path):
     assert "container_action" in [t.name for t in kw["tools"]]
     assert "container_details" in [t.name for t in kw["tools"]]
     assert "Restart `web` and check it is up." in kw["system"]
+    assert kw["tool_timeout"] == CLIENT_TIMEOUT + 20 and kw["tool_timeout"] > CLIENT_TIMEOUT
 
 
 def test_the_executor_does_not_ask_for_structured_output(settings, db_path):
@@ -278,6 +280,7 @@ def test_the_fix_prompt_marks_the_finding_as_data_and_redacts_the_task():
     assert "abcdef123456" not in text and "Restart web;" in text
     assert "container_action" in text and "two or three plain sentences" in text
     assert "`worked`" not in text
+    assert "Call `container_action` once. If it reports an error, check the container" in text
     assert text.index("Web is stuck") < text.index("Restart web;")
 
 

@@ -303,6 +303,7 @@ def test_the_saved_key_and_settings_are_what_the_agent_is_built_with(ready):
     assert "The media stack lives on tank." in kw["system"] and "web" not in kw["system"]
     assert (kw["max_iterations"], kw["max_tokens"], kw["run_timeout"]) == (8, 4096, 180)
     assert kw["tracing"] is None and kw["db_path"] == str(ready.conversations_path)
+    assert "tool_timeout" not in kw
 
 
 def test_settings_changes_apply_to_the_next_answer(ready):

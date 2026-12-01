@@ -381,6 +381,8 @@ result with them (its status, metrics and recent logs) before you decide whether
 report.
 - The fix is carried out only by calling `container_action`. Describing an action does not \
 perform it, and nothing you write changes the container.
+- Call `container_action` once. If it reports an error, check the container with the read \
+tools before trying again, because the action may still have taken effect.
 - Carry out the fix by calling `container_action`, check the result with the read tools, \
 then answer in two or three plain sentences: what you did and whether the container is now \
 as it should be. Write in the first person and plain past tense. Times are UTC on a 12-hour \

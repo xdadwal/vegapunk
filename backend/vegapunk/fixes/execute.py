@@ -40,7 +40,7 @@ from vegapunk.db import connect
 from vegapunk.fixes import store
 from vegapunk.fixes.tools import ACTION_TOOL_NAMES, build_action_tools
 from vegapunk.github.access import RepoAccess
-from vegapunk.host.actions import SUCCESS_SENTENCES, ContainerActions
+from vegapunk.host.actions import CLIENT_TIMEOUT, SUCCESS_SENTENCES, ContainerActions
 from vegapunk.host.docker import DockerHost
 from vegapunk.watch.findings import get_finding
 
@@ -50,6 +50,9 @@ SCRATCH_PREFIX = "vegapunk-check-fix-"  # under the runner's sweep prefix
 MAX_ITERATIONS = 30
 MAX_TOKENS = 4_096
 RUN_TIMEOUT = 600
+# Longer than the Docker client waits, so an action finishes (or fails on Docker's side)
+# before logpose gives up on the tool and the agent retries it.
+TOOL_TIMEOUT = CLIENT_TIMEOUT + 20
 MAX_READS = 20
 MAX_ACTS = 15
 STOP_WAIT = 5.0  # seconds `stop` waits for the run to finish its cleanup
@@ -289,6 +292,7 @@ class Executor:
             run_timeout=RUN_TIMEOUT,
             db_path=db_path,
             session_ttl=None,
+            tool_timeout=TOOL_TIMEOUT,
         )
 
     async def _step(self, fix_id: int, name: str, args: dict, event: ToolResult) -> None:
