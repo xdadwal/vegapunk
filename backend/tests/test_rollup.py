@@ -293,3 +293,22 @@ def test_prune_trims_closed_findings_after_ninety_days_and_keeps_open_ones(conn)
     keys = {r["key"] for r in conn.execute("SELECT key FROM findings")}
     assert keys == {"open-old", "res-new", "rev-new"}
     assert conn.execute("SELECT count(*) FROM finding_evidence").fetchone()[0] == 3
+
+
+def test_prune_drops_fixes_90_days_after_they_end(conn):
+    from vegapunk.fixes import store
+    from vegapunk.watch.findings import FindingDraft, upsert_finding
+
+    ids = {}
+    for name in ("old", "recent", "live"):
+        f = upsert_finding(
+            conn, FindingDraft(name, name, "d", "f", ()), key=name, trigger="watch", now=T
+        )
+        ids[name] = store.propose(
+            conn, f, store.FixDraft("container", "s", "p"), target_id=None, target_name="x", now=T
+        )
+    for name, days in (("old", 91), ("recent", 89)):
+        store.finish(conn, ids[name], "done", "ok", T - timedelta(days=days))
+    prune(conn, T)
+    left = {r[0] for r in conn.execute("SELECT id FROM fixes")}
+    assert left == {ids["recent"], ids["live"]}
