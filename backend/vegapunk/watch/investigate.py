@@ -15,7 +15,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, cast
 
 from logpose import (
     Agent,
@@ -39,7 +39,7 @@ from vegapunk.ai.redact import redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
-from vegapunk.fixes.store import MAX_PROMPT, MAX_SUMMARY, FixDraft
+from vegapunk.fixes.store import MAX_PROMPT, MAX_SUMMARY, FixDraft, Kind
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.timefmt import z
@@ -87,7 +87,7 @@ class InvestigationError(Exception):
 
 
 class ReportedFix(BaseModel):
-    kind: Literal["container", "host", "repository"]
+    kind: str
     summary: str
     prompt: str
 
@@ -332,13 +332,15 @@ def _text(value: str, limit: int) -> str:
 def _fix(item: ReportedFinding) -> FixDraft | None:
     if item.fix is None:
         return None
+    if item.fix.kind not in ("container", "host", "repository"):
+        return None  # a kind we do not know drops the fix, not the report
     summary = _text(item.fix.summary, MAX_SUMMARY)
     prompt = _text(item.fix.prompt, MAX_PROMPT)
     if not summary or not prompt:
         return None
     if item.subject.strip() == HOST and item.fix.kind != "host":
         return None  # a finding about the host can only get a host fix
-    return FixDraft(item.fix.kind, summary, prompt)
+    return FixDraft(cast(Kind, item.fix.kind), summary, prompt)
 
 
 def _drafts(

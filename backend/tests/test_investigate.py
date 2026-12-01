@@ -649,3 +649,12 @@ def test_a_fix_with_an_empty_field_is_dropped(world, field):
     )
     (draft,) = check(world, fake)
     assert draft.fix is None
+
+
+def test_an_unknown_fix_kind_drops_the_fix_not_the_report(world):
+    plan = {"kind": "reboot", "summary": "Do it.", "prompt": "Do it now."}
+    fake = FakeOpenAI(
+        script=[logs_call("web"), answer(finding(lines=["database is locked"], fix_plan=plan))]
+    )
+    (draft,) = check(world, fake)
+    assert draft.fix is None

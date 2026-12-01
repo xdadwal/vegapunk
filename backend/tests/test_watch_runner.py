@@ -1261,3 +1261,18 @@ def test_a_container_fix_for_a_missing_container_is_skipped(world, signals):
     signals.now = [RESTART]
     run(runner(world, inv, clock).tick())
     assert fix_rows(world) == []
+
+
+def test_a_fix_that_cannot_be_stored_keeps_the_finding_and_finishes_the_run(
+    world, signals, monkeypatch
+):
+    def boom(*a, **k):
+        raise RuntimeError("secret container text")
+
+    monkeypatch.setattr("vegapunk.watch.runner.fixes.propose", boom)
+    clock, inv = Clock(), Investigator([fixed("web")])
+    signals.now = [RESTART]
+    run(runner(world, inv, clock).tick())
+    assert len(open_findings(world)) == 1
+    assert fix_rows(world) == []
+    assert outcomes(world) == [("restart_loop:web", "watch", "finding")]

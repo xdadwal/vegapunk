@@ -347,7 +347,11 @@ class Runner:
                 ids = findings.store_findings(conn, items, trigger=trigger, now=done)
                 for finding_id, (_, d) in zip(ids, items, strict=True):
                     if d.fix is not None:
-                        self._propose(conn, finding_id, d, done)
+                        try:
+                            self._propose(conn, finding_id, d, done)
+                        except Exception as exc:
+                            # By type only: the message may hold container text.
+                            log.error("A fix could not be stored: %s", type(exc).__name__)
             findings.finish_investigation(conn, run_id, outcome)
             if focus is None:
                 findings.set_check_error(conn, None)
@@ -358,6 +362,7 @@ class Runner:
 
     @staticmethod
     def _propose(conn: sqlite3.Connection, finding_id: int, d: FindingDraft, now: datetime) -> None:
+        """Store the draft's fix for its finding; a container fix needs the live container."""
         target_id = None
         if d.fix.kind != "host":
             row = conn.execute(
