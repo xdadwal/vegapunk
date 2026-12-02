@@ -17,7 +17,7 @@ from typing import Any, Literal
 Type = Literal["int", "float", "bool", "duration", "str", "int_list"]
 
 _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86_400}
-_DURATION = re.compile(r"\s*(\d{1,9})\s*([smhd])\s*")
+_DURATION = re.compile(r"\s*([0-9]{1,9})\s*([smhd])\s*")
 MAX_LIST = 50
 
 

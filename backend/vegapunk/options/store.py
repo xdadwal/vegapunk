@@ -62,6 +62,8 @@ class OptionStore:
         self._error: str | None = None
         self._seen: tuple[int, int, int] | None = None  # mtime, size, inode of the file read
         self._mtime: int | None = None
+        self._version: str | None = None
+        self._checked = clock()
         self._current = self._build()
         if not self.path.exists():
             write(self.path, {})
@@ -75,12 +77,22 @@ class OptionStore:
             if not raw:
                 continue
             try:
-                found[o.name] = o.coerce(int(raw))
+                seconds = int(raw, 10) if raw.isascii() else None
             except ValueError:
-                seconds = f"from {int(o.min.total_seconds())} to {int(o.max.total_seconds())}"
+                seconds = None
+            if seconds is None:
                 self._env_warnings.append(
-                    f"{o.env} is ignored: it must be a whole number of seconds {seconds}."
+                    f"{o.env} is ignored: it must be a whole number of seconds."
                 )
+                continue
+            lo, hi = int(o.min.total_seconds()), int(o.max.total_seconds())
+            used = min(max(seconds, lo), hi)
+            if used != seconds:
+                # Still locked: the environment overrides the file, so the page must not edit it.
+                self._env_warnings.append(
+                    f"{o.env} is {seconds} seconds; {used} is used, the nearest allowed value."
+                )
+            found[o.name] = o.coerce(used)
         return found
 
     def _build(self) -> Options:
@@ -89,11 +101,21 @@ class OptionStore:
     # --- reading ---------------------------------------------------------------------------
 
     def current(self) -> Options:
-        """The options in effect now. Never raises: a bad file keeps the last good values."""
-        with self._lock:
+        """The options in effect now. Never raises: a bad file keeps the last good values.
+
+        Never waits: while a check isn't due, or a save holds the lock, it returns the values
+        it has (one reference read, which is atomic).
+        """
+        if self._clock() - self._checked < CHECK_EVERY:
+            return self._current
+        if not self._lock.acquire(blocking=False):
+            return self._current
+        try:
             if self._clock() - self._checked >= CHECK_EVERY:
                 self._refresh()
             return self._current
+        finally:
+            self._lock.release()
 
     def _refresh(self, force: bool = False) -> None:
         self._checked = self._clock()
@@ -105,6 +127,7 @@ class OptionStore:
                 st = os.stat(self.path)
             seen = (st.st_mtime_ns, st.st_size, st.st_ino)
             self._mtime = st.st_mtime_ns
+            self._version = "-".join(str(n) for n in seen)
             if seen == self._seen and not force:
                 return
             self._seen = seen
@@ -113,6 +136,7 @@ class OptionStore:
             self._fail(str(e))
             return
         except Exception as e:  # anything else: keep going on the last good values
+            self._seen = None  # and read again at the next check: the cause may be fixed
             self._fail(f"The settings file can't be read ({type(e).__name__}).")
             return
         self._explicit, self._extra = parsed.values, parsed.extra
@@ -132,6 +156,7 @@ class OptionStore:
             return {
                 "path": str(self.path),
                 "mtime": self._mtime,
+                "version": self._version,
                 "error": self._error,
                 "warnings": [*self._env_warnings, *self._warnings],
                 "locked": [name for name in self._env],
@@ -155,8 +180,11 @@ class OptionStore:
 
     # --- writing ---------------------------------------------------------------------------
 
-    def save(self, changes: Mapping[str, object], expected_mtime: int | None) -> Options:
-        """Apply the page's changes to the file and return the new options."""
+    def save(self, changes: Mapping[str, object], expected_version: str | None) -> Options:
+        """Apply the page's changes to the file and return the new options.
+
+        `expected_version` is the `version` from `status()` the page loaded; None skips the check.
+        """
         by_name = {o.name: o for o in OPTIONS}
         errors: dict[str, str] = {}
         clean: dict[str, Any] = {}
@@ -184,7 +212,7 @@ class OptionStore:
                     f"The settings file has an error, so it can't be saved: {self._error} "
                     "Fix the file, or replace it with the page's values."
                 )
-            if expected_mtime is not None and expected_mtime != self._mtime:
+            if expected_version is not None and expected_version != self._version:
                 raise StaleFile()
             explicit = dict(self._explicit)
             for name, value in clean.items():
@@ -197,8 +225,14 @@ class OptionStore:
             return self._current
 
     def overwrite(self) -> Options:
-        """Write the values in effect over the file, mending a file with an error."""
+        """Write the values in effect over the file, mending a file with an error.
+
+        A file that was fixed by hand meanwhile is left alone.
+        """
         with self._lock:
+            self._refresh()
+            if self._error is None:
+                return self._current
             write(self.path, self._explicit, self._extra)
             self._refresh(force=True)
             return self._current

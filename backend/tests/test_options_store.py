@@ -47,6 +47,8 @@ def test_creates_the_file_with_every_default_commented(path, clock):
     s = store.status()
     assert s["path"] == str(path)
     assert s["mtime"] == path.stat().st_mtime_ns
+    st = path.stat()
+    assert s["version"] == f"{st.st_mtime_ns}-{st.st_size}-{st.st_ino}"
     assert (s["error"], s["warnings"], s["locked"]) == (None, [], [])
     daily = next(o for o in s["options"] if o["key"] == "investigations.daily_cap")
     assert daily["value"] == 20 and daily["default"] == 20 and daily["locked"] is False
@@ -133,7 +135,7 @@ def test_unknown_keys_are_warned_and_kept_on_save(path, clock):
         "Line 2: chat.mystery isn't a Vegapunk setting. It is kept but not used.",
         "Line 4: future isn't a Vegapunk setting. It is kept but not used.",
     ]
-    store.save({"chat.max_steps": 7}, store.status()["mtime"])
+    store.save({"chat.max_steps": 7}, store.status()["version"])
     text = path.read_text()
     assert 'mystery = "kept"' in text and "[future]" in text and "thing = [1, 2]" in text
     assert text.index("mystery") < text.index("[future]")
@@ -145,7 +147,7 @@ def test_save_writes_only_the_values_that_differ(path, clock):
     store = make(path, clock)
     new = store.save(
         {"investigations.daily_cap": 5, "investigations.cooldown": "2h", "rules.coverage": 1},
-        store.status()["mtime"],
+        store.status()["version"],
     )
     assert new.investigations.daily_cap == 5
     assert new.investigations.cooldown == timedelta(hours=2)
@@ -155,7 +157,7 @@ def test_save_writes_only_the_values_that_differ(path, clock):
     assert "\ndaily_cap = 5\n" in text and '\ncooldown = "2h"\n' in text
     assert "\ncoverage = 1.0\n" in text
     # back to the default: commented out again
-    store.save({"investigations.daily_cap": 20}, store.status()["mtime"])
+    store.save({"investigations.daily_cap": 20}, store.status()["version"])
     text = path.read_text()
     assert "\n# daily_cap = 20\n" in text and "\ndaily_cap" not in text
     assert '\ncooldown = "2h"\n' in text
@@ -173,7 +175,7 @@ def test_save_rejects_wrong_values_and_writes_nothing(path, clock):
                 "chat.nothing": 1,
                 "investigations.cooldown": "soon",
             },
-            store.status()["mtime"],
+            store.status()["version"],
         )
     assert set(e.value.errors) == {
         "investigations.daily_cap",
@@ -189,7 +191,7 @@ def test_save_rejects_wrong_values_and_writes_nothing(path, clock):
 
 def test_a_stale_save_is_refused(path, clock):
     store = make(path, clock)
-    opened = store.status()["mtime"]
+    opened = store.status()["version"]
     hand_edit(path, "[chat]\nmax_steps = 3\n")
     with pytest.raises(StaleFile) as e:
         store.save({"chat.max_lookups": 4}, opened)
@@ -197,11 +199,11 @@ def test_a_stale_save_is_refused(path, clock):
     assert path.read_text() == "[chat]\nmax_steps = 3\n"
     # the refused save still noticed the change
     assert store.current().chat.max_steps == 3
-    store.save({"chat.max_lookups": 4}, store.status()["mtime"])
+    store.save({"chat.max_lookups": 4}, store.status()["version"])
     assert (store.current().chat.max_steps, store.current().chat.max_lookups) == (3, 4)
 
 
-def test_save_without_an_mtime_skips_the_check(path, clock):
+def test_save_without_a_version_skips_the_check(path, clock):
     store = make(path, clock)
     hand_edit(path, "[chat]\nmax_steps = 3\n")
     o = store.save({"chat.max_lookups": 4}, None)
@@ -210,10 +212,10 @@ def test_save_without_an_mtime_skips_the_check(path, clock):
 
 def test_save_is_refused_while_the_file_is_broken_until_overwritten(path, clock):
     store = make(path, clock)
-    store.save({"chat.max_steps": 4}, store.status()["mtime"])
+    store.save({"chat.max_steps": 4}, store.status()["version"])
     hand_edit(path, "[chat\n")
     with pytest.raises(BrokenFile) as e:
-        store.save({"chat.max_lookups": 4}, store.status()["mtime"])
+        store.save({"chat.max_lookups": 4}, store.status()["version"])
     assert isinstance(e.value, StaleFile)
     assert "Line 1" in str(e.value)
     assert path.read_text() == "[chat\n"
@@ -242,12 +244,12 @@ def test_environment_wins_and_locks_capture_interval(path, clock):
     interval = next(o for o in s["options"] if o["key"] == "capture.interval")
     assert interval["locked"] is True and interval["value"] == 5
     with pytest.raises(InvalidOptions) as e:
-        store.save({"capture.interval": "30s"}, s["mtime"])
+        store.save({"capture.interval": "30s"}, s["version"])
     assert e.value.errors == {
         "capture.interval": "Set by VEGAPUNK_CAPTURE_INTERVAL in the environment. Change it there."
     }
     # sending the value it already has is not a change
-    store.save({"capture.interval": 5, "chat.max_steps": 9}, s["mtime"])
+    store.save({"capture.interval": 5, "chat.max_steps": 9}, s["version"])
     assert 'interval = "1m"' in path.read_text()
     assert store.current().capture.interval == timedelta(seconds=5)
 
@@ -259,18 +261,33 @@ def test_without_the_environment_the_file_sets_capture_interval(path, clock):
     assert store.status()["locked"] == []
 
 
-def test_a_bad_environment_value_is_ignored_with_a_warning(path, clock):
-    store = make(path, clock, env={"VEGAPUNK_CAPTURE_INTERVAL": "0"})
+def test_an_environment_value_that_is_not_a_number_is_ignored(path, clock):
+    store = make(path, clock, env={"VEGAPUNK_CAPTURE_INTERVAL": "soon"})
     assert store.current().capture.interval == timedelta(seconds=15)
     assert store.status()["locked"] == []
     assert store.status()["warnings"] == [
-        "VEGAPUNK_CAPTURE_INTERVAL is ignored: it must be a whole number of seconds from 1 to 3600."
+        "VEGAPUNK_CAPTURE_INTERVAL is ignored: it must be a whole number of seconds."
     ]
+
+
+@pytest.mark.parametrize(("raw", "seconds", "bound"), [("7200", 3600, "3600"), ("0", 1, "1")])
+def test_an_environment_value_out_of_bounds_is_clamped_and_still_locked(
+    path, clock, raw, seconds, bound
+):
+    store = make(path, clock, env={"VEGAPUNK_CAPTURE_INTERVAL": raw})
+    assert store.current().capture.interval == timedelta(seconds=seconds)
+    s = store.status()
+    assert s["locked"] == ["capture.interval"]
+    assert s["warnings"] == [
+        f"VEGAPUNK_CAPTURE_INTERVAL is {raw} seconds; {bound} is used, the nearest allowed value."
+    ]
+    with pytest.raises(InvalidOptions):
+        store.save({"capture.interval": "30s"}, s["version"])
 
 
 def test_the_write_is_atomic(path, clock, monkeypatch):
     store = make(path, clock)
-    store.save({"chat.max_steps": 4}, store.status()["mtime"])
+    store.save({"chat.max_steps": 4}, store.status()["version"])
     before = path.read_text()
 
     def fail(src, dst):
@@ -278,7 +295,7 @@ def test_the_write_is_atomic(path, clock, monkeypatch):
 
     monkeypatch.setattr(os, "replace", fail)
     with pytest.raises(OSError):
-        store.save({"chat.max_steps": 5}, store.status()["mtime"])
+        store.save({"chat.max_steps": 5}, store.status()["version"])
     assert path.read_text() == before
     assert sorted(p.name for p in path.parent.iterdir()) == ["vegapunk.toml"]
     assert store.current().chat.max_steps == 4
@@ -286,7 +303,7 @@ def test_the_write_is_atomic(path, clock, monkeypatch):
 
 def test_a_deleted_file_is_written_again_with_the_defaults(path, clock):
     store = make(path, clock)
-    store.save({"chat.max_steps": 4}, store.status()["mtime"])
+    store.save({"chat.max_steps": 4}, store.status()["version"])
     path.unlink()
     clock.now += 3
     assert store.current() == Options.defaults()
@@ -295,7 +312,7 @@ def test_a_deleted_file_is_written_again_with_the_defaults(path, clock):
 
 def test_an_unreadable_file_keeps_the_last_good_values(path, clock, monkeypatch):
     store = make(path, clock)
-    store.save({"chat.max_steps": 4}, store.status()["mtime"])
+    store.save({"chat.max_steps": 4}, store.status()["version"])
     from vegapunk.options import store as module
 
     def boom(*a, **k):
@@ -339,3 +356,82 @@ def test_concurrent_saves_do_not_lose_updates(path, clock):
     assert errors == []
     o = store.current()
     assert all(o[k] == 2 for k in keys)
+
+
+def test_a_slow_save_does_not_block_readers(path, clock, monkeypatch):
+    store = make(path, clock)
+    from vegapunk.options import store as module
+
+    real_write = module.write
+    inside, release = threading.Event(), threading.Event()
+
+    def slow_write(*a, **k):
+        inside.set()
+        assert release.wait(5)
+        real_write(*a, **k)
+
+    monkeypatch.setattr(module, "write", slow_write)
+    saver = threading.Thread(target=store.save, args=({"chat.max_steps": 4}, None))
+    saver.start()
+    try:
+        assert inside.wait(5)
+        got = []
+        clock.now += 3  # a check is due, but the save holds the lock
+        reader = threading.Thread(target=lambda: got.append(store.current()))
+        reader.start()
+        reader.join(1)
+        assert not reader.is_alive()
+        assert got == [Options.defaults()]
+        clock.now += 0.5  # not due: no lock wanted at all
+        assert store.current() == Options.defaults()
+    finally:
+        release.set()
+        saver.join(5)
+    clock.now += 3
+    assert store.current().chat.max_steps == 4
+
+
+def test_a_read_error_clears_once_the_file_can_be_read(path, clock, monkeypatch):
+    store = make(path, clock)
+    from vegapunk.options import store as module
+
+    real_read = module.read
+    failing = [True]
+
+    def flaky(*a, **k):
+        if failing[0]:
+            raise PermissionError("denied")
+        return real_read(*a, **k)
+
+    monkeypatch.setattr(module, "read", flaky)
+    hand_edit(path, "[chat]\nmax_steps = 5\n")
+    clock.now += 3
+    assert store.current().chat.max_steps == 8
+    assert store.status()["error"]
+    failing[0] = False  # permissions fixed; the file itself did not change
+    clock.now += 3
+    assert store.current().chat.max_steps == 5
+    assert store.status()["error"] is None
+
+
+def test_overwrite_leaves_a_file_fixed_by_hand_alone(path, clock):
+    store = make(path, clock)
+    hand_edit(path, "[chat\n")
+    clock.now += 3
+    store.current()
+    assert store.status()["error"]
+    hand_edit(path, "[chat]\nmax_steps = 6\n")  # fixed within the 2 seconds
+    o = store.overwrite()
+    assert o.chat.max_steps == 6
+    assert path.read_text() == "[chat]\nmax_steps = 6\n"
+
+
+def test_an_edit_that_keeps_the_mtime_is_still_stale(path, clock):
+    store = make(path, clock)
+    opened = store.status()["version"]
+    st = path.stat()
+    path.write_text(path.read_text() + "\n# a note\n")
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert path.stat().st_mtime_ns == st.st_mtime_ns
+    with pytest.raises(StaleFile):
+        store.save({"chat.max_steps": 4}, opened)

@@ -213,7 +213,9 @@ def test_parse_duration(text, seconds):
     assert parse_duration(text) == timedelta(seconds=seconds)
 
 
-@pytest.mark.parametrize("text", ["", "6", "6x", "-5s", "1.5h", "h", True, 1.5, None, [], "6hh"])
+@pytest.mark.parametrize(
+    "text", ["", "6", "6x", "-5s", "1.5h", "h", "١٥s", "１５s", True, 1.5, None, [], "6hh"]
+)
 def test_parse_duration_rejects(text):
     with pytest.raises(ValueError):
         parse_duration(text)
