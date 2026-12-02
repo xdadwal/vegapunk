@@ -83,7 +83,7 @@ describe('Toast', () => {
   it('pauses while focus is in the stack', () => {
     setup()
     act(() => void handle.api!.show({ title: 'Check started' }))
-    fireEvent.focus(screen.getByRole('button', { name: 'Dismiss' }))
+    fireEvent.focus(screen.getByRole('button', { name: 'Dismiss notification' }))
     act(() => void vi.advanceTimersByTime(10_000))
     expect(stack()).toHaveTextContent('Check started')
   })
@@ -105,7 +105,18 @@ describe('Toast', () => {
     expect(stack()).toHaveTextContent('Ran 3')
   })
 
-  it('closes on Dismiss and on dismiss(id), calling onDismiss', () => {
+  it('moves a replaced toast to the newest place', () => {
+    setup()
+    act(() => {
+      handle.api!.show({ id: 'a', tone: 'warning', title: 'A' })
+      handle.api!.show({ id: 'b', tone: 'warning', title: 'B' })
+      handle.api!.show({ id: 'a', tone: 'warning', title: 'A again' })
+    })
+    const titles = Array.from(stack()!.querySelectorAll('.vp-toast-title')).map((t) => t.textContent)
+    expect(titles).toEqual(['B', 'A again'])
+  })
+
+  it('closes on dismiss(id) quietly, and on Dismiss calling onDismiss', () => {
     setup()
     const onDismiss = vi.fn()
     let id = ''
@@ -114,15 +125,20 @@ describe('Toast', () => {
       handle.api!.show({ tone: 'danger', title: 'Two' })
     })
     act(() => handle.api!.dismiss(id))
+    expect(onDismiss).not.toHaveBeenCalled()
+    expect(stack()).not.toHaveTextContent('One')
+    act(() => void handle.api!.show({ tone: 'danger', title: 'Two', id: 'two', onDismiss }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss notification' })[1])
     expect(onDismiss).toHaveBeenCalledOnce()
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }))
     expect(stack()).toBeNull()
   })
 
-  it('runs its one action and closes', () => {
+  it('runs its one action (a secondary button) and closes', () => {
     setup()
     const onClick = vi.fn()
     act(() => void handle.api!.show({ tone: 'danger', title: 'Fix failed', action: { label: 'View', onClick } }))
+    expect(screen.getByRole('button', { name: 'View' })).toHaveClass('vp-btn-secondary', 'vp-btn-sm')
     fireEvent.click(screen.getByRole('button', { name: 'View' }))
     expect(onClick).toHaveBeenCalledOnce()
     expect(stack()).toBeNull()

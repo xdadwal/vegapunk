@@ -56,9 +56,9 @@ export function LogView({
 
   return (
     <div className={cx('vp-log', className)}>
-      {(title || toolbar) && (
+      {title && (
         <div className="vp-log-head">
-          <span>{title}</span>
+          <span className="vp-mono">{title}</span>
           {toolbar && <div className="vp-row">{toolbar}</div>}
         </div>
       )}
@@ -67,7 +67,8 @@ export function LogView({
         className="vp-log-body vp-mono"
         style={{ maxHeight: height }}
         tabIndex={0}
-        role="region"
+        role="log"
+        aria-live={follow ? 'polite' : 'off'}
         aria-label={title ?? 'Output'}
       >
         {dropped > 0 && (

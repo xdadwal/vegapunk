@@ -40,17 +40,18 @@ export function Slider({
   const hintId = `${fieldId}-hint`
   const [own, setOwn] = useState(defaultValue ?? min)
   const current = value ?? own
-  const text = `${current}${unit}`
+  const fmt = (n: number) => `${n.toLocaleString('en-US')}${unit}`
+  const text = fmt(current)
 
   return (
-    <div className={cx('vp-field', disabled && 'vp-slider-disabled', className)}>
+    <div className={cx('vp-field', 'vp-slider-field', disabled && 'vp-slider-disabled', className)}>
       <div className="vp-slider-head">
         <label className="vp-label" htmlFor={fieldId}>
           {label}
         </label>
-        <output className="vp-slider-value" htmlFor={fieldId} aria-hidden="true">
+        <span className="vp-slider-value" aria-hidden="true">
           {text}
-        </output>
+        </span>
       </div>
       <input
         id={fieldId}
@@ -70,8 +71,8 @@ export function Slider({
         }}
       />
       <div className="vp-slider-scale" aria-hidden="true">
-        <span>{`${min}${unit}`}</span>
-        <span>{`${max}${unit}`}</span>
+        <span>{fmt(min)}</span>
+        <span>{fmt(max)}</span>
       </div>
       {hint && (
         <div id={hintId} className="vp-hint">

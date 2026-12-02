@@ -36,70 +36,59 @@ export function Skeleton({
   label = 'Loading',
   className,
 }: Props) {
-  let shapes
-  if (variant === 'host') {
-    shapes = (
-      <div className="vp-grid">
-        {times(count).map((i) => (
-          <div key={i} className="vp-card vp-host vp-skel-card">
-            <div className="vp-host-head">
-              <div className="vp-skel-col">
-                <Bone width={120} height={16} />
-                <Bone width={160} height={12} />
-              </div>
-              <Bone className="vp-bone-pill" width={64} height={22} />
+  const items = times(count).map((i) => {
+    if (variant === 'host') {
+      return (
+        <div key={i} className="vp-card vp-host vp-skel-card">
+          <div className="vp-host-head">
+            <div className="vp-skel-col">
+              <Bone width={96} height={14} />
+              <Bone width={160} height={10} />
             </div>
-            <div className="vp-host-metrics">
-              <Bone width="100%" height={4} />
-              <Bone width="100%" height={4} />
-            </div>
-            <div className="vp-host-foot">
-              <Bone width={80} height={12} />
-              <Bone width={56} height={12} />
-            </div>
+            <Bone className="vp-bone-pill" width={64} height={22} />
           </div>
-        ))}
-      </div>
-    )
-  } else if (variant === 'service') {
-    shapes = (
-      <div className="vp-list">
-        {times(count).map((i) => (
-          <div key={i} className="vp-service">
-            <div className="vp-service-main vp-skel-col">
-              <Bone width={140} height={14} />
-              <Bone width={200} height={12} />
-            </div>
-            <Bone className="vp-bone-pill vp-bone-right" width={64} height={22} />
+          <div className="vp-skel-col">
+            <Bone width="100%" height={10} />
+            <Bone width="100%" height={4} />
+            <Bone width="100%" height={10} />
+            <Bone width="100%" height={4} />
           </div>
-        ))}
-      </div>
-    )
-  } else if (variant === 'block') {
-    shapes = (
-      <div className="vp-skel-col">
-        {times(count).map((i) => (
-          <Bone key={i} className="vp-bone-block" width={width ?? '100%'} height={height} />
-        ))}
-      </div>
-    )
-  } else {
-    shapes = (
-      <div className="vp-skel-col">
-        {times(count).map((i) => (
-          <div key={i} className="vp-skel-col vp-skel-text" style={{ width }}>
-            {times(lines).map((n) => (
-              <Bone key={n} width={n === lines - 1 ? '60%' : '100%'} height={12} />
-            ))}
+          <div className="vp-host-foot">
+            <Bone width={72} height={10} />
+            <Bone width={64} height={10} />
           </div>
+        </div>
+      )
+    }
+    if (variant === 'service') {
+      return (
+        <div key={i} className="vp-service">
+          <div className="vp-service-main vp-skel-col">
+            <Bone width={120} height={12} />
+            <Bone width={96} height={10} />
+          </div>
+          <Bone className="vp-bone-pill" width={64} height={22} />
+        </div>
+      )
+    }
+    if (variant === 'block') {
+      return <Bone key={i} className="vp-bone-block" width={width ?? '100%'} height={height} />
+    }
+    return (
+      <div key={i} className="vp-skel-col vp-skel-text">
+        {times(lines).map((n) => (
+          <Bone key={n} width={n === lines - 1 && lines > 1 ? '60%' : (width ?? '100%')} height={10} />
         ))}
       </div>
     )
-  }
+  })
+  const wrap = variant === 'host' ? 'vp-grid' : variant === 'service' ? 'vp-list' : 'vp-skel-col'
   return (
     <div className={className} aria-busy="true">
       <span className="vp-sr-only">{label}</span>
-      <div aria-hidden="true">{shapes}</div>
+      <div className={cx('vp-skeleton', wrap)} aria-hidden="true">
+        {items}
+      </div>
     </div>
   )
 }

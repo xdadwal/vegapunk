@@ -14,11 +14,14 @@ describe('LogView', () => {
     expect(container.querySelector('b, img')).toBeNull()
   })
 
-  it('names the source in the header and the scrolling region, with the toolbar beside it', () => {
-    render(
+  it('names the source in the header and the log, with the toolbar beside it', () => {
+    const { container } = render(
       <LogView title="docker logs web · times in UTC" toolbar={<button type="button">Pause</button>} lines={['a']} />,
     )
-    expect(screen.getByRole('region', { name: 'docker logs web · times in UTC' })).toHaveClass('vp-log-body', 'vp-mono')
+    const body = screen.getByRole('log', { name: 'docker logs web · times in UTC' })
+    expect(body).toHaveClass('vp-log-body', 'vp-mono')
+    expect(body).toHaveAttribute('aria-live', 'polite')
+    expect(container.querySelector('.vp-log-head > span.vp-mono')).toHaveTextContent('docker logs web · times in UTC')
     expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument()
   })
 
@@ -59,12 +62,18 @@ describe('LogView', () => {
 
   it('follows the newest line, and stays put when follow is off', () => {
     const { rerender } = render(<LogView title="out" lines={['a']} />)
-    const body = screen.getByRole('region', { name: 'out' })
+    const body = screen.getByRole('log', { name: 'out' })
     Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 500 })
     rerender(<LogView title="out" lines={['a', 'b']} />)
     expect(body.scrollTop).toBe(500)
     body.scrollTop = 10
     rerender(<LogView title="out" lines={['a', 'b', 'c']} follow={false} />)
     expect(body.scrollTop).toBe(10)
+    expect(body).toHaveAttribute('aria-live', 'off')
+  })
+
+  it('has no header without a title', () => {
+    const { container } = render(<LogView lines={['a']} toolbar={<button type="button">Pause</button>} />)
+    expect(container.querySelector('.vp-log-head')).toBeNull()
   })
 })

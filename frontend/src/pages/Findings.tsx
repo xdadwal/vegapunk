@@ -222,7 +222,13 @@ export default function Findings() {
                   <FindingRow key={f.id} finding={f} />
                 ))}
               </div>
-              <Pagination page={current} pageSize={PAGE_SIZE} total={shown.length} noun="finding" onPage={setPage} />
+              <Pagination
+                page={current}
+                pageSize={PAGE_SIZE}
+                total={shown.length}
+                itemLabel="findings"
+                onPageChange={setPage}
+              />
             </>
           )}
         </>

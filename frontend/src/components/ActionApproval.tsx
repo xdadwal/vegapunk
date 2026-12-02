@@ -1,5 +1,5 @@
 import { ShieldCheck, X } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import type { ReactNode } from 'react'
 
 import { Alert } from './Alert'
@@ -60,28 +60,40 @@ export function ActionApproval({
 }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const previous = useRef(state)
+  const titleId = useId()
 
   // When the action finishes, focus moves to the result so keyboard users hear it.
   useEffect(() => {
-    const was = previous.current
+    if (previous.current === 'running' && (state === 'done' || state === 'failed')) root.current?.focus()
     previous.current = state
-    if ((state === 'done' || state === 'failed') && (was === 'pending' || was === 'running')) {
-      root.current?.focus()
-    }
   }, [state])
 
-  let body: ReactNode
+  const wrap = (stateClass: string, content: ReactNode) => (
+    <div
+      ref={root}
+      tabIndex={-1}
+      role="group"
+      aria-labelledby={titleId}
+      className={cx('vp-approval', stateClass, className)}
+    >
+      {content}
+    </div>
+  )
+
   if (state === 'done') {
-    body = (
-      <Alert tone="success" title={result ?? actionLabel}>
+    return wrap(
+      'vp-approval-result',
+      <Alert tone="success" title={<span id={titleId}>{result ?? actionLabel}</span>}>
         {resultDetail}
-      </Alert>
+      </Alert>,
     )
-  } else if (state === 'failed') {
-    body = (
+  }
+  if (state === 'failed') {
+    return wrap(
+      'vp-approval-result',
       <Alert
         tone="danger"
-        title={error ?? 'It did not work.'}
+        title={<span id={titleId}>{error ?? 'That didn’t work'}</span>}
         action={
           onApprove && (
             <Button size="sm" onClick={onApprove}>
@@ -91,42 +103,40 @@ export function ActionApproval({
         }
       >
         {errorDetail}
-      </Alert>
-    )
-  } else if (state === 'dismissed') {
-    body = (
-      <p className="vp-approval-line">
-        <Icon icon={X} />
-        {dismissedText}
-      </p>
-    )
-  } else {
-    const running = state === 'running'
-    body = (
-      <div className="vp-approval-pending">
-        <h3 className="vp-approval-title">{title}</h3>
-        {children && <div className="vp-approval-body">{children}</div>}
-        {reason && (
-          <p className="vp-approval-reason">
-            <Icon icon={ShieldCheck} />
-            {reason}
-          </p>
-        )}
-        <div className="vp-approval-actions">
-          <Button variant={destructive ? 'danger' : 'primary'} size="sm" loading={running} onClick={onApprove}>
-            {running ? (runningLabel ?? actionLabel) : actionLabel}
-          </Button>
-          <Button variant="ghost" size="sm" disabled={running} onClick={onDismiss}>
-            {dismissLabel}
-          </Button>
-        </div>
-      </div>
+      </Alert>,
     )
   }
-
-  return (
-    <div ref={root} className={cx('vp-approval', className)} tabIndex={-1}>
-      {body}
-    </div>
+  if (state === 'dismissed') {
+    return wrap(
+      'vp-approval-dismissed',
+      <p id={titleId} className="vp-approval-line">
+        <Icon icon={X} size={14} className="vp-icon vp-icon-muted" />
+        {dismissedText}
+      </p>,
+    )
+  }
+  const running = state === 'running'
+  return wrap(
+    'vp-approval-pending',
+    <>
+      <h3 id={titleId} className="vp-approval-title">
+        {title}
+      </h3>
+      {children && <div className="vp-approval-body">{children}</div>}
+      {reason && (
+        <p className="vp-approval-reason">
+          <Icon icon={ShieldCheck} size={14} className="vp-icon" />
+          {reason}
+        </p>
+      )}
+      <div className="vp-approval-actions">
+        <Button variant={destructive ? 'danger' : 'primary'} loading={running} onClick={onApprove}>
+          {running ? (runningLabel ?? actionLabel) : actionLabel}
+        </Button>
+        <Button variant="ghost" disabled={running} onClick={onDismiss}>
+          {dismissLabel}
+        </Button>
+      </div>
+    </>,
   )
 }

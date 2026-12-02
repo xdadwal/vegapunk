@@ -15,12 +15,12 @@ describe('ActionApproval', () => {
     const user = userEvent.setup()
     const onApprove = vi.fn()
     const onDismiss = vi.fn()
-    const { container } = render(
+    render(
       <ActionApproval {...base} onApprove={onApprove} onDismiss={onDismiss}>
         It is unavailable for about 10 seconds.
       </ActionApproval>,
     )
-    expect(container.querySelector('.vp-approval-pending')).not.toBeNull()
+    expect(screen.getByRole('group', { name: 'Restart web?' })).toHaveClass('vp-approval', 'vp-approval-pending')
     expect(screen.getByRole('heading', { name: 'Restart web?' })).toHaveClass('vp-approval-title')
     expect(screen.getByText('It is unavailable for about 10 seconds.')).toHaveClass('vp-approval-body')
     expect(screen.getByText('Fixes always ask first.')).toHaveClass('vp-approval-reason')
@@ -62,7 +62,7 @@ describe('ActionApproval', () => {
   it('says what went wrong and offers Try again when it fails', async () => {
     const user = userEvent.setup()
     const onApprove = vi.fn()
-    const { rerender, container } = render(<ActionApproval {...base} onApprove={onApprove} />)
+    const { rerender, container } = render(<ActionApproval {...base} onApprove={onApprove} state="running" />)
     rerender(
       <ActionApproval
         {...base}
@@ -79,13 +79,30 @@ describe('ActionApproval', () => {
     expect(onApprove).toHaveBeenCalledOnce()
   })
 
-  it('does not take focus when first shown finished', () => {
-    const { container } = render(<ActionApproval {...base} state="done" result="Restarted web" />)
+  it('takes focus only when it was running, not when shown finished or answered from pending', () => {
+    const { container, rerender } = render(<ActionApproval {...base} state="done" result="Restarted web" />)
     expect(container.firstChild).not.toHaveFocus()
+    rerender(<ActionApproval {...base} />)
+    rerender(<ActionApproval {...base} state="failed" />)
+    expect(container.firstChild).not.toHaveFocus()
+  })
+
+  it('names the group by its result, with the default error', () => {
+    const { rerender } = render(<ActionApproval {...base} state="done" result="Restarted web" />)
+    expect(screen.getByRole('group', { name: 'Restarted web' })).toHaveClass('vp-approval-result')
+    rerender(<ActionApproval {...base} state="failed" />)
+    expect(screen.getByRole('group', { name: 'That didn’t work' })).toHaveClass('vp-approval-result')
+  })
+
+  it('keeps running as the pending card with the running class', () => {
+    render(<ActionApproval {...base} state="running" />)
+    expect(screen.getByRole('group')).toHaveClass('vp-approval-pending')
+    expect(screen.getByRole('button', { name: 'Restarting…' })).not.toHaveClass('vp-btn-sm')
   })
 
   it('is one plain line when dismissed', () => {
     const { container } = render(<ActionApproval {...base} state="dismissed" />)
+    expect(screen.getByRole('group', { name: 'Not now. The finding stays open.' })).toHaveClass('vp-approval-dismissed')
     expect(screen.getByText('Not now. The finding stays open.')).toHaveClass('vp-approval-line')
     expect(container.querySelector('button')).toBeNull()
   })

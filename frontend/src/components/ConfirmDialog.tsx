@@ -17,7 +17,7 @@ type Props = {
   tone?: 'danger' | 'primary'
   /** If set, the person must type this exact text before confirming. */
   confirmText?: string
-  /** Disables confirming while the action runs. */
+  /** Disables the confirm button while the action runs. */
   busy?: boolean
   onConfirm: () => void
   /** Called on Cancel, Escape and a click outside. */
@@ -51,19 +51,27 @@ function OpenDialog({
   const [entry, setEntry] = useState('')
   const matches = confirmText === undefined || entry === confirmText
 
+  const cancelNow = useRef(onCancel)
+  useEffect(() => {
+    cancelNow.current = onCancel
+  })
+
   // Focus starts on the typed field, else on Cancel, and goes back where it was on close.
+  // Escape cancels wherever focus is.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
     ;(typed.current ?? cancel.current)?.focus()
-    return () => before?.focus?.()
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') cancelNow.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      before?.focus?.()
+    }
   }, [])
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape') {
-      event.stopPropagation()
-      onCancel()
-      return
-    }
     if (event.key !== 'Tab' || !dialog.current) return
     // Keep Tab inside the dialog.
     const items = Array.from(dialog.current.querySelectorAll<HTMLElement>(FOCUSABLE))
@@ -89,6 +97,7 @@ function OpenDialog({
       <div
         ref={dialog}
         className="vp-dialog"
+        tabIndex={-1}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -118,10 +127,10 @@ function OpenDialog({
           />
         )}
         <div className="vp-dialog-actions">
-          <Button ref={cancel} onClick={onCancel}>
+          <Button ref={cancel} variant="ghost" onClick={onCancel}>
             {cancelLabel}
           </Button>
-          <Button variant={tone} loading={busy} disabled={!matches} onClick={onConfirm}>
+          <Button variant={tone} disabled={!matches || busy} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </div>

@@ -20,4 +20,13 @@ describe('Switch', () => {
     expect(screen.getByRole('switch')).toBeChecked()
     expect(screen.getByRole('switch')).toBeDisabled()
   })
+
+  it('uses the design system markup, with the hint under the label as the description', () => {
+    const { container } = render(<Switch label="Watch" hint="Looks into signals." checked onChange={() => {}} />)
+    const sw = screen.getByRole('switch', { name: 'Watch' })
+    expect(sw).toHaveClass('vp-switch', 'vp-switch-on')
+    expect(sw).toHaveAccessibleDescription('Looks into signals.')
+    expect(container.firstChild).toHaveClass('vp-switch-field')
+    expect(container.querySelector('.vp-switch-text > .vp-hint')).toHaveTextContent('Looks into signals.')
+  })
 })

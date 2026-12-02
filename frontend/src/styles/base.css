@@ -71,20 +71,8 @@ body {
   opacity: 0.5;
 }
 
-/* A switch with a line under it saying what it does. The line starts under the label, past
-   the switch itself (36px wide, then the gap). */
-.vp-root .vp-switch-block {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.vp-root .vp-switch-hint {
-  padding-left: calc(36px + var(--space-3));
-}
-
-.vp-root .vp-switch-block:has(.vp-switch:disabled) .vp-label,
-.vp-root .vp-switch-block:has(.vp-switch:disabled) .vp-hint {
+/* A switch that cannot be flipped is greyed with its label and hint, like any other field. */
+.vp-root .vp-switch-field:has(.vp-switch:disabled) .vp-switch-text {
   opacity: 0.5;
 }
 

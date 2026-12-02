@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 
@@ -47,6 +47,15 @@ describe('ConfirmDialog', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(opener).toHaveFocus()
+  })
+
+  it('cancels on Escape even when focus has left the dialog', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'Stop…' }))
+    ;(document.activeElement as HTMLElement).blur()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('cancels on a click outside but not on a click inside', async () => {
@@ -102,7 +111,7 @@ describe('ConfirmDialog', () => {
     )
     const confirm = screen.getByRole('button', { name: 'Restarting…' })
     expect(confirm).toBeDisabled()
-    expect(confirm).toHaveAttribute('aria-busy', 'true')
     expect(confirm).toHaveClass('vp-btn-primary')
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass('vp-btn-ghost')
   })
 })

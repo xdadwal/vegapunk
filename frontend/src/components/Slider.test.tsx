@@ -39,9 +39,15 @@ describe('Slider', () => {
     expect(screen.getByText('40 GB')).toBeInTheDocument()
   })
 
+  it('formats numbers with separators', () => {
+    render(<Slider label="Log size" value={1500} max={10000} unit=" MB" onChange={() => {}} />)
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '1,500 MB')
+    expect(screen.getByText('10,000 MB')).toBeInTheDocument()
+  })
+
   it('can be disabled, greyed as a whole', () => {
     const { container } = render(<Slider label="Fixed" value={5} disabled hint="Set in the settings file." />)
     expect(screen.getByRole('slider')).toBeDisabled()
-    expect(container.firstChild).toHaveClass('vp-field', 'vp-slider-disabled')
+    expect(container.firstChild).toHaveClass('vp-field', 'vp-slider-field', 'vp-slider-disabled')
   })
 })

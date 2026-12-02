@@ -69,7 +69,6 @@ export function Toast({
         <div className="vp-toast-action">
           <Button
             size="sm"
-            variant="ghost"
             onClick={() => {
               action.onClick()
               onDismiss?.()
@@ -80,8 +79,8 @@ export function Toast({
         </div>
       )}
       {onDismiss && (
-        <button type="button" className="vp-toast-close" aria-label="Dismiss" onClick={onDismiss}>
-          <Icon icon={X} />
+        <button type="button" className="vp-toast-close" aria-label="Dismiss notification" onClick={onDismiss}>
+          <Icon icon={X} size={16} className="vp-icon" />
         </button>
       )}
     </div>
@@ -112,7 +111,6 @@ export function ToastProvider({
 
   const dismiss = useCallback((id: string) => {
     const list = current.current
-    list.find((t) => t.id === id)?.onDismiss?.()
     const rest = list.filter((t) => t.id !== id)
     current.current = rest
     setToasts(rest)
@@ -130,7 +128,8 @@ export function ToastProvider({
       const id = options.id ?? `toast-${n}`
       const next: Shown = { ...options, id, version: n }
       const list = current.current
-      const grown = list.some((t) => t.id === id) ? list.map((t) => (t.id === id ? next : t)) : [...list, next]
+      // Showing an id again replaces that toast and makes it the newest.
+      const grown = [...list.filter((t) => t.id !== id), next]
       const kept = grown.slice(Math.max(0, grown.length - max))
       current.current = kept
       setToasts(kept)
@@ -164,7 +163,16 @@ export function ToastProvider({
           }}
         >
           {toasts.map((t) => (
-            <Toast key={`${t.id}-${t.version}`} {...t} paused={hover || focus} onDismiss={() => dismiss(t.id)} />
+            <Toast
+              key={`${t.id}-${t.version}`}
+              {...t}
+              paused={hover || focus}
+              onDismiss={() => {
+                // Closed from the toast itself (Dismiss, its action or the countdown); dismiss(id) is quiet.
+                dismiss(t.id)
+                t.onDismiss?.()
+              }}
+            />
           ))}
         </section>
       )}
