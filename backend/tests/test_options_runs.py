@@ -354,7 +354,7 @@ def test_fix_limits_take_effect_on_the_next_fix(settings, db_path, options):
     run_fix(settings, options, FakeProvider([act, Turn.text("Done.")]), actions, calls)
     first, second = calls
     assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (30, 4096, 600)
-    assert first["tool_timeout"] == 60
+    assert first["tool_timeout"] == 80  # the default, above 2 x 30 s + 20 s: no clamp
     assert (second["max_iterations"], second["max_tokens"], second["run_timeout"]) == (5, 1500, 120)
     gate = second["on_tool_call"]
     # The run used its one action already: another is refused.
@@ -363,12 +363,20 @@ def test_fix_limits_take_effect_on_the_next_fix(settings, db_path, options):
     assert [c[2] for c in actions.calls] == [30, 12]
 
 
+def test_a_tool_time_limit_above_the_clamp_is_kept(settings, db_path, options):
+    options.save({"fixes.tool_time_limit": 300, "fixes.docker_stop_timeout": 60}, None)
+    calls: list[dict] = []
+    run_fix(settings, options, FakeProvider([Turn.text("Nothing to do.")]), FakeActions(), calls)
+    assert calls[0]["tool_timeout"] == 300
+
+
 def test_the_tool_time_limit_outlasts_a_docker_stop(settings, db_path, options):
     options.save({"fixes.tool_time_limit": 10, "fixes.docker_stop_timeout": 60}, None)
     calls: list[dict] = []
     provider = FakeProvider([Turn.text("Nothing to do.")])
     run_fix(settings, options, provider, FakeActions(), calls)
-    assert calls[0]["tool_timeout"] == 70
+    # Docker may wait the stop timeout, then the client its own timeout (stop + 10 s) on top.
+    assert calls[0]["tool_timeout"] == 2 * 60 + 20
 
 
 # ---- tools

@@ -31,7 +31,7 @@ Groups and keys, defaults equal today's constants (verify each against the code;
 - `[checks]` `max_steps` 10 per phase, `max_lookups` 20, `time_limit` 300 s, `max_tokens` 4096, `max_findings` 5 (1–20), `min_evidence_line` 12 chars
 - `[investigations]` `cooldown` 6 h, `backoff` 30 min, `daily_cap` 20 (0–500), `clear_after` 30 min, `review_quiet` 24 h
 - `[rules]` `restarts` 3, `restart_window` 15 min, `high_percent` 90, `sustain` 10 min, `coverage` 0.8 (0.1–1), `disk_high_percent` 90, `disk_horizon` 24 h, `disk_trend_window` 6 h, `disk_min_history` 2 h, `disk_min_slope` 0.5, `disk_min_r2` 0.8, `clean_exit_codes` [0, 130, 137, 143]
-- `[fixes]` `max_steps` 30, `max_actions` 15, `max_reads` 20, `time_limit` 600 s, `tool_time_limit` 60 s, `docker_stop_timeout` 30 s, `max_tokens` 4096
+- `[fixes]` `max_steps` 30, `max_actions` 15, `max_reads` 20, `time_limit` 600 s, `tool_time_limit` 80 s (at least 2 × `docker_stop_timeout` + 20 s), `docker_stop_timeout` 30 s, `max_tokens` 4096
 - `[titles]` `enabled` true, `max_tokens` 256, `time_limit` 30 s
 - `[tools]` `max_chars` 8000, `max_log_lines` 300, `max_log_bytes` 1000000, `max_containers` 50
 - `[capture]` `interval` 15 s (env override), `raw_keep` 24 h, `rollup_keep` 30 d, `restart_keep` 30 d, `investigation_keep` 7 d, `finding_keep` 90 d, `fix_keep` 90 d

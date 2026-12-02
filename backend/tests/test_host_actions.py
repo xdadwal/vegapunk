@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import docker.errors
 import pytest
 
@@ -157,3 +159,36 @@ def test_a_client_that_was_given_is_kept_whatever_the_timeout():
     actions.run("abc", "start", stop_timeout=30)
     actions.run("abc", "start", stop_timeout=5)
     assert actions._docker() is client
+
+
+def test_a_client_built_before_any_fix_waits_as_long_as_a_default_stop(monkeypatch):
+    built = []
+
+    def fake(**kwargs):
+        built.append(kwargs)
+        return FakeClient(missing=True)
+
+    monkeypatch.setattr("docker.DockerClient", fake)
+    ContainerActions("unix://x", proc_self=Path("/nowhere")).own_id()
+    assert built == [{"base_url": "unix://x", "timeout": 30 + CLIENT_MARGIN}]
+
+
+def test_a_replaced_client_is_closed(monkeypatch):
+    clients = []
+
+    class Closing(FakeClient):
+        closed = False
+
+        def close(self):
+            self.closed = True
+            raise RuntimeError("already gone")  # an error closing it is ignored
+
+    def fake(**kwargs):
+        clients.append(Closing())
+        return clients[-1]
+
+    monkeypatch.setattr("docker.DockerClient", fake)
+    actions = ContainerActions("unix://x")
+    actions.run("abc", "start", stop_timeout=30)
+    actions.run("abc", "start", stop_timeout=5)
+    assert [c.closed for c in clients] == [True, False]

@@ -126,7 +126,7 @@ def test_a_fix_runs_and_records_its_steps(settings, db_path):
     assert "container_action" in [t.name for t in kw["tools"]]
     assert "container_details" in [t.name for t in kw["tools"]]
     assert "Restart `web` and check it is up." in kw["system"]
-    assert kw["tool_timeout"] == 60  # fixes.tool_time_limit, above the Docker stop and its margin
+    assert kw["tool_timeout"] == 80  # fixes.tool_time_limit, above 2 x the Docker stop + 20 s
 
 
 def test_the_executor_does_not_ask_for_structured_output(settings, db_path):

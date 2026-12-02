@@ -248,9 +248,10 @@ OPTIONS: tuple[Option, ...] = (
         "Tool calls that only read (status, logs, metrics) in one fix."),
     _dur("fixes", "time_limit", _m(10), _s(30), _h(1),
         "How long one fix may run before it is stopped."),
-    _dur("fixes", "tool_time_limit", _m(1), _s(10), _m(10),
-        "How long one tool call in a fix may take. Keep it more than the Docker stop "
-        "timeout plus 10 seconds, so a stop or restart can finish."),
+    _dur("fixes", "tool_time_limit", _s(80), _s(10), _m(10),
+        "How long one tool call in a fix may take. It must be more than twice the Docker "
+        "stop timeout plus 20 seconds, so a slow stop or restart can finish; a lower value "
+        "is raised to that."),
     _dur("fixes", "docker_stop_timeout", _s(30), _s(1), _m(5),
         "How long Docker waits for a container to stop before it kills it, in a stop or "
         "restart."),

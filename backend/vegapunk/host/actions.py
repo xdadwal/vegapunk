@@ -5,6 +5,7 @@ module is called only for a fix the administrator has approved. The public metho
 by a test; adding one is a deliberate, reviewed step.
 """
 
+import contextlib
 import re
 import socket
 from pathlib import Path
@@ -14,12 +15,18 @@ import docker
 import docker.errors
 
 from vegapunk.host.docker import DockerError, _describe
+from vegapunk.options import Options
 
 ContainerAction = Literal["start", "stop", "restart"]
 
 # Seconds the HTTP read timeout outlasts Docker's stop timeout, so a slow stop or restart does
 # not look like an outage.
 CLIENT_MARGIN = 10
+# The read timeout of a client built before any fix (to find Vegapunk's own container): the
+# default Docker stop timeout plus the margin, as the first fix at the defaults would use.
+DEFAULT_CLIENT_TIMEOUT = (
+    int(Options.defaults().fixes.docker_stop_timeout.total_seconds()) + CLIENT_MARGIN
+)
 
 PROC_SELF = Path("/proc/self")
 # Docker bind-mounts these per-container files from its own directory for the container.
@@ -44,10 +51,17 @@ class ContainerActions:
 
     def _docker(self, timeout: int | None = None) -> Any:
         """The client; built again when a fix needs a different read timeout."""
-        if self._own_client and timeout is not None and timeout != self._timeout:
-            self._client = None
+        if (
+            self._own_client
+            and self._client is not None
+            and timeout is not None
+            and timeout != self._timeout
+        ):
+            old, self._client = self._client, None
+            with contextlib.suppress(Exception):
+                old.close()
         if self._client is None:
-            self._timeout = timeout or CLIENT_MARGIN
+            self._timeout = timeout or DEFAULT_CLIENT_TIMEOUT
             self._client = docker.DockerClient(base_url=self._url, timeout=self._timeout)
         return self._client
 

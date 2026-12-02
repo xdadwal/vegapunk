@@ -39,7 +39,7 @@ EXPECTED = {
     "fixes.max_actions": 15,
     "fixes.max_reads": 20,
     "fixes.time_limit": timedelta(seconds=600),
-    "fixes.tool_time_limit": timedelta(seconds=60),
+    "fixes.tool_time_limit": timedelta(seconds=80),
     "fixes.docker_stop_timeout": timedelta(seconds=30),
     "fixes.max_tokens": 4096,
     "titles.enabled": True,

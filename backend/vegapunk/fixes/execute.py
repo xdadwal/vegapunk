@@ -48,6 +48,7 @@ from vegapunk.watch.findings import get_finding
 log = logging.getLogger(__name__)
 
 SCRATCH_PREFIX = "vegapunk-check-fix-"  # under the runner's sweep prefix
+TOOL_SLACK = 10  # seconds a fix's tool call outlasts the longest Docker wait
 STOP_WAIT = 5.0  # seconds `stop` waits for the run to finish its cleanup
 REQUEST = "Carry out the fix now."
 
@@ -267,9 +268,12 @@ class Executor:
     ) -> Agent:
         limits = opts.fixes
         stop_timeout = int(limits.docker_stop_timeout.total_seconds())
-        # At least as long as the Docker client waits, so an action finishes (or fails on
-        # Docker's side) before logpose gives up on the tool and the agent retries it.
-        tool_timeout = max(limits.tool_time_limit.total_seconds(), stop_timeout + CLIENT_MARGIN)
+        # Longer than the Docker client can wait, so an action finishes (or fails on Docker's
+        # side) before logpose gives up on the tool and the agent retries it. docker-py adds the
+        # stop timeout to the client's read timeout (stop + margin): a slow stop or restart can
+        # take 2 x stop + margin, and the tool gets 10 seconds more than that.
+        floor = 2 * stop_timeout + CLIENT_MARGIN + TOOL_SLACK
+        tool_timeout = max(limits.tool_time_limit.total_seconds(), floor)
         reads = build_tools(
             self._settings.db_path,
             self._docker,
