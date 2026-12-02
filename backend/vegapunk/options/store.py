@@ -22,7 +22,7 @@ from vegapunk.options.toml_file import InvalidFile, read, write
 log = logging.getLogger(__name__)
 
 CHECK_EVERY = 2.0  # seconds between looks at the file
-STALE = "The file changed since you opened this page. Reload to see it."
+STALE = "The settings file changed since you opened this page. Reload to see it."
 
 
 class InvalidOptions(Exception):

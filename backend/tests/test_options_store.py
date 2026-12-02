@@ -195,7 +195,7 @@ def test_a_stale_save_is_refused(path, clock):
     hand_edit(path, "[chat]\nmax_steps = 3\n")
     with pytest.raises(StaleFile) as e:
         store.save({"chat.max_lookups": 4}, opened)
-    assert str(e.value) == "The file changed since you opened this page. Reload to see it."
+    assert str(e.value) == "The settings file changed since you opened this page. Reload to see it."
     assert path.read_text() == "[chat]\nmax_steps = 3\n"
     # the refused save still noticed the change
     assert store.current().chat.max_steps == 3

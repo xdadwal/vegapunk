@@ -31,7 +31,7 @@ GROUP_TITLES = {
 
 class OptionsIn(BaseModel):
     changes: dict[str, Any]
-    version: str | None = None
+    version: str
 
 
 def _shown(type_: str, value: Any) -> Any:

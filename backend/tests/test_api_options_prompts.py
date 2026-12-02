@@ -78,7 +78,9 @@ def test_save_valid_and_invalid_and_stale(api):
     # the old version is now stale
     r = api.put("/api/options", json={"changes": {d["key"]: d["min"]}, "version": body["version"]})
     assert r.status_code == 409
-    assert "changed since you opened" in r.json()["detail"]
+    assert r.json()["detail"] == (
+        "The settings file changed since you opened this page. Reload to see it."
+    )
     # invalid
     cur = api.get("/api/options").json()
     r = api.put(
@@ -162,4 +164,29 @@ def test_preview_tasks(api):
     assert title["system"] and title["request"]
     assert api.post("/api/prompts/preview", json={"task": "bad"}).status_code == 422
     r = api.post("/api/prompts/preview", json={"task": "chat", "texts": {"zz": "x"}})
+    assert r.status_code == 422
+
+
+def test_version_is_required(api):
+    d = some_option(api.get("/api/options").json(), "duration")
+    assert api.put("/api/options", json={"changes": {d["key"]: d["max"]}}).status_code == 422
+
+
+def _int_option(payload):
+    return some_option(payload, "int")
+
+
+@pytest.mark.parametrize("bad", ["5", True, 1.5, [1], None])
+def test_wrong_typed_int_is_422(api, bad):
+    body = api.get("/api/options").json()
+    o = _int_option(body)
+    r = api.put("/api/options", json={"changes": {o["key"]: bad}, "version": body["version"]})
+    assert r.status_code == 422
+    assert o["key"] in r.json()["detail"]
+
+
+def test_malformed_duration_is_422(api):
+    body = api.get("/api/options").json()
+    d = some_option(body, "duration")
+    r = api.put("/api/options", json={"changes": {d["key"]: "6x"}, "version": body["version"]})
     assert r.status_code == 422
