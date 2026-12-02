@@ -17,7 +17,7 @@ import { Tabs } from '../components/Tabs'
 import { UsageSummary } from '../components/UsageSummary'
 import { useDisplay } from '../display-context'
 import { formatClock, halfHours, zoneLabel, errorText } from '../format'
-import type { AiSettings, CheckSettings } from '../types'
+import type { AgentSettings, AiSettings, CheckSettings, PermissionLevel } from '../types'
 import { usePolling } from '../usePolling'
 import './overview.css'
 import './profile.css'
@@ -32,19 +32,23 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
   const [enabled, setEnabled] = useState(true)
   const [time, setTime] = useState('0:0') // "hour:minute" in UTC
   const [watch, setWatch] = useState(true)
+  const [savedLevel, setSavedLevel] = useState<PermissionLevel | null>(null)
+  const [level, setLevel] = useState<PermissionLevel>('ask_first')
   const [loadFailed, setLoadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [failure, setFailure] = useState<string | null>(null)
 
   useEffect(() => {
     let current = true
-    request<CheckSettings>('/settings/checks').then(
-      (loaded) => {
+    Promise.all([request<CheckSettings>('/settings/checks'), request<AgentSettings>('/settings/agent')]).then(
+      ([loaded, agent]) => {
         if (!current) return
         setSaved(loaded)
         setEnabled(loaded.enabled)
         setTime(`${loaded.hour}:${loaded.minute ?? 0}`)
         setWatch(loaded.watch_enabled)
+        setSavedLevel(agent.permission_level)
+        setLevel(agent.permission_level)
         setLoadFailed(false)
       },
       () => current && setLoadFailed(true),
@@ -54,21 +58,32 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
     }
   }, [request, attempt])
 
-  const dirty =
+  const checksDirty =
     saved !== null &&
     (enabled !== saved.enabled || watch !== saved.watch_enabled || time !== `${saved.hour}:${saved.minute ?? 0}`)
+  const levelDirty = savedLevel !== null && level !== savedLevel
+  const dirty = checksDirty || levelDirty
   useEffect(() => onDirty(dirty), [dirty, onDirty])
 
   async function save(): Promise<boolean> {
     setFailure(null)
     const [hour, minute] = time.split(':').map(Number)
     try {
-      setSaved(
-        await request<CheckSettings>('/settings/checks', {
+      if (checksDirty) {
+        setSaved(
+          await request<CheckSettings>('/settings/checks', {
+            method: 'PUT',
+            body: { enabled, hour, minute, watch_enabled: watch },
+          }),
+        )
+      }
+      if (levelDirty) {
+        const agent = await request<AgentSettings>('/settings/agent', {
           method: 'PUT',
-          body: { enabled, hour, minute, watch_enabled: watch },
-        }),
-      )
+          body: { permission_level: level },
+        })
+        setSavedLevel(agent.permission_level)
+      }
       return true
     } catch (error) {
       setFailure(error instanceof ApiError ? error.detail : "Couldn't save the check settings.")
@@ -80,6 +95,7 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
     setEnabled(saved.enabled)
     setTime(`${saved.hour}:${saved.minute ?? 0}`)
     setWatch(saved.watch_enabled)
+    if (savedLevel) setLevel(savedLevel)
     setFailure(null)
   }
   useImperativeHandle(ref, () => ({ save, reset }))
@@ -124,10 +140,35 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
         onChange={setWatch}
         hint="When a restart loop, a memory kill, sustained high CPU or memory, or filling storage is noticed, the agent investigates it and reports a finding. At most 20 requests to your AI provider a day, and one every 6 hours for the same container or the host."
       />
+      <Select
+        label="Agent permission level"
+        options={LEVELS.map((l) => ({ value: l.value, label: l.label }))}
+        value={level}
+        onChange={(e) => setLevel(e.target.value as PermissionLevel)}
+        hint={LEVELS.find((l) => l.value === level)?.hint}
+      />
       {failure && <Alert tone="danger" title={failure} />}
     </div>
   )
 }
+
+const LEVELS: { value: PermissionLevel; label: string; hint: string }[] = [
+  {
+    value: 'observe_only',
+    label: 'Observe only',
+    hint: 'The agent reads and reports. It can propose fixes, but none can be approved.',
+  },
+  {
+    value: 'ask_first',
+    label: 'Ask first',
+    hint: 'The agent proposes fixes and nothing changes until you approve each one.',
+  },
+  {
+    value: 'auto_fix',
+    label: 'Auto-fix',
+    hint: 'A fix that only starts or restarts a container runs on its own, and its tool refuses anything else. Stopping, updating and cleaning up always ask.',
+  },
+]
 
 /** Every IANA zone the browser knows, with UTC first. */
 function knownZones(): string[] {

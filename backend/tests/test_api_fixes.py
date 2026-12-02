@@ -1,5 +1,6 @@
 """The fix routes: a finding's fix, approving, rejecting, editing, stopping and proposing."""
 
+import asyncio
 import contextlib
 import json
 import sqlite3
@@ -11,6 +12,7 @@ import pytest
 from tests.conftest import CREDENTIALS
 from tests.helpers import listing, obs
 from vegapunk.ai import store as ai_store
+from vegapunk.api.fixes import auto_approve
 from vegapunk.db import connect
 from vegapunk.fixes import store
 from vegapunk.fixes.execute import ExecutorBusy
@@ -203,8 +205,12 @@ def test_finding_detail_has_its_fix(api):
         "rollback_container",
         "can_rollback",
         "can_discard_rollback",
+        "approval_reason",
+        "verify_minutes",
+        "rollback_keep_hours",
     }
     assert "new_container_id" not in fix and "rollback_policy" not in fix
+    assert (fix["verify_minutes"], fix["rollback_keep_hours"]) == (10, 24)
     assert fix["id"] == fix_id and fix["status"] == "proposed"
     assert fix["can_approve"] is True and fix["cannot_approve"] is None
     assert fix["steps"] == [] and fix["prompt_edited"] is False
@@ -688,3 +694,124 @@ def test_a_kept_copy_from_an_interrupted_update_can_be_rolled_back(api):
     body = api.post(f"/api/fixes/{fix_id}/rollback").json()
     assert body["ok"] is True
     assert api.actions.calls == [("rollback", "web", KEPT, None, 30, None, POLICY)]
+
+
+# ---- the agent's permission level
+OBSERVE = "Agent permission level is Observe only."
+ALWAYS = "Stopping, updating and cleaning up always ask, at every agent permission level."
+
+
+def fix_json(api, fix_id):
+    return api.get(f"/api/findings/{store.get(api.conn, fix_id)['finding_id']}").json()["fix"]
+
+
+def set_level(api, level):
+    r = api.put("/api/settings/agent", json={"permission_level": level})
+    assert r.status_code == 200 and r.json() == {"permission_level": level}
+
+
+def test_the_level_setting(api):
+    assert api.get("/api/settings/agent").json() == {"permission_level": "ask_first"}
+    set_level(api, "auto_fix")
+    assert api.get("/api/settings/agent").json() == {"permission_level": "auto_fix"}
+    r = api.put("/api/settings/agent", json={"permission_level": "anything"})
+    assert r.status_code == 422
+
+
+def test_the_level_setting_needs_sign_in(client):
+    assert client.get("/api/settings/agent").status_code == 401
+    assert (
+        client.put("/api/settings/agent", json={"permission_level": "ask_first"}).status_code == 401
+    )
+
+
+def test_observe_only_refuses_approval(api):
+    fix_id = add_fix(api)
+    set_level(api, "observe_only")
+    fix = fix_json(api, fix_id)
+    assert fix["can_approve"] is False and fix["cannot_approve"] == OBSERVE
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 409 and r.json()["detail"] == OBSERVE
+    assert api.executor.started == [] and status(api, fix_id) == "proposed"
+
+
+def test_the_approval_reason_names_the_level_or_says_it_always_asks(api):
+    restart = add_fix(api)
+    assert fix_json(api, restart)["approval_reason"] == "Agent permission level is Ask first."
+    set_level(api, "auto_fix")
+    assert fix_json(api, restart)["approval_reason"] == "Agent permission level is Auto-fix."
+    finding = add_finding(api, subject="db", key="k2")
+    stop = store.propose(
+        api.conn,
+        finding,
+        FixDraft("container", "Stop db.", "Stop `db` until its disk is replaced."),
+        target_id="c2",
+        target_name="db",
+        now=T,
+    )
+    assert fix_json(api, stop)["approval_reason"] == ALWAYS
+
+
+def run_auto(api, fix_id):
+    return asyncio.run(auto_approve(api.app, fix_id))
+
+
+def test_auto_fix_approves_and_starts_a_restart(api):
+    fix_id = add_fix(api)
+    set_level(api, "auto_fix")
+    assert run_auto(api, fix_id) is True
+    assert api.executor.started == [fix_id]
+    fix = store.get(api.conn, fix_id)
+    assert fix["status"] == "approved" and fix["approved_by"] == "auto-fix"
+
+
+@pytest.mark.parametrize("level", ["observe_only", "ask_first"])
+def test_other_levels_leave_it_for_you(api, level):
+    fix_id = add_fix(api)
+    set_level(api, level)
+    assert run_auto(api, fix_id) is False
+    assert api.executor.started == [] and status(api, fix_id) == "proposed"
+
+
+def test_auto_fix_never_approves_a_stop_an_update_or_a_docker_fix(api):
+    set_level(api, "auto_fix")
+    finding = add_finding(api, subject="web", key="k1")
+    for _i, (kind, prompt) in enumerate(
+        [
+            ("container", "Stop `web`."),
+            ("container", "Update `web` to the newest image, then restart it."),
+            ("docker", "Restart Docker's clean-up of the build cache."),
+        ]
+    ):
+        fix_id = store.propose(
+            api.conn,
+            finding,
+            FixDraft(kind, "s", prompt),
+            target_id=None if kind == "docker" else "c1",
+            target_name="Docker" if kind == "docker" else "web",
+            now=T,
+        )
+        assert run_auto(api, fix_id) is False
+        store.decide(api.conn, fix_id, "rejected", T)
+    assert api.executor.started == []
+
+
+def test_auto_fix_leaves_a_fix_it_could_not_approve_by_hand(api):
+    fix_id = add_fix(api)
+    set_level(api, "auto_fix")
+    api.executor.live = True  # another fix is running
+    assert run_auto(api, fix_id) is False
+    assert status(api, fix_id) == "proposed"
+
+
+def test_an_auto_fix_that_cannot_start_is_failed(api):
+    fix_id = add_fix(api)
+    set_level(api, "auto_fix")
+    api.executor.race = True
+    assert run_auto(api, fix_id) is False
+    assert status(api, fix_id) == "failed"
+
+
+def test_auto_approve_of_a_missing_fix_does_nothing(api):
+    set_level(api, "auto_fix")
+    assert run_auto(api, 999) is False

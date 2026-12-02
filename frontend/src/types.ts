@@ -275,11 +275,16 @@ export type FixStatus = 'proposed' | 'approved' | 'running' | 'done' | 'failed' 
 
 export type FixStep = { position: number; at: string; tool: string; input: string; output: string; ok: boolean }
 
+export type PermissionLevel = 'observe_only' | 'ask_first' | 'auto_fix'
+export type AgentSettings = { permission_level: PermissionLevel }
+
+export type Verification = 'pending' | 'verified' | 'not_verified' | 'not_applicable'
+
 export type Fix = {
   id: number
   finding_id: number | null
   finding_title: string
-  kind: 'container' | 'host' | 'repository'
+  kind: 'container' | 'host' | 'repository' | 'docker'
   target_id: string | null
   target_name: string
   summary: string
@@ -294,6 +299,19 @@ export type Fix = {
   steps: FixStep[]
   can_approve: boolean
   cannot_approve: string | null
+  /** The approval card's reason line: the level that applies, or that it always asks. */
+  approval_reason?: string
+  verification?: Verification
+  verified_at?: string | null
+  approved_by?: 'you' | 'auto-fix' | null
+  /** The stopped copy an update kept for rollback, by Docker name. */
+  rollback_container?: string | null
+  can_rollback?: boolean
+  can_discard_rollback?: boolean
+  /** Minutes the finding's signal is watched after the fix. */
+  verify_minutes?: number
+  /** Hours a kept copy stays after the fix is verified. */
+  rollback_keep_hours?: number
 }
 
 export type FindingDetail = FindingItem & {

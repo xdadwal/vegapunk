@@ -307,4 +307,105 @@ describe('FixPanel', () => {
     show(fixFixture({ status: 'done', report: 'Over.', steps: [RESTART] }))
     expect(screen.queryByText('Fix on web finished')).not.toBeInTheDocument()
   })
+
+  it('gives the reason line the API sends', () => {
+    stubApi({})
+    show(fixFixture({ approval_reason: 'Agent permission level is Auto-fix.' }))
+    const card = screen.getByRole('group', { name: 'Apply this fix to web?' })
+    expect(within(card).getByText('Agent permission level is Auto-fix.')).toBeVisible()
+  })
+
+  it('says an update may recreate the container and keeps a copy', () => {
+    stubApi({})
+    show(fixFixture({ prompt: 'Update web to the newest image.' }))
+    expect(screen.getByRole('button', { name: 'Apply fix' })).toHaveAccessibleDescription(
+      'web may be recreated from the newest image of its tag, so it is down for a moment; a stopped copy is kept so you can roll back.',
+    )
+  })
+
+  it('asks about Docker itself for a clean-up', () => {
+    stubApi({})
+    show(fixFixture({ kind: 'docker', target_name: 'Docker', target_id: null, prompt: 'Remove the build cache.' }))
+    expect(screen.getByRole('group', { name: "Clean up Docker's disk space?" })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Apply fix' })).toHaveAccessibleDescription(
+      'The agent will free Docker disk space now. Running containers, their images and volumes are not touched.',
+    )
+  })
+
+  it.each([
+    ['pending', 'Checking', "Vegapunk is watching the finding's signal for 10 minutes after it clears."],
+    ['verified', 'Verified', "The finding's signal stayed clear for 10 minutes."],
+    ['not_verified', 'Not verified', "The finding's signal came back."],
+    [
+      'not_applicable',
+      'Check it yourself',
+      'This finding came from the daily check, so Vegapunk has no signal to watch.',
+    ],
+  ] as const)('shows a done fix as %s', (verification, label, text) => {
+    stubApi({})
+    show(fixFixture({ status: 'done', verification, verify_minutes: 10, approved_by: 'you' }))
+    expect(screen.getByText(label)).toBeVisible()
+    expect(screen.getByText(text)).toBeVisible()
+    expect(screen.getByText('Approved by you')).toBeVisible()
+  })
+
+  it('says when Auto-fix approved it', () => {
+    stubApi({})
+    show(fixFixture({ status: 'running', approved_by: 'auto-fix' }))
+    expect(screen.getByText('Approved by Auto-fix')).toBeVisible()
+  })
+
+  it('rolls an update back after confirming', async () => {
+    const { sent } = stubApi({ 'POST /fixes/7/rollback': { body: { ok: true, message: 'Rolled back.' } } })
+    const onChange = show(
+      fixFixture({
+        status: 'done',
+        verification: 'not_verified',
+        rollback_container: 'web.vegapunk-rollback-7',
+        can_rollback: true,
+        can_discard_rollback: true,
+      }),
+    )
+    expect(screen.getByText("The finding's signal came back. You can roll the update back.")).toBeVisible()
+    expect(screen.getByText('web.vegapunk-rollback-7')).toHaveClass('vp-mono')
+    await userEvent.click(screen.getByRole('button', { name: 'Roll back' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Roll web back?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Roll back web' }))
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
+    expect(sent('POST /fixes/7/rollback')).toHaveLength(1)
+  })
+
+  it('discards the kept copy after confirming, and says when it would go anyway', async () => {
+    const { sent } = stubApi({ 'POST /fixes/7/discard-rollback': { body: { ok: true, message: 'Discarded.' } } })
+    show(
+      fixFixture({
+        status: 'done',
+        verification: 'verified',
+        rollback_container: 'web.vegapunk-rollback-7',
+        can_rollback: true,
+        can_discard_rollback: true,
+        rollback_keep_hours: 24,
+      }),
+    )
+    const discard = screen.getByRole('button', { name: 'Discard rollback' })
+    expect(discard).toHaveAccessibleDescription('Removes the copy now. Otherwise it goes 24 hours after the fix.')
+    await userEvent.click(discard)
+    const dialog = screen.getByRole('alertdialog', { name: 'Remove the kept copy of web?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove the kept copy' }))
+    await vi.waitFor(() => expect(sent('POST /fixes/7/discard-rollback')).toHaveLength(1))
+  })
+
+  it('cannot roll back while the API says no', () => {
+    stubApi({})
+    show(
+      fixFixture({
+        status: 'done',
+        rollback_container: 'web.vegapunk-rollback-7',
+        can_rollback: false,
+        can_discard_rollback: false,
+      }),
+    )
+    expect(screen.getByRole('button', { name: 'Roll back' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Discard rollback' })).toBeDisabled()
+  })
 })

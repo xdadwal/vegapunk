@@ -3,7 +3,7 @@
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from vegapunk.ai.redact import redact
@@ -242,6 +242,23 @@ def set_verification(
         return cur.rowcount == 1
 
 
+def settle_pending(
+    conn: sqlite3.Connection, fix_id: int, verification: Verification, now: datetime
+) -> bool:
+    """Settle a fix that is still pending: True only for the caller that settled it, so a
+    rollback and the verifier never both decide."""
+    if verification not in VERIFICATIONS or verification == "pending":
+        raise ValueError(f"Not a settled verification: {verification!r}")
+    settled = z(now) if verification in ("verified", "not_verified") else None
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET verification = ?, verified_at = ? "
+            "WHERE id = ? AND verification = 'pending'",
+            (verification, settled, fix_id),
+        )
+        return cur.rowcount == 1
+
+
 def set_approved_by(conn: sqlite3.Connection, fix_id: int, approved_by: ApprovedBy) -> bool:
     if approved_by not in APPROVERS:
         raise ValueError(f"Unknown approver: {approved_by!r}")
@@ -268,6 +285,24 @@ def set_rollback_container(
             (name, new_container_id, policy, fix_id),
         )
         return cur.rowcount == 1
+
+
+def expired_rollbacks(
+    conn: sqlite3.Connection, now: datetime, keep: timedelta
+) -> list[tuple[int, str]]:
+    """(fix id, kept copy) of the copies due to go: `keep` after a verified fix was
+    verified, or after a fix that cannot be verified ended. Pending and not verified fixes
+    keep theirs until the administrator decides."""
+    cutoff = z(now - keep)
+    rows = conn.execute(
+        "SELECT id, rollback_container FROM fixes WHERE rollback_container IS NOT NULL "
+        f"AND kind = 'container' AND status NOT IN {_LIVE_SQL} AND ("
+        "(verification = 'verified' AND verified_at <= ?) OR "
+        "(verification = 'not_applicable' AND COALESCE(finished_at, decided_at) <= ?)"
+        ") ORDER BY id",
+        (cutoff, cutoff),
+    ).fetchall()
+    return [(r["id"], r["rollback_container"]) for r in rows]
 
 
 def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:

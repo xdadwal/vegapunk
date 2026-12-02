@@ -17,7 +17,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import aclosing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from logpose import (
@@ -41,7 +41,8 @@ from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
 from vegapunk.db import connect
-from vegapunk.fixes import store
+from vegapunk.fixes import store, verify
+from vegapunk.fixes.permissions import AUTO_ACTIONS
 from vegapunk.fixes.tools import (
     ACTION_TIME_LIMIT,
     ACTION_TOOL_NAMES,
@@ -49,9 +50,10 @@ from vegapunk.fixes.tools import (
     succeeded,
     tool_names,
 )
+from vegapunk.fixes.verify import expiry_text
 from vegapunk.github.access import RepoAccess
-from vegapunk.host.actions import CLIENT_MARGIN, UP_TO_DATE, ContainerActions
-from vegapunk.host.docker import DockerHost
+from vegapunk.host.actions import CLIENT_MARGIN, KEPT_GONE, UP_TO_DATE, ContainerActions, Outcome
+from vegapunk.host.docker import DockerError, DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.findings import get_finding
@@ -74,6 +76,9 @@ NOT_SUPPORTED = "Only fixes to a container or to Docker can be carried out."
 OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
 STILL_ACTING = "An action was still in progress and may have completed."
 NOTHING_CHANGED = "Nothing was changed: the container already runs the newest image."
+
+
+DISCARD_RETRY = timedelta(hours=1)  # after an automatic discard of a kept copy failed
 
 
 class ExecutorBusy(Exception):
@@ -116,6 +121,7 @@ class Executor:
         # or timed-out fix's update may still be recreating the container.
         self._action_lock = threading.Lock()
         self._recorder: RunRecorder | None = None  # the record of the running fix's agent run
+        self._discard_failed: dict[int, datetime] = {}  # fix id -> last failed automatic discard
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -130,7 +136,14 @@ class Executor:
 
     async def _finish(self, fix_id: int, status: str, report: str) -> bool:
         now = datetime.now(UTC)
-        return await self._db(lambda c: store.finish(c, fix_id, status, report, now))  # type: ignore[arg-type]
+
+        def write(conn) -> bool:
+            ended = store.finish(conn, fix_id, status, report, now)  # type: ignore[arg-type]
+            if ended and status == "done":
+                verify.begin(conn, fix_id, now)  # watched by the runner from here
+            return ended
+
+        return await self._db(write)
 
     def _still_acting(self, report: str) -> str:
         """`report`, plus a sentence when an action's thread is still at work (its tool call
@@ -164,6 +177,70 @@ class Executor:
                 "Vegapunk's own container."
             )
         return self.own_id
+
+    # ---- copies updates kept
+    async def discard_expired(self, now: datetime, opts: Options) -> int:
+        """Remove the copies updates kept once their time is up: `fixes.rollback_keep` after
+        the fix was verified, or after it ended when it cannot be verified (a daily-check
+        finding). A pending or not verified fix keeps its copy until the administrator rolls
+        back or discards it. Skipped while a fix or another action is at work, and tried
+        again at the next tick. Returns how many were removed."""
+        if self.busy():
+            return 0
+        due = await self._db(lambda c: store.expired_rollbacks(c, now, opts.fixes.rollback_keep))
+        # One that failed is tried again an hour later, not every tick (each try is a step).
+        due = [
+            (fid, kept)
+            for fid, kept in due
+            if now - self._discard_failed.get(fid, now - DISCARD_RETRY) >= DISCARD_RETRY
+        ]
+        if not due:
+            return 0
+        own_id = await self.refresh_own_id()
+        stop_timeout = int(opts.fixes.docker_stop_timeout.total_seconds())
+        keep = opts.fixes.rollback_keep
+
+        def discard(fix_id: int, kept: str) -> bool:
+            try:
+                with self.hold_action():
+                    try:
+                        out = self._actions.discard_rollback(
+                            kept, stop_timeout=stop_timeout, own_id=own_id
+                        )
+                    except DockerError as exc:
+                        out = Outcome(str(exc), ok=False)
+            except ExecutorBusy:
+                return False
+            ok = bool(getattr(out, "ok", False))
+            gone = ok or out == KEPT_GONE
+            conn = connect(self._settings.db_path)
+            try:
+                store.add_step(
+                    conn,
+                    fix_id,
+                    tool="discard_rollback",
+                    input=json.dumps({"container": kept}, separators=(",", ":")),
+                    output=f"{expiry_text(keep)} {out}",
+                    ok=ok,
+                    now=datetime.now(UTC),
+                    running_only=False,
+                )
+                if gone:
+                    store.set_rollback_container(conn, fix_id, None)
+            finally:
+                conn.close()
+            return gone
+
+        removed = 0
+        for fix_id, kept in due:
+            if self.busy():
+                break
+            if await asyncio.to_thread(discard, fix_id, kept):
+                removed += 1
+                self._discard_failed.pop(fix_id, None)
+            elif not self.busy():
+                self._discard_failed[fix_id] = now
+        return removed
 
     # ---- the one running fix
     def running(self) -> bool:
@@ -414,6 +491,7 @@ class Executor:
             lock=self._action_lock,
             on_outcome=lambda *result: self._on_result(fix_id, *result),
             before_update=lambda kept, policy: self._before_update(fix_id, kept, policy),
+            allowed=AUTO_ACTIONS if fix.get("approved_by") == "auto-fix" else None,
         )
         return build_agent(
             self._make_agent,

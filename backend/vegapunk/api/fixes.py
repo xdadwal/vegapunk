@@ -20,11 +20,12 @@ from vegapunk.api.findings import _CONFLICTS, NO_SUCH, _finding_id
 from vegapunk.api.security import AppHeader
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
-from vegapunk.fixes import store
+from vegapunk.db import connect
+from vegapunk.fixes import permissions, store
 from vegapunk.fixes.execute import ExecutorBusy
 from vegapunk.host.actions import KEPT_GONE, Outcome
 from vegapunk.host.docker import DockerError
-from vegapunk.options import app_options
+from vegapunk.options import Options, app_options
 from vegapunk.watch import findings
 from vegapunk.watch.runner import _provider
 
@@ -51,6 +52,8 @@ NO_RUNNER = "Checks aren't running on this server."
 RACE_REPORT = "Another fix was running."
 COULD_NOT_START = "The fix couldn't start."
 NO_ROLLBACK = "This fix kept no copy to roll back to."
+OBSERVE_ONLY = "Agent permission level is Observe only."
+ALWAYS_ASK = "Stopping, updating and cleaning up always ask, at every agent permission level."
 
 _FIELDS = (
     "id finding_id finding_title kind target_id target_name summary prompt prompt_edited "
@@ -75,6 +78,8 @@ def approval(
     """Why `fix` cannot be approved now (None if it can), and the provider to run it with."""
     if fix["status"] != "proposed":
         return DECIDED, None
+    if permissions.load_level(conn) == "observe_only":
+        return OBSERVE_ONLY, None
     finding = findings.get_finding(conn, fix["finding_id"]) if fix["finding_id"] else None
     if finding is None or finding["status"] != "open":
         return NOT_OPEN, None
@@ -98,17 +103,88 @@ def approval(
     return None, provider.config
 
 
-def fix_payload(conn, fix: dict, *, own_id: str | None, crypto_key: bytes, busy: bool) -> dict:
+def fix_payload(
+    conn,
+    fix: dict,
+    *,
+    own_id: str | None,
+    crypto_key: bytes,
+    busy: bool,
+    options: Options | None = None,
+) -> dict:
     """The fix as the API shows it, with whether it can be approved now and, for a proposed
     fix that cannot, why not."""
     problem, _ = approval(conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy)
+    keep = (options or Options.defaults()).fixes
     return {
+        "verify_minutes": int(keep.verify_window.total_seconds() // 60),
+        "rollback_keep_hours": int(keep.rollback_keep.total_seconds() // 3600),
         **{k: fix[k] for k in _FIELDS},
         "can_approve": problem is None,
         "cannot_approve": problem if fix["status"] == "proposed" else None,
+        "approval_reason": approval_reason(conn, fix),
         "can_rollback": _kept_problem(fix, busy, rollback=True) is None,
         "can_discard_rollback": _kept_problem(fix, busy, rollback=False) is None,
     }
+
+
+def approval_reason(conn, fix: dict) -> str:
+    """The reason line of the approval card: the level that applies, or that this kind of
+    action always asks."""
+    if not permissions.start_restart_only(fix):
+        return ALWAYS_ASK
+    return f"Agent permission level is {permissions.LABELS[permissions.load_level(conn)]}."
+
+
+async def auto_approve(app, fix_id: int) -> bool:
+    """Approve and start a just-proposed fix on Auto-fix's word: only at the Auto-fix level,
+    only a container fix that reads as starting or restarting, and only when it could be
+    approved by hand right now. Its tool then refuses anything but start and restart. False
+    when it was left for the administrator."""
+    executor = app.state.executor
+    crypto_key = app.state.crypto_key
+    own_id = await executor.refresh_own_id()
+    busy = executor.busy()
+
+    def decide() -> AiConfig | None:
+        conn = connect(app.state.settings.db_path)
+        try:
+            fix = store.get(conn, fix_id)
+            if fix is None or permissions.load_level(conn) != "auto_fix":
+                return None
+            if not permissions.start_restart_only(fix):
+                return None
+            problem, config = approval(conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy)
+            if problem is not None:
+                return None
+            if not store.decide(
+                conn, fix_id, "approved", datetime.now(UTC), approved_by="auto-fix"
+            ):
+                return None
+            return config
+        finally:
+            conn.close()
+
+    config = await run_in_threadpool(decide)
+    if config is None:
+        return False
+    try:
+        await executor.start(fix_id, config)
+    except Exception as exc:
+        # Never left approved with nothing running. By type only.
+        log.error("An Auto-fix fix could not start: %s", type(exc).__name__)
+
+        def fail() -> None:
+            conn = connect(app.state.settings.db_path)
+            try:
+                store.finish(conn, fix_id, "failed", COULD_NOT_START, datetime.now(UTC))
+            finally:
+                conn.close()
+
+        with contextlib.suppress(Exception):
+            await run_in_threadpool(fail)
+        return False
+    return True
 
 
 def _kept_problem(fix: dict, busy: bool, *, rollback: bool) -> str | None:
@@ -137,6 +213,7 @@ def _payload(request: Request, conn, fix: dict) -> dict:
         own_id=executor.own_id,
         crypto_key=request.app.state.crypto_key,
         busy=executor.busy(),
+        options=app_options(request.app),
     )
 
 
@@ -266,8 +343,8 @@ async def _kept_action(request: Request, conn, fid: int, *, rollback: bool) -> d
         # Gone (rolled back, discarded, or already removed): nothing is kept any more.
         if ok or out == KEPT_GONE:
             store.set_rollback_container(conn, fid, None)
-        if ok and rollback and fix["verification"] == "pending":
-            store.set_verification(conn, fid, "not_verified", now)
+        if ok and rollback:
+            store.settle_pending(conn, fid, "not_verified", now)
         return ok, str(out)
 
     def held() -> dict:

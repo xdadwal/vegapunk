@@ -8,6 +8,7 @@ from vegapunk.ai.tools import TOOL_NAMES
 from vegapunk.fixes.tools import (
     ACTION_TIME_LIMIT,
     ACTION_TOOL_NAMES,
+    AUTO_ONLY,
     BUSY,
     MAX_OUTPUT,
     build_action_tools,
@@ -191,3 +192,13 @@ def test_split_gate_counts_separately():
     assert all(gate(call("container_action")) is None for _ in range(15))
     assert gate(call("container_action")) == BUDGET_USED
     assert gate(call("rm_rf")) == NOT_AVAILABLE
+
+
+def test_an_auto_fix_approval_allows_only_start_and_restart():
+    actions = FakeActions()
+    tool = tools_for(actions, allowed=frozenset({"start", "restart"}))["container_action"]
+    for action in ("stop", "update"):
+        assert tool.handler(action=action) == AUTO_ONLY
+    assert actions.calls == []
+    assert tool.handler(action="restart") == "Restarted."
+    assert actions.calls == [("cid", "restart")]

@@ -442,7 +442,7 @@ describe('Settings checks', () => {
   it('offers every half hour, without the time zone in each choice', async () => {
     checks()
     const box = await section()
-    const options = within(box).getAllByRole<HTMLOptionElement>('option')
+    const options = within(within(box).getByLabelText('Time of day')).getAllByRole<HTMLOptionElement>('option')
     expect(options).toHaveLength(48)
     expect(options.slice(0, 4).map((o) => o.textContent)).toEqual(['12:00 AM', '12:30 AM', '1:00 AM', '1:30 AM'])
     expect(options.at(-1)?.textContent).toBe('11:30 PM')
@@ -880,5 +880,26 @@ describe('Settings GitHub', () => {
     const box = await openTab('GitHub')
     await userEvent.click(await within(box).findByRole('button', { name: 'Try again' }))
     expect(await within(box).findByRole('link', { name: 'Acme/Web' })).toBeVisible()
+  })
+})
+
+describe('Settings agent permission level', () => {
+  it('shows the level with its hint, and saves a change with the page', async () => {
+    const api = settingsPage(CONFIGURED, {
+      'PUT /settings/agent': { body: { permission_level: 'auto_fix' } },
+    })
+    const checks = await openTab('Checks')
+    const level = await within(checks).findByLabelText('Agent permission level')
+    expect(level).toHaveValue('ask_first')
+    expect(level).toHaveAccessibleDescription(
+      'The agent proposes fixes and nothing changes until you approve each one.',
+    )
+    await userEvent.selectOptions(level, 'auto_fix')
+    expect(level).toHaveAccessibleDescription(
+      'A fix that only starts or restarts a container runs on its own, and its tool refuses anything else. Stopping, updating and cleaning up always ask.',
+    )
+    await userEvent.click(saveButton())
+    await vi.waitFor(() => expect(api.sent('PUT /settings/agent')).toEqual([{ permission_level: 'auto_fix' }]))
+    expect(api.sent('PUT /settings/checks')).toHaveLength(0)
   })
 })

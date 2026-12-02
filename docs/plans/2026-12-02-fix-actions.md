@@ -20,6 +20,13 @@
   - Verification and rollback behave the same at every level.
 - **Approval card wording** per the brand book: reason line names the level ("Agent permission level is Ask first."; for stop/update/cleanup "Stopping, updating and cleaning up always ask, at every agent permission level."); update fixes say the downtime ("`web` is recreated with the newest `nginx:1.27` image; a stopped copy is kept for rollback").
 
+## As built (2026-12-02)
+- Tasks 1 to 5 are built. Two departures from the decisions above:
+  - The Agent permission level Select is on Settings > **Checks**, not AI provider: the page saves one section per tab, and Checks is where what the agent does on its own is set. It saves with the page's Save (`PUT /api/settings/agent`).
+  - Verification counts the window from the first tick the signal is seen **clear** after the fix, not from when the fix ended, and gives a signal that has not cleared the window plus the rule's own look-back (`rules.restart_window`, `rules.sustain`) before calling it not verified: a restart loop's own lookback outlasts a restart that worked.
+- Kept copies of fixes that cannot be verified (`not_applicable`) also go `fixes.rollback_keep` after the fix ended; pending and not verified ones stay until the administrator decides. A failed automatic removal is tried again an hour later.
+- Auto-fix approves only at proposal time (from an investigation or "Propose a fix"); a proposal it could not approve then (another fix running, provider off) waits for the administrator.
+
 ## Global Constraints
 - `host/docker.py` stays read-only; only `host/actions.py` changes Docker; Vegapunk never acts on its own container (update/rollback included).
 - Recreate copies config from inspect data only; it never reads files in the container. Env values are copied in memory and never logged, stored or sent to the model.

@@ -29,6 +29,7 @@ from vegapunk.db import connect
 from vegapunk.fixes import store as fixes
 from vegapunk.fixes.propose import propose_fix
 from vegapunk.fixes.store import FixDraft
+from vegapunk.fixes.verify import Verifier
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval
@@ -138,8 +139,16 @@ class Runner:
         start: bool = True,
         repos: RepoAccess | None = None,
         options: OptionStore | None = None,
+        maintain: Callable[[datetime, Options], Awaitable[None]] | None = None,
+        on_proposed: Callable[[int], Awaitable[None]] | None = None,
     ) -> None:
+        # Told of each fix a run stores, after it is stored: Auto-fix may approve it.
+        self._on_proposed = on_proposed
         self._repos = repos
+        # Work for the end of each tick that acts on Docker (removing the copies updates
+        # kept, once their time is up): the executor's, which holds the one action lock.
+        self._maintain = maintain
+        self._verifier = Verifier()  # whether fixes held, from the signals each tick sees
         self._options = options  # the settings file; each run reads it once, when it starts
         self._settings = settings
         self._docker = docker
@@ -239,6 +248,7 @@ class Runner:
         """Evaluate the rules, resolve what has cleared, and give each firing rule its
         finding, all in one database visit. Returns what was seen and the usable provider."""
         signals = self._evaluate(conn, now, opts)
+        self._verifier.tick(conn, signals, now, opts)
         agent = {
             k: v for k, v in findings.open_agent_states(conn).items() if not k.startswith(SCHEDULED)
         }
@@ -304,6 +314,11 @@ class Runner:
             self._first_tick = now
         opts = current_options(self._options)  # once per tick
         seen, config = await self._db(lambda c: self._see(c, now, first, opts))
+        if self._maintain is not None:
+            try:
+                await self._maintain(now, opts)
+            except Exception as exc:
+                log.error("Clean-up after fixes hit a problem: %s", type(exc).__name__)
         if config is None or self._lock.locked():
             return
         async with self._lock:
@@ -498,6 +513,7 @@ class Runner:
 
         keyed = self._keyed(drafts, focus)
         done = self._clock()
+        proposed: list[int] = []
 
         def finish(conn):
             # A scheduled key stays quiet for a day after its finding was reviewed, as rule
@@ -524,7 +540,9 @@ class Runner:
                     # another comes only when the administrator asks ("Propose a fix").
                     if d.fix is not None and fixes.latest_for(conn, finding_id) is None:
                         try:
-                            self._propose(conn, finding_id, d.subject, d.fix, done)
+                            fix_id = self._propose(conn, finding_id, d.subject, d.fix, done)
+                            if fix_id is not None:
+                                proposed.append(fix_id)
                         except Exception as exc:
                             # By type only: the message may hold container text.
                             log.error("A fix could not be stored: %s", type(exc).__name__)
@@ -536,12 +554,23 @@ class Runner:
 
         await self._db(finish)
         self._watch_error = None
+        await self._proposed(proposed)
         return True
+
+    async def _proposed(self, fix_ids: list[int]) -> None:
+        """Hand each stored fix to `on_proposed`; a failure there never fails the run."""
+        if self._on_proposed is None:
+            return
+        for fix_id in fix_ids:
+            try:
+                await self._on_proposed(fix_id)
+            except Exception as exc:
+                log.error("A proposed fix could not be passed on: %s", type(exc).__name__)
 
     @staticmethod
     def _propose(
         conn: sqlite3.Connection, finding_id: int, subject: str, fix: FixDraft, now: datetime
-    ) -> None:
+    ) -> int | None:
         """Store a fix for a finding about `subject`; a container (or repository) fix needs
         the live container. A Docker fix is about Docker itself, whatever the subject."""
         target_id = None
@@ -551,8 +580,10 @@ class Runner:
         elif fix.kind != "host":
             target_id = fixes.current_container_id(conn, subject)
             if target_id is None:
-                return  # no container to act on
-        fixes.propose(conn, finding_id, fix, target_id=target_id, target_name=target_name, now=now)
+                return None  # no container to act on
+        return fixes.propose(
+            conn, finding_id, fix, target_id=target_id, target_name=target_name, now=now
+        )
 
     @staticmethod
     def _review_quiet(conn: sqlite3.Connection, key: str, now: datetime, quiet: timedelta) -> bool:
@@ -707,7 +738,11 @@ class Runner:
         if draft is None:
             return
         done = self._clock()
-        await self._db(lambda c: self._propose(c, finding_id, finding["subject"], draft, done))
+        fix_id = await self._db(
+            lambda c: self._propose(c, finding_id, finding["subject"], draft, done)
+        )
+        if fix_id is not None:
+            await self._proposed([fix_id])
 
     async def _provider_failed(self, code: str) -> None:
         """A rejected key or a provider without structured answers stops checks too."""

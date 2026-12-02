@@ -5,6 +5,7 @@ never approved. `ask_first`: every fix waits for approval. `auto_fix`: a contain
 only starts or restarts runs on its own; everything else still asks.
 """
 
+import re
 import sqlite3
 from typing import Literal
 
@@ -30,3 +31,28 @@ def save_level(conn: sqlite3.Connection, level: Level) -> None:
             "ON CONFLICT (id) DO UPDATE SET permission_level = excluded.permission_level",
             (level,),
         )
+
+
+LABELS: dict[Level, str] = {
+    "observe_only": "Observe only",
+    "ask_first": "Ask first",
+    "auto_fix": "Auto-fix",
+}
+# The actions an Auto-fix approval allows. Everything else always asks.
+AUTO_ACTIONS = frozenset({"start", "restart"})
+_ASKS_MORE = re.compile(
+    r"\b(stop|stops|stopped|stopping|update|updates|updated|updating|upgrade|pull|recreate|"
+    r"remove|delete|prune|clean|cleanup|roll ?back|kill)\b",
+    re.IGNORECASE,
+)
+_STARTS = re.compile(r"\b(re)?start(s|ed|ing)?\b", re.IGNORECASE)
+
+
+def start_restart_only(fix: dict) -> bool:
+    """Whether a fix reads as only starting or restarting its container: the fixes Auto-fix
+    approves on its own. A guess from the prompt that only decides whether to ask; the fix's
+    tool refuses any other action, whatever the prompt says."""
+    if fix.get("kind") != "container":
+        return False
+    text = f"{fix.get('summary') or ''}\n{fix.get('prompt') or ''}"
+    return bool(_STARTS.search(text)) and not _ASKS_MORE.search(text)

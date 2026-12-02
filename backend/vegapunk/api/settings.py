@@ -15,6 +15,7 @@ from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.db import connect, transaction
+from vegapunk.fixes import permissions
 from vegapunk.host.files import ZONE
 
 log = logging.getLogger(__name__)
@@ -254,3 +255,21 @@ def put_display(body: DisplayIn, conn: Db, _: Admin_) -> dict:
             (timezone,),
         )
     return _display(conn)
+
+
+class AgentIn(BaseModel):
+    permission_level: str
+
+
+@router.get("/agent")
+def get_agent(conn: Db, _: Admin_) -> dict:
+    return {"permission_level": permissions.load_level(conn)}
+
+
+@router.put("/agent")
+def put_agent(body: AgentIn, conn: Db, _: Admin_) -> dict:
+    """How much the agent may do without approval: observe_only, ask_first or auto_fix."""
+    if body.permission_level not in permissions.LEVELS:
+        raise HTTPException(422, "That isn't an agent permission level.")
+    permissions.save_level(conn, body.permission_level)  # type: ignore[arg-type]
+    return {"permission_level": permissions.load_level(conn)}

@@ -27,6 +27,7 @@ export function stubApi(routes: Record<string, Handler>) {
   routes = {
     'GET /findings?status=open': { body: findingList() },
     'GET /settings/checks': { body: { enabled: true, hour: 2, watch_enabled: true } },
+    'GET /settings/agent': { body: { permission_level: 'ask_first' } },
     'GET /github': { body: { token_saved: false, token_hint: null, repos: [] } },
     'GET /options': { body: { path: '/data/settings.toml', version: 'v1', error: null, warnings: [], groups: [] } },
     'GET /prompts': { body: { items: [] } },

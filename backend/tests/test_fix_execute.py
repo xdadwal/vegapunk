@@ -3,7 +3,7 @@
 import asyncio
 import json
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -31,6 +31,7 @@ from vegapunk.fixes.execute import (
 from vegapunk.fixes.store import FixDraft
 from vegapunk.fixes.tools import ACTION_TIME_LIMIT
 from vegapunk.host.actions import UP_TO_DATE, Outcome
+from vegapunk.options import Options
 from vegapunk.watch.findings import FindingDraft, upsert_finding
 
 KEY = "sk-execute-key-000111222333"
@@ -131,6 +132,7 @@ def test_a_fix_runs_and_records_its_steps(settings, db_path):
     assert fix["status"] == "done"
     assert fix["report"] == "I restarted `web` and it answers again."
     assert fix["started_at"] and fix["finished_at"]
+    assert fix["verification"] == "pending"  # its finding came from a rule: the runner watches it
     (step,) = fix["steps"]  # the read call is not stored
     assert step["tool"] == "container_action"
     assert json.loads(step["input"]) == {"action": "restart"}
@@ -849,3 +851,107 @@ def test_actions_are_counted_only_once_on_their_thread(settings, db_path):
     )
     asyncio.run(run_to_end(ex, fid))
     assert ex._acted == 1
+
+
+# ---- removing the copies updates kept, once their time is up
+
+
+class DiscardActions(FakeActions):
+    def __init__(self, text: str = "Discarded the kept copy.", ok: bool = True) -> None:
+        super().__init__()
+        self.discarded: list[str] = []
+        self.out = Outcome(text, ok=ok)
+
+    def discard_rollback(self, kept: str, *, stop_timeout: int, own_id: str | None = None):
+        self.discarded.append(kept)
+        return self.out
+
+
+def kept_fix(db_path, verification: str, ended: datetime = NOW) -> int:
+    fid = make_fix(db_path, status="running")
+    conn = connect(db_path)
+    try:
+        store.finish(conn, fid, "done", "Updated web.", ended)
+        store.set_rollback_container(conn, fid, f"web.vegapunk-rollback-{fid}", "new-id")
+        store.set_verification(conn, fid, verification, ended)  # type: ignore[arg-type]
+    finally:
+        conn.close()
+    return fid
+
+
+def test_kept_copies_go_after_rollback_keep_once_verified(settings, db_path):
+    fid = kept_fix(db_path, "verified")
+    actions = DiscardActions()
+    ex = executor(settings, FakeProvider([]), actions)
+    opts = Options.defaults()
+    assert asyncio.run(ex.discard_expired(NOW + timedelta(hours=23), opts)) == 0
+    assert actions.discarded == []
+    assert asyncio.run(ex.discard_expired(NOW + timedelta(hours=24), opts)) == 1
+    assert actions.discarded == [f"web.vegapunk-rollback-{fid}"]
+    fix = read_fix(db_path, fid)
+    assert fix["rollback_container"] is None
+    step = fix["steps"][-1]
+    assert step["tool"] == "discard_rollback" and step["ok"] is True
+    assert (
+        step["output"] == "Removed automatically 24 hours after the fix: Discarded the kept copy."
+    )
+
+
+def test_kept_copies_of_unsettled_fixes_stay(settings, db_path):
+    kept_fix(db_path, "not_verified")
+    actions = DiscardActions()
+    ex = executor(settings, FakeProvider([]), actions)
+    later = NOW + timedelta(days=10)
+    assert asyncio.run(ex.discard_expired(later, Options.defaults())) == 0
+    assert actions.discarded == []
+
+
+def test_a_failed_discard_keeps_the_record_to_try_again(settings, db_path):
+    fid = kept_fix(db_path, "not_applicable")
+    actions = DiscardActions("Docker refused.", ok=False)
+    ex = executor(settings, FakeProvider([]), actions)
+    later = NOW + timedelta(hours=24)
+    assert asyncio.run(ex.discard_expired(later, Options.defaults())) == 0
+    fix = read_fix(db_path, fid)
+    assert fix["rollback_container"] == f"web.vegapunk-rollback-{fid}"
+    assert fix["steps"][-1]["ok"] is False
+    # not tried again on the next tick, only an hour later
+    asyncio.run(ex.discard_expired(later + timedelta(minutes=59), Options.defaults()))
+    assert len(actions.discarded) == 1
+    actions.out = Outcome("Discarded the kept copy.")
+    asyncio.run(ex.discard_expired(later + timedelta(hours=1), Options.defaults()))
+    assert len(actions.discarded) == 2
+    assert read_fix(db_path, fid)["rollback_container"] is None
+
+
+def test_nothing_is_discarded_while_an_action_is_at_work(settings, db_path):
+    kept_fix(db_path, "verified")
+    actions = DiscardActions()
+    ex = executor(settings, FakeProvider([]), actions)
+    with ex.hold_action():
+        later = NOW + timedelta(hours=24)
+        assert asyncio.run(ex.discard_expired(later, Options.defaults())) == 0
+    assert actions.discarded == []
+
+
+def test_an_auto_fix_fix_gets_a_tool_that_refuses_stop(settings, db_path):
+    fid = make_fix(db_path, status="running")
+    conn = connect(db_path)
+    try:
+        store.set_approved_by(conn, fid, "auto-fix")
+        conn.execute("UPDATE fixes SET status = 'approved' WHERE id = ?", (fid,))
+        conn.commit()
+    finally:
+        conn.close()
+    actions = FakeActions()
+    provider = FakeProvider(
+        [
+            Turn.tool("container_action", {"action": "stop"}),
+            Turn.tool("container_action", {"action": "restart"}),
+            report(),
+        ]
+    )
+    asyncio.run(run_to_end(executor(settings, provider, actions), fid))
+    assert actions.calls == [("c1", "restart")]
+    steps = read_fix(db_path, fid)["steps"]
+    assert steps[0]["output"].startswith("This fix was approved by Auto-fix")

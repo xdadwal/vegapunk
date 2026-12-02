@@ -13,6 +13,7 @@ from vegapunk.api.agent import router as agent_router
 from vegapunk.api.containers import router as containers_router
 from vegapunk.api.findings import router as findings_router
 from vegapunk.api.findings import settings_router as check_settings_router
+from vegapunk.api.fixes import auto_approve
 from vegapunk.api.fixes import findings_router as finding_fix_router
 from vegapunk.api.fixes import router as fixes_router
 from vegapunk.api.github import router as github_router
@@ -124,6 +125,8 @@ def create_app(
                 make_agent,
                 repos=repos,
                 options=app.state.options,
+                maintain=app.state.executor.discard_expired,
+                on_proposed=lambda fix_id: auto_approve(app, fix_id),
             )
             app.state.runner.start()
             refresher = Refresher(

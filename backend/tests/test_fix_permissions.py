@@ -1,6 +1,6 @@
 import pytest
 
-from vegapunk.fixes.permissions import load_level, save_level
+from vegapunk.fixes.permissions import load_level, save_level, start_restart_only
 
 
 def test_default_is_ask_first(conn):
@@ -25,3 +25,34 @@ def test_a_missing_row_reads_as_the_default_and_is_written_back(conn):
     assert load_level(conn) == "ask_first"
     save_level(conn, "auto_fix")
     assert load_level(conn) == "auto_fix"
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Restart `web` and check it answers.",
+        "Start `web` again; it exited.",
+        "Restarting web should clear the stuck worker.",
+    ],
+)
+def test_start_and_restart_read_as_auto_fixable(prompt):
+    assert start_restart_only({"kind": "container", "summary": "", "prompt": prompt})
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Stop `web`.",
+        "Restart `web`, and if it fails stop it.",
+        "Update `web` to the newest image.",
+        "Pull the image and recreate `web`.",
+        "Check `web` and report.",
+    ],
+)
+def test_anything_more_or_less_asks(prompt):
+    assert not start_restart_only({"kind": "container", "summary": "", "prompt": prompt})
+
+
+def test_only_container_fixes_are_auto_fixable():
+    fix = {"kind": "docker", "summary": "", "prompt": "Restart the clean-up."}
+    assert not start_restart_only(fix)

@@ -38,6 +38,10 @@ BUSY = (
     "Another action is still running. Check the container with the read tools before trying again."
 )
 NOT_AVAILABLE = "That action isn't available."
+AUTO_ONLY = (
+    "This fix was approved by Auto-fix, which may only start or restart. Stopping and "
+    "updating always ask: say so in your report."
+)
 _RECLAIMED = re.compile(r"Reclaimed \d+(?:\.\d)? [kMGT]?B\.")
 
 
@@ -62,6 +66,7 @@ def build_action_tools(
     lock: "threading.Lock | None" = None,
     on_outcome: Callable[[str, dict, str, str], None] | None = None,
     before_update: Callable[[str, dict | None], None] | None = None,
+    allowed: frozenset[str] | None = None,
 ) -> list[ToolDef]:
     """`stop_timeout`: seconds Docker waits for the container to stop before killing it.
     `token` (the fix's id) names the copy an update keeps; `own_id` is Vegapunk's own
@@ -69,7 +74,8 @@ def build_action_tools(
     result the tool body returns (the action's own, with its attributes, and what the model
     is shown), on the action's own thread, before the tool answers: the one place an
     action is recorded and counted. `before_update` is passed to an update (see
-    `ContainerActions.run`)."""
+    `ContainerActions.run`). `allowed`, when given, is the only container actions the tool
+    carries out (an Auto-fix approval: start and restart); others are refused unrun."""
     guard = lock or threading.Lock()
 
     def report(name: str, args: dict, text: str) -> str:
@@ -108,6 +114,8 @@ def build_action_tools(
         args = {"action": action}
         if container_id is None:
             return report("container_action", args, NOT_AVAILABLE)
+        if allowed is not None and action not in allowed:
+            return report("container_action", args, AUTO_ONLY)
         if action == "update":
             return guarded(
                 "container_action",
