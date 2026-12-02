@@ -40,9 +40,6 @@ def _describe(exc: BaseException, url: str) -> str:
     return str(exc) or type(exc).__name__
 
 
-MAX_LOG_BYTES = 1_000_000
-
-
 def _newest_bytes(chunks, limit: int) -> bytes:
     """The newest `limit` bytes of a stream, from a whole line after any cut."""
     buf = bytearray()
@@ -103,8 +100,9 @@ class DockerHost:
 
         return self._read(stats)
 
-    def container_logs(self, container_id: str, tail: int) -> list[str] | None:
-        """The last `tail` lines of a container's output, oldest first. None if it is gone."""
+    def container_logs(self, container_id: str, tail: int, max_bytes: int) -> list[str] | None:
+        """The last `tail` lines of a container's output, oldest first, from at most the newest
+        `max_bytes` of it. None if it is gone."""
 
         def logs(c):
             try:
@@ -119,7 +117,7 @@ class DockerHost:
             except docker.errors.NotFound:
                 return None
             try:
-                raw = _newest_bytes(stream, MAX_LOG_BYTES)
+                raw = _newest_bytes(stream, max_bytes)
             finally:
                 close = getattr(stream, "close", None)
                 if close is not None:

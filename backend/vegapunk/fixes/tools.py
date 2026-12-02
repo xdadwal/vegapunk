@@ -16,7 +16,11 @@ ACTION_TOOL_NAMES = ("container_action",)
 MAX_OUTPUT = 2_000
 
 
-def build_action_tools(actions: ContainerActions, *, container_id: str) -> list[ToolDef]:
+def build_action_tools(
+    actions: ContainerActions, *, container_id: str, stop_timeout: int
+) -> list[ToolDef]:
+    """`stop_timeout`: seconds Docker waits for the container to stop before killing it."""
+
     @tool
     def container_action(action: Literal["start", "stop", "restart"]) -> str:
         """Start, stop or restart the container this fix is about, and report the result.
@@ -25,7 +29,7 @@ def build_action_tools(actions: ContainerActions, *, container_id: str) -> list[
             action: What to do: start, stop or restart.
         """
         try:
-            text = actions.run(container_id, action)
+            text = actions.run(container_id, action, stop_timeout=stop_timeout)
         except DockerError as exc:
             text = str(exc)
         except ValueError:

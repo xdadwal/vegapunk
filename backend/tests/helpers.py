@@ -67,7 +67,7 @@ class RecordingActions:
     def __init__(self, *args, **kwargs) -> None:
         self.calls: list[tuple[str, str]] = []
 
-    def run(self, container_id: str, action: str) -> str:
+    def run(self, container_id: str, action: str, *, stop_timeout: int) -> str:
         self.calls.append((container_id, action))
         return {"start": "Started.", "stop": "Stopped."}.get(action, "Restarted.")
 

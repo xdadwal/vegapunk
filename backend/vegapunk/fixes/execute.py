@@ -40,21 +40,14 @@ from vegapunk.db import connect
 from vegapunk.fixes import store
 from vegapunk.fixes.tools import ACTION_TOOL_NAMES, build_action_tools
 from vegapunk.github.access import RepoAccess
-from vegapunk.host.actions import CLIENT_TIMEOUT, SUCCESS_SENTENCES, ContainerActions
+from vegapunk.host.actions import CLIENT_MARGIN, SUCCESS_SENTENCES, ContainerActions
 from vegapunk.host.docker import DockerHost
+from vegapunk.options import Options, OptionStore, current
 from vegapunk.watch.findings import get_finding
 
 log = logging.getLogger(__name__)
 
 SCRATCH_PREFIX = "vegapunk-check-fix-"  # under the runner's sweep prefix
-MAX_ITERATIONS = 30
-MAX_TOKENS = 4_096
-RUN_TIMEOUT = 600
-# Longer than the Docker client waits, so an action finishes (or fails on Docker's side)
-# before logpose gives up on the tool and the agent retries it.
-TOOL_TIMEOUT = CLIENT_TIMEOUT + 20
-MAX_READS = 20
-MAX_ACTS = 15
 STOP_WAIT = 5.0  # seconds `stop` waits for the run to finish its cleanup
 REQUEST = "Carry out the fix now."
 
@@ -83,7 +76,9 @@ class Executor:
         started_at: datetime,
         make_agent: Callable[..., Agent] | None = None,
         repos: RepoAccess | None = None,
+        options: OptionStore | None = None,
     ) -> None:
+        self._options = options  # the settings file; each fix reads it once, when it starts
         self._settings = settings
         self._docker = docker
         self._actions = actions
@@ -224,7 +219,8 @@ class Executor:
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
             agent: Agent | None = None
             try:
-                agent = self._agent(config, host, finding, fix, Path(scratch) / "logpose.db")
+                opts = current(self._options)
+                agent = self._agent(config, host, finding, fix, Path(scratch) / "logpose.db", opts)
                 pending = self._pending
                 stream = agent.stream(REQUEST)
                 async with aclosing(stream) as events:
@@ -266,7 +262,14 @@ class Executor:
             return "failed", f"{NO_ACTION}\n\n{report}" if report else NO_ACTION
         return "done", report or NO_REPORT
 
-    def _agent(self, config: AiConfig, host, finding: dict, fix: dict, db_path: Path) -> Agent:
+    def _agent(
+        self, config: AiConfig, host, finding: dict, fix: dict, db_path: Path, opts: Options
+    ) -> Agent:
+        limits = opts.fixes
+        stop_timeout = int(limits.docker_stop_timeout.total_seconds())
+        # At least as long as the Docker client waits, so an action finishes (or fails on
+        # Docker's side) before logpose gives up on the tool and the agent retries it.
+        tool_timeout = max(limits.tool_time_limit.total_seconds(), stop_timeout + CLIENT_MARGIN)
         reads = build_tools(
             self._settings.db_path,
             self._docker,
@@ -274,8 +277,11 @@ class Executor:
             started_at=self._started_at,
             host_mounted=self._settings.host_root is not None,
             repos=self._repos,
+            options=opts,
         )
-        acts = build_action_tools(self._actions, container_id=fix["target_id"])
+        acts = build_action_tools(
+            self._actions, container_id=fix["target_id"], stop_timeout=stop_timeout
+        )
         return build_agent(
             self._make_agent,
             config=config,
@@ -284,15 +290,15 @@ class Executor:
             on_tool_call=make_split_gate(
                 (*TOOL_NAMES, RECALL_TOOL),
                 ACTION_TOOL_NAMES,
-                max_reads=MAX_READS,
-                max_acts=MAX_ACTS,
+                max_reads=limits.max_reads,
+                max_acts=limits.max_actions,
             ),
-            max_iterations=MAX_ITERATIONS,
-            max_tokens=MAX_TOKENS,
-            run_timeout=RUN_TIMEOUT,
+            max_iterations=limits.max_steps,
+            max_tokens=limits.max_tokens,
+            run_timeout=limits.time_limit.total_seconds(),
             db_path=db_path,
             session_ttl=None,
-            tool_timeout=TOOL_TIMEOUT,
+            tool_timeout=tool_timeout,
         )
 
     async def _step(self, fix_id: int, name: str, args: dict, event: ToolResult) -> None:

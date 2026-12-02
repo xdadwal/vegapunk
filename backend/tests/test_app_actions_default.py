@@ -7,7 +7,7 @@ def test_the_app_gets_fake_container_actions_by_default(client):
     actions = client.app.state.executor._actions
     assert isinstance(actions, RecordingActions)
     assert client.app.state.executor.own_id is None
-    assert actions.run("c1", "restart") == "Restarted."
+    assert actions.run("c1", "restart", stop_timeout=30) == "Restarted."
     assert actions.calls == [("c1", "restart")]
 
 

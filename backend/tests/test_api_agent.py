@@ -1,14 +1,14 @@
 import json
 import threading
 import time
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.agent_helpers import FakeProvider, Turn, agent_factory
+from tests.agent_helpers import FakeProvider, FixedOptions, Turn, agent_factory
 from tests.conftest import CREDENTIALS
 from tests.helpers import listing, now, obs
-from vegapunk.ai import operator as operator_module
 from vegapunk.app import create_app
 from vegapunk.db import connect
 
@@ -23,9 +23,9 @@ SETTINGS_BODY = {
 }
 
 
-def build(settings, turns, *, configured=True, repeat_last=False):
+def build(settings, turns, *, configured=True, repeat_last=False, options=None):
     provider = FakeProvider(turns, repeat_last=repeat_last)
-    app = create_app(settings, make_agent=agent_factory(provider))
+    app = create_app(settings, make_agent=agent_factory(provider), options=options)
     client = TestClient(app)
     client.__enter__()
     assert client.post("/api/setup/admin", json=CREDENTIALS).status_code == 201
@@ -112,9 +112,9 @@ def test_chat_with_an_unknown_conversation_is_404(agent):
         }
 
 
-def test_chat_while_answering_is_409_busy(settings, monkeypatch):
-    monkeypatch.setattr(operator_module, "RUN_TIMEOUT", 1.5)
-    client, _ = build(settings, [Turn.hang(), Turn.text("later")])
+def test_chat_while_answering_is_409_busy(settings):
+    options = FixedOptions({"chat.time_limit": timedelta(seconds=1.5)})
+    client, _ = build(settings, [Turn.hang(), Turn.text("later")], options=options)
     with client:
         holder = {}
         thread = threading.Thread(target=lambda: holder.update(r=chat(client, "first")))
@@ -214,9 +214,9 @@ def test_title_with_markup_is_returned_as_plain_text(settings):
         assert item["title"] == "<b>x</b> & <script>alert(1)</script>"
 
 
-def test_deleting_while_answering_is_409_busy(settings, monkeypatch):
-    monkeypatch.setattr(operator_module, "RUN_TIMEOUT", 1.5)
-    client, _ = build(settings, [Turn.text("first"), Turn.hang()])
+def test_deleting_while_answering_is_409_busy(settings):
+    options = FixedOptions({"chat.time_limit": timedelta(seconds=1.5)})
+    client, _ = build(settings, [Turn.text("first"), Turn.hang()], options=options)
     with client:
         cid = events(chat(client, "one"))[0]["id"]
         thread = threading.Thread(target=lambda: chat(client, "two", cid))

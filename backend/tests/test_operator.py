@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from datetime import timedelta
 
 import pytest
 from logpose import AuthError, ProviderError
@@ -10,13 +11,13 @@ from tests.agent_helpers import (
     CRYPTO_KEY,
     FakeDocker,
     FakeProvider,
+    FixedOptions,
     Turn,
     collect,
     make_operator,
     save_config,
 )
 from tests.helpers import listing, now, obs
-from vegapunk.ai import operator as operator_module
 from vegapunk.ai.operator import (
     OperatorBusy,
     OperatorOff,
@@ -225,9 +226,9 @@ def test_provider_and_unexpected_errors_are_mapped(ready, error, code, caplog):
         assert events[-1]["message"].startswith("The AI provider couldn't answer: ")
 
 
-def test_a_timeout_is_mapped(ready, monkeypatch):
-    monkeypatch.setattr(operator_module, "RUN_TIMEOUT", 0.3)
-    events = run(collect(make_operator(ready, FakeProvider([Turn.hang()])), "hi"))
+def test_a_timeout_is_mapped(ready):
+    options = FixedOptions({"chat.time_limit": timedelta(seconds=0.3)})
+    events = run(collect(make_operator(ready, FakeProvider([Turn.hang()]), options=options), "hi"))
     assert events[-1] == {
         "type": "error",
         "code": "timeout",
@@ -235,10 +236,10 @@ def test_a_timeout_is_mapped(ready, monkeypatch):
     }
 
 
-def test_too_many_steps_is_mapped(ready, monkeypatch):
-    monkeypatch.setattr(operator_module, "MAX_ITERATIONS", 2)
+def test_too_many_steps_is_mapped(ready):
     provider = FakeProvider([Turn.tool("host_overview")], repeat_last=True)
-    events = run(collect(make_operator(ready, provider), "hi"))
+    options = FixedOptions({"chat.max_steps": 2})
+    events = run(collect(make_operator(ready, provider, options=options), "hi"))
     assert events[-1]["code"] == "too_many_steps"
     assert events[-1]["message"] == "The agent needed too many steps. Try a narrower question."
 
@@ -253,10 +254,10 @@ def test_an_empty_answer_is_reported(ready):
     assert "done" not in types(events)
 
 
-def test_the_tool_call_limit_is_enforced_by_the_gate(ready, monkeypatch):
-    monkeypatch.setattr(operator_module, "MAX_ITERATIONS", 30)
+def test_the_tool_call_limit_is_enforced_by_the_gate(ready):
     turns = [Turn.tool("host_overview", id=f"t{i}") for i in range(14)] + [Turn.text("Enough.")]
-    events = run(collect(make_operator(ready, FakeProvider(turns)), "hi"))
+    options = FixedOptions({"chat.max_steps": 30})
+    events = run(collect(make_operator(ready, FakeProvider(turns), options=options), "hi"))
     results = [e["status"] for e in events if e["type"] == "step" and e["status"] != "running"]
     assert results.count("done") == 12 and results.count("failed") == 2
     assert types(events)[-1] == "done"

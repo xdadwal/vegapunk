@@ -49,6 +49,7 @@ from vegapunk.config import Settings
 from vegapunk.fixes.store import MAX_PROMPT, MAX_SUMMARY, FixDraft, Kind
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
+from vegapunk.options import Options
 from vegapunk.timefmt import z
 from vegapunk.watch.findings import (
     MAX_DIAGNOSIS,
@@ -65,12 +66,6 @@ log = logging.getLogger(__name__)
 
 SCRATCH_PREFIX = "vegapunk-check-"  # the run's temporary directory; the runner sweeps leftovers
 
-MAX_ITERATIONS = 10
-MAX_TOOL_CALLS = 20
-MAX_TOKENS = 4_096
-RUN_TIMEOUT = 300  # seconds, for both phases together (and for each one inside logpose)
-MAX_FINDINGS = 5
-MIN_LINE = 12  # characters, after the timestamp: shorter lines say too little to be evidence
 HOST = "host"
 LOGS_TOOL = "container_logs"
 
@@ -118,7 +113,8 @@ class CheckReport(BaseModel):
 @dataclass(frozen=True)
 class InvestigationAgentFactory:
     """Builds the agent for one check. It carries the saved provider settings, so
-    `investigate` always knows the key to scrub from error text (`secret`)."""
+    `investigate` always knows the key to scrub from error text (`secret`), and the options
+    read when the run started (`checks.*` and `tools.*`), which the whole run uses."""
 
     config: AiConfig = field(repr=False)  # holds the API key
     settings: Settings
@@ -127,6 +123,7 @@ class InvestigationAgentFactory:
     host: dict | None
     make_agent: Callable[..., Agent] = default_make_agent
     repos: RepoAccess | None = None
+    options: Options = field(default_factory=Options.defaults)
 
     @property
     def secret(self) -> str | None:
@@ -141,6 +138,7 @@ class InvestigationAgentFactory:
         finding: dict | None = None,
     ) -> Agent:
         """With `finding`, the agent is asked for a fix to that finding instead of a check."""
+        checks = self.options.checks
         system = (
             build_proposal_prompt(self.host, self.config.instructions, finding)
             if finding is not None
@@ -162,11 +160,12 @@ class InvestigationAgentFactory:
                 started_at=self.started_at,
                 host_mounted=self.settings.host_root is not None,
                 repos=self.repos,
+                options=self.options,
             ),
-            on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), MAX_TOOL_CALLS),
-            max_iterations=MAX_ITERATIONS,
-            max_tokens=MAX_TOKENS,
-            run_timeout=RUN_TIMEOUT,
+            on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), checks.max_lookups),
+            max_iterations=checks.max_steps,
+            max_tokens=checks.max_tokens,
+            run_timeout=checks.time_limit.total_seconds(),
             db_path=db_path,
             session_ttl=None,
         )
@@ -181,10 +180,21 @@ def investigation_agent_factory(
     host: dict | None,
     make_agent: Callable[..., Agent] = default_make_agent,
     repos: RepoAccess | None = None,
+    options: Options | None = None,
 ) -> InvestigationAgentFactory:
     """The factory `investigate` calls once, with a throwaway database path and what the
-    prompt needs to know about this check."""
-    return InvestigationAgentFactory(config, settings, docker, started_at, host, make_agent, repos)
+    prompt needs to know about this check. `options` are read once when the run starts
+    (the defaults when None)."""
+    return InvestigationAgentFactory(
+        config,
+        settings,
+        docker,
+        started_at,
+        host,
+        make_agent,
+        repos,
+        options if options is not None else Options.defaults(),
+    )
 
 
 _NOT_GIVEN: Any = object()
@@ -201,6 +211,14 @@ def _secret_for(agent_factory: AgentFactory, secret: str | None) -> str | None:
         "investigate() needs the API key to scrub from errors: pass secret=... (None if no "
         "key is saved) or use investigation_agent_factory()."
     )
+
+
+def options_for(agent_factory: AgentFactory) -> Options:
+    """The options a run uses: those its factory carries, else the defaults (a plain
+    factory, as in tests)."""
+    if isinstance(agent_factory, InvestigationAgentFactory):
+        return agent_factory.options
+    return Options.defaults()
 
 
 def _request(focus: Signal | None) -> str:
@@ -231,6 +249,7 @@ async def investigate(
     Raises InvestigationError, or TypeError when no key source was given.
     """
     secret = _secret_for(agent_factory, secret)
+    checks = options_for(agent_factory).checks
     open_subjects = sorted({str(f["subject"]) for f in open_findings if f.get("subject")})
     reads: dict[str, list[str]] = {}
 
@@ -251,7 +270,14 @@ async def investigate(
     )
     if not isinstance(output, CheckReport):
         raise InvestigationError("error", "The check ended without an answer.")
-    return _drafts(output, reads, focus=focus, subjects=subjects)
+    return _drafts(
+        output,
+        reads,
+        focus=focus,
+        subjects=subjects,
+        max_findings=checks.max_findings,
+        min_line=checks.min_evidence_line,
+    )
 
 
 async def run_structured(
@@ -269,11 +295,13 @@ async def run_structured(
 
     Two phases in one conversation: `request` with no output shape, so the agent investigates
     with its tools, then `answer_request` asking for `output_type`. Tool calls in either phase
-    pass the agent's one gate (MAX_TOOL_CALLS for the whole run); MAX_ITERATIONS and logpose's
-    own run timeout apply to each phase, and RUN_TIMEOUT also bounds both phases together.
+    pass the agent's one gate (`checks.max_lookups` for the whole run); `checks.max_steps` and
+    logpose's own run timeout apply to each phase, and `checks.time_limit` also bounds both
+    phases together.
     `on_result(tool name, arguments, text)` sees each tool result that did not fail, in either
     phase. Errors become InvestigationError, with `secret` scrubbed from them."""
     output: BaseModel | None = None
+    time_limit = options_for(agent_factory).checks.time_limit.total_seconds()
     # logpose keeps no session here, but writes run records to its database: keep that
     # file in a directory that is deleted when the run ends.
     with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
@@ -303,7 +331,7 @@ async def run_structured(
                             result = event.result.output
                 return result
 
-            async with asyncio.timeout(RUN_TIMEOUT):
+            async with asyncio.timeout(time_limit):
                 await phase(request, None)
                 output = await phase(answer_request, output_type)
         except AuthError:
@@ -351,9 +379,10 @@ def _at(stamp: str) -> str | None:
         return None
 
 
-def _index(texts: list[str]) -> dict[str, tuple[str, str | None]]:
+def _index(texts: list[str], min_line: int) -> dict[str, tuple[str, str | None]]:
     """Every whole, timestamped log line in `texts`, findable with or without its timestamp,
-    mapped to (the line without its timestamp, that time)."""
+    mapped to (the line without its timestamp, that time). A line shorter than `min_line`
+    characters after its timestamp says too little to be evidence."""
     lines: dict[str, tuple[str, str | None]] = {}
     for text in texts:
         rows = text.split("\n")
@@ -364,7 +393,7 @@ def _index(texts: list[str]) -> dict[str, tuple[str, str | None]]:
             if not match:
                 continue  # not a Docker log line: one of the tool's own sentences
             message = match.group(2).strip()
-            if len(message) < MIN_LINE:
+            if len(message) < min_line:
                 continue
             entry = (message, _at(match.group(1)))
             lines.setdefault(row.strip(), entry)
@@ -421,6 +450,8 @@ def _drafts(
     *,
     focus: Signal | None,
     subjects: Collection[str],
+    max_findings: int,
+    min_line: int,
 ) -> list[FindingDraft]:
     known = set(subjects)
     drafts: list[FindingDraft] = []
@@ -433,7 +464,7 @@ def _drafts(
         if not title:
             continue
         # A host finding has no container whose logs its lines must come from.
-        lines = _index(reads.get(subject, [])) if subject != HOST else {}
+        lines = _index(reads.get(subject, []), min_line) if subject != HOST else {}
         evidence = _evidence(item.log_lines, lines)
         has_rule_fact = focus is not None and focus.subject == subject
         if not evidence and not has_rule_fact:
@@ -449,6 +480,6 @@ def _drafts(
                 fix=_fix(item),
             )
         )
-        if len(drafts) == MAX_FINDINGS:
+        if len(drafts) == max_findings:
             break
     return drafts

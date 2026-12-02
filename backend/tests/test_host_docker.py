@@ -1,7 +1,9 @@
 import docker.errors
 import pytest
 
-from vegapunk.host.docker import MAX_LOG_BYTES, DockerError, DockerHost
+from vegapunk.host.docker import DockerError, DockerHost
+
+MB = 1_000_000
 
 
 class FakeContainer:
@@ -94,7 +96,7 @@ def test_only_read_endpoints_are_ever_called():
     assert host.version() == "29.0"
     host.list_containers()
     host.container_stats("a")
-    host.container_logs("a", 5)
+    host.container_logs("a", 5, max_bytes=MB)
     assert {name for name, _ in client.calls} <= {
         "ping",
         "info",
@@ -210,7 +212,7 @@ def _logs_host(logs=b"", missing=False):
 
 def test_container_logs_asks_for_timestamps_both_streams_and_the_tail():
     host, client = _logs_host(b"x\n")
-    host.container_logs("a", 50)
+    host.container_logs("a", 50, max_bytes=MB)
     assert (
         "logs",
         {
@@ -226,23 +228,28 @@ def test_container_logs_asks_for_timestamps_both_streams_and_the_tail():
 
 def test_container_logs_splits_decodes_and_survives_bad_bytes():
     host, _ = _logs_host(b"first\r\nb\xff\nlast\n")
-    assert host.container_logs("a", 10) == ["first", "b\ufffd", "last"]
+    assert host.container_logs("a", 10, max_bytes=MB) == ["first", "b\ufffd", "last"]
 
 
 def test_container_logs_with_no_output_is_an_empty_list():
     host, _ = _logs_host(b"")
-    assert host.container_logs("a", 10) == []
+    assert host.container_logs("a", 10, max_bytes=MB) == []
 
 
 def test_container_logs_of_a_vanished_container_is_none():
-    assert DockerHost("unix:///x", client=FakeClient()).container_logs("nope", 10) is None
+    assert (
+        DockerHost("unix:///x", client=FakeClient()).container_logs("nope", 10, max_bytes=MB)
+        is None
+    )
     host, _ = _logs_host(missing=True)
-    assert host.container_logs("a", 10) is None
+    assert host.container_logs("a", 10, max_bytes=MB) is None
 
 
 def test_container_logs_failure_is_a_docker_error():
     with pytest.raises(DockerError):
-        DockerHost("unix:///x", client=Broken(RuntimeError("boom"))).container_logs("a", 10)
+        DockerHost("unix:///x", client=Broken(RuntimeError("boom"))).container_logs(
+            "a", 10, max_bytes=MB
+        )
 
 
 def test_container_logs_keeps_the_newest_megabyte_from_a_whole_line():
@@ -250,20 +257,26 @@ def test_container_logs_keeps_the_newest_megabyte_from_a_whole_line():
     chunks = [line * 1000 for _ in range(50)]  # 5 MB in 100 KB chunks
     chunks[-1] = chunks[-1][:-100] + b"2026-12-02T00:00:00Z the very last line\n"
     host, _ = _logs_host(chunks)
-    lines = host.container_logs("a", 100000)
+    lines = host.container_logs("a", 100000, max_bytes=MB)
     assert lines[-1].endswith("the very last line")
     assert all(ln.startswith("2026-12-02T") for ln in lines)
     total = sum(len(ln) + 1 for ln in lines)
-    assert 900_000 < total <= MAX_LOG_BYTES
+    assert 900_000 < total <= MB
 
 
 def test_container_logs_with_one_huge_line_never_raises():
     host, _ = _logs_host([b"y" * 1_000_000 for _ in range(3)])
-    assert host.container_logs("a", 10) == []
+    assert host.container_logs("a", 10, max_bytes=MB) == []
 
 
 def test_container_logs_closes_the_stream():
     host, client = _logs_host([b"a\n", b"b\n"])
-    assert host.container_logs("a", 10) == ["a", "b"]
+    assert host.container_logs("a", 10, max_bytes=MB) == ["a", "b"]
     # the fake container is the one in the client
     assert client.containers._items[0]._streams[-1].closed
+
+
+def test_container_logs_keeps_at_most_the_bytes_asked_for():
+    host, _ = _logs_host([b"2026-12-02T00:00:00Z " + b"z" * 78 + b"\n"] * 50)  # 5,000 bytes
+    lines = host.container_logs("a", 1000, max_bytes=1_000)
+    assert 0 < sum(len(ln) + 1 for ln in lines) <= 1_000

@@ -30,6 +30,8 @@ from vegapunk.fixes.propose import propose_fix
 from vegapunk.fixes.store import FixDraft
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
+from vegapunk.options import OptionStore
+from vegapunk.options import current as current_options
 from vegapunk.timefmt import z
 from vegapunk.watch import findings, rules
 from vegapunk.watch.findings import EvidenceLine, FindingDraft
@@ -119,8 +121,10 @@ class Runner:
         investigator: Investigator | None = None,
         start: bool = True,
         repos: RepoAccess | None = None,
+        options: OptionStore | None = None,
     ) -> None:
         self._repos = repos
+        self._options = options  # the settings file; each run reads it once, when it starts
         self._settings = settings
         self._docker = docker
         self._crypto_key = crypto_key
@@ -514,6 +518,7 @@ class Runner:
             host=host,
             make_agent=self._make_agent,
             repos=self._repos,
+            options=current_options(self._options),
         )
 
     async def _investigate(

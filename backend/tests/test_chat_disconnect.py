@@ -372,10 +372,10 @@ class SlowDocker(FakeDocker):
         self.started = threading.Event()
         self.release = threading.Event()
 
-    def container_logs(self, container_id, tail):
+    def container_logs(self, container_id, tail, max_bytes):
         self.started.set()
         self.release.wait(timeout=30)
-        return super().container_logs(container_id, tail)
+        return super().container_logs(container_id, tail, max_bytes)
 
 
 def test_leaving_while_a_tool_runs_lets_the_answer_finish(settings, spec):

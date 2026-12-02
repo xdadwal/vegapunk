@@ -22,7 +22,6 @@ from vegapunk.db import connect
 from vegapunk.fixes import store
 from vegapunk.fixes.execute import NOT_SUPPORTED, OWN_CONTAINER, Executor, ExecutorBusy
 from vegapunk.fixes.store import FixDraft
-from vegapunk.host.actions import CLIENT_TIMEOUT
 from vegapunk.watch.findings import FindingDraft, upsert_finding
 
 KEY = "sk-execute-key-000111222333"
@@ -35,7 +34,7 @@ class FakeActions:
         self.text = text
         self.calls: list[tuple[str, str]] = []
 
-    def run(self, container_id: str, action: str) -> str:
+    def run(self, container_id: str, action: str, *, stop_timeout: int) -> str:
         self.calls.append((container_id, action))
         return self.text
 
@@ -127,7 +126,7 @@ def test_a_fix_runs_and_records_its_steps(settings, db_path):
     assert "container_action" in [t.name for t in kw["tools"]]
     assert "container_details" in [t.name for t in kw["tools"]]
     assert "Restart `web` and check it is up." in kw["system"]
-    assert kw["tool_timeout"] == CLIENT_TIMEOUT + 20 and kw["tool_timeout"] > CLIENT_TIMEOUT
+    assert kw["tool_timeout"] == 60  # fixes.tool_time_limit, above the Docker stop and its margin
 
 
 def test_the_executor_does_not_ask_for_structured_output(settings, db_path):
@@ -373,10 +372,10 @@ class BlockingActions(FakeActions):
         self.entered = threading.Event()
         self.release = threading.Event()
 
-    def run(self, container_id: str, action: str) -> str:
+    def run(self, container_id: str, action: str, *, stop_timeout: int) -> str:
         self.entered.set()
         self.release.wait(10)
-        return super().run(container_id, action)
+        return super().run(container_id, action, stop_timeout=stop_timeout)
 
 
 async def until_acting(actions: BlockingActions) -> None:

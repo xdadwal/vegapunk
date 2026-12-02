@@ -69,28 +69,16 @@ def test_every_option_has_the_expected_default():
 
 
 def test_defaults_match_the_constants_in_the_code():
-    from vegapunk.ai import operator, tools
+    # The agent's limits (chat, checks, fixes, titles, tools) are read from the options, and
+    # their defaults are pinned by EXPECTED; these still have constants of their own.
     from vegapunk.auth import sessions
     from vegapunk.capture import rollup
     from vegapunk.config import Settings
-    from vegapunk.fixes import execute
     from vegapunk.github import refresh
-    from vegapunk.host import actions, docker
-    from vegapunk.watch import investigate, rules, runner
+    from vegapunk.watch import rules, runner
 
     o = Options.defaults()
     s = timedelta(seconds=1)
-    assert (o.chat.max_steps, o.chat.max_lookups) == (
-        operator.MAX_ITERATIONS,
-        operator.MAX_TOOL_CALLS,
-    )
-    assert (o.chat.time_limit / s, o.chat.max_tokens) == (operator.RUN_TIMEOUT, operator.MAX_TOKENS)
-    assert o.checks.max_steps == investigate.MAX_ITERATIONS
-    assert o.checks.max_lookups == investigate.MAX_TOOL_CALLS
-    assert o.checks.time_limit / s == investigate.RUN_TIMEOUT
-    assert o.checks.max_tokens == investigate.MAX_TOKENS
-    assert o.checks.max_findings == investigate.MAX_FINDINGS
-    assert o.checks.min_evidence_line == investigate.MIN_LINE
     i = o.investigations
     assert (i.cooldown, i.backoff, i.daily_cap) == (
         runner.COOLDOWN,
@@ -116,22 +104,6 @@ def test_defaults_match_the_constants_in_the_code():
     )
     assert (r.disk_min_slope, r.disk_min_r2) == (rules.DISK_MIN_SLOPE, rules.DISK_MIN_R2)
     assert set(r.clean_exit_codes) == rules.CLEAN_EXITS
-    f = o.fixes
-    assert (f.max_steps, f.max_actions, f.max_reads) == (
-        execute.MAX_ITERATIONS,
-        execute.MAX_ACTS,
-        execute.MAX_READS,
-    )
-    assert (f.time_limit / s, f.tool_time_limit / s) == (execute.RUN_TIMEOUT, execute.TOOL_TIMEOUT)
-    assert (f.docker_stop_timeout / s, f.max_tokens) == (actions.TIMEOUT, execute.MAX_TOKENS)
-    assert o.titles.max_tokens == operator.TITLE_MAX_TOKENS
-    assert o.titles.time_limit / s == operator.TITLE_TIMEOUT
-    assert (o.tools.max_chars, o.tools.max_log_lines, o.tools.max_containers) == (
-        tools.MAX_CHARS,
-        tools.MAX_LOG_LINES,
-        tools.MAX_CONTAINERS,
-    )
-    assert o.tools.max_log_bytes == docker.MAX_LOG_BYTES
     c = o.capture
     assert c.interval / s == Settings.__dataclass_fields__["capture_interval"].default
     assert (c.raw_keep / s, c.rollup_keep / s, c.restart_keep / s) == (

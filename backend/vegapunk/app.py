@@ -33,6 +33,7 @@ from vegapunk.github.client import GitHub
 from vegapunk.github.refresh import Refresher
 from vegapunk.host.actions import ContainerActions
 from vegapunk.host.docker import DockerHost
+from vegapunk.options import OptionStore
 from vegapunk.watch.runner import Runner
 
 
@@ -50,11 +51,16 @@ def create_app(
     make_agent=None,
     make_github=None,
     make_actions=None,
+    options: OptionStore | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.started_at = datetime.now(UTC)
         prepare_data_dir(settings)
+        # The settings file: every run reads it when it starts, so a change needs no restart.
+        app.state.options = (
+            options if options is not None else OptionStore(settings.data_dir / "vegapunk.toml")
+        )
         app.state.crypto_key = load_or_create_key(settings.data_dir)
         host = docker or DockerHost(settings.docker_url)
         # What lets the agent read a container's linked repository, and only that.
@@ -66,6 +72,7 @@ def create_app(
             app.state.started_at,
             make_agent,
             repos,
+            app.state.options,
         )
         conn = connect(settings.db_path)
         try:
@@ -85,6 +92,7 @@ def create_app(
             app.state.started_at,
             make_agent,
             repos,
+            app.state.options,
         )
         app.state.executor.own_id = await asyncio.to_thread(actions.own_id)
         app.state.setup_token = None
@@ -108,6 +116,7 @@ def create_app(
                 app.state.started_at,
                 make_agent,
                 repos=repos,
+                options=app.state.options,
             )
             app.state.runner.start()
             refresher = Refresher(settings.db_path, app.state.crypto_key, app.state.make_github)

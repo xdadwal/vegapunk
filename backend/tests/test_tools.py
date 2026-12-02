@@ -36,7 +36,7 @@ class FakeDocker:
     def __init__(self, logs=None, error=None):
         self.logs, self.error, self.calls = logs or {}, error, []
 
-    def container_logs(self, container_id, tail):
+    def container_logs(self, container_id, tail, max_bytes):
         self.calls.append((container_id, tail))
         if self.error:
             raise self.error

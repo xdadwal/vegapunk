@@ -21,6 +21,7 @@ from vegapunk.ai.operator import Operator
 from vegapunk.ai.store import save_ai
 from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.options import Options
 
 CRYPTO_KEY = Fernet.generate_key()
 API_KEY = "sk-test-key-abcdef123456"
@@ -121,10 +122,23 @@ class FakeDocker:
     def __init__(self, logs: dict[str, list[str]] | None = None) -> None:
         self.logs = logs or {}
         self.calls: list[tuple[str, int]] = []
+        self.max_bytes: list[int] = []
 
-    def container_logs(self, container_id: str, tail: int):
+    def container_logs(self, container_id: str, tail: int, max_bytes: int):
         self.calls.append((container_id, tail))
+        self.max_bytes.append(max_bytes)
         return self.logs.get(container_id)
+
+
+class FixedOptions:
+    """Stands in for the settings file: the defaults with `changes` (by option name, as
+    "chat.time_limit"), unchecked, so a test can use a limit below the page's lowest."""
+
+    def __init__(self, changes: dict[str, Any] | None = None) -> None:
+        self.options = Options.defaults().replace(changes or {})
+
+    def current(self) -> Options:
+        return self.options
 
 
 def agent_factory(provider: FakeProvider, calls: list[dict] | None = None):
@@ -159,13 +173,16 @@ def save_config(settings: Settings, **over) -> None:
         conn.close()
 
 
-def make_operator(settings: Settings, provider: FakeProvider, docker=None, calls=None) -> Operator:
+def make_operator(
+    settings: Settings, provider: FakeProvider, docker=None, calls=None, options=None
+) -> Operator:
     return Operator(
         settings,
         docker or FakeDocker(),
         CRYPTO_KEY,
         datetime.now(UTC),
         make_agent=agent_factory(provider, calls),
+        options=options,
     )
 
 

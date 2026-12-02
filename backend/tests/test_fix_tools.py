@@ -12,15 +12,16 @@ class FakeActions:
         self.result = result
         self.error = error
 
-    def run(self, container_id, action):
+    def run(self, container_id, action, *, stop_timeout):
         self.calls.append((container_id, action))
+        self.stop_timeout = stop_timeout
         if self.error:
             raise self.error
         return self.result
 
 
 def tools_for(actions):
-    return {t.name: t for t in build_action_tools(actions, container_id="cid")}
+    return {t.name: t for t in build_action_tools(actions, container_id="cid", stop_timeout=30)}
 
 
 def call(name):

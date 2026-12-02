@@ -42,7 +42,7 @@ from vegapunk.ai.gate import make_gate
 from vegapunk.ai.prompt import TITLE_RULES, build_system_prompt, build_title_request
 from vegapunk.ai.redact import scrub_secret
 from vegapunk.ai.store import AiConfig
-from vegapunk.ai.tools import MAX_LOG_LINES, TOOL_NAMES, build_tools
+from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.api.payloads import NAME
 from vegapunk.api.queries import container_row_by_name
 from vegapunk.capture.hosts import LOCAL_HOST_ID, host_by_key, shown_name
@@ -50,20 +50,15 @@ from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
+from vegapunk.options import Options, OptionStore, current
 from vegapunk.watch.findings import get_finding
 
 log = logging.getLogger(__name__)
 
-MAX_ITERATIONS = 8
-MAX_TOKENS = 4_096
-RUN_TIMEOUT = 180
-MAX_TOOL_CALLS = 12
 SESSION_TTL = timedelta(days=365)
 # Events an answer keeps for readers who join late. Past it, step events are left out of the
 # record (live readers still get them) and text is merged into one event, so no text is lost.
 MAX_EVENTS = 5_000
-TITLE_MAX_TOKENS = 256  # a title is a few words; the rest is room for a model that thinks first
-TITLE_TIMEOUT = 30  # seconds
 TITLE_ANSWER_CAP = 1_000  # characters of the answer kept for naming the conversation
 # Swept with the checks' own leftovers (`watch.runner`), whose prefix this starts with.
 TITLE_SCRATCH_PREFIX = "vegapunk-check-title-"
@@ -154,11 +149,11 @@ def _name(args: dict) -> str | None:
     return value[:60] if isinstance(value, str) and value else None
 
 
-def _lines(args: dict) -> int:
+def _lines(args: dict, max_lines: int) -> int:
     value = args.get("lines", 100)
     if isinstance(value, int) and not isinstance(value, bool):
-        return max(1, min(MAX_LOG_LINES, value))
-    return 100
+        return max(1, min(max_lines, value))
+    return min(100, max_lines)
 
 
 _HOST_METRIC = {
@@ -179,10 +174,13 @@ _HOST_METRIC = {
 }
 
 
-def step_label(name: Any, args: Any) -> str:
+def step_label(name: Any, args: Any, max_lines: int | None = None) -> str:
     """What the agent did, in the past tense. Never raises: a tool call is announced before
-    its arguments have been validated, so they can be anything."""
+    its arguments have been validated, so they can be anything. `max_lines` is the log line
+    cap (`tools.max_log_lines`), the default when None."""
     try:
+        if max_lines is None:
+            max_lines = Options.defaults().tools.max_log_lines
         args = args if isinstance(args, dict) else {}
         target = _name(args)
         match name:
@@ -215,7 +213,7 @@ def step_label(name: Any, args: Any) -> str:
                 phrase = _RANGE_PHRASE.get(span) if isinstance(span, str) else None
                 return f"Read the {phrase or 'last hour'} of {what or 'a host reading'}"
             case "container_logs" if target:
-                return f"Read the last {_lines(args)} log lines of `{target}`"
+                return f"Read the last {_lines(args, max_lines)} log lines of `{target}`"
             case "recall_tool_output":
                 return "Read earlier tool output"
         return f"Ran {str(name)[:40]}"
@@ -233,9 +231,9 @@ class _StoreOnlyProvider:
         yield
 
 
-def _fold(messages) -> list[dict]:
+def _fold(messages, max_lines: int | None = None) -> list[dict]:
     """Stored logpose messages as what a person saw: their questions, and the agent's
-    answers with the steps it took folded in."""
+    answers with the steps it took folded in. `max_lines` as for `step_label`."""
     shown: list[dict] = []
     pending: dict[str, dict] = {}
     answer: dict | None = None
@@ -258,7 +256,7 @@ def _fold(messages) -> list[dict]:
                     f"{answer['text']}\n\n{block.text}" if answer["text"] else block.text
                 )
             elif block.type == "tool_use":
-                step = {"label": step_label(block.name, block.input), "status": "done"}
+                step = {"label": step_label(block.name, block.input, max_lines), "status": "done"}
                 answer["steps"].append(step)
                 pending[block.id] = step
     return shown
@@ -359,8 +357,11 @@ class Operator:
         started_at: datetime,
         make_agent: Callable[..., Agent] | None = None,
         repos: RepoAccess | None = None,
+        options: OptionStore | None = None,
     ) -> None:
         self._repos = repos  # opens a container's linked GitHub repository for the tools
+        # The settings file; each answer reads it once, when it starts.
+        self._options = options
         self._settings = settings
         self._docker = docker
         self._crypto_key = crypto_key
@@ -495,27 +496,29 @@ class Operator:
             await asyncio.wait(titling)
 
     # ---- the title
-    def _title_soon(self, cid: str, was: str, config: AiConfig, question: str, answer: str) -> None:
+    def _title_soon(
+        self, cid: str, was: str, config: AiConfig, question: str, answer: str, opts: Options
+    ) -> None:
         """Ask the model to name a new conversation, in a task of its own: the answer is
-        already complete, and nothing waits for the title."""
-        task = asyncio.create_task(self._retitle(cid, was, config, question, answer))
+        already complete, and nothing waits for the title. `opts` are the answer's options."""
+        task = asyncio.create_task(self._retitle(cid, was, config, question, answer, opts))
         self._titling.add(task)
         task.add_done_callback(self._titling.discard)
 
     async def _retitle(
-        self, cid: str, was: str, config: AiConfig, question: str, answer: str
+        self, cid: str, was: str, config: AiConfig, question: str, answer: str, opts: Options
     ) -> None:
         """Replace the title `was` (the question, cut short) with one the model writes. Any
         failure leaves the title as it is: a title is never worth an error."""
         try:
-            title = store.clean_title(await self._ask_title(config, question, answer))
+            title = store.clean_title(await self._ask_title(config, question, answer, opts))
             if title is not None and title != was:
                 await self._db(lambda c: store.retitle_conversation(c, cid, title, was))
         except Exception as exc:
             # Only the kind of error: its text could carry the provider's words, or the key.
             log.warning("Could not write a title for a conversation (%s)", type(exc).__name__)
 
-    async def _ask_title(self, config: AiConfig, question: str, answer: str) -> str:
+    async def _ask_title(self, config: AiConfig, question: str, answer: str, opts: Options) -> str:
         """One model turn with no tools and no stored session. logpose still writes run
         records to its database, so that file lives in a directory deleted afterwards."""
         with tempfile.TemporaryDirectory(prefix=TITLE_SCRATCH_PREFIX) as scratch:
@@ -526,8 +529,8 @@ class Operator:
                 tools=[],
                 on_tool_call=make_gate((), 0),
                 max_iterations=1,
-                max_tokens=TITLE_MAX_TOKENS,
-                run_timeout=TITLE_TIMEOUT,
+                max_tokens=opts.titles.max_tokens,
+                run_timeout=opts.titles.time_limit.total_seconds(),
                 db_path=Path(scratch) / "logpose.db",
                 session_ttl=None,
             )
@@ -572,6 +575,7 @@ class Operator:
             raise OperatorBusy
         async with self._lock:
             config = loaded.config
+            opts = current(self._options)  # read once, for this answer and its title
             if existing is None and about is not None:
                 title = store.make_title(f"About: {about['title']}")
                 existing = await self._db(
@@ -589,7 +593,7 @@ class Operator:
                 )
             # A conversation that starts with this question gets a title from the model once
             # it is answered. One about a finding or a container is named after its subject.
-            name_it = existing is None and self._settings.agent_titles
+            name_it = existing is None and self._settings.agent_titles and opts.titles.enabled
             cid = existing["id"] if existing else secrets.token_urlsafe(32)
             title = existing["title"] if existing else store.make_title(message)
             if existing is None:
@@ -625,15 +629,17 @@ class Operator:
                         started_at=self._started_at,
                         host_mounted=self._settings.host_root is not None,
                         repos=self._repos,
+                        options=opts,
                     ),
-                    on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), MAX_TOOL_CALLS),
-                    max_iterations=MAX_ITERATIONS,
-                    max_tokens=MAX_TOKENS,
-                    run_timeout=RUN_TIMEOUT,
+                    on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), opts.chat.max_lookups),
+                    max_iterations=opts.chat.max_steps,
+                    max_tokens=opts.chat.max_tokens,
+                    run_timeout=opts.chat.time_limit.total_seconds(),
                     db_path=self._settings.conversations_path,
                     session_ttl=SESSION_TTL,
                 )
                 labels: dict[str, str] = {}
+                max_lines = opts.tools.max_log_lines
                 step_ids: dict[str, str] = {}  # the provider's id -> ours, unique per answer
                 produced = False
                 said = ""  # the start of the answer, for the title
@@ -654,12 +660,12 @@ class Operator:
                                 # Servers may reuse (or omit) ids from one turn to the next.
                                 sid = f"s{len(step_ids) + 1}"
                                 step_ids[event.id] = sid
-                                labels[sid] = step_label(event.name, event.input)
+                                labels[sid] = step_label(event.name, event.input, max_lines)
                                 break_before_text = produced
                                 yield self._step(sid, labels[sid], "running")
                             elif isinstance(event, ToolResult):
                                 sid = step_ids.get(event.id) or f"s{len(step_ids) + 1}"
-                                label = labels.get(sid) or step_label(event.name, {})
+                                label = labels.get(sid) or step_label(event.name, {}, max_lines)
                                 yield self._step(sid, label, "failed" if event.is_error else "done")
                             elif isinstance(event, RunEnd):
                                 usage = event.result.usage
@@ -674,7 +680,7 @@ class Operator:
                         },
                     }
                     if name_it:
-                        self._title_soon(cid, title, config, message, said)
+                        self._title_soon(cid, title, config, message, said, opts)
             except AuthError:
                 await self._db(lambda c: store.mark_key_rejected(c, datetime.now(UTC)))
                 yield _error("key_rejected", "Your AI provider rejected the API key.")
@@ -827,7 +833,8 @@ class Operator:
         await self._existing(conversation_id)
         agent = self._store_agent()
         try:
-            return _fold(await agent.load_session(conversation_id))
+            max_lines = current(self._options).tools.max_log_lines
+            return _fold(await agent.load_session(conversation_id), max_lines)
         finally:
             await agent.aclose()
 
