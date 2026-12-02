@@ -112,4 +112,13 @@ describe('ActionApproval', () => {
     expect(screen.getByText('<script>alert(1)</script>')).toBeInTheDocument()
     expect(container.querySelector('script')).toBeNull()
   })
+
+  it('can hold the primary button with a hint saying why, and hold Not now', () => {
+    render(<ActionApproval {...base} approveDisabled dismissDisabled hint="Another fix is running." />)
+    const primary = screen.getByRole('button', { name: 'Restart web' })
+    expect(primary).toBeDisabled()
+    expect(primary).toHaveAccessibleDescription('Another fix is running.')
+    expect(screen.getByText('Another fix is running.')).toHaveClass('vp-hint')
+    expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled()
+  })
 })

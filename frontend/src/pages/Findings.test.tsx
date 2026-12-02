@@ -216,6 +216,31 @@ describe('Findings', () => {
     renderApp('/findings')
     await userEvent.click(await screen.findByRole('button', { name: 'Run check now' }))
     expect(sent('POST /findings/check')).toHaveLength(1)
+    const region = await screen.findByRole('region', { name: 'Notifications' })
+    expect(within(region).getByText('Check started')).toBeVisible()
+  })
+
+  it('raises no toast when the check is refused', async () => {
+    show(findingList([OPEN]), { 'POST /findings/check': { status: 409, body: { detail: 'Busy.' } } })
+    renderApp('/findings')
+    await userEvent.click(await screen.findByRole('button', { name: 'Run check now' }))
+    expect(await screen.findByText('Busy.')).toBeVisible()
+    expect(screen.queryByText('Check started')).not.toBeInTheDocument()
+  })
+
+  it('shows placeholder rows, not a spinner, before the first list arrives', async () => {
+    show(findingList([OPEN]), { 'GET /findings': () => new Promise<never>(() => {}) })
+    const { container } = renderApp('/findings')
+    expect(await screen.findByRole('heading', { name: 'Findings' })).toBeVisible()
+    expect(screen.getByText('Loading findings')).toHaveClass('vp-sr-only')
+    expect(container.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
+  })
+
+  it('keeps the list, not the placeholders, while it refreshes', async () => {
+    show(findingList([OPEN]))
+    renderApp('/findings')
+    expect(await screen.findByRole('link', { name: 'web keeps restarting' })).toBeVisible()
+    expect(screen.queryByText('Loading findings')).not.toBeInTheDocument()
   })
 
   it('disables Run check now while a check is running', async () => {

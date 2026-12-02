@@ -13,7 +13,7 @@ import { EmptyState } from '../components/EmptyState'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { Stat } from '../components/Stat'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
 import type { ChartSeries, ChartUnit } from '../components/TimeSeriesChart'
@@ -96,8 +96,10 @@ function History({ host, metric, range, title, unit, yMax }: HistoryProps) {
           dateAxis={range === '7d' || range === '30d'}
           series={chartLines(data)}
         />
+      ) : error ? (
+        <p className="page-note">Couldn&apos;t load the chart.</p>
       ) : (
-        <p className="page-note">{error ? "Couldn't load the chart." : 'Loading…'}</p>
+        <Skeleton variant="block" height={200} label={`Loading ${label}`} />
       )}
     </div>
   )
@@ -205,9 +207,7 @@ export default function HostPage() {
     return (
       <div className="page-stack">
         <PageHeader title="Host" />
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="host" count={1} label="Loading the host" />
       </div>
     )
   }
@@ -371,8 +371,10 @@ export default function HostPage() {
               ]}
             />
           </div>
+        ) : metrics.error ? (
+          <p className="page-note">Couldn&apos;t load the chart.</p>
         ) : (
-          <p className="page-note">{metrics.error ? "Couldn't load the chart." : 'Loading…'}</p>
+          <Skeleton variant="block" height={200} label="Loading the chart" />
         )}
         {d && d.cores.length > 0 && (
           <div className="vp-card">

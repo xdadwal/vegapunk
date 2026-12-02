@@ -12,9 +12,10 @@ import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
 import { Select } from '../components/Select'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
+import { useToast } from '../components/toast-context'
 import { formatClockSafe, formatHour } from '../format'
 import type { FindingChecks, FindingItem, FindingList, FindingStatus, Status } from '../types'
 import { usePolling } from '../usePolling'
@@ -78,6 +79,7 @@ function emptyDescription(checks: FindingChecks): string {
 
 export default function Findings() {
   const { request } = useAuth()
+  const toast = useToast()
   const list = usePolling<FindingList>('/findings')
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<'any' | FindingStatus>('any')
@@ -90,6 +92,11 @@ export default function Findings() {
     setRefusal(null)
     try {
       await request('/findings/check', { method: 'POST' })
+      toast.show({
+        tone: 'success',
+        title: 'Check started',
+        description: 'New findings show up here when it finishes.',
+      })
     } catch (error) {
       setRefusal(error instanceof ApiError ? error.detail : "Couldn't reach the server.")
     }
@@ -101,9 +108,7 @@ export default function Findings() {
     return (
       <div className="page-stack">
         <PageHeader title="Findings" />
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="service" count={5} label="Loading findings" />
       </div>
     )
   }

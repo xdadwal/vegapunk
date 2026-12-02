@@ -10,7 +10,7 @@ import { EmptyState } from '../components/EmptyState'
 import { EvidenceLog } from '../components/EvidenceLog'
 import { FixPanel } from '../components/FixPanel'
 import { PageHeader } from '../components/PageHeader'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
 import { formatClockSafe, zoneLabel } from '../format'
@@ -98,9 +98,7 @@ export default function FindingDetail() {
     return (
       <div className="page-stack">
         <PageHeader title="Finding" breadcrumbs={[{ label: 'Findings', to: '/findings' }, { label: 'Finding' }]} />
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="text" lines={6} label="Loading the finding" />
       </div>
     )
   }

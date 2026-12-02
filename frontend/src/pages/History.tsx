@@ -10,7 +10,7 @@ import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { formatDayTime, zoneLabel } from '../format'
 import type { Conversation } from '../types'
 import { usePolling } from '../usePolling'
@@ -67,9 +67,7 @@ export default function History() {
     return (
       <div className="page-stack">
         {header}
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="service" count={5} label="Loading conversations" />
       </div>
     )
   }

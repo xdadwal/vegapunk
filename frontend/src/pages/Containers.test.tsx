@@ -50,6 +50,17 @@ function list(items = [DB, CACHE, WEB], extra: Parameters<typeof stubApi>[0] = {
 }
 
 describe('Containers', () => {
+  it('shows placeholder rows before the first list arrives, then the list', async () => {
+    let answer: (reply: { body: unknown }) => void = () => {}
+    list(undefined, { 'GET /containers': () => new Promise((resolve) => (answer = resolve)) })
+    const { container } = renderApp('/containers')
+    expect(await screen.findByText('Loading containers')).toHaveClass('vp-sr-only')
+    expect(container.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
+    answer({ body: { total: 1, items: [WEB] } })
+    expect(await screen.findAllByRole('row')).not.toHaveLength(0)
+    expect(screen.queryByText('Loading containers')).not.toBeInTheDocument()
+  })
+
   it("names a container's linked repository and flags a newer release", async () => {
     const repo = { owner: 'Acme', name: 'Web', url: 'https://github.com/Acme/Web' }
     list([{ ...WEB, repo: { ...repo, update: 'available' } }, { ...DB, repo: { ...repo, update: 'current' } }, CACHE])

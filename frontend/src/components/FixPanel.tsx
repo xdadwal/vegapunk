@@ -1,14 +1,19 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
-import { formatSeconds } from '../format'
-import type { Fix, FixStatus, Status } from '../types'
+import { zoneLabel } from '../format'
+import type { Fix, FixStatus, FixStep, Status } from '../types'
+import { ActionApproval } from './ActionApproval'
 import { Alert } from './Alert'
 import { Button } from './Button'
+import { ConfirmDialog } from './ConfirmDialog'
+import { LogView } from './LogView'
+import type { LogLine } from './LogView'
 import { StatusBadge } from './StatusBadge'
 import { Textarea } from './Textarea'
+import { useToast } from './toast-context'
 
 const BADGE: Record<FixStatus, { status: Status; label: string }> = {
   proposed: { status: 'unknown', label: 'Waiting for you' },
@@ -20,17 +25,68 @@ const BADGE: Record<FixStatus, { status: Status; label: string }> = {
   stopped: { status: 'unknown', label: 'Stopped' },
 }
 
-const LIVE: FixStatus[] = ['proposed', 'approved', 'running']
+const APPROVAL = {
+  proposed: 'pending',
+  approved: 'running',
+  running: 'running',
+  done: 'done',
+  failed: 'failed',
+  stopped: 'failed',
+  rejected: 'dismissed',
+} as const
 
-const KIND: Record<Fix['kind'], string> = {
-  container: 'Container',
-  host: 'Host',
-  repository: 'Repository of',
+const LIVE: FixStatus[] = ['proposed', 'approved', 'running']
+const UNDER_WAY: FixStatus[] = ['approved', 'running']
+
+type Verb = 'restart' | 'stop' | 'start'
+
+/** The one container action the fix speaks of, if exactly one is named. */
+function verbOf(fix: Fix): Verb | null {
+  for (const text of [fix.summary, fix.prompt]) {
+    const found = new Set((text.match(/\b(restart|stop|start)\b/gi) ?? []).map((w) => w.toLowerCase() as Verb))
+    if (found.size === 1) return [...found][0]
+    if (found.size > 1) return null
+  }
+  return null
 }
 
-function target(fix: Fix): string {
-  if (fix.kind === 'host') return 'Host'
-  return fix.kind === 'container' ? `Container: ${fix.target_name}` : `${KIND.repository} ${fix.target_name}`
+const name = (fix: Fix) => <span className="vp-mono">{fix.target_name}</span>
+
+function question(fix: Fix, verb: Verb | null): ReactNode {
+  if (fix.kind === 'host') return 'Run this fix on the host?'
+  if (fix.kind === 'repository') return <>Change {name(fix)}&apos;s repository?</>
+  if (!verb) return <>Apply this fix to {name(fix)}?</>
+  return (
+    <>
+      {verb[0].toUpperCase() + verb.slice(1)} {name(fix)}?
+    </>
+  )
+}
+
+/** "restart → Restarted." from the step's JSON arguments and what the tool said. */
+function stepText(step: FixStep): string {
+  let args = step.input
+  try {
+    const parsed: unknown = JSON.parse(step.input)
+    if (parsed && typeof parsed === 'object' && 'action' in parsed && typeof parsed.action === 'string') {
+      args = parsed.action
+    }
+  } catch {
+    // Not JSON: shown as stored.
+  }
+  return `${args} → ${step.output}`
+}
+
+function Steps({ fix }: { fix: Fix }) {
+  if (fix.steps.length === 0) return null
+  const tools = [...new Set(fix.steps.map((s) => s.tool))].join(', ')
+  const where = fix.kind === 'host' ? 'the host' : fix.target_name
+  const lines: LogLine[] = fix.steps.map((s) => ({
+    time: s.at,
+    level: s.ok ? 'info' : 'error',
+    text: stepText(s),
+  }))
+  return <LogView title={`${tools} on ${where} · times in ${zoneLabel()}`} lines={lines} height={200} />
 }
 
 /** A button with its hint under it, linked the way a field's hint is. */
@@ -40,19 +96,17 @@ function Action({
   onClick,
   disabled,
   loading,
-  variant,
 }: {
   hint: string
   children: ReactNode
   onClick: () => void
   disabled?: boolean
   loading?: boolean
-  variant?: 'primary' | 'secondary'
 }) {
   const hintId = useId()
   return (
     <div className="fix-action">
-      <Button variant={variant} disabled={disabled} loading={loading} onClick={onClick} aria-describedby={hintId}>
+      <Button disabled={disabled} loading={loading} onClick={onClick} aria-describedby={hintId}>
         {children}
       </Button>
       <div id={hintId} className="vp-hint">
@@ -74,12 +128,28 @@ type Props = {
 
 export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, proposing = false }: Props) {
   const { request } = useAuth()
+  const toast = useToast()
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null)
+  const [asking, setAsking] = useState(false)
 
-  async function run(name: string, path: string, options: { method: string; body?: unknown }, after?: () => void) {
-    setBusy(name)
+  // A fix this page saw under way that has now ended is announced, wherever the reader is.
+  const seen = useRef<{ id: number; status: FixStatus } | null>(null)
+  const fixId = fix?.id
+  const fixStatus = fix?.status
+  const fixTarget = fix?.target_name
+  useEffect(() => {
+    const before = seen.current
+    seen.current = fixId === undefined || fixStatus === undefined ? null : { id: fixId, status: fixStatus }
+    if (!before || before.id !== fixId || !UNDER_WAY.includes(before.status)) return
+    if (fixStatus === 'done') toast.show({ tone: 'success', title: `Fix on ${fixTarget} finished` })
+    else if (fixStatus === 'failed') toast.show({ tone: 'danger', title: `Fix on ${fixTarget} failed` })
+    else if (fixStatus === 'stopped') toast.show({ tone: 'info', title: `Fix on ${fixTarget} stopped` })
+  }, [fixId, fixStatus, fixTarget, toast])
+
+  async function run(key: string, path: string, options: { method: string; body?: unknown }, after?: () => void) {
+    setBusy(key)
     setFailure(null)
     try {
       await request(path, options)
@@ -129,20 +199,56 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
 
   const badge = BADGE[fix.status]
   const proposed = fix.status === 'proposed'
-  const live = fix.status === 'approved' || fix.status === 'running'
+  const live = UNDER_WAY.includes(fix.status)
+  const state = busy === 'approve' ? 'running' : APPROVAL[fix.status]
+  const asks = state === 'pending' || state === 'running'
   const text = draft && draft.id === fix.id ? draft.text : fix.prompt
   // Approve runs the saved prompt: an unsaved edit would not be what the agent follows.
   const unsaved = text !== fix.prompt
   const base = `/fixes/${fix.id}`
+  const verb = fix.kind === 'container' ? verbOf(fix) : null
+  const where = fix.kind === 'host' ? 'the host' : fix.target_name
+  const report = fix.report && <p className="finding-text">{fix.report}</p>
 
   return (
     <div className="fix-panel">
       <div className="fix-top">
         <h3 className="fix-heading">Fix</h3>
         <StatusBadge status={badge.status} label={badge.label} />
-        <span className="page-note">{target(fix)}</span>
       </div>
-      <p className="finding-text">{fix.summary}</p>
+      {!asks && <p className="finding-text">{fix.summary}</p>}
+      <ActionApproval
+        state={state}
+        title={question(fix, verb)}
+        reason={verb === 'stop' ? 'Stopping a container always asks.' : 'Vegapunk asks before every fix.'}
+        actionLabel="Apply fix"
+        runningLabel="Applying…"
+        destructive={verb === 'stop'}
+        approveDisabled={busy !== null || !fix.can_approve || unsaved}
+        dismissDisabled={busy !== null}
+        hint={
+          proposed
+            ? (fix.cannot_approve ??
+              (unsaved
+                ? 'Save the prompt first, so the agent follows what you see.'
+                : 'The agent will carry this out now, using only this container.'))
+            : undefined
+        }
+        onApprove={asks ? () => void run('approve', `${base}/approve`, { method: 'POST' }) : undefined}
+        onDismiss={() => void run('reject', `${base}/reject`, { method: 'POST' })}
+        result={fix.report ?? <>Applied the fix to {name(fix)}.</>}
+        resultDetail={<Steps fix={fix} />}
+        error={fix.status === 'stopped' ? 'Stopped by you.' : <>The fix on {name(fix)} failed.</>}
+        errorDetail={
+          <>
+            {report}
+            <Steps fix={fix} />
+          </>
+        }
+        dismissedText="Not applied. Nothing ran."
+      >
+        {fix.summary}
+      </ActionApproval>
       {fix.prompt_edited && <p className="page-note">Edited by you</p>}
       <details className="fix-prompt">
         <summary>What the agent will be told</summary>
@@ -169,57 +275,32 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         )}
       </details>
       {error}
-      {proposed && (
-        <div className="fix-actions">
-          <Action
-            variant="primary"
-            hint={
-              fix.cannot_approve ??
-              (unsaved
-                ? 'Save the prompt first, so the agent follows what you see.'
-                : 'The agent will carry this out now, using only this container.')
-            }
-            disabled={busy !== null || !fix.can_approve || unsaved}
-            loading={busy === 'approve'}
-            onClick={() => void run('approve', `${base}/approve`, { method: 'POST' })}
-          >
-            Approve
-          </Action>
-          <Action
-            hint="Throws this proposal away. Nothing runs."
-            disabled={busy !== null}
-            loading={busy === 'reject'}
-            onClick={() => void run('reject', `${base}/reject`, { method: 'POST' })}
-          >
-            Reject
-          </Action>
-        </div>
-      )}
       {live && (
-        <Action
-          hint="Stops the agent. An action already sent to Docker may still finish."
-          disabled={busy !== null}
-          loading={busy === 'stop'}
-          onClick={() => void run('stop', `${base}/stop`, { method: 'POST' })}
-        >
-          Stop
-        </Action>
-      )}
-      {fix.report && <p className="finding-text">{fix.report}</p>}
-      {fix.steps.length > 0 && (
-        <ol className="fix-steps" aria-label="Steps">
-          {fix.steps.map((step) => (
-            <li key={step.position} className="fix-step">
-              <div className="fix-step-head">
-                <span className="fix-step-time">{formatSeconds(step.at)}</span>
-                <span className="fix-step-tool">{step.tool}</span>
-                <span>{step.ok ? 'OK' : 'Failed'}</span>
-              </div>
-              <pre className="fix-step-text">{step.input}</pre>
-              <pre className="fix-step-text">{step.output}</pre>
-            </li>
-          ))}
-        </ol>
+        <>
+          <Steps fix={fix} />
+          <Action
+            hint="Stops the agent. An action already sent to Docker may still finish."
+            disabled={busy !== null}
+            loading={busy === 'stop'}
+            onClick={() => setAsking(true)}
+          >
+            Stop
+          </Action>
+          <ConfirmDialog
+            open={asking}
+            title={`Stop the fix on ${where}?`}
+            confirmLabel="Stop the fix"
+            tone="danger"
+            busy={busy !== null}
+            onCancel={() => setAsking(false)}
+            onConfirm={() => {
+              setAsking(false)
+              void run('stop', `${base}/stop`, { method: 'POST' })
+            }}
+          >
+            The agent stops. An action already sent to Docker may still finish.
+          </ConfirmDialog>
+        </>
       )}
       {another}
     </div>

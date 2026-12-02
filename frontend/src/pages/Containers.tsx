@@ -9,7 +9,7 @@ import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Select } from '../components/Select'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import type { ContainerItem, Host, Status } from '../types'
 import { usePolling } from '../usePolling'
 import { CaptureAlerts } from './CaptureAlerts'
@@ -33,9 +33,7 @@ export default function Containers() {
     return (
       <div className="page-stack">
         <PageHeader title="Containers" />
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="service" count={5} label="Loading containers" />
       </div>
     )
   }

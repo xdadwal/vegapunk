@@ -13,6 +13,13 @@ function page(routes: Parameters<typeof stubApi>[0]) {
 }
 
 describe('Finding detail', () => {
+  it('shows placeholder text before the finding arrives', async () => {
+    page({ 'GET /findings/f1': () => new Promise<never>(() => {}) })
+    renderApp('/findings/f1')
+    expect(await screen.findByText('Loading the finding')).toHaveClass('vp-sr-only')
+    expect(document.querySelector('[aria-busy="true"] .vp-skel-text')).not.toBeNull()
+  })
+
   it('shows the header, the three sections and the stored text', async () => {
     page({ 'GET /findings/f1': { body: findingDetail() } })
     renderApp('/findings/f1')

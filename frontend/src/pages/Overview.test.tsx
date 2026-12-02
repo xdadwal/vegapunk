@@ -168,11 +168,19 @@ describe('Overview', () => {
     expect(await screen.findByText('Containers running')).toBeVisible()
   })
 
-  it('says it is loading rather than showing a blank page', async () => {
+  it('shows a placeholder host card rather than a blank page', async () => {
     withHost(() => new Promise<never>(() => {}))
     renderApp('/')
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible()
-    expect(screen.getByRole('status')).toHaveTextContent('Loading')
+    expect(screen.getByText('Loading the overview')).toHaveClass('vp-sr-only')
+    expect(document.querySelector('[aria-busy="true"] .vp-host')).not.toBeNull()
+  })
+
+  it('shows a placeholder for the chart until the metrics arrive', async () => {
+    withHost(hostPayload(), { 'GET /host/metrics?range=1h': () => new Promise<never>(() => {}) })
+    renderApp('/')
+    expect(await screen.findByText('Containers running')).toBeVisible()
+    expect(screen.getByText('Loading the chart')).toHaveClass('vp-sr-only')
   })
 })
 

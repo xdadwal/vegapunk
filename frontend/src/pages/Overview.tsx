@@ -6,7 +6,7 @@ import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { Stat } from '../components/Stat'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
 import { formatAgo, formatBytes, formatUptime, percentValue as percent } from '../format'
@@ -61,9 +61,7 @@ export default function Overview() {
     return (
       <div className="page-stack">
         <PageHeader title="Overview" />
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="host" count={1} label="Loading the overview" />
       </div>
     )
   }
@@ -186,8 +184,10 @@ export default function Overview() {
                   ]}
                 />
               </div>
+            ) : metrics.error ? (
+              <p className="page-note">Couldn&apos;t load the chart.</p>
             ) : (
-              <p className="page-note">{metrics.error ? "Couldn't load the chart." : 'Loading…'}</p>
+              <Skeleton variant="block" height={200} label="Loading the chart" />
             )}
           </section>
         </>

@@ -45,6 +45,18 @@ function statCard(label: string): HTMLElement {
 }
 
 describe('Host page', () => {
+  it('shows a placeholder card before the host arrives', async () => {
+    hostPage({ 'GET /hosts/local': () => new Promise<never>(() => {}) })
+    expect(await screen.findByText('Loading the host')).toHaveClass('vp-sr-only')
+    expect(document.querySelector('[aria-busy="true"] .vp-host')).not.toBeNull()
+  })
+
+  it('shows a placeholder for a chart until its series arrives', async () => {
+    hostPage({ 'GET /hosts/local/series?metric=load1&range=1h': () => new Promise<never>(() => {}) })
+    expect(await screen.findByText(/^Loading Load, 1 min/)).toHaveClass('vp-sr-only')
+    expect(document.querySelector('[aria-busy="true"] .vp-bone-block')).not.toBeNull()
+  })
+
   it('is in the side navigation and linked from the overview', async () => {
     hostPage(
       {

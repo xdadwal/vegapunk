@@ -36,6 +36,12 @@ type Props = {
   /** failed: what the agent knows. */
   errorDetail?: ReactNode
   dismissedText?: ReactNode
+  /** Holds the primary button, such as while something must happen first. */
+  approveDisabled?: boolean
+  /** Holds Not now, such as while a request is in flight. */
+  dismissDisabled?: boolean
+  /** pending: a line under the buttons describing the primary one, or why it is held. */
+  hint?: ReactNode
   className?: string
 }
 
@@ -56,11 +62,15 @@ export function ActionApproval({
   error,
   errorDetail,
   dismissedText = 'Not now. The finding stays open.',
+  approveDisabled = false,
+  dismissDisabled = false,
+  hint,
   className,
 }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const previous = useRef(state)
   const titleId = useId()
+  const hintId = useId()
 
   // When the action finishes, focus moves to the result so keyboard users hear it.
   useEffect(() => {
@@ -130,13 +140,24 @@ export function ActionApproval({
         </p>
       )}
       <div className="vp-approval-actions">
-        <Button variant={destructive ? 'danger' : 'primary'} loading={running} onClick={onApprove}>
+        <Button
+          variant={destructive ? 'danger' : 'primary'}
+          loading={running}
+          disabled={approveDisabled}
+          aria-describedby={hint ? hintId : undefined}
+          onClick={onApprove}
+        >
           {running ? (runningLabel ?? actionLabel) : actionLabel}
         </Button>
-        <Button variant="ghost" disabled={running} onClick={onDismiss}>
+        <Button variant="ghost" disabled={running || dismissDisabled} onClick={onDismiss}>
           {dismissLabel}
         </Button>
       </div>
+      {hint && (
+        <div id={hintId} className="vp-hint">
+          {hint}
+        </div>
+      )}
     </>,
   )
 }

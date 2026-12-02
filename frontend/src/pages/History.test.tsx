@@ -93,6 +93,12 @@ describe('History: conversations about a finding', () => {
 })
 
 describe('History', () => {
+  it('shows placeholder rows before the first list arrives', async () => {
+    historyPage(ITEMS, { 'GET /agent/conversations': () => new Promise<never>(() => {}) })
+    expect(await screen.findByText('Loading conversations')).toHaveClass('vp-sr-only')
+    expect(document.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
+  })
+
   it('lists conversations in the order given, as links to the agent page, with their time', async () => {
     historyPage()
     expect(await screen.findByRole('heading', { level: 1, name: 'History' })).toBeVisible()
