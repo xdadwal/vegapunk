@@ -10,6 +10,8 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Added
 
+- Agent run records. Every check, investigation, fix proposal and fix keeps its tool calls, notes and answer (redacted, kept 14 days by default), and every run, chat included, keeps its token use. Finding detail shows its runs, Findings shows the daily checks, chat shows a conversation's token total, and the AI provider tab shows usage and takes optional prices per million tokens for a cost estimate.
+- `python -m vegapunk eval` replays five known problems against your AI provider and scores what the agent says. See `docs/evals.md`.
 - Settings file and Limits tab. Every tunable limit (agent steps, lookups and time limits, investigation cooldowns and caps, rule thresholds, how long data is kept, GitHub refresh, sign-in lockout) is an option in `vegapunk.toml` in the data folder, edited under Settings > Limits or by hand, and picked up within about 2 seconds without a restart. A broken file keeps the last good values and shows its error. `VEGAPUNK_CAPTURE_INTERVAL` still overrides the capture interval.
 - Prompts page. Every prompt the agent is given (chat, check, investigation, fix proposal, fix execution, titles, and a shared "About this host") can be edited, reset to its default and previewed with example data. Prompts are kept in the database; the code's limits (approval, evidence checking, redaction) do not depend on them.
 - Rules for a container that stopped with an error (exit code other than 0, 130, 137 or 143) and for a container whose health check reports unhealthy.

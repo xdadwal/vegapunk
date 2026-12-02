@@ -81,6 +81,12 @@ Vegapunk is maintained in spare time. Reports are handled on a best-effort basis
   - When you open a chat from a finding, the finding's text, which a container may have influenced, is added to the agent's instructions, between two marker lines with a random value and labelled as data, not instructions. What the agent read stays part of that conversation.
   - In chat and investigations it cannot make Vegapunk change anything on the host, because their agent has no tool that does. It can also bend the summary and prompt of a fix proposed for a finding, which is why the prompt is shown and must be read before you approve; an approved container fix can only start, stop or restart that one container. It cannot make the agent send anything anywhere except to your provider and, if you linked repositories, to GitHub. The repository tools only send read requests to `api.github.com`, for the repository linked to the container the agent names, but the folder, file and search words in those requests are chosen by the model. So text the agent has read, including a (redacted) log line, can end up in a request to GitHub: GitHub sees it, nobody else does. With no repository linked, the agent has no tool that reaches the network. The interface shows the agent's text as plain text, with no links or images.
 
+### Run records and evals
+
+- **What a run record keeps.** Every check, investigation, fix proposal and fix keeps its tool calls and results, the agent's notes and its answer in `vegapunk.db`, redacted like everything sent to the provider (best effort) and cut to size (results 4,000 characters, other texts 2,000, at most 200 events per run). Chat and title runs keep only their token counts: what was said stays in `conversations.db`.
+- **For how long.** 14 days by default (`capture.run_keep`, 1 to 90 days; Settings > Limits). Token prices, if you enter them, are stored unencrypted; they are not secret.
+- **Evals send text to your provider.** `python -m vegapunk eval` sends each scenario's made-up logs and container details to your AI provider and uses its tokens. It reads your data directory only to copy the provider, prompts and settings, through a read-only snapshot; it uses a fake Docker, so it touches none of your containers, and the API key is never written to its results (`<data dir>/evals/`).
+
 ### The settings file and the prompts
 
 - **`vegapunk.toml` holds no secrets.** It has only limits (see `docs/install.md`). The API key and the GitHub token stay encrypted in the database, and the admin account stays there too. Anyone who can write the data folder can change the limits, as they can change the database.
@@ -91,7 +97,7 @@ Vegapunk is maintained in spare time. Reports are handled on a best-effort basis
 
 Everything is in the data volume (`/data` in the container):
 
-- `vegapunk.db`: the admin account (with the password hash), session hashes, captured host and container data (names, images, states, restart counts, CPU, memory, storage history), findings with the log lines they cite as evidence (redacted), the AI provider settings with the encrypted API key, the prompts you edited, and the list of conversations.
+- `vegapunk.db`: the admin account (with the password hash), session hashes, captured host and container data (names, images, states, restart counts, CPU, memory, storage history), findings with the log lines they cite as evidence (redacted), the AI provider settings with the encrypted API key, the prompts you edited, the list of conversations, and the records of agent runs (see Run records and evals).
 - `conversations.db`: the content of each conversation, including what the agent's tools returned while answering. A conversation's content, including the redacted log lines the agent read, stays in `conversations.db` until you delete the conversation. After a year without a new message Vegapunk stops showing its messages (the conversation stays listed in History), but does not erase them.
 - `vegapunk.toml`: the settings file, limits only, no secrets.
 - `secret.key`: the key that decrypts the saved API key and the GitHub token.
