@@ -232,12 +232,15 @@ class Executor:
             subject=fix["target_name"],
         )
         self._recorder = recorder
-        async with recorder:
-            status, report = await self._agent_run(
-                fix_id, config, host, finding, fix, prompts, recorder
-            )
-            outcome = "timeout" if report == TIMEOUT else status
-            recorder.set_outcome(outcome, None if status == "done" else report)
+        try:
+            async with recorder:
+                status, report = await self._agent_run(
+                    fix_id, config, host, finding, fix, prompts, recorder
+                )
+                outcome = "timeout" if report == TIMEOUT else status
+                recorder.set_outcome(outcome, None if status == "done" else report)
+        finally:
+            self._recorder = None
         return status, report
 
     async def _agent_run(

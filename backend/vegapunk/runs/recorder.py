@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 CANCELLED = "The run was cancelled."
 TIMED_OUT = "The run took too long."
 PROBLEM = "The run hit a problem."
+BUFFER_CAP = 65_536  # characters of an event's text held before it is redacted and cut
 
 
 def usage_of(usage: Usage | None, requests: int = 0) -> RunUsage:
@@ -73,6 +74,8 @@ class RunRecorder:
         self._keep_events = keep_events  # chat and titles keep their usage only
         self.run_id: int | None = None
         self._buffer: list[RunEvent] = []
+        self._added = 0  # events buffered so far, up to what a run keeps
+        self._omitted = 0  # events past that, not yet counted in the store
         self._usage = RunUsage()  # from the phases that ended (their RunEnd)
         self._turns = RunUsage()  # from the turns of the phase still going
         self._outcome: tuple[str, str | None] | None = None
@@ -133,56 +136,61 @@ class RunRecorder:
         """How the run ended, written when the recorder exits. `error` must be safe to show."""
         self._outcome = (outcome, error)
 
-    async def link(self, finding_id: int) -> None:
-        run_id = self.run_id
-        if run_id is not None:
-            await self._db("link", lambda c: store.update_run_link(c, run_id, finding_id))
-
     @property
     def usage(self) -> RunUsage:
         return self._usage + self._turns
 
     async def finish(self, outcome: str, error: str | None = None) -> None:
-        """Write what is buffered and end the run. Only the first call does anything."""
+        """Write what is buffered and end the run. Only the first call does anything. The
+        writes are shielded: a cancellation, even a second one, cannot leave the run open."""
         if self._finished:
             return
         self._finished = True
+        write = asyncio.ensure_future(self._flush_and_finish(outcome, error))
+        cancelled = False
+        while not write.done():
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def _flush_and_finish(self, outcome: str, error: str | None) -> None:
         await self.flush()
         run_id = self.run_id
         if run_id is None:
             return
         usage = self.usage
         now = _now()
-        write = asyncio.ensure_future(
-            self._db(
-                "finish",
-                lambda c: store.finish_run(
-                    c, run_id, outcome=outcome, error=error, usage=usage, now=now
-                ),
-            )
+        await self._db(
+            "finish",
+            lambda c: store.finish_run(
+                c, run_id, outcome=outcome, error=error, usage=usage, now=now
+            ),
         )
-        try:
-            # Shielded: a second cancellation must not leave the run open.
-            await asyncio.shield(write)
-        except asyncio.CancelledError:
-            await write
-            raise
 
     async def flush(self) -> None:
         run_id = self.run_id
-        if not self._buffer or run_id is None:
+        if (not self._buffer and not self._omitted) or run_id is None:
             self._buffer.clear()
             return
         events, self._buffer = self._buffer, []
-        await self._db("events", lambda c: store.add_events(c, run_id, events))
+        omitted, self._omitted = self._omitted, 0
+        await self._db("events", lambda c: store.add_events(c, run_id, events, omitted=omitted))
 
     # ---- what the run did
     def add(self, kind: EventKind, text: str, name: str | None = None) -> None:
-        if self._keep_events:
-            try:
-                self._buffer.append(RunEvent(kind, text, _now(), name))
-            except Exception as exc:  # pragma: no cover - building a dataclass
-                log.warning("Could not record an agent run event (%s)", type(exc).__name__)
+        """Buffer one event. Past what a run can keep, events are only counted; a text is
+        held to `BUFFER_CAP` characters, far above what is stored, so redaction still sees
+        a whole secret (a private key) before the stored text is cut."""
+        if not self._keep_events:
+            return
+        if self._added >= store.MAX_EVENTS:
+            self._omitted += 1
+            return
+        self._added += 1
+        self._buffer.append(RunEvent(kind, text[:BUFFER_CAP], _now(), name))
 
     def add_usage(self, usage: Usage | None, requests: int = 0) -> None:
         """Usage of a whole run that was not streamed (a title)."""

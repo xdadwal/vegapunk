@@ -8,7 +8,7 @@ Every event text is redacted and then cut before it is stored, and a run keeps a
 import re
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from vegapunk.ai.redact import redact
@@ -102,9 +102,12 @@ def update_run_link(conn: sqlite3.Connection, run_id: int, finding_id: int) -> N
     conn.execute("UPDATE agent_runs SET finding_id = ? WHERE id = ?", (finding_id, run_id))
 
 
-def add_events(conn: sqlite3.Connection, run_id: int, events: list[RunEvent]) -> None:
-    """Append `events` to the run, redacted and cut, within the run's cap."""
-    if not events:
+def add_events(
+    conn: sqlite3.Connection, run_id: int, events: list[RunEvent], *, omitted: int = 0
+) -> None:
+    """Append `events` to the run, redacted and cut, within the run's cap. `omitted` counts
+    events the caller already left out, added to the note that counts those not kept."""
+    if not events and not omitted:
         return
     with transaction(conn):
         row = conn.execute(
@@ -127,9 +130,10 @@ def add_events(conn: sqlite3.Connection, run_id: int, events: list[RunEvent]) ->
                     _cut(event.text, limit),
                 ),
             )
-        over = len(events) - room
+        over = max(len(events) - room, 0) + omitted
         if over <= 0:
             return
+        at = z(events[-1].at) if events else z(datetime.now(UTC))
         note = conn.execute(
             "SELECT text FROM agent_run_events WHERE run_id = ? AND position = ?",
             (run_id, MAX_EVENTS),
@@ -138,14 +142,14 @@ def add_events(conn: sqlite3.Connection, run_id: int, events: list[RunEvent]) ->
             conn.execute(
                 "INSERT INTO agent_run_events (run_id, position, at, kind, name, text) "
                 "VALUES (?, ?, ?, 'notes', ?, ?)",
-                (run_id, MAX_EVENTS, z(events[-1].at), OMITTED, _omitted(over)),
+                (run_id, MAX_EVENTS, at, OMITTED, _omitted(over)),
             )
         else:
             match = _OMITTED_COUNT.match(note["text"])
             before = int(match.group(1)) if match else 0
             conn.execute(
                 "UPDATE agent_run_events SET text = ?, at = ? WHERE run_id = ? AND position = ?",
-                (_omitted(before + over), z(events[-1].at), run_id, MAX_EVENTS),
+                (_omitted(before + over), at, run_id, MAX_EVENTS),
             )
 
 

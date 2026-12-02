@@ -5,6 +5,8 @@ import asyncio
 import dataclasses
 import json
 import logging
+import threading
+import time
 
 import pytest
 from logpose import AuthError, RunEnd, RunTimeoutError, ToolCall, ToolResult, TurnEnd
@@ -30,7 +32,7 @@ from vegapunk.ai.store import AiConfig
 from vegapunk.db import connect
 from vegapunk.runs import recorder as recorder_module
 from vegapunk.runs import store
-from vegapunk.runs.recorder import CANCELLED, PROBLEM, TIMED_OUT, RunRecorder, usage_of
+from vegapunk.runs.recorder import BUFFER_CAP, CANCELLED, PROBLEM, TIMED_OUT, RunRecorder, usage_of
 from vegapunk.watch import findings, rules
 from vegapunk.watch.investigate import (
     InvestigationError,
@@ -146,6 +148,74 @@ def test_finish_counts_once(db_path):
     assert (only_run(db_path)["outcome"], only_run(db_path)["error"]) == ("failed", "first")
 
 
+def slow_events(monkeypatch, entered):
+    real = store.add_events
+
+    def slow(conn, run_id, events, **kw):
+        entered.set()
+        time.sleep(0.3)
+        real(conn, run_id, events, **kw)
+
+    monkeypatch.setattr(store, "add_events", slow)
+
+
+@pytest.mark.parametrize("cancels", [1, 3])
+def test_a_cancellation_during_the_last_flush_still_ends_the_run(db_path, monkeypatch, cancels):
+    entered = threading.Event()
+    slow_events(monkeypatch, entered)
+
+    async def go():
+        async def work():
+            async with RunRecorder(db_path, "fix", model="m") as rec:
+                rec.add("tool_call", "{}", "container_details")
+
+        task = asyncio.create_task(work())
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        for _ in range(cancels):  # cancelled while the final flush writes, maybe repeatedly
+            task.cancel()
+            await asyncio.sleep(0.02)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(go())
+    run = only_run(db_path)
+    assert run["finished_at"] and run["outcome"] == "done"
+    assert kinds(run) == ["tool_call"]
+
+
+def test_events_past_the_cap_are_counted_not_buffered(db_path):
+    async def go():
+        async with RunRecorder(db_path, "check", model="m") as rec:
+            for i in range(store.MAX_EVENTS + 50):
+                rec.add("tool_call", str(i), "x")
+            assert len(rec._buffer) == store.MAX_EVENTS
+            await rec.flush()
+            for _ in range(25):
+                rec.add("tool_call", "more", "x")
+            assert rec._buffer == []
+
+    asyncio.run(go())
+    events = only_run(db_path)["events"]
+    assert len(events) == store.MAX_EVENTS + 1
+    assert events[-1]["text"] == "… 75 more events not kept"
+
+
+def test_a_huge_text_is_held_at_64_kb_and_a_key_inside_is_still_redacted(db_path):
+    key = "-----BEGIN PRIVATE KEY-----\n" + "A" * 30_000 + "\n-----END PRIVATE KEY-----"
+
+    async def go():
+        async with RunRecorder(db_path, "check", model="m") as rec:
+            rec.add("tool_result", "x" * 1_000_000, "container_logs")
+            rec.add("tool_result", f"start\n{key}\nend", "container_logs")
+            assert len(rec._buffer[0].text) == BUFFER_CAP == 65_536
+
+    asyncio.run(go())
+    big, secret = only_run(db_path)["events"]
+    assert len(big["text"]) <= store.RESULT_CAP
+    assert "AAAA" not in secret["text"] and secret["text"].endswith("end")
+
+
 def test_usage_sums_turns_and_takes_each_phases_own_total(db_path):
     rec = RunRecorder(db_path, "check", model="m")
     rec.observe(TurnEnd(stop_reason="tool_use", usage=U1))
@@ -194,7 +264,6 @@ def test_a_recorder_that_cannot_write_never_breaks_the_run(tmp_path, caplog):
         async with RunRecorder(tmp_path / "missing" / "v.db", "check", model="m") as rec:
             rec.add("notes", "x")
             await rec.flush()
-            await rec.link(1)
             return "the run's own result"
 
     with caplog.at_level(logging.WARNING):
@@ -203,7 +272,7 @@ def test_a_recorder_that_cannot_write_never_breaks_the_run(tmp_path, caplog):
 
 
 def test_a_failed_batch_is_logged_by_type_and_the_run_still_ends(db_path, monkeypatch, caplog):
-    def broken(conn, run_id, events):
+    def broken(conn, run_id, events, **kw):
         raise RuntimeError(f"text with {SECRET}")
 
     monkeypatch.setattr(store, "add_events", broken)

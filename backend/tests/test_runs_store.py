@@ -211,3 +211,13 @@ def test_run_keep_is_bounded_to_1_to_90_days():
         with pytest.raises(ValueError):
             option.coerce(bad)
     assert "token use" in option.hint
+
+
+def test_events_left_out_by_the_caller_are_counted_in_the_note(conn):
+    rid = store.start_run(conn, "check", model="m", now=T)
+    store.add_events(conn, rid, [ev() for _ in range(MAX_EVENTS)])
+    store.add_events(conn, rid, [], omitted=3)
+    store.add_events(conn, rid, [ev()], omitted=2)
+    assert events_of(conn, rid)[-1]["text"] == "… 6 more events not kept"
+    store.add_events(conn, rid, [])  # nothing to add, nothing changes
+    assert len(events_of(conn, rid)) == MAX_EVENTS + 1
