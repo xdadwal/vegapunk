@@ -202,6 +202,7 @@ def test_new_fix_columns_start_empty(conn):
     fix = store.get(conn, propose(conn, finding(conn)))
     assert fix["verification"] == "not_applicable" and fix["verified_at"] is None
     assert fix["approved_by"] is None and fix["rollback_container"] is None
+    assert fix["new_container_id"] is None
 
 
 def test_set_verification_records_when_it_settled(conn):
@@ -224,10 +225,13 @@ def test_set_approved_by_and_rollback_container(conn):
     assert store.get(conn, fid)["approved_by"] == "auto-fix"
     with pytest.raises(ValueError):
         store.set_approved_by(conn, fid, "someone")
-    assert store.set_rollback_container(conn, fid, "web.vegapunk-rollback-1")
-    assert store.get(conn, fid)["rollback_container"] == "web.vegapunk-rollback-1"
+    assert store.set_rollback_container(conn, fid, "web.vegapunk-rollback-1", "b" * 64)
+    fix = store.get(conn, fid)
+    assert fix["rollback_container"] == "web.vegapunk-rollback-1"
+    assert fix["new_container_id"] == "b" * 64
     assert store.set_rollback_container(conn, fid, None)
-    assert store.get(conn, fid)["rollback_container"] is None
+    fix = store.get(conn, fid)
+    assert fix["rollback_container"] is None and fix["new_container_id"] is None
     assert not store.set_approved_by(conn, 999, "you")
     assert not store.set_rollback_container(conn, 999, None)
 

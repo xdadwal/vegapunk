@@ -62,6 +62,11 @@ AUTO_REMOVE = (
     "rollback. Nothing was changed."
 )
 KEPT_GONE = "The kept copy is gone, so there is nothing to roll back to."
+NOT_THE_UPDATED = (
+    "The container is no longer the one the update made, so rolling back would remove "
+    "something else. Nothing was changed."
+)
+NEVER = {"Name": "no", "MaximumRetryCount": 0}
 
 ROLLBACK_MARK = ".vegapunk-rollback-"
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -80,11 +85,20 @@ class Outcome(str):
 
     ok: bool
     rollback_container: str | None
+    new_container_id: str | None
 
-    def __new__(cls, text: str, *, ok: bool = True, rollback_container: str | None = None):
+    def __new__(
+        cls,
+        text: str,
+        *,
+        ok: bool = True,
+        rollback_container: str | None = None,
+        new_container_id: str | None = None,
+    ):
         self = super().__new__(cls, text)
         self.ok = ok
         self.rollback_container = rollback_container
+        self.new_container_id = new_container_id
         return self
 
 
@@ -142,7 +156,12 @@ def _create_body(attrs: dict, ref: str, image: dict) -> dict:
     Docker reports it, its anonymous volumes mounted again, and its primary network."""
     config = dict(attrs.get("Config") or {})
     short_id = (attrs.get("Id") or "")[:12]
-    if config.get("Hostname") == short_id:
+    mode = (attrs.get("HostConfig") or {}).get("NetworkMode") or ""
+    if mode.startswith("container:"):
+        # It shares the other container's names, and Docker refuses them with this mode.
+        config.pop("Hostname", None)
+        config.pop("Domainname", None)
+    elif config.get("Hostname") == short_id:
         config.pop("Hostname")  # Docker's default: the new container gets its own
     config["Image"] = ref
     if image:
@@ -271,13 +290,13 @@ class ContainerActions:
             container = client.containers.get(container_id)
             if action == "start":
                 container.start()
-                return STARTED
+                return Outcome(STARTED)
             if action == "stop":
                 container.stop(timeout=stop_timeout)
-                return STOPPED
+                return Outcome(STOPPED)
             if action == "restart":
                 container.restart(timeout=stop_timeout)
-                return RESTARTED
+                return Outcome(RESTARTED)
             return self._update(
                 client, container, token=str(token), stop_timeout=stop_timeout, own_id=own_id
             )
@@ -306,7 +325,7 @@ class ContainerActions:
     def _update(
         self, client: Any, old: Any, *, token: str, stop_timeout: int, own_id: str | None
     ) -> Outcome:
-        if own_id and old.id == own_id:
+        if old.id == (own_id or self.own_id()):
             return Outcome(OWN_CONTAINER, ok=False)
         attrs = old.attrs
         name = (attrs.get("Name") or "").lstrip("/")
@@ -334,6 +353,7 @@ class ContainerActions:
         body = _create_body(attrs, ref, old_image)
         _, rest = _networks(attrs)
         was_running = bool((attrs.get("State") or {}).get("Running"))
+        policy = (attrs.get("HostConfig") or {}).get("RestartPolicy")
         kept = f"{name}{ROLLBACK_MARK}{token}"
 
         try:
@@ -345,9 +365,15 @@ class ContainerActions:
                 ok=False,
             )
         new_id = None
+        changed_policy = None  # the policy to put back, once it was set to "no"
         stage = "stopping the old container"
         try:
             old.stop(timeout=stop_timeout)
+            # A kept copy that Docker restarted (after a reboot) would run beside the new
+            # container on the same volumes.
+            stage = "keeping the old container from starting again"
+            client.api.update_container(old.id, restart_policy=NEVER)
+            changed_policy = policy
             stage = "creating the new container"
             new_id = client.api.create_container_from_config(body, name=name)["Id"]
             stage = "connecting its networks"
@@ -359,46 +385,77 @@ class ContainerActions:
                     aliases=endpoint.get("Aliases"),
                     ipv4_address=ipam.get("IPv4Address") or None,
                     ipv6_address=ipam.get("IPv6Address") or None,
+                    link_local_ips=ipam.get("LinkLocalIPs") or None,
                     driver_opt=endpoint.get("DriverOpts"),
                 )
             stage = "starting the new container"
             client.api.start(new_id)
         except Exception as exc:
             reason = self._message(exc, env)
-            if self._restore(client, old, name, new_id, was_running):
-                back = f"{name} is back as it was."
-            else:
-                back = f"Vegapunk couldn't put it back: the old container is {kept}, stopped."
+            back = self._restore(client, old, name, kept, new_id, was_running, changed_policy)
             return Outcome(f"The update failed while {stage}: {reason}. {back}", ok=False)
-        return Outcome(UPDATED, rollback_container=kept)
+        return Outcome(UPDATED, rollback_container=kept, new_container_id=new_id)
 
     @staticmethod
-    def _restore(client: Any, old: Any, name: str, new_id: str | None, was_running: bool) -> bool:
-        """Remove a half-made new container and put the old one back under its name, running
-        if it was. True when every step worked."""
-        ok = True
+    def _restore(
+        client: Any,
+        old: Any,
+        name: str,
+        kept: str,
+        new_id: str | None,
+        was_running: bool,
+        policy: dict | None,
+    ) -> str:
+        """Remove a half-made new container and put the old one back as it was: its restart
+        policy, its name, running if it was. Returns the sentence that says where it is."""
         if new_id is not None:
-            try:
+            with contextlib.suppress(Exception):
                 client.api.remove_container(new_id, force=True)
+        policy_back = True
+        if policy:
+            try:
+                client.api.update_container(old.id, restart_policy=policy)
             except Exception:
-                ok = False
+                policy_back = False
         try:
             old.rename(name)
         except Exception:
-            return False
+            if was_running:
+                try:
+                    old.start()
+                except Exception:
+                    pass
+                else:
+                    return (
+                        "Vegapunk couldn't give it back its name: the old container runs "
+                        f"as {kept}."
+                    )
+            return f"Vegapunk couldn't put it back: the old container is {kept}, stopped."
         if was_running:
             try:
                 old.start()
             except Exception:
-                ok = False
-        return ok
+                return (
+                    f"{name} has its name back but didn't start again: nothing is running "
+                    f"as {name} now."
+                )
+        if not policy_back:
+            return f"{name} is back, but its restart policy is now 'no'."
+        return f"{name} is back as it was."
 
     def rollback(
-        self, name: str, rollback_container: str, *, stop_timeout: int, own_id: str | None = None
+        self,
+        name: str,
+        rollback_container: str,
+        new_container_id: str,
+        *,
+        stop_timeout: int,
+        own_id: str | None = None,
     ) -> Outcome:
-        """Put back the copy an update kept: stop and remove the container now called `name`,
-        rename the kept one to `name` and start it. Refused once the kept copy is gone, so a
-        second rollback does nothing."""
+        """Put back the copy an update kept: stop and remove the container the update made
+        (`new_container_id`, now called `name`), give the kept one its name and the restart
+        policy the removed one had, and start it. Refused once the kept copy is gone, so a
+        second rollback does nothing, and refused when `name` is some other container."""
         if not rollback_container.startswith(name + ROLLBACK_MARK) or not _ROLLBACK_NAME.fullmatch(
             rollback_container
         ):
@@ -412,17 +469,44 @@ class ContainerActions:
             try:
                 current = client.containers.get(name)
             except docker.errors.NotFound:
-                current = None
-            if own_id and own_id in (kept.id, current.id if current else None):
+                return Outcome(NOT_THE_UPDATED, ok=False)
+            if current.id != new_container_id:
+                return Outcome(NOT_THE_UPDATED, ok=False)
+            if (own_id or self.own_id()) in (kept.id, current.id):
                 return Outcome(OWN_CONTAINER, ok=False)
-            if current is not None:
-                current.stop(timeout=stop_timeout)
-                current.remove()  # its volumes stay: the kept copy uses them
-            kept.rename(name)
-            kept.start()
-            return Outcome(ROLLED_BACK)
+            policy = (current.attrs.get("HostConfig") or {}).get("RestartPolicy")
+            current.stop(timeout=stop_timeout)
+            current.remove()  # its volumes stay: the kept copy uses them
         except Exception as exc:
             raise DockerError(_describe(exc, self._url)) from exc
+        # The updated container is gone now: say so plainly if the kept one does not run.
+        env = list(((kept.attrs or {}).get("Config") or {}).get("Env") or [])
+        try:
+            kept.rename(name)
+        except Exception as exc:
+            return Outcome(
+                f"Removed the updated {name}, but couldn't rename the kept copy back: "
+                f"{self._message(exc, env)}. Nothing is running as {name} now; the old "
+                f"container is {rollback_container}, stopped.",
+                ok=False,
+            )
+        policy_back = True
+        if policy:
+            try:
+                client.api.update_container(kept.id, restart_policy=policy)
+            except Exception:
+                policy_back = False
+        try:
+            kept.start()
+        except Exception as exc:
+            return Outcome(
+                f"Removed the updated {name} and gave the old container its name back, but it "
+                f"didn't start: {self._message(exc, env)}. Nothing is running as {name} now.",
+                ok=False,
+            )
+        if not policy_back:
+            return Outcome(f"{ROLLED_BACK} Its restart policy is now 'no'.")
+        return Outcome(ROLLED_BACK)
 
     def discard_rollback(
         self, rollback_container: str, *, stop_timeout: int, own_id: str | None = None

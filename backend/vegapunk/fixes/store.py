@@ -29,7 +29,7 @@ _LIVE_SQL = "('proposed', 'approved', 'running')"
 _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
     "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
-    "verification, verified_at, approved_by, rollback_container"
+    "verification, verified_at, approved_by, rollback_container, new_container_id"
 )
 
 
@@ -231,10 +231,16 @@ def set_approved_by(conn: sqlite3.Connection, fix_id: int, approved_by: Approved
         return cur.rowcount == 1
 
 
-def set_rollback_container(conn: sqlite3.Connection, fix_id: int, name: str | None) -> bool:
-    """The stopped copy an update kept for rollback, by Docker name; None once it is gone."""
+def set_rollback_container(
+    conn: sqlite3.Connection, fix_id: int, name: str | None, new_container_id: str | None = None
+) -> bool:
+    """The stopped copy an update kept for rollback, by Docker name, and the id of the
+    container the update made (the only one a rollback may remove); None once it is gone."""
     with transaction(conn):
-        cur = conn.execute("UPDATE fixes SET rollback_container = ? WHERE id = ?", (name, fix_id))
+        cur = conn.execute(
+            "UPDATE fixes SET rollback_container = ?, new_container_id = ? WHERE id = ?",
+            (name, new_container_id, fix_id),
+        )
         return cur.rowcount == 1
 
 

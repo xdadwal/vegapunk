@@ -3,7 +3,7 @@ from pathlib import Path
 import docker.errors
 import pytest
 
-from vegapunk.host.actions import CLIENT_MARGIN, ContainerActions
+from vegapunk.host.actions import CLIENT_MARGIN, ContainerActions, Outcome
 from vegapunk.host.docker import DockerError
 
 
@@ -65,7 +65,8 @@ def test_public_methods_are_pinned():
 )
 def test_each_action_calls_docker(action, call, text):
     client = FakeClient()
-    assert ContainerActions("u", client).run("abc", action, stop_timeout=30) == text
+    out = ContainerActions("u", client).run("abc", action, stop_timeout=30)
+    assert out == text and isinstance(out, Outcome) and out.ok
     assert client.calls == [("get", "abc"), call]
 
 

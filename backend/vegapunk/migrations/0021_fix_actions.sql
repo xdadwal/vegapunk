@@ -1,6 +1,7 @@
 -- Fix actions: a `docker` kind (Docker itself, for clean-up), whether a fix was verified
 -- after it ran, who approved it, the stopped copy an update keeps for rollback, and the
--- agent's permission level.
+-- agent's permission level. `new_container_id` is the container an update made: a rollback
+-- removes only that one.
 --
 -- SQLite cannot change a CHECK, so `fixes` is rebuilt. With foreign keys on, dropping the
 -- old table would delete its steps (ON DELETE CASCADE) and clear `agent_runs.fix_id`
@@ -32,7 +33,8 @@ CREATE TABLE fixes_new (
     ),
     verified_at TEXT,
     approved_by TEXT CHECK (approved_by IN ('you', 'auto-fix')),
-    rollback_container TEXT
+    rollback_container TEXT,
+    new_container_id TEXT
 );
 INSERT INTO fixes_new (
     id, finding_id, finding_title, kind, target_id, target_name, summary, prompt,

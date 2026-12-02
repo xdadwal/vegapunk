@@ -248,7 +248,9 @@ def test_migration_21_rebuilds_fixes_keeping_fixes_steps_and_run_links(tmp_path)
         proposed: None,
     }
     assert {r["verification"] for r in after} == {"not_applicable"}
-    assert {(r["verified_at"], r["rollback_container"]) for r in after} == {(None, None)}
+    assert {(r["verified_at"], r["rollback_container"], r["new_container_id"]) for r in after} == {
+        (None, None, None)
+    }
     steps = conn.execute("SELECT fix_id, position FROM fix_steps ORDER BY position").fetchall()
     assert [tuple(s) for s in steps] == [(done, 1), (done, 2)]
     assert conn.execute("SELECT fix_id FROM agent_runs WHERE id = ?", (run,)).fetchone()[0] == done
