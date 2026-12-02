@@ -301,22 +301,47 @@ describe('Agent page: conversations', () => {
     ],
   }
 
-  it("shows each answer's token use beneath it, when its run was recorded", async () => {
+  it("shows the conversation's token total under the thread, from its finished chat runs", async () => {
     agentPage(
       {
         conversation: { body: STORED },
         extra: {
           [`GET /agent-runs?kind=chat&conversation_id=${CID}&limit=100`]: {
-            body: { runs: [agentRun({ kind: 'chat', input_tokens: 1200, output_tokens: 80 })] },
+            body: {
+              runs: [
+                agentRun({
+                  id: 3,
+                  kind: 'chat',
+                  input_tokens: 100,
+                  output_tokens: 5,
+                  finished_at: null,
+                  outcome: null,
+                }),
+                agentRun({ id: 2, kind: 'chat', input_tokens: 1200, output_tokens: 80, cost: 0.01 }),
+                agentRun({ id: 1, kind: 'chat', input_tokens: 300, output_tokens: 20, cost: 0.002 }),
+              ],
+            },
           },
         },
       },
       `/agent?c=${CID}`,
     )
-    expect(await screen.findByText('1,200 in · 80 out tokens')).toHaveClass('vp-msg-meta')
-    expect(screen.getByRole('article', { name: 'Agent' })).toContainElement(
-      screen.getByText('1,200 in · 80 out tokens'),
+    expect(await screen.findByText('This conversation: 2 answers · 1,500 in · 100 out tokens · $0.0120')).toBeVisible()
+  })
+
+  it('leaves the cost out of the total when prices are not set', async () => {
+    agentPage(
+      {
+        conversation: { body: STORED },
+        extra: {
+          [`GET /agent-runs?kind=chat&conversation_id=${CID}&limit=100`]: {
+            body: { runs: [agentRun({ kind: 'chat', input_tokens: 10, output_tokens: 2 })] },
+          },
+        },
+      },
+      `/agent?c=${CID}`,
     )
+    expect(await screen.findByText('This conversation: 1 answer · 10 in · 2 out tokens')).toBeVisible()
   })
 
   it('loads and shows a stored conversation from ?c=, and continues it', async () => {

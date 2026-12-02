@@ -1,4 +1,4 @@
-import { usageFooters, applyEvent, finish, fromStored } from './chatState'
+import { applyEvent, finish, fromStored } from './chatState'
 import type { Msg } from './chatState'
 
 const waiting: Msg[] = [
@@ -120,27 +120,5 @@ describe('fromStored', () => {
       { role: 'user', text: 'q', steps: [] },
       { role: 'assistant', text: 'a', steps: [{ label: 'Read it', status: 'failed' }] },
     ])
-  })
-})
-
-describe('usageFooters', () => {
-  const user: Msg = { role: 'user', text: 'q', steps: [] }
-  const agent: Msg = { role: 'assistant', text: 'a', steps: [] }
-
-  it('matches runs to answers from the newest end and skips the answer being written', () => {
-    const runs = [
-      { input_tokens: 1200, output_tokens: 80 },
-      { input_tokens: 5, output_tokens: 6 },
-    ]
-    const footers = usageFooters([user, agent, user, agent, user, { ...agent, status: 'thinking' }], runs)
-    expect([...footers]).toEqual([
-      [3, '1,200 in · 80 out tokens'],
-      [1, '5 in · 6 out tokens'],
-    ])
-  })
-
-  it('stops at the oldest run and shows nothing without runs', () => {
-    expect(usageFooters([user, agent, user, agent], [{ input_tokens: 1, output_tokens: 2 }]).size).toBe(1)
-    expect(usageFooters([user, agent], []).size).toBe(0)
   })
 })

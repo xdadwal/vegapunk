@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
-import { formatClockSafe, zoneLabel } from '../format'
+import { formatDayTime, zoneLabel } from '../format'
 import type { AgentRun, AgentRunDetail, AgentRunEvent, Status } from '../types'
 import { Alert } from './Alert'
 import { Button } from './Button'
@@ -98,7 +98,7 @@ function RunRow({ run }: { run: AgentRun }) {
   const [open, setOpen] = useState(false)
   const panel = useId()
   const outcome = run.outcome ? (OUTCOMES[run.outcome] ?? { status: 'unknown' as Status, label: run.outcome }) : null
-  const when = formatClockSafe(run.started_at)
+  const when = `${formatDayTime(run.started_at)} ${zoneLabel(new Date(run.started_at))}`
   const calls = run.tool_calls
   return (
     <li className="run-item">

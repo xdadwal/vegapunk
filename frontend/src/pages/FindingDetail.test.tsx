@@ -273,7 +273,7 @@ describe('Finding detail', () => {
     renderApp('/findings/f1')
     const heading = await screen.findByRole('heading', { level: 2, name: 'Agent runs' })
     const section = heading.closest('section') as HTMLElement
-    expect(await within(section).findByRole('button', { name: 'Investigation, 3:01 PM UTC' })).toBeVisible()
+    expect(await within(section).findByRole('button', { name: 'Investigation, Nov 26, 3:01 PM UTC' })).toBeVisible()
   })
 
   it('shows an empty note when no run was recorded', async () => {

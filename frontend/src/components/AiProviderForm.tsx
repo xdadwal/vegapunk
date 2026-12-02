@@ -41,7 +41,7 @@ function parsePrice(text: string): number | null | undefined {
   const t = text.trim()
   if (t === '') return null
   const n = Number(t)
-  return Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? n : undefined
+  return Number.isFinite(n) && n >= 0 && n <= 1000 ? n : undefined
 }
 
 function priceText(price: number | null | undefined): string {

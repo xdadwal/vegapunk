@@ -50,7 +50,7 @@ describe('AgentRunList', () => {
     const list = await screen.findByRole('list', { name: 'agent runs' })
     const [fix, proposal] = within(list).getAllByRole('listitem')
     expect(within(fix).getByText('Fix')).toBeVisible()
-    expect(within(fix).getByText('3:01 PM UTC')).toBeVisible()
+    expect(within(fix).getByText('Nov 26, 3:01 PM UTC')).toBeVisible()
     expect(within(fix).getByText('Failed')).toBeVisible()
     expect(within(fix).getByText('1 tool call')).toBeVisible()
     expect(within(fix).getByText('12,345 in · 678 out')).toHaveClass('run-tokens')
@@ -71,7 +71,7 @@ describe('AgentRunList', () => {
       'GET /agent-runs?finding_id=1': { body: { runs: [agentRun({ error: null })] } },
       'GET /agent-runs/7': { body: { ...agentRun(), events: EVENTS } },
     })
-    const head = await screen.findByRole('button', { name: 'Investigation, 3:01 PM UTC' })
+    const head = await screen.findByRole('button', { name: 'Investigation, Nov 26, 3:01 PM UTC' })
     expect(head).toHaveAttribute('aria-expanded', 'false')
     expect(fetchMock.mock.calls.some(([u]) => u === '/api/agent-runs/7')).toBe(false)
     await userEvent.click(head)

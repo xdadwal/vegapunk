@@ -14,7 +14,7 @@ import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
 import { Textarea } from '../components/Textarea'
-import { applyEvent, finish, fromStored, usageFooters } from '../chatState'
+import { applyEvent, finish, fromStored } from '../chatState'
 import type { Msg } from '../chatState'
 import { formatClock } from '../format'
 import type {
@@ -155,7 +155,18 @@ export default function Agent() {
       ignore = true
     }
   }, [runsFor, streaming, loaded])
-  const footers = usageFooters(messages, chatRuns && chatRuns.id === runsFor ? chatRuns.runs : [])
+  const finishedRuns = (chatRuns && chatRuns.id === runsFor ? chatRuns.runs : []).filter((r) => r.finished_at !== null)
+  const costs = finishedRuns.map((r) => r.cost)
+  const totalCost =
+    finishedRuns.length > 0 && costs.every((c) => c !== null) ? costs.reduce((a, c) => a + (c ?? 0), 0) : null
+  const totalLine =
+    finishedRuns.length > 0
+      ? `This conversation: ${finishedRuns.length.toLocaleString('en-US')} ${finishedRuns.length === 1 ? 'answer' : 'answers'} · ${finishedRuns
+          .reduce((a, r) => a + (r.input_tokens ?? 0), 0)
+          .toLocaleString('en-US')} in · ${finishedRuns
+          .reduce((a, r) => a + (r.output_tokens ?? 0), 0)
+          .toLocaleString('en-US')} out tokens${totalCost !== null ? ` · $${totalCost.toFixed(4)}` : ''}`
+      : null
 
   // Load a stored conversation named in the URL, unless this page just created it. If the agent
   // is still answering in it, follow the answer.
@@ -707,7 +718,7 @@ export default function Agent() {
           ) : (
             messages.map((m, i) => (
               <div key={i}>
-                <ChatMessage role={m.role} text={m.text} steps={m.steps} status={m.status} footer={footers.get(i)} />
+                <ChatMessage role={m.role} text={m.text} steps={m.steps} status={m.status} />
                 {m.error && <Alert tone="danger" title={m.error} />}
                 {m.stopped && <p className="page-note agent-stopped">Stopped.</p>}
               </div>
@@ -715,6 +726,7 @@ export default function Agent() {
           )}
         </ChatThread>
       </div>
+      {totalLine && <p className="page-note">{totalLine}</p>}
     </div>
   )
 }
