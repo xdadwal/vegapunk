@@ -2,6 +2,8 @@
 
 Guidance for AI coding agents (Claude Code, Codex, and others) working in this repository. This is the primary file; `CLAUDE.md` only points here.
 
+**Asked to install or set up Vegapunk for someone (not to change its code)?** Follow `docs/agent-setup.md`: it runs `scripts/setup.sh` and lists the rules (never handle the API key or password, don't change `compose.yaml`'s security settings or delete the data volume without being asked). For a development setup, `make setup` then `make check`; see `docs/development.md`.
+
 ## Project
 
 Vegapunk is an open-source tool for managing a homelab host and its services through a web interface.
@@ -95,7 +97,7 @@ Frontend, from `frontend/`:
 - `npm run format` and `npm run format:check` — format with Prettier, or check
 - `npm run build` — type-check and build
 
-Whole app: `docker compose up --build` builds one image that serves the API and the built frontend on port 8000 (`VEGAPUNK_PORT` changes the host port). `sh scripts/smoke.sh` builds the image, starts it under a throwaway project on a free port, checks that it becomes healthy and answers, and cleans up; it never touches a running `vegapunk` container.
+Whole app: `sh scripts/setup.sh` (or `make up`) checks Docker, saves `DOCKER_GID` in `.env` on Linux, runs `docker compose up -d --build`, waits until the container is healthy and prints the address, version and setup token; `docs/agent-setup.md` is the runbook for coding agents asked to install Vegapunk, and the README carries the prompt that points at it (keep the two prompts identical). `docker compose up --build` builds one image that serves the API and the built frontend on port 8000 (`VEGAPUNK_PORT` changes the host port). `sh scripts/smoke.sh` builds the image, starts it under a throwaway project on a free port, checks that it becomes healthy and answers, and cleans up; it never touches a running `vegapunk` container.
 
 From the repository root, `make check` runs exactly what CI's backend and frontend jobs run (`make help` lists the other targets).
 
