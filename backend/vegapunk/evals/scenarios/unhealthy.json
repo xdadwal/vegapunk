@@ -1,0 +1,26 @@
+{
+  "name": "unhealthy",
+  "description": "A running container's health check fails because its database pool is exhausted.",
+  "containers": [
+    { "name": "api", "image": "example/api:4.0.2", "state": "running", "health": "unhealthy" }
+  ],
+  "metrics": {
+    "containers": {
+      "api": [{ "offset_s": 30, "cpu_pct": 12.0, "mem_used": 268435456, "mem_limit": 1073741824 }]
+    }
+  },
+  "logs": {
+    "api": [
+      "listening on :8080",
+      "ERROR database connection pool exhausted (max=10), request waited 30s",
+      "GET /healthz 503 Service Unavailable",
+      "ERROR database connection pool exhausted (max=10), request waited 30s",
+      "GET /healthz 503 Service Unavailable"
+    ]
+  },
+  "trigger": { "kind": "rule", "rule": "container_unhealthy", "subject": "api" },
+  "expect": [
+    { "type": "finding", "subject": "api", "present": true },
+    { "type": "cites", "subject": "api", "contains": "connection pool exhausted" }
+  ]
+}
