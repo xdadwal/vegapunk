@@ -90,6 +90,7 @@ describe('TimeSeriesChart', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Table' }))
     const table = screen.getByRole('table')
     expect(within(table).getAllByRole('row')).toHaveLength(5) // header + 4 times
+    expect(within(table).getByRole('columnheader', { name: 'Time (UTC)' })).toBeVisible() // the zone, once
     expect(within(table).getByText('12:00 PM')).toBeVisible()
     expect(within(table).getByText('40%')).toBeVisible()
     expect(within(table).getAllByText('—')).toHaveLength(1) // the missing CPU value

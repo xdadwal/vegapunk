@@ -1,4 +1,4 @@
-import { CircleAlert, Cpu, Gauge, HardDrive, MemoryStick } from 'lucide-react'
+import { Bot, Cpu, Gauge, HardDrive, MemoryStick } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
@@ -10,6 +10,7 @@ import { Button } from '../components/Button'
 import { cx } from '../components/cx'
 import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
+import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
@@ -217,12 +218,11 @@ export default function HostPage() {
       <div className="page-stack">
         <PageHeader title="Host" />
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load the host"
-          action={<Button onClick={() => void host.reload()}>Retry</Button>}
+          action={<Button onClick={() => void host.reload()}>Try again</Button>}
         >
-          {host.error?.detail}
+          {host.error?.detail} Capture keeps running, and your containers are not affected.
         </EmptyState>
       </div>
     )
@@ -242,7 +242,7 @@ export default function HostPage() {
     { term: 'Cores', value: h.cpu_count },
     { term: 'Memory', value: latest ? formatBytes(latest.mem_total) : null },
     { term: 'Swap', value: d?.swap ? (d.swap.total > 0 ? formatBytes(d.swap.total) : 'None') : null },
-    { term: 'Docker', value: h.docker_version },
+    { term: 'Docker', value: h.docker_version, mono: true },
     {
       term: 'Started',
       value: h.boot_time
@@ -269,6 +269,7 @@ export default function HostPage() {
                   : `/agent?host=${encodeURIComponent(key)}`
               }
             >
+              <Icon icon={Bot} />
               {h.conversation_id ? 'Continue with the agent' : 'Ask agent about this host'}
             </Link>
           </>
@@ -285,7 +286,11 @@ export default function HostPage() {
           }}
         />
       )}
-      {host.error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
+      {host.error && (
+        <Alert tone="warning" title="Couldn't reach the server">
+          Showing the last data we had.
+        </Alert>
+      )}
       <CaptureAlerts capture={h.capture} />
       {d?.error && (
         <Alert tone="danger" title="Can't read the host's details">
@@ -295,7 +300,7 @@ export default function HostPage() {
       {d && !d.configured && (
         <Alert tone="info" title="Only the totals are captured">
           Filesystems, disks, network, load and temperatures need the host mounted read-only into Vegapunk. The install
-          guide has the three lines to add to compose.yaml.
+          guide has the three lines to add to <code>compose.yaml</code>.
         </Alert>
       )}
       {h.os === DOCKER_DESKTOP && (
@@ -398,6 +403,7 @@ export default function HostPage() {
           <h2 id="host-fs-h">Filesystems</h2>
           <div className="vp-card host-table-wrap">
             <table className="vp-table">
+              <caption className="vp-sr-only">Filesystems</caption>
               <thead>
                 <tr>
                   <th scope="col">Mounted at</th>
@@ -439,6 +445,7 @@ export default function HostPage() {
           <h2 id="host-disk-h">Disks</h2>
           <div className="vp-card host-table-wrap">
             <table className="vp-table">
+              <caption className="vp-sr-only">Disks</caption>
               <thead>
                 <tr>
                   <th scope="col">Disk</th>
@@ -475,6 +482,7 @@ export default function HostPage() {
           <h2 id="host-net-h">Network</h2>
           <div className="vp-card host-table-wrap">
             <table className="vp-table">
+              <caption className="vp-sr-only">Network interfaces</caption>
               <thead>
                 <tr>
                   <th scope="col">Interface</th>

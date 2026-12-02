@@ -263,7 +263,7 @@ describe('Agent page: key rejected', () => {
 describe('Agent page: AI off', () => {
   it('shows the AI-off state, with a way to Settings and no composer', async () => {
     agentPage({ settings: aiSettings() })
-    expect(await screen.findByText('AI is off')).toBeVisible()
+    expect(await screen.findByText('No AI provider connected')).toBeVisible()
     expect(
       screen.getByText('Connect an AI provider to chat with the agent. Monitoring keeps working without it.'),
     ).toBeVisible()
@@ -281,7 +281,7 @@ describe('Agent page: AI off', () => {
       },
     })
     await ask()
-    expect(await screen.findByText('AI is off', {}, { timeout: 3_000 })).toBeVisible()
+    expect(await screen.findByText('No AI provider connected', {}, { timeout: 3_000 })).toBeVisible()
   })
 })
 
@@ -342,7 +342,7 @@ describe('Agent page: conversations', () => {
       `/agent?c=${CID}`,
     )
     expect(await screen.findByText("Couldn't load this conversation")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('article', { name: 'Agent' })).toBeVisible()
   })
 

@@ -94,7 +94,8 @@ describe('Settings limits', () => {
   it('shows groups, fields, hints, defaults and the file path', async () => {
     await limitsPage(state())
     expect(await screen.findByText('Investigations')).toBeVisible()
-    expect(screen.getByText(/Saved in \/data\/settings.toml/)).toBeVisible()
+    expect(screen.getByText('/data/settings.toml')).toHaveClass('vp-mono')
+    expect(screen.getByText('/data/settings.toml').parentElement).toHaveTextContent(/^Saved in \/data\/settings.toml\./)
     expect(screen.getByLabelText('Investigations a day')).toHaveValue(20)
     expect(screen.getByText('The cap. Default: 20.')).toBeVisible()
     expect(screen.getByLabelText('Cooldown')).toHaveValue('6h')

@@ -37,7 +37,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible()
   })
 
-  it('shows a load error with Retry, and recovers', async () => {
+  it('shows a load error with Try again, and recovers', async () => {
     let attempts = 0
     stubApi({
       'GET /setup/status': () => {
@@ -48,7 +48,7 @@ describe('App', () => {
     })
     renderApp('/')
     expect(await screen.findByText("Couldn't load Vegapunk")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeVisible()
   })
 

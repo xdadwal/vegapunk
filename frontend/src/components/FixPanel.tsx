@@ -218,8 +218,13 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         }
         onApprove={asks ? () => void run('approve', `${base}/approve`, { method: 'POST' }) : undefined}
         onDismiss={() => void run('reject', `${base}/reject`, { method: 'POST' })}
-        result={fix.report ?? <>Applied the fix to {name(fix)}.</>}
-        resultDetail={<Steps fix={fix} />}
+        result={<>Applied the fix to {name(fix)}.</>}
+        resultDetail={
+          <>
+            {report}
+            <Steps fix={fix} />
+          </>
+        }
         error={fix.status === 'stopped' ? 'Stopped by you.' : <>The fix on {name(fix)} failed.</>}
         errorDetail={
           <>

@@ -1,10 +1,11 @@
-import { CircleAlert, FilterX } from 'lucide-react'
+import { Boxes, FilterX } from 'lucide-react'
 import { useState } from 'react'
 
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { ContainerRow } from '../components/ContainerRow'
 import { EmptyState } from '../components/EmptyState'
+import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
@@ -43,12 +44,11 @@ export default function Containers() {
       <div className="page-stack">
         <PageHeader title="Containers" />
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load containers"
-          action={<Button onClick={() => void list.reload()}>Retry</Button>}
+          action={<Button onClick={() => void list.reload()}>Try again</Button>}
         >
-          {list.error?.detail}
+          {list.error?.detail} Your containers are not affected.
         </EmptyState>
       </div>
     )
@@ -75,19 +75,31 @@ export default function Containers() {
         title="Containers"
         description={`${items.length} Docker ${items.length === 1 ? 'container' : 'containers'} · ${running} running`}
       />
-      {list.error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
+      {list.error && (
+        <Alert tone="warning" title="Couldn't reach the server">
+          Showing the last data we had.
+        </Alert>
+      )}
       {host.data && <CaptureAlerts capture={host.data.capture} />}
 
       {items.length === 0 ? (
         // "Docker has none" and "Docker was never read" are different facts.
         dockerRead ? (
-          <EmptyState title="No containers">Docker reports no containers on this host.</EmptyState>
+          <EmptyState title="No containers" icon={Boxes}>
+            Docker reports no containers on this host.
+          </EmptyState>
         ) : (
-          <EmptyState title="No containers recorded yet">Vegapunk hasn't read Docker successfully yet.</EmptyState>
+          <EmptyState title="No containers recorded yet" icon={Boxes}>
+            Vegapunk hasn't read Docker successfully yet.
+          </EmptyState>
         )
       ) : (
         <>
-          <div className="filters">
+          <FilterBar
+            active={query !== '' || status !== 'any'}
+            onReset={reset}
+            status={<FilterCount shown={shown.length} total={items.length} />}
+          >
             <Input
               label="Search containers"
               placeholder="name or image"
@@ -103,9 +115,11 @@ export default function Containers() {
               value={status}
               onChange={(e) => setStatus(e.target.value as 'any' | Status)}
             />
-          </div>
+          </FilterBar>
           {shown.length === 0 ? (
             <EmptyState
+              kind="no-results"
+              compact
               title={text ? `No containers match “${text}”` : 'No containers match'}
               action={
                 <Button onClick={reset}>

@@ -1,4 +1,3 @@
-import { CircleAlert } from 'lucide-react'
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
@@ -12,7 +11,7 @@ import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import type { SectionHandle } from '../components/section'
 import { Select } from '../components/Select'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { Switch } from '../components/Switch'
 import { Tabs } from '../components/Tabs'
 import { useDisplay } from '../display-context'
@@ -87,13 +86,18 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
   if (!saved) {
     return loadFailed ? (
       <div className="profile-form">
-        <Alert tone="warning" title="Couldn't load the check settings." />
-        <Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
+        <Alert
+          tone="warning"
+          title="Couldn't load the check settings"
+          action={
+            <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </Button>
+          }
+        />
       </div>
     ) : (
-      <div role="status" className="page-note">
-        <Spinner /> Loading…
-      </div>
+      <Skeleton variant="text" lines={3} label="Loading the check settings" />
     )
   }
 
@@ -200,19 +204,16 @@ export default function Settings() {
     <div className="page-stack">
       <PageHeader title="Settings" description="Server settings for this Vegapunk install" />
       {loading ? (
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="text" lines={6} label="Loading settings" />
       ) : data ? (
         <SettingsBody data={data} reload={() => void reload()} />
       ) : (
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load settings"
-          action={<Button onClick={() => void reload()}>Retry</Button>}
+          action={<Button onClick={() => void reload()}>Try again</Button>}
         >
-          {error?.detail}
+          {error?.detail} Your saved settings are not affected.
         </EmptyState>
       )}
     </div>
@@ -289,7 +290,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   return (
     <>
       {!data.configured && (
-        <Alert tone="info" title="AI is off">
+        <Alert tone="info" title="No AI provider connected">
           The agent chat is paused until you connect a provider.
         </Alert>
       )}
@@ -305,7 +306,11 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
           working key to resume.
         </Alert>
       )}
-      {data.key_unreadable && <Alert tone="warning" title="The saved API key can't be read. Enter it again." />}
+      {data.key_unreadable && (
+        <Alert tone="warning" title="The saved API key can't be read">
+          Enter it again.
+        </Alert>
+      )}
 
       <Tabs
         label="Settings"

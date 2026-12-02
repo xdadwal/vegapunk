@@ -11,7 +11,7 @@ export default function LoadError() {
         <Alert
           tone="danger"
           title="Couldn't load Vegapunk"
-          action={<Button onClick={() => void retry()}>Retry</Button>}
+          action={<Button onClick={() => void retry()}>Try again</Button>}
         >
           The server didn't respond.
         </Alert>

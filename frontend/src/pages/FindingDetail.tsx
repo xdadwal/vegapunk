@@ -1,4 +1,4 @@
-import { CircleAlert } from 'lucide-react'
+import { Bot } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
@@ -8,6 +8,7 @@ import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { EvidenceLog } from '../components/EvidenceLog'
+import { Icon } from '../components/Icon'
 import { FixPanel } from '../components/FixPanel'
 import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
@@ -83,12 +84,11 @@ export default function FindingDetail() {
       <div className="page-stack">
         <PageHeader title="Finding" breadcrumbs={[{ label: 'Findings', to: '/findings' }, { label: 'Finding' }]} />
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load this finding"
-          action={<Button onClick={() => void reload()}>Retry</Button>}
+          action={<Button onClick={() => void reload()}>Try again</Button>}
         >
-          {error.detail}
+          {error.detail} The finding and its fix are not affected.
         </EmptyState>
       </div>
     )
@@ -117,7 +117,11 @@ export default function FindingDetail() {
         meta={<StatusBadge status={badge.status} label={badge.label} />}
         description={`on ${data.subject} · since ${formatClockSafe(data.first_seen_at)} · Found by ${trigger}`}
       />
-      {error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
+      {error && (
+        <Alert tone="warning" title="Couldn't reach the server">
+          Showing the last data we had.
+        </Alert>
+      )}
       <article className="finding-article">
         <section className="page-section" aria-labelledby="diagnosis-h">
           <h2 id="diagnosis-h">Diagnosis</h2>
@@ -154,10 +158,12 @@ export default function FindingDetail() {
       <div className="finding-actions">
         {data.conversation_id ? (
           <Link className="vp-btn vp-btn-secondary" to={`/agent?c=${encodeURIComponent(data.conversation_id)}`}>
+            <Icon icon={Bot} />
             Continue with the agent
           </Link>
         ) : (
           <Link className="vp-btn vp-btn-secondary" to={`/agent?about=${encodeURIComponent(data.id)}`}>
+            <Icon icon={Bot} />
             Ask agent about this finding
           </Link>
         )}

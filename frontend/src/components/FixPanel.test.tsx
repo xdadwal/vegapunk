@@ -156,12 +156,13 @@ describe('FixPanel', () => {
     expect(sent('POST /fixes/7/stop')).toHaveLength(0)
   })
 
-  it('shows the report as the result and the steps as the evidence when done', () => {
+  it('names what was done as the result, with the report and the steps as the evidence', () => {
     stubApi({})
     show(fixFixture({ status: 'done', report: 'Restarted web; it is healthy.', steps: [RESTART] }))
     expect(screen.getByText('Done')).toBeVisible()
-    const card = screen.getByRole('group', { name: 'Restarted web; it is healthy.' })
+    const card = screen.getByRole('group', { name: 'Applied the fix to web.' })
     expect(card).toHaveClass('vp-approval-result')
+    expect(within(card).getByText('Restarted web; it is healthy.')).toBeVisible()
     expect(within(card).getByRole('log')).toHaveTextContent('restart → Restarted.')
     expect(screen.getAllByRole('log')).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()

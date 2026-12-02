@@ -1,4 +1,4 @@
-import { CircleAlert, History, MessageSquarePlus, Send, Square } from 'lucide-react'
+import { Bot, History, MessageSquarePlus, Send, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
@@ -12,7 +12,7 @@ import { ChatThread } from '../components/ChatThread'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { Textarea } from '../components/Textarea'
 import { applyEvent, finish, fromStored } from '../chatState'
 import type { Msg } from '../chatState'
@@ -553,9 +553,7 @@ export default function Agent() {
     return (
       <div className="page-stack">
         {header}
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="block" height={240} label="Loading the agent" />
       </div>
     )
   }
@@ -565,8 +563,8 @@ export default function Agent() {
       <div className="page-stack">
         {header}
         <EmptyState
-          icon={CircleAlert}
-          title={switchedOff ? 'The agent is switched off' : 'AI is off'}
+          icon={Bot}
+          title={switchedOff ? 'The agent is switched off' : 'No AI provider connected'}
           action={
             <Link className="vp-btn vp-btn-primary" to="/settings">
               Open Settings
@@ -629,19 +627,24 @@ export default function Agent() {
       )}
       {here?.kind === 'error' && (
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load this conversation"
-          action={<Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>}
+          action={<Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}
         >
-          {here.detail}
+          {here.detail} The conversation is still saved.
         </EmptyState>
       )}
 
       {about?.kind === 'host' && (
         <div className="agent-finding" data-testid="agent-host">
           <span className="agent-finding-text">
-            {about.name ? `This conversation is about the host: ${about.name}` : 'This conversation is about the host.'}
+            {about.name ? (
+              <>
+                This conversation is about the host: <span className="vp-mono">{about.name}</span>
+              </>
+            ) : (
+              'This conversation is about the host.'
+            )}
           </span>{' '}
           <Link to={`/hosts/${encodeURIComponent(about.key)}`}>View host</Link>
         </div>
@@ -668,11 +671,9 @@ export default function Agent() {
       <div className="agent-thread">
         <ChatThread composer={composer}>
           {loadingHistory ? (
-            <div role="status" className="page-note">
-              <Spinner /> Loading…
-            </div>
+            <Skeleton variant="text" lines={4} label="Loading the conversation" />
           ) : messages.length === 0 ? (
-            <EmptyState title="Ask about this host">
+            <EmptyState title="Ask about this host" icon={Bot} compact>
               For example: “Is anything wrong right now?” or “Why is a container restarting?”
             </EmptyState>
           ) : (

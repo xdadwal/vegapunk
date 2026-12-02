@@ -208,9 +208,9 @@ describe('Host page', () => {
       'GET /hosts/local': () => (fail ? { status: 500, body: { detail: 'It broke.' } } : { body: hostPayload() }),
     })
     expect(await screen.findByText("Couldn't load the host")).toBeVisible()
-    expect(screen.getByText('It broke.')).toBeVisible()
+    expect(screen.getByText(/^It broke\. Capture keeps running/)).toBeVisible()
     fail = false
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'nas-01' })).toBeVisible()
   })
 

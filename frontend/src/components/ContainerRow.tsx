@@ -17,7 +17,9 @@ export function ContainerRow({ container }: { container: ContainerItem }) {
         <div className="vp-service-meta">{usageText(container)}</div>
         {container.repo && (
           <div className="vp-service-meta">
-            {container.repo.owner}/{container.repo.name}
+            <span className="vp-mono">
+              {container.repo.owner}/{container.repo.name}
+            </span>
             {container.repo.update === 'available' && ' · newer release available'}
           </div>
         )}

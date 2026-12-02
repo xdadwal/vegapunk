@@ -61,7 +61,8 @@ describe('History: conversations about a host', () => {
       { ...ITEMS[0], host_key: 'local', host_name: 'Mac mini' },
       { ...ITEMS[1], host_key: 'local', host_name: null },
     ])
-    expect(await screen.findByText('About host: Mac mini')).toHaveClass('vp-service-meta')
+    expect(await screen.findByText('Mac mini')).toHaveClass('vp-mono')
+    expect(screen.getByText('Mac mini').parentElement).toHaveTextContent('About host: Mac mini')
     expect(screen.getByText('About the host')).toBeVisible()
   })
 })
@@ -69,7 +70,8 @@ describe('History: conversations about a host', () => {
 describe('History: conversations about a container', () => {
   it('says which container a conversation is about', async () => {
     historyPage([{ ...ITEMS[0], container_name: 'web' }, ITEMS[1]])
-    expect(await screen.findByText('About container: web')).toHaveClass('vp-service-meta')
+    const name = await screen.findByText('web', { selector: '.vp-service-meta .vp-mono' })
+    expect(name.parentElement).toHaveTextContent('About container: web')
     expect(screen.getAllByText(/^About container/)).toHaveLength(1)
   })
 })
@@ -121,11 +123,12 @@ describe('History', () => {
     expect(within(idle).queryByText('Answering…')).not.toBeInTheDocument()
   })
 
-  it('has a breadcrumb back to the Agent page', async () => {
+  it('has a quiet link back to the Agent page, and no breadcrumb (it is not a detail page)', async () => {
     historyPage()
-    const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' })
-    expect(within(crumbs).getByRole('link', { name: 'Agent' })).toHaveAttribute('href', '/agent')
-    expect(within(crumbs).getByText('History')).toHaveAttribute('aria-current', 'page')
+    const back = await screen.findByRole('link', { name: 'Back to the agent' })
+    expect(back).toHaveAttribute('href', '/agent')
+    expect(back).toHaveClass('vp-btn-quiet')
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument()
   })
 
   it('filters by title and shows a no-match state with Reset', async () => {
@@ -179,7 +182,7 @@ describe('History', () => {
     const row = (await screen.findByRole('link', { name: 'Free up space on tank' })).closest('li')!
     await user.click(within(row).getByRole('button', { name: 'Delete' }))
     expect(sent(`DELETE /agent/conversations/${id(2)}`)).toHaveLength(0)
-    await user.click(within(row).getByRole('button', { name: 'Confirm delete' }))
+    await user.click(within(row).getByRole('button', { name: 'Delete this conversation' }))
     await vi.waitFor(() => expect(rows()).toEqual(['Why is pihole restarting?', 'Is anything wrong right now?']))
     expect(sent(`DELETE /agent/conversations/${id(2)}`)).toHaveLength(1)
   })
@@ -192,7 +195,7 @@ describe('History', () => {
     await user.click(within(first).getByRole('button', { name: 'Delete' }))
     await user.click(within(second).getByRole('button', { name: 'Delete' }))
     expect(within(first).getByRole('button', { name: 'Delete' })).toBeVisible()
-    expect(within(second).getByRole('button', { name: 'Confirm delete' })).toBeVisible()
+    expect(within(second).getByRole('button', { name: 'Delete this conversation' })).toBeVisible()
   })
 
   it('cancels the confirmation after five seconds', async () => {
@@ -203,11 +206,11 @@ describe('History', () => {
       await act(async () => {
         delete1.click()
       })
-      expect(screen.getByRole('button', { name: 'Confirm delete' })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Delete this conversation' })).toBeVisible()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5_100)
       })
-      expect(screen.queryByRole('button', { name: 'Confirm delete' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Delete this conversation' })).not.toBeInTheDocument()
     } finally {
       vi.useRealTimers()
     }
@@ -219,7 +222,7 @@ describe('History', () => {
     })
     const user = userEvent.setup()
     await user.click((await screen.findAllByRole('button', { name: 'Delete' }))[0])
-    await user.click(screen.getByRole('button', { name: 'Confirm delete' }))
+    await user.click(screen.getByRole('button', { name: 'Delete this conversation' }))
     expect(await screen.findByText('Request failed (500)')).toBeVisible()
     expect(rows()).toHaveLength(3)
   })
@@ -233,7 +236,7 @@ describe('History', () => {
     })
     const user = userEvent.setup()
     await user.click((await screen.findAllByRole('button', { name: 'Delete' }))[0])
-    await user.click(screen.getByRole('button', { name: 'Confirm delete' }))
+    await user.click(screen.getByRole('button', { name: 'Delete this conversation' }))
     expect(await screen.findByText('The agent is answering. Try again when it has finished.')).toBeVisible()
     expect(rows()).toHaveLength(3)
   })
@@ -248,7 +251,7 @@ describe('History', () => {
     })
     const user = userEvent.setup()
     await user.click((await screen.findAllByRole('button', { name: 'Delete' }))[0])
-    await user.click(screen.getByRole('button', { name: 'Confirm delete' }))
+    await user.click(screen.getByRole('button', { name: 'Delete this conversation' }))
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
   })
 
@@ -268,7 +271,7 @@ describe('History', () => {
       },
     })
     expect(await screen.findByText("Couldn't load conversations")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await conversations()
     expect(items()).toHaveLength(3)
   })

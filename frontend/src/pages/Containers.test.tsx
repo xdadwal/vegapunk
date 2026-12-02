@@ -131,9 +131,13 @@ describe('Containers', () => {
     const user = userEvent.setup()
     await screen.findByText('3 Docker containers · 1 running')
     const names = () => screen.queryAllByRole('row').map((r) => within(r).getByRole('link').textContent)
+    const barReset = screen.getByRole('button', { name: 'Reset search, filters and selection' })
+    expect(barReset).toBeDisabled()
 
     await user.type(screen.getByLabelText('Search containers'), 'REDIS')
     expect(names()).toEqual(['cache'])
+    expect(barReset).toBeEnabled()
+    expect(screen.getByText('Showing 1 of 3')).toHaveAttribute('aria-live', 'polite')
     await user.clear(screen.getByLabelText('Search containers'))
     await user.type(screen.getByLabelText('Search containers'), 'we')
     expect(names()).toEqual(['web'])
@@ -147,6 +151,7 @@ describe('Containers', () => {
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     expect(names()).toEqual(['db', 'cache', 'web'])
     expect(screen.getByLabelText('Status')).toHaveValue('any')
+    expect(barReset).toBeDisabled()
   })
 
   it('treats the search text literally', async () => {
@@ -210,7 +215,7 @@ describe('Containers', () => {
     })
     renderApp('/containers')
     expect(await screen.findByText("Couldn't load containers")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('link', { name: 'web' })).toBeVisible()
   })
 

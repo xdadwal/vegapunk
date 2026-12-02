@@ -31,7 +31,7 @@ describe('Settings', () => {
   it('says AI is off when nothing is saved', async () => {
     settingsPage(aiSettings())
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
-    expect(await screen.findByText('AI is off')).toBeVisible()
+    expect(await screen.findByText('No AI provider connected')).toBeVisible()
     expect(screen.getByText('The agent chat is paused until you connect a provider.')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Turn off AI' })).not.toBeInTheDocument()
   })
@@ -40,7 +40,7 @@ describe('Settings', () => {
     settingsPage(CONFIGURED)
     expect(await screen.findByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByLabelText('Base URL')).toHaveValue('https://api.example.com/v1')
-    expect(screen.queryByText('AI is off')).not.toBeInTheDocument()
+    expect(screen.queryByText('No AI provider connected')).not.toBeInTheDocument()
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
       'AI provider',
       'Checks',
@@ -135,14 +135,14 @@ describe('Settings', () => {
     })
     await userEvent.click(await screen.findByRole('button', { name: 'Test connection' }))
     expect(await screen.findByText('Connected. 1 model available.')).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Remove key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove API key' }))
     await vi.waitFor(() => expect(sent('PUT /settings/ai')).toHaveLength(1))
     expect(sent('PUT /settings/ai')[0]).toMatchObject({ remove_key: true })
   })
 
   it('warns when the saved key cannot be read', async () => {
     settingsPage({ ...CONFIGURED, key_unreadable: true })
-    expect(await screen.findByText("The saved API key can't be read. Enter it again.")).toBeVisible()
+    expect(await screen.findByText("The saved API key can't be read")).toBeVisible()
   })
 
   it('has an "Enabled" switch in place of a Turn off button, on while the agent is on', async () => {
@@ -209,7 +209,7 @@ describe('Settings', () => {
       screen.getByLabelText('Model'),
       screen.getByRole('button', { name: 'Refresh the model list' }),
       screen.getByRole('button', { name: 'Test connection' }),
-      screen.getByRole('button', { name: 'Remove key' }),
+      screen.getByRole('button', { name: 'Remove API key' }),
     ]
     for (const field of fields()) expect(field).toBeEnabled()
     await userEvent.click(toggle)
@@ -246,7 +246,7 @@ describe('Settings', () => {
       },
     })
     expect(await screen.findByText("Couldn't load settings")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByLabelText('Base URL')).toBeVisible()
   })
 
@@ -483,7 +483,7 @@ describe('Settings checks', () => {
           : { body: { enabled: true, hour: 2, watch_enabled: true } },
     })
     const box = await openTab('Checks')
-    await userEvent.click(await within(box).findByRole('button', { name: 'Retry' }))
+    await userEvent.click(await within(box).findByRole('button', { name: 'Try again' }))
     expect(await within(box).findByRole('switch', { name: 'Run a check every day' })).toBeChecked()
     expect(calls).toBe(2)
   })
@@ -665,7 +665,8 @@ describe('Settings GitHub', () => {
     })
     const box = await openTab('GitHub')
     await userEvent.click(await within(box).findByRole('button', { name: 'Check Acme/Web now' }))
-    expect(await within(box).findByText(/Latest release v3\.0\.0/)).toBeVisible()
+    expect(await within(box).findByText('v3.0.0')).toHaveClass('vp-mono')
+    expect(within(box).getByText('v3.0.0').parentElement).toHaveTextContent(/Latest release v3\.0\.0/)
     await userEvent.click(within(box).getByRole('button', { name: 'Remove Acme/Web' }))
     expect(await within(box).findByText('No repositories are linked yet.')).toBeVisible()
     expect(sent('DELETE /github/repos/1')).toHaveLength(1)
@@ -836,7 +837,7 @@ describe('Settings GitHub', () => {
       'GET /github': () => (++calls === 1 ? { status: 500, body: { detail: 'nope' } } : { body: gitHubState() }),
     })
     const box = await openTab('GitHub')
-    await userEvent.click(await within(box).findByRole('button', { name: 'Retry' }))
+    await userEvent.click(await within(box).findByRole('button', { name: 'Try again' }))
     expect(await within(box).findByRole('link', { name: 'Acme/Web' })).toBeVisible()
   })
 })

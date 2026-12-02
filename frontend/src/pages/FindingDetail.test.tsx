@@ -225,7 +225,7 @@ describe('Finding detail', () => {
     renderApp('/findings/f1')
     const user = userEvent.setup()
     expect(await screen.findByText("Couldn't load this finding")).toBeVisible()
-    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })).toBeVisible()
   })
 

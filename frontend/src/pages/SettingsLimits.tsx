@@ -8,7 +8,7 @@ import { Button } from '../components/Button'
 import { Input } from '../components/Input'
 import type { SectionHandle } from '../components/section'
 import { Slider } from '../components/Slider'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { Switch } from '../components/Switch'
 import type { LimitOption, LimitsState, OptionValue } from '../types'
 
@@ -149,13 +149,18 @@ export function LimitsSection({ ref, onDirty }: Props) {
   if (!state) {
     return loadFailed ? (
       <div className="profile-form">
-        <Alert tone="warning" title="Couldn't load the limits." />
-        <Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
+        <Alert
+          tone="warning"
+          title="Couldn't load the limits"
+          action={
+            <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </Button>
+          }
+        />
       </div>
     ) : (
-      <div role="status" className="page-note">
-        <Spinner /> Loading…
-      </div>
+      <Skeleton variant="text" lines={6} label="Loading the limits" />
     )
   }
 
@@ -209,6 +214,7 @@ export function LimitsSection({ ref, onDirty }: Props) {
             {edited && <span>edited · </span>}
             <Button
               variant="ghost"
+              size="sm"
               aria-label={`Reset ${o.name} to its default`}
               onClick={() => setDraft((d) => ({ ...d, [o.key]: toDraft(o.default) }))}
             >
@@ -223,7 +229,8 @@ export function LimitsSection({ ref, onDirty }: Props) {
   return (
     <div className="profile-form">
       <p className="page-note">
-        Saved in {state.path}. You can also edit this file by hand; changes are picked up within a few seconds.
+        Saved in <span className="vp-mono">{state.path}</span>. You can also edit this file by hand; changes are picked
+        up within a few seconds.
       </p>
       {state.error && (
         <Alert

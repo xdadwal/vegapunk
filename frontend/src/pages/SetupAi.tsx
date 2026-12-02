@@ -1,10 +1,9 @@
-import { CircleAlert } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 
 import { AiProviderForm } from '../components/AiProviderForm'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import type { AiSettings } from '../types'
 import { usePolling } from '../usePolling'
 import './auth.css'
@@ -26,17 +25,14 @@ export default function SetupAi() {
           </p>
         </div>
         {loading ? (
-          <div role="status" className="page-note">
-            <Spinner /> Loading…
-          </div>
+          <Skeleton variant="text" lines={4} label="Loading settings" />
         ) : !data ? (
           <EmptyState
-            error
-            icon={CircleAlert}
+            kind="error"
             title="Couldn't load settings"
-            action={<Button onClick={() => void reload()}>Retry</Button>}
+            action={<Button onClick={() => void reload()}>Try again</Button>}
           >
-            {error?.detail}
+            {error?.detail} Your saved settings are not affected.
           </EmptyState>
         ) : (
           <div className="vp-card auth-form">
@@ -46,7 +42,7 @@ export default function SetupAi() {
               onSaved={() => navigate('/')}
               secondaryAction={
                 <Link className="vp-btn vp-btn-ghost" to="/">
-                  Skip, use Vegapunk without AI
+                  Skip, use Vegapunk without the agent
                 </Link>
               }
             />

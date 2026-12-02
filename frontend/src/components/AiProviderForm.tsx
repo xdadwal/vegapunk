@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useId, useImperativeHandle, useState } from 'react'
 import type { FormEvent, ReactNode, Ref } from 'react'
 import { Link } from 'react-router'
@@ -8,6 +9,7 @@ import { formatDayTime, zoneLabel } from '../format'
 import type { AiSettings } from '../types'
 import { Alert } from './Alert'
 import { Button } from './Button'
+import { Icon } from './Icon'
 import { Input } from './Input'
 import type { SectionHandle } from './section'
 import { Select } from './Select'
@@ -231,6 +233,7 @@ export function AiProviderForm({
               aria-label="Refresh the model list"
               onClick={() => void testConnection('refresh')}
             >
+              <Icon icon={RefreshCw} />
               Refresh
             </Button>
           </div>
@@ -273,7 +276,7 @@ export function AiProviderForm({
         <span className="ai-actions-spacer" />
         {initial.key_saved && (
           <Button disabled={busy !== null || off} onClick={() => void save(true)}>
-            Remove key
+            Remove API key
           </Button>
         )}
         <Button disabled={busy !== null || off} loading={busy === 'test'} onClick={() => void testConnection('test')}>

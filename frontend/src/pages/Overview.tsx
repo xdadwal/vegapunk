@@ -1,4 +1,4 @@
-import { CircleAlert, Container, Cpu, HardDrive, MemoryStick } from 'lucide-react'
+import { Container, Cpu, HardDrive, MemoryStick } from 'lucide-react'
 
 import { Link } from 'react-router'
 
@@ -71,12 +71,11 @@ export default function Overview() {
       <div className="page-stack">
         <PageHeader title="Overview" />
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load the overview"
-          action={<Button onClick={() => void host.reload()}>Retry</Button>}
+          action={<Button onClick={() => void host.reload()}>Try again</Button>}
         >
-          {host.error?.detail}
+          {host.error?.detail} Capture keeps running, and your containers are not affected.
         </EmptyState>
       </div>
     )
@@ -104,12 +103,16 @@ export default function Overview() {
         title="Overview"
         description={description || undefined}
         actions={
-          <Link className="vp-btn vp-btn-secondary" to="/hosts/local">
+          <Link className="vp-btn vp-btn-quiet" to="/hosts/local">
             Host details
           </Link>
         }
       />
-      {host.error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
+      {host.error && (
+        <Alert tone="warning" title="Couldn't reach the server">
+          Showing the last data we had.
+        </Alert>
+      )}
       <CaptureAlerts capture={h.capture} />
       <NeedsAttention list={findings.data} />
 

@@ -1,4 +1,4 @@
-import { CircleAlert, FilterX, Trash2 } from 'lucide-react'
+import { Bot, FilterX, History as HistoryIcon, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 
@@ -7,6 +7,7 @@ import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
+import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
@@ -59,7 +60,12 @@ export default function History() {
     <PageHeader
       title="History"
       description="Past conversations with the agent, newest first"
-      breadcrumbs={[{ label: 'Agent', to: '/agent' }, { label: 'History' }]}
+      actions={
+        <Link className="vp-btn vp-btn-quiet" to="/agent">
+          <Icon icon={Bot} />
+          Back to the agent
+        </Link>
+      }
     />
   )
 
@@ -77,12 +83,11 @@ export default function History() {
       <div className="page-stack">
         {header}
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load conversations"
-          action={<Button onClick={() => void list.reload()}>Retry</Button>}
+          action={<Button onClick={() => void list.reload()}>Try again</Button>}
         >
-          {list.error?.detail}
+          {list.error?.detail} Your conversations are not affected.
         </EmptyState>
       </div>
     )
@@ -100,6 +105,7 @@ export default function History() {
       {all.length === 0 ? (
         <EmptyState
           title="No conversations yet"
+          icon={HistoryIcon}
           action={
             <Link className="vp-btn vp-btn-primary" to="/agent">
               Ask the agent
@@ -110,16 +116,24 @@ export default function History() {
         </EmptyState>
       ) : (
         <>
-          <Input
-            label="Search conversations"
-            placeholder="words from the title"
-            autoComplete="off"
-            spellCheck={false}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <FilterBar
+            active={query !== ''}
+            onReset={() => setQuery('')}
+            status={<FilterCount shown={shown.length} total={all.length} />}
+          >
+            <Input
+              label="Search conversations"
+              placeholder="words from the title"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </FilterBar>
           {shown.length === 0 ? (
             <EmptyState
+              kind="no-results"
+              compact
               title={`No conversations match “${text}”`}
               action={
                 <Button onClick={() => setQuery('')}>
@@ -144,11 +158,19 @@ export default function History() {
                       </div>
                     )}
                     {c.finding_id === null && c.container_name && (
-                      <div className="vp-service-meta">About container: {c.container_name}</div>
+                      <div className="vp-service-meta">
+                        About container: <span className="vp-mono">{c.container_name}</span>
+                      </div>
                     )}
                     {c.finding_id === null && !c.container_name && c.host_key && (
                       <div className="vp-service-meta">
-                        {c.host_name ? `About host: ${c.host_name}` : 'About the host'}
+                        {c.host_name ? (
+                          <>
+                            About host: <span className="vp-mono">{c.host_name}</span>
+                          </>
+                        ) : (
+                          'About the host'
+                        )}
                       </div>
                     )}
                     <div className="vp-service-meta">
@@ -170,7 +192,7 @@ export default function History() {
                       onClick={() => (confirming === c.id ? void remove(c.id) : setConfirming(c.id))}
                     >
                       <Icon icon={Trash2} />
-                      {confirming === c.id ? 'Confirm delete' : 'Delete'}
+                      {confirming === c.id ? 'Delete this conversation' : 'Delete'}
                     </Button>
                   </div>
                 </li>

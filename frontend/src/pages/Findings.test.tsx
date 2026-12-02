@@ -189,17 +189,14 @@ describe('Findings', () => {
 
     show(findingList([OPEN], { skipped: 'unsupported' }))
     renderApp('/findings')
-    expect(
-      await screen.findByText(
-        "Your AI provider can't give structured answers, so checks can't run. Try another model.",
-      ),
-    ).toBeVisible()
+    expect(await screen.findByText("Your AI provider can't give structured answers")).toBeVisible()
+    expect(screen.getByText(/Checks can't run with this model/)).toBeVisible()
   })
 
   it('shows the last check failure', async () => {
     show(findingList([OPEN], { last_error: 'boom' }))
     renderApp('/findings')
-    expect(await screen.findByText('The last check failed: boom')).toBeVisible()
+    expect(await screen.findByText('boom')).toBeVisible()
   })
 
   it('starts a check and shows the refusal when the server says no', async () => {
@@ -267,7 +264,7 @@ describe('Findings', () => {
     })
     renderApp('/findings')
     expect(await screen.findByText("Couldn't load findings")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('link', { name: 'web keeps restarting' })).toBeVisible()
   })
 

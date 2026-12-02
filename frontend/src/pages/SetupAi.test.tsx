@@ -55,7 +55,7 @@ describe('Setup step 2', () => {
   it('skips without saving anything', async () => {
     const { sent } = setupAi()
     renderApp('/setup/ai')
-    await userEvent.click(await screen.findByRole('link', { name: 'Skip, use Vegapunk without AI' }))
+    await userEvent.click(await screen.findByRole('link', { name: 'Skip, use Vegapunk without the agent' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
     expect(sent('PUT /settings/ai')).toHaveLength(0)
   })
@@ -72,7 +72,7 @@ describe('Setup step 2', () => {
     })
     renderApp('/setup/ai')
     expect(await screen.findByText("Couldn't load settings")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByLabelText('Base URL')).toBeVisible()
   })
 })

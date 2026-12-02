@@ -297,7 +297,7 @@ describe('Container detail', () => {
     })
     renderApp('/containers/web')
     expect(await screen.findByText("Couldn't load this container")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'web' })).toBeVisible()
   })
 

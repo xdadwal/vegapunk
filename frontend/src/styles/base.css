@@ -108,3 +108,10 @@ a.vp-btn {
     background: color-mix(in oklab, var(--surface-200) 94%, var(--ink));
   }
 }
+
+/* "Showing 7 of 41" after a FilterBar's Reset, centred on the buttons' row. */
+.filter-count {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}

@@ -10,6 +10,7 @@ import {
   formatPercent,
   formatRate,
   formatTime,
+  zoneLabel,
 } from '../format'
 import { Button } from './Button'
 
@@ -201,7 +202,7 @@ export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateA
             <caption className="vp-sr-only">{label}</caption>
             <thead>
               <tr>
-                <th scope="col">Time</th>
+                <th scope="col">Time ({zoneLabel(new Date(times[0]))})</th>
                 {series.map((s) => (
                   <th key={s.name} scope="col" className="vp-td-right">
                     {s.name}

@@ -39,6 +39,14 @@ describe('Overview', () => {
     expect(link.closest('.vp-card')).toHaveClass('vp-card-linked')
   })
 
+  it('links to the host details as a quiet header link', async () => {
+    withHost(hostPayload())
+    renderApp('/')
+    const link = await screen.findByRole('link', { name: 'Host details' })
+    expect(link).toHaveAttribute('href', '/hosts/local')
+    expect(link).toHaveClass('vp-btn', 'vp-btn-quiet')
+  })
+
   it('shows the host, the four stats and the chart', async () => {
     withHost(hostPayload())
     renderApp('/')
@@ -164,7 +172,7 @@ describe('Overview', () => {
     })
     renderApp('/')
     expect(await screen.findByText("Couldn't load the overview")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('Containers running')).toBeVisible()
   })
 
@@ -216,7 +224,7 @@ describe('Overview polling', () => {
     expect(screen.getByText('11 of 12')).toBeVisible()
     await tick(5000)
     expect(screen.getByText('11 of 12')).toBeVisible()
-    expect(screen.getByText("Showing the last data we had. Couldn't reach the server.")).toBeVisible()
+    expect(screen.getByText('Showing the last data we had.')).toBeVisible()
   })
 
   it('removes the warning when the server comes back', async () => {

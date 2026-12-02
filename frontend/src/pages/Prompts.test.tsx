@@ -58,10 +58,10 @@ describe('Prompts', () => {
     promptsPage()
     expect(await screen.findByRole('heading', { level: 1, name: 'Prompts' })).toBeVisible()
     expect((await screen.findAllByRole('tab')).map((t) => t.textContent)).toEqual([
-      'About this host',
+      'This host',
       'Chat',
       'Checks',
-      'Propose a fix',
+      'Fix proposals',
       'Fix executor',
       'Titles',
     ])
@@ -143,7 +143,7 @@ describe('Prompts', () => {
     })
     await screen.findByLabelText('About this host', { selector: 'textarea' })
     expect(screen.queryByRole('button', { name: 'Preview' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('tab', { name: 'Propose a fix' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Fix proposals' }))
     await userEvent.type(screen.getByLabelText('Request'), '!')
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('SYSTEM TEXT')).toBeVisible()

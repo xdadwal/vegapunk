@@ -43,7 +43,7 @@ describe('AiProviderForm', () => {
     expect(key).toHaveAttribute('type', 'password')
     expect(key).toHaveAttribute('placeholder', 'sk-••••••••••••1234')
     expect(key).toHaveAccessibleDescription('Saved key. Type a new one to replace it.')
-    expect(screen.getByRole('button', { name: 'Remove key' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Remove API key' })).toBeVisible()
   })
 
   it('starts with the saved base URL, model and no instructions', async () => {
@@ -56,7 +56,7 @@ describe('AiProviderForm', () => {
   it('has a different hint and no Remove key when no key is saved', async () => {
     renderForm(aiSettings())
     expect(await field('API key')).toHaveAccessibleDescription('Leave blank for a server that needs no key.')
-    expect(screen.queryByRole('button', { name: 'Remove key' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Remove API key' })).not.toBeInTheDocument()
   })
 
   it('tests the connection and offers the models it found', async () => {
@@ -256,7 +256,7 @@ describe('AiProviderForm', () => {
     const { sent, onSaved } = renderForm(CONFIGURED, {
       'PUT /settings/ai': () => ({ body: { ...CONFIGURED, key_saved: false, key_hint: null } }),
     })
-    await userEvent.click(await screen.findByRole('button', { name: 'Remove key' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove API key' }))
     expect(await screen.findByText('Saved.')).toBeVisible()
     expect(sent('PUT /settings/ai')).toEqual([
       {
@@ -319,7 +319,7 @@ describe('AiProviderForm', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Test connection' }))
     expect(screen.getByRole('button', { name: /Test connection/ })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Remove key' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Remove API key' })).toBeDisabled()
   })
 
   it('replaces an old test result when the URL changes', async () => {

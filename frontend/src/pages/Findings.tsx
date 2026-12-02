@@ -1,4 +1,4 @@
-import { CircleAlert, FilterX } from 'lucide-react'
+import { Check, FilterX } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
@@ -7,6 +7,7 @@ import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
+import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
@@ -118,12 +119,11 @@ export default function Findings() {
       <div className="page-stack">
         <PageHeader title="Findings" />
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load findings"
-          action={<Button onClick={() => void list.reload()}>Retry</Button>}
+          action={<Button onClick={() => void list.reload()}>Try again</Button>}
         >
-          {list.error?.detail}
+          {list.error?.detail} Checks and investigations keep running.
         </EmptyState>
       </div>
     )
@@ -162,7 +162,11 @@ export default function Findings() {
         }
       />
       {refusal && <Alert tone="warning" title={refusal} />}
-      {list.error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
+      {list.error && (
+        <Alert tone="warning" title="Couldn't reach the server">
+          Showing the last data we had.
+        </Alert>
+      )}
       {checks.skipped === 'off' && (
         <Alert tone="info" title="The agent is off">
           Connect an AI provider in {settings}, or switch the agent on there, so it can check for problems. Monitoring
@@ -175,20 +179,27 @@ export default function Findings() {
         </Alert>
       )}
       {checks.skipped === 'unsupported' && (
-        <Alert
-          tone="warning"
-          title="Your AI provider can't give structured answers, so checks can't run. Try another model."
-        >
-          Change the model in {settings}.
+        <Alert tone="warning" title="Your AI provider can't give structured answers">
+          Checks can't run with this model. Change the model in {settings}.
         </Alert>
       )}
-      {checks.last_error && <Alert tone="danger" title={`The last check failed: ${checks.last_error}`} />}
+      {checks.last_error && (
+        <Alert tone="danger" title="The last check failed">
+          {checks.last_error}
+        </Alert>
+      )}
 
       {items.length === 0 ? (
-        <EmptyState title="No findings yet">{emptyDescription(checks)}</EmptyState>
+        <EmptyState title="No findings yet" icon={Check}>
+          {emptyDescription(checks)}
+        </EmptyState>
       ) : (
         <>
-          <div className="filters">
+          <FilterBar
+            active={query !== '' || status !== 'any'}
+            onReset={reset}
+            status={<FilterCount shown={shown.length} total={items.length} />}
+          >
             <Input
               label="Search findings"
               placeholder="title or container"
@@ -209,9 +220,11 @@ export default function Findings() {
                 setPage(0)
               }}
             />
-          </div>
+          </FilterBar>
           {shown.length === 0 ? (
             <EmptyState
+              kind="no-results"
+              compact
               title="No findings match"
               action={
                 <Button onClick={reset}>
