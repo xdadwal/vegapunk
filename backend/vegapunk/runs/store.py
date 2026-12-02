@@ -210,6 +210,7 @@ def list_runs(
     conn: sqlite3.Connection,
     *,
     finding_id: int | None = None,
+    fix_id: int | None = None,
     kind: str | None = None,
     limit: int = 50,
 ) -> list[dict]:
@@ -218,6 +219,9 @@ def list_runs(
     if finding_id is not None:
         where.append("r.finding_id = ?")
         args.append(finding_id)
+    if fix_id is not None:
+        where.append("r.fix_id = ?")
+        args.append(fix_id)
     if kind is not None:
         where.append("r.kind = ?")
         args.append(kind)

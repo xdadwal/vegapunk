@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from logpose import AuthError, ProviderError
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt
 
 from vegapunk.ai import store
 from vegapunk.ai.redact import scrub_secret
@@ -37,6 +37,9 @@ class AiIn(BaseModel):
     remove_key: bool = False
     # The agent's on/off switch. Left out, it stays as it is.
     active: StrictBool | None = None
+    # Optional prices per million tokens. Left out, they stay as they are; null clears one.
+    price_in: StrictInt | StrictFloat | None = None
+    price_out: StrictInt | StrictFloat | None = None
 
 
 class TestIn(BaseModel):
@@ -59,6 +62,8 @@ def _payload(conn, loaded: store.LoadedAi | None) -> dict:
             "key_unreadable": False,
             "models": None,
             "models_fetched_at": None,
+            "price_in": None,
+            "price_out": None,
         }
     kept = store.load_models(conn, loaded.config.base_url)
     return {
@@ -74,6 +79,8 @@ def _payload(conn, loaded: store.LoadedAi | None) -> dict:
         "key_unreadable": loaded.key_unreadable,
         "models": kept[0] if kept else None,
         "models_fetched_at": z(kept[1]) if kept else None,
+        "price_in": loaded.price_in,
+        "price_out": loaded.price_out,
     }
 
 
@@ -97,6 +104,8 @@ def put_ai(body: AiIn, conn: Db, request: Request, _: Admin_) -> dict:
             api_key=key,
             now=datetime.now(UTC),
             active=body.active,
+            price_in=body.price_in if "price_in" in body.model_fields_set else store.KEEP,
+            price_out=body.price_out if "price_out" in body.model_fields_set else store.KEEP,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None

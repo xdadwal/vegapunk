@@ -43,6 +43,20 @@ class LoadedAi:
     key_unreadable: bool
     # Off: the settings are kept, but the agent answers nothing and nothing is sent.
     active: bool = True
+    # Optional prices per million tokens (not secret), for the cost of runs.
+    price_in: float | None = None
+    price_out: float | None = None
+
+
+MAX_PRICE = 1000
+
+
+def check_price(value: float | None) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= MAX_PRICE:
+        raise ValueError(f"A price per million tokens is a number from 0 to {MAX_PRICE:,}.")
+    return float(value)
 
 
 def normalise_base_url(value: str) -> str:
@@ -102,6 +116,8 @@ def load_ai(conn: sqlite3.Connection, crypto_key: bytes) -> LoadedAi | None:
         key_rejected_at=datetime.fromisoformat(rejected) if rejected else None,
         key_unreadable=unreadable,
         active=bool(row["active"]),
+        price_in=row["price_in"],
+        price_out=row["price_out"],
     )
 
 
@@ -115,6 +131,8 @@ def save_ai(
     now: datetime,
     active: bool | None = None,
     instructions: str | None = None,
+    price_in: "float | None | _Keep" = KEEP,
+    price_out: "float | None | _Keep" = KEEP,
 ) -> None:
     """Save the settings. `api_key`: KEEP leaves the stored key, None removes it, a string
     replaces it. A stored key is only kept for the base URL it was saved with. `active`:
@@ -127,6 +145,7 @@ def save_ai(
         raise ValueError(f"Enter a model name of 1 to {MAX_MODEL} characters.")
     if instructions is not None and len(instructions) > MAX_INSTRUCTIONS:
         raise ValueError(f"Instructions can be up to {MAX_INSTRUCTIONS:,} characters.")
+    prices = [p if isinstance(p, _Keep) else check_price(p) for p in (price_in, price_out)]
     checked_key = _check_key(api_key) if isinstance(api_key, str) else api_key
 
     with transaction(conn):
@@ -144,13 +163,19 @@ def save_ai(
             encrypted, hint = encrypt(crypto_key, checked_key), key_hint(checked_key)
         switch = active if active is not None else (bool(existing["active"]) if existing else True)
         kept = existing["instructions"] if existing else ""
+        prices = [
+            (existing[col] if existing else None) if isinstance(p, _Keep) else p
+            for p, col in zip(prices, ("price_in", "price_out"), strict=True)
+        ]
         conn.execute(
             "INSERT INTO ai_settings (id, base_url, model, instructions, api_key_encrypted, "
-            "key_hint, key_rejected_at, updated_at, active) VALUES (1, ?, ?, ?, ?, ?, NULL, ?, ?) "
+            "key_hint, key_rejected_at, updated_at, active, price_in, price_out) "
+            "VALUES (1, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?) "
             "ON CONFLICT (id) DO UPDATE SET base_url = excluded.base_url, model = excluded.model, "
             "instructions = excluded.instructions, api_key_encrypted = excluded.api_key_encrypted, "
             "key_hint = excluded.key_hint, key_rejected_at = NULL, "
-            "updated_at = excluded.updated_at, active = excluded.active",
+            "updated_at = excluded.updated_at, active = excluded.active, "
+            "price_in = excluded.price_in, price_out = excluded.price_out",
             (
                 url,
                 model,
@@ -159,6 +184,7 @@ def save_ai(
                 hint,
                 now.isoformat(),
                 int(switch),
+                *prices,
             ),
         )
 
