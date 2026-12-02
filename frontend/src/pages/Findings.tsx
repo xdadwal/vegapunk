@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
@@ -241,6 +242,15 @@ export default function Findings() {
           )}
         </>
       )}
+      <section className="page-section" aria-labelledby="checks-h">
+        <h2 id="checks-h">Daily checks</h2>
+        <AgentRunList
+          query="kind=check&limit=30"
+          label="daily checks"
+          emptyTitle="No daily checks recorded yet."
+          refreshKey={checks.last_run_at ?? ''}
+        />
+      </section>
     </div>
   )
 }

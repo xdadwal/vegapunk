@@ -55,3 +55,24 @@ export function finish(messages: Msg[]): Msg[] {
 export function fromStored(stored: StoredMessage[]): Msg[] {
   return stored.map((m) => ({ role: m.role, text: m.text, steps: m.steps }))
 }
+
+/** The caption under each finished answer, by message index: "1,200 in · 80 out tokens". The runs are the
+ * conversation's chat runs, newest first. An answer has no record of its own run, so they are matched by
+ * order from the newest end: an older answer that left no run (one that failed before it began) is the
+ * only thing that can shift them, and then the captions simply stop at the oldest run. */
+export function usageFooters(
+  messages: Msg[],
+  runs: { input_tokens: number | null; output_tokens: number | null }[],
+): Map<number, string> {
+  const footers = new Map<number, string>()
+  const fmt = (n: number | null) => (n ?? 0).toLocaleString('en-US')
+  let next = 0
+  for (let i = messages.length - 1; i >= 0 && next < runs.length; i--) {
+    const m = messages[i]
+    if (m.role !== 'assistant' || m.status) continue
+    const run = runs[next++]
+    if (run.input_tokens === null && run.output_tokens === null) continue
+    footers.set(i, `${fmt(run.input_tokens)} in · ${fmt(run.output_tokens)} out tokens`)
+  }
+  return footers
+}

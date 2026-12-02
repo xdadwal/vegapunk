@@ -230,6 +230,9 @@ export type AiSettings = {
   /** The models the provider last listed for this base URL, or null if it was never asked. */
   models: string[] | null
   models_fetched_at: string | null
+  /** USD per million tokens; both set shows what each run cost. */
+  price_in?: number | null
+  price_out?: number | null
 }
 
 export type FindingStatus = 'open' | 'resolved' | 'reviewed'
@@ -336,3 +339,44 @@ export type PromptItem = {
 }
 
 export type PromptPreview = { system: string; request: string | null }
+
+export type RunKind = 'check' | 'investigation' | 'proposal' | 'fix' | 'chat' | 'title'
+
+export type RunEventKind = 'request' | 'tool_call' | 'tool_result' | 'notes' | 'answer' | 'error'
+
+export type AgentRun = {
+  id: number
+  kind: RunKind
+  finding_id: number | null
+  fix_id: number | null
+  conversation_id: string | null
+  subject: string | null
+  model: string
+  started_at: string
+  finished_at: string | null
+  outcome: string | null
+  error: string | null
+  requests: number | null
+  input_tokens: number | null
+  output_tokens: number | null
+  cached_tokens: number | null
+  reasoning_tokens: number | null
+  event_count: number
+  tool_calls: number
+  cost: number | null
+  /** Daily checks only; null while it runs. */
+  findings_raised?: number | null
+}
+
+export type AgentRunEvent = { position: number; at: string; kind: RunEventKind; name: string | null; text: string }
+
+export type AgentRunDetail = AgentRun & { events: AgentRunEvent[] }
+
+export type UsageTotals = { runs: number; input_tokens: number; output_tokens: number; cost: number | null }
+
+export type RunUsage = {
+  today: UsageTotals
+  week: UsageTotals
+  by_kind: Record<string, { runs: number; input_tokens: number; output_tokens: number }>
+  days_in: string
+}

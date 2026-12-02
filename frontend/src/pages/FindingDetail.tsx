@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
@@ -147,6 +148,15 @@ export default function FindingDetail() {
             onChange={() => void reload()}
             proposing={proposing}
             onProposed={() => setProposing(true)}
+          />
+        </section>
+        <section className="page-section" aria-labelledby="runs-h">
+          <h2 id="runs-h">Agent runs</h2>
+          <AgentRunList
+            query={`finding_id=${encodeURIComponent(data.id)}`}
+            label="agent runs"
+            emptyTitle="No agent runs recorded for this finding yet."
+            refreshKey={`${fix?.id ?? ''}:${fix?.status ?? ''}`}
           />
         </section>
       </article>

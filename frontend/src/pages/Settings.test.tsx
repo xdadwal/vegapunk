@@ -156,6 +156,47 @@ describe('Settings', () => {
     expect(screen.queryByText('The agent is switched off')).not.toBeInTheDocument()
   })
 
+  it('saves optional prices per million tokens, with hints, and shows what the agent used', async () => {
+    const { sent } = settingsPage(CONFIGURED, {
+      'PUT /settings/ai': ({ body }) => ({ body: { ...CONFIGURED, ...(body as object) } }),
+      'GET /agent-runs/usage': {
+        body: {
+          days_in: 'UTC',
+          today: { runs: 3, input_tokens: 12000, output_tokens: 800, cost: 0.0456 },
+          week: { runs: 20, input_tokens: 90000, output_tokens: 5000, cost: null },
+          by_kind: {},
+        },
+      },
+    })
+    const input = await screen.findByLabelText('Price per million input tokens')
+    const output = screen.getByLabelText('Price per million output tokens')
+    const hint =
+      'Optional. With both set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page.'
+    expect(input).toHaveAccessibleDescription(hint)
+    expect(output).toHaveAccessibleDescription(hint)
+    const today = await screen.findByRole('region', { name: 'Today' })
+    expect(within(today).getByText('12,000')).toBeVisible()
+    expect(within(today).getByText('$0.0456')).toBeVisible()
+    const week = screen.getByRole('region', { name: 'Last 7 days (UTC)' })
+    expect(within(week).getByText('90,000')).toBeVisible()
+    expect(within(week).getByText('Set both prices to see it.')).toBeVisible()
+
+    await userEvent.type(input, '2.5')
+    await userEvent.type(output, '10')
+    await userEvent.click(saveButton())
+    await screen.findByText('Saved.')
+    expect(sent('PUT /settings/ai')[0]).toMatchObject({ price_in: 2.5, price_out: 10 })
+  })
+
+  it('refuses a negative price without sending anything', async () => {
+    const { sent } = settingsPage(CONFIGURED)
+    await userEvent.type(await screen.findByLabelText('Price per million input tokens'), '-1')
+    expect(screen.getByText('Enter a number of dollars, zero or more.')).toBeVisible()
+    await userEvent.click(saveButton())
+    expect(await screen.findByText("Couldn't save AI provider.")).toBeVisible()
+    expect(sent('PUT /settings/ai')).toHaveLength(0)
+  })
+
   it('switches the agent off with Save, keeping its settings, and on again the same way', async () => {
     let state = CONFIGURED
     const { sent } = settingsPage(() => state, {

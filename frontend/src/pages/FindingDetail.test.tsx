@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { findingDetail, fixFixture } from '../test-fixtures'
+import { agentRun, findingDetail, fixFixture } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 
 function page(routes: Parameters<typeof stubApi>[0]) {
@@ -263,5 +263,22 @@ describe('Finding detail', () => {
     current = fixFixture({ id: 8 })
     await waitFor(() => expect(screen.getByText('Waiting for you')).toBeVisible(), { timeout: 4_000 })
     expect(screen.queryByText('The agent is working on a fix.')).not.toBeInTheDocument()
+  })
+
+  it('lists the agent runs for the finding under the fix, and says so when there are none', async () => {
+    page({
+      'GET /findings/f1': { body: findingDetail() },
+      'GET /agent-runs?finding_id=f1': { body: { runs: [agentRun()] } },
+    })
+    renderApp('/findings/f1')
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Agent runs' })
+    const section = heading.closest('section') as HTMLElement
+    expect(await within(section).findByRole('button', { name: 'Investigation, 3:01 PM UTC' })).toBeVisible()
+  })
+
+  it('shows an empty note when no run was recorded', async () => {
+    page({ 'GET /findings/f1': { body: findingDetail() } })
+    renderApp('/findings/f1')
+    expect(await screen.findByText('No agent runs recorded for this finding yet.')).toBeVisible()
   })
 })

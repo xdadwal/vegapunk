@@ -52,7 +52,7 @@ def _with_extras(conn, rows: list[dict]) -> list[dict]:
         counts = conn.execute(
             "SELECT count(*) AS n FROM agent_run_events WHERE run_id = ?", (row["id"],)
         ).fetchone()
-        item = {k: v for k, v in row.items() if k != "tool_calls"}
+        item = dict(row)
         item["event_count"] = counts["n"]
         item["cost"] = cost_of(
             row["input_tokens"] or 0, row["cached_tokens"] or 0, row["output_tokens"] or 0, prices
@@ -83,13 +83,21 @@ async def list_runs(
     finding_id: Annotated[int | None, Query(ge=1, le=MAX_ID)] = None,
     fix_id: Annotated[int | None, Query(ge=1, le=MAX_ID)] = None,
     kind: Annotated[str | None, Query(max_length=20)] = None,
+    conversation_id: Annotated[str | None, Query(max_length=64)] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
 ) -> dict:
     if kind is not None and kind not in store.KINDS:
         raise HTTPException(422, "Unknown kind.")
 
     def read() -> list[dict]:
-        rows = store.list_runs(conn, finding_id=finding_id, kind=kind, limit=limit, fix_id=fix_id)
+        rows = store.list_runs(
+            conn,
+            finding_id=finding_id,
+            kind=kind,
+            limit=limit,
+            fix_id=fix_id,
+            conversation_id=conversation_id,
+        )
         return _with_extras(conn, rows)
 
     return {"runs": await run_in_threadpool(read)}

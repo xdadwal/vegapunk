@@ -36,6 +36,21 @@ type TestReply =
 /** A list of models and the server it came from. */
 type Listed = { url: string; models: string[]; fetchedAt: string | null }
 
+/** An optional price as typed: empty is none, anything else must be a number of zero or more. */
+function parsePrice(text: string): number | null | undefined {
+  const t = text.trim()
+  if (t === '') return null
+  const n = Number(t)
+  return Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? n : undefined
+}
+
+function priceText(price: number | null | undefined): string {
+  return price === null || price === undefined ? '' : String(price)
+}
+
+const PRICE_HINT =
+  'Optional. With both set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page.'
+
 const OTHER = ' other' // not a name a server can list: the names are trimmed
 const MASK = '•'.repeat(12)
 
@@ -64,6 +79,11 @@ export function AiProviderForm({
   // Switched off, the fields under the switch cannot be edited: there is nothing to configure
   // for an agent that is off. It follows the switch as it is flipped, before Save.
   const off = switchable && !active
+  const [priceIn, setPriceIn] = useState(priceText(initial.price_in))
+  const [priceOut, setPriceOut] = useState(priceText(initial.price_out))
+  const priceBad = parsePrice(priceIn) === undefined || parsePrice(priceOut) === undefined
+  const pricesChanged =
+    embedded && (priceIn.trim() !== priceText(initial.price_in) || priceOut.trim() !== priceText(initial.price_out))
   const [tested, setTested] = useState<Listed | null>(null)
   const [other, setOther] = useState(false)
   const [busy, setBusy] = useState<'test' | 'refresh' | 'save' | null>(null)
@@ -122,11 +142,19 @@ export function AiProviderForm({
   }
 
   async function save(removeKey: boolean): Promise<boolean> {
+    if (embedded && priceBad) {
+      setFailure('A price is a number of dollars, zero or more.')
+      return false
+    }
     setBusy('save')
     setFailure(null)
     setSaved(false)
     const body: Record<string, unknown> = { base_url: baseUrl, model }
     if (switchable) body.active = active
+    if (embedded && pricesChanged) {
+      body.price_in = parsePrice(priceIn) ?? null
+      body.price_out = parsePrice(priceOut) ?? null
+    }
     if (removeKey) body.remove_key = true
     else if (typedKey) body.api_key = typedKey
     try {
@@ -148,13 +176,16 @@ export function AiProviderForm({
     if (!embedded) void save(false)
   }
 
-  const dirty = urlChanged || typedKey !== '' || model !== initial.model || (switchable && active !== wasActive)
+  const dirty =
+    urlChanged || typedKey !== '' || model !== initial.model || (switchable && active !== wasActive) || pricesChanged
   useEffect(() => onDirty?.(dirty), [dirty, onDirty])
   function reset() {
     setBaseUrl(initial.base_url)
     setApiKey('')
     setModel(initial.model)
     setActive(wasActive)
+    setPriceIn(priceText(initial.price_in))
+    setPriceOut(priceText(initial.price_out))
     setOther(false)
     setTest(null)
     setFailure(null)
@@ -264,6 +295,42 @@ export function AiProviderForm({
               : 'The model\u2019s name as your server knows it. Test connection lists the ones it offers.'
           }
         />
+      )}
+      {embedded && (
+        <>
+          <Input
+            disabled={off}
+            label="Price per million input tokens"
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step="any"
+            placeholder="USD, such as 2.50"
+            value={priceIn}
+            error={parsePrice(priceIn) === undefined ? 'Enter a number of dollars, zero or more.' : undefined}
+            onChange={(e) => {
+              setPriceIn(e.target.value)
+              edited()
+            }}
+            hint={PRICE_HINT}
+          />
+          <Input
+            disabled={off}
+            label="Price per million output tokens"
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step="any"
+            placeholder="USD, such as 10"
+            value={priceOut}
+            error={parsePrice(priceOut) === undefined ? 'Enter a number of dollars, zero or more.' : undefined}
+            onChange={(e) => {
+              setPriceOut(e.target.value)
+              edited()
+            }}
+            hint={PRICE_HINT}
+          />
+        </>
       )}
       {embedded && (
         <p className="page-note">

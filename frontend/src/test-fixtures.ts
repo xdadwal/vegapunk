@@ -1,4 +1,5 @@
 import type {
+  AgentRun,
   AiSettings,
   ContainerDetail,
   ContainerItem,
@@ -267,6 +268,31 @@ export function fixFixture(over: Partial<Fix> = {}): Fix {
     steps: [],
     can_approve: true,
     cannot_approve: null,
+    ...over,
+  }
+}
+
+export function agentRun(over: Partial<AgentRun> = {}): AgentRun {
+  return {
+    id: 7,
+    kind: 'investigation',
+    finding_id: 1,
+    fix_id: null,
+    conversation_id: null,
+    subject: 'web',
+    model: 'gpt-x',
+    started_at: '2026-11-26T15:01:02Z',
+    finished_at: '2026-11-26T15:01:40Z',
+    outcome: 'done',
+    error: null,
+    requests: 3,
+    input_tokens: 12345,
+    output_tokens: 678,
+    cached_tokens: 0,
+    reasoning_tokens: 0,
+    event_count: 4,
+    tool_calls: 2,
+    cost: null,
     ...over,
   }
 }

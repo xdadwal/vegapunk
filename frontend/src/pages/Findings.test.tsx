@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { CONFIGURED, findingItem, findingList } from '../test-fixtures'
+import { CONFIGURED, agentRun, findingItem, findingList } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 import type { FindingList } from '../types'
 
@@ -274,5 +274,40 @@ describe('Findings', () => {
     renderApp('/findings')
     expect(await screen.findByText('Found not a date')).toBeVisible()
     expect(screen.getByText(/last scheduled check also bad/)).toBeVisible()
+  })
+
+  it('lists the last daily checks with what each reported and used, and opens one', async () => {
+    show(findingList([OPEN]), {
+      'GET /agent-runs?kind=check&limit=30': {
+        body: {
+          runs: [
+            agentRun({ id: 9, kind: 'check', findings_raised: 1, cost: 0.5 }),
+            agentRun({ id: 8, kind: 'check', findings_raised: null }),
+          ],
+        },
+      },
+      'GET /agent-runs/9': {
+        body: {
+          ...agentRun({ id: 9, kind: 'check' }),
+          events: [{ position: 0, at: '2026-11-26T15:01:03Z', kind: 'answer', name: null, text: 'All quiet' }],
+        },
+      },
+    })
+    renderApp('/findings')
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Daily checks' })
+    const list = await within(heading.closest('section') as HTMLElement).findByRole('list', { name: 'daily checks' })
+    const [first, second] = within(list).getAllByRole('listitem')
+    expect(first).toHaveTextContent('Findings reported 1')
+    expect(first).toHaveTextContent('12,345 in · 678 out')
+    expect(first).toHaveTextContent('$0.5000')
+    expect(second).toHaveTextContent('Findings reported —')
+    await userEvent.click(within(first).getByRole('button'))
+    expect(await screen.findByText('All quiet')).toBeVisible()
+  })
+
+  it('shows daily checks even before there is a finding', async () => {
+    show(findingList([]))
+    renderApp('/findings')
+    expect(await screen.findByText('No daily checks recorded yet.')).toBeVisible()
   })
 })

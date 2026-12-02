@@ -39,10 +39,12 @@ type Props = {
   /** The agent's own name; "Agent" by default. */
   name?: string
   status?: 'thinking' | 'streaming'
+  /** A quiet caption under the answer, such as its token use. */
+  footer?: string
 }
 
 /** One turn: the person's, on the right, or the agent's answer with what it looked at. */
-export function ChatMessage({ role, text, steps = [], name = 'Agent', status }: Props) {
+export function ChatMessage({ role, text, steps = [], name = 'Agent', status, footer }: Props) {
   const busy = status === 'streaming' || status === 'thinking'
   const hasText = text.trim() !== ''
 
@@ -76,6 +78,7 @@ export function ChatMessage({ role, text, steps = [], name = 'Agent', status }: 
           <AgentText text={text} caret={status === 'streaming'} />
         </div>
       )}
+      {footer && !busy && <div className="vp-msg-meta vp-msg-usage">{footer}</div>}
     </div>
   )
 }

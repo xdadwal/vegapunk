@@ -14,6 +14,7 @@ import { Select } from '../components/Select'
 import { Skeleton } from '../components/Skeleton'
 import { Switch } from '../components/Switch'
 import { Tabs } from '../components/Tabs'
+import { UsageSummary } from '../components/UsageSummary'
 import { useDisplay } from '../display-context'
 import { formatClock, halfHours, zoneLabel, errorText } from '../format'
 import type { AiSettings, CheckSettings } from '../types'
@@ -336,6 +337,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
           initial={data}
           onSaved={reload}
         />
+        {data.configured && <UsageSummary refreshKey={`${data.price_in ?? ''}:${data.price_out ?? ''}`} />}
       </section>
       <section
         role="tabpanel"

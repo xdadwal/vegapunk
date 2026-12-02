@@ -4,7 +4,7 @@ import { MemoryRouter, useNavigate } from 'react-router'
 
 import App from '../App'
 
-import { CONFIGURED, aiSettings, detailPayload, findingDetail, hostPayload } from '../test-fixtures'
+import { CONFIGURED, agentRun, aiSettings, detailPayload, findingDetail, hostPayload } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 import { LocationProbe } from '../test-probe'
 import type { AiSettings, ChatEvent } from '../types'
@@ -300,6 +300,24 @@ describe('Agent page: conversations', () => {
       },
     ],
   }
+
+  it("shows each answer's token use beneath it, when its run was recorded", async () => {
+    agentPage(
+      {
+        conversation: { body: STORED },
+        extra: {
+          [`GET /agent-runs?kind=chat&conversation_id=${CID}&limit=100`]: {
+            body: { runs: [agentRun({ kind: 'chat', input_tokens: 1200, output_tokens: 80 })] },
+          },
+        },
+      },
+      `/agent?c=${CID}`,
+    )
+    expect(await screen.findByText('1,200 in · 80 out tokens')).toHaveClass('vp-msg-meta')
+    expect(screen.getByRole('article', { name: 'Agent' })).toContainElement(
+      screen.getByText('1,200 in · 80 out tokens'),
+    )
+  })
 
   it('loads and shows a stored conversation from ?c=, and continues it', async () => {
     const { sent } = agentPage({ conversation: { body: STORED } }, `/agent?c=${CID}`)

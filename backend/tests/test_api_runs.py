@@ -161,3 +161,12 @@ def test_responses_never_include_the_key(db, signed_in):
         "/api/settings/ai",
     ):
         assert SECRET not in signed_in.get(path).text
+
+
+def test_list_carries_tool_calls_and_filters_by_conversation(db, signed_in):
+    a = make(db, "chat", NOW - timedelta(hours=2), conversation_id="conv-a")
+    make(db, "chat", NOW - timedelta(hours=1), conversation_id="conv-b")
+    runs = signed_in.get("/api/agent-runs?conversation_id=conv-a").json()["runs"]
+    assert [r["id"] for r in runs] == [a]
+    assert runs[0]["tool_calls"] == 1
+    assert signed_in.get(f"/api/agent-runs/{a}").json()["tool_calls"] == 1

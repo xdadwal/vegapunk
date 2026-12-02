@@ -14,10 +14,18 @@ import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
 import { Textarea } from '../components/Textarea'
-import { applyEvent, finish, fromStored } from '../chatState'
+import { applyEvent, finish, fromStored, usageFooters } from '../chatState'
 import type { Msg } from '../chatState'
 import { formatClock } from '../format'
-import type { AiSettings, ChatEvent, ContainerDetail, ConversationDetail, FindingDetail, Host } from '../types'
+import type {
+  AgentRun,
+  AiSettings,
+  ChatEvent,
+  ContainerDetail,
+  ConversationDetail,
+  FindingDetail,
+  Host,
+} from '../types'
 import { usePolling } from '../usePolling'
 import './agent.css'
 import './overview.css'
@@ -128,6 +136,26 @@ export default function Agent() {
   useEffect(() => {
     shownId.current = ownId ?? cParam
   })
+
+  // Token use of each answer, from the conversation's recorded chat runs.
+  const [chatRuns, setChatRuns] = useState<{ id: string; runs: AgentRun[] } | null>(null)
+  const runsFor = ownId ?? cParam
+  useEffect(() => {
+    if (!runsFor || streaming) return
+    let ignore = false
+    requestRef
+      .current<{ runs: AgentRun[] }>(`/agent-runs?kind=chat&conversation_id=${encodeURIComponent(runsFor)}&limit=100`)
+      .then(
+        (loadedRuns) => {
+          if (!ignore) setChatRuns({ id: runsFor, runs: loadedRuns.runs })
+        },
+        () => {}, // the captions are a courtesy: without them the conversation reads as before
+      )
+    return () => {
+      ignore = true
+    }
+  }, [runsFor, streaming, loaded])
+  const footers = usageFooters(messages, chatRuns && chatRuns.id === runsFor ? chatRuns.runs : [])
 
   // Load a stored conversation named in the URL, unless this page just created it. If the agent
   // is still answering in it, follow the answer.
@@ -679,7 +707,7 @@ export default function Agent() {
           ) : (
             messages.map((m, i) => (
               <div key={i}>
-                <ChatMessage role={m.role} text={m.text} steps={m.steps} status={m.status} />
+                <ChatMessage role={m.role} text={m.text} steps={m.steps} status={m.status} footer={footers.get(i)} />
                 {m.error && <Alert tone="danger" title={m.error} />}
                 {m.stopped && <p className="page-note agent-stopped">Stopped.</p>}
               </div>

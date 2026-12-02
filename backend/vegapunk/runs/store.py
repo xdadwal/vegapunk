@@ -212,6 +212,7 @@ def list_runs(
     finding_id: int | None = None,
     fix_id: int | None = None,
     kind: str | None = None,
+    conversation_id: str | None = None,
     limit: int = 50,
 ) -> list[dict]:
     """Runs, newest first, without their events."""
@@ -225,6 +226,9 @@ def list_runs(
     if kind is not None:
         where.append("r.kind = ?")
         args.append(kind)
+    if conversation_id is not None:
+        where.append("r.conversation_id = ?")
+        args.append(conversation_id)
     sql = f"SELECT {_COLUMNS} FROM agent_runs r"
     if where:
         sql += " WHERE " + " AND ".join(where)
