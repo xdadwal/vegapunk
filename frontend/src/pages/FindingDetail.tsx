@@ -11,6 +11,7 @@ import { EvidenceLog } from '../components/EvidenceLog'
 import { FixPanel } from '../components/FixPanel'
 import { PageHeader } from '../components/PageHeader'
 import { Spinner } from '../components/Spinner'
+import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
 import { formatClockSafe, zoneLabel } from '../format'
 import type { FindingDetail as Detail, FindingStatus, Status } from '../types'
@@ -122,6 +123,7 @@ export default function FindingDetail() {
       <article className="finding-article">
         <section className="page-section" aria-labelledby="diagnosis-h">
           <h2 id="diagnosis-h">Diagnosis</h2>
+          <AgentStateNote state={data.agent_state} />
           <p className="finding-text">{data.diagnosis}</p>
         </section>
         <section className="page-section" aria-labelledby="evidence-h">

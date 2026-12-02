@@ -36,6 +36,7 @@ class ContainerObservation:
     started_at: datetime | None
     oom_killed: bool = False
     exit_marker: str | None = None  # Docker's FinishedAt; None if it never exited
+    exit_code: int | None = None  # Docker's State.ExitCode; None if it never exited
 
 
 @dataclass(frozen=True)

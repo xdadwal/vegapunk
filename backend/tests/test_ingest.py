@@ -159,3 +159,11 @@ def test_oom_flag_and_exit_marker_mirror_the_latest_observation(conn):
     ingest(conn, T0 + timedelta(seconds=15), [ContainerList((obs("a", "web"),))])
     row = conn.execute("SELECT oom_killed, exit_marker FROM containers").fetchone()
     assert (row["oom_killed"], row["exit_marker"]) == (0, None)
+
+
+def test_exit_code_mirrors_the_latest_observation(conn):
+    dead = ContainerObservation("a", "web", "img:1", "exited", None, 0, T0, exit_code=137)
+    ingest(conn, T0, [ContainerList((dead,))])
+    assert conn.execute("SELECT exit_code FROM containers").fetchone()[0] == 137
+    ingest(conn, T0 + timedelta(seconds=15), [ContainerList((obs("a", "web"),))])
+    assert conn.execute("SELECT exit_code FROM containers").fetchone()[0] is None

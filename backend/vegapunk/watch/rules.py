@@ -6,7 +6,7 @@ and the runner decides whether to investigate.
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from vegapunk.capture.hosts import LOCAL_HOST_ID
@@ -26,7 +26,15 @@ DISK_MIN_SLOPE = 0.5  # percentage points an hour
 DISK_MIN_R2 = 0.8
 ROLLUP_RES = 300
 
-Rule = Literal["restart_loop", "oom_kill", "high_cpu", "high_memory", "disk_filling"]
+Rule = Literal[
+    "restart_loop",
+    "oom_kill",
+    "high_cpu",
+    "high_memory",
+    "disk_filling",
+    "container_down",
+    "container_unhealthy",
+]
 
 
 @dataclass(frozen=True)
@@ -38,15 +46,43 @@ class Signal:
     marker: str | None = None  # set by oom_kill, so the runner can record it
 
 
+# A rule finding's title until the agent writes its own. `{name}` is the subject.
+RULE_TITLES: dict[Rule, str] = {
+    "restart_loop": "{name} keeps restarting",
+    "oom_kill": "{name} ran out of memory",
+    "high_cpu": "Host CPU has been high",
+    "high_memory": "{name} memory has been high",
+    "disk_filling": "Storage is filling up",
+    "container_down": "{name} stopped with an error",
+    "container_unhealthy": "{name} is unhealthy",
+}
+HOST = "host"
+
+
+def rule_title(signal: Signal) -> str:
+    if signal.rule == "high_memory" and signal.subject == HOST:
+        return "Host memory has been high"
+    return RULE_TITLES[signal.rule].replace("{name}", signal.subject)
+
+
 def _signal(rule: Rule, subject: str, summary: str, marker: str | None = None) -> Signal:
     return Signal(f"{rule}:{subject}", rule, subject, summary, marker)
 
 
-def evaluate(conn: sqlite3.Connection, now: datetime, interval: int = 15) -> list[Signal]:
+def evaluate(
+    conn: sqlite3.Connection,
+    now: datetime,
+    interval: int = 15,
+    started_at: datetime | None = None,
+) -> list[Signal]:
+    """The signals firing now. `started_at` is when this process started: an exit after it
+    counts for `container_down` even before the container's first capture."""
     ts = int(now.timestamp())
     signals: list[Signal] = []
     signals += _restart_loops(conn, ts)
     signals += _oom_kills(conn)
+    signals += _containers_down(conn, now, interval, started_at)
+    signals += _containers_unhealthy(conn)
     signals += _host_sustained(conn, ts, interval)
     signals += _container_memory(conn, ts, interval)
     # One storage finding for the host: the measured disk first, else its fullest filesystem.
@@ -95,6 +131,70 @@ def _oom_kills(conn: sqlite3.Connection) -> list[Signal]:
                 )
             )
     return out
+
+
+CLEAN_EXITS = {0, 130, 137, 143}  # clean, Ctrl-C, killed, stopped
+
+
+def _finished_at(marker: str | None) -> datetime | None:
+    """Docker's FinishedAt as an aware UTC time, or None if it cannot be read."""
+    if not marker:
+        return None
+    try:
+        at = datetime.fromisoformat(marker)
+    except ValueError:
+        return None
+    return at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
+
+
+def _clock(at: datetime) -> str:
+    return f"{at.hour % 12 or 12}:{at.minute:02d} {'AM' if at.hour < 12 else 'PM'}"
+
+
+def _when(at: datetime, now: datetime) -> str:
+    """The time of an exit, with its date ("Dec 1") when it was not today (UTC)."""
+    if at.date() == now.astimezone(UTC).date():
+        return f"{_clock(at)} UTC"
+    return f"{_clock(at)} UTC on {at.strftime('%b')} {at.day}"
+
+
+def _containers_down(
+    conn: sqlite3.Connection, now: datetime, interval: int, started_at: datetime | None
+) -> list[Signal]:
+    out = []
+    for c in _current_containers(conn):
+        # exit_code keeps the previous exit while running, so only read it once stopped.
+        if c["state"] not in ("exited", "dead"):
+            continue
+        code = c["exit_code"]
+        if code is None or code in CLEAN_EXITS:
+            continue
+        at = _finished_at(c["exit_marker"])
+        if at is None or (now - at).total_seconds() < 2 * interval:
+            continue
+        # Only an exit Vegapunk saw happen: after the container's first capture, or after this
+        # process started (a container that crashes at once can exit before its first
+        # capture). An old one found on install or upgrade is history.
+        seen = _finished_at(c["first_seen_at"])
+        after_seen = seen is not None and at > seen
+        if not after_seen and (started_at is None or at <= started_at):
+            continue
+        out.append(
+            _signal(
+                "container_down",
+                c["name"],
+                f"Stopped with exit code {code} at {_when(at, now)}.",
+            )
+        )
+    return out
+
+
+def _containers_unhealthy(conn: sqlite3.Connection) -> list[Signal]:
+    return [
+        _signal("container_unhealthy", c["name"], "Its health check reports unhealthy.")
+        for c in _current_containers(conn)
+        if c["state"] == "running" and c["health"] == "unhealthy"
+    ]
 
 
 def active_oom_keys(conn: sqlite3.Connection) -> set[str]:

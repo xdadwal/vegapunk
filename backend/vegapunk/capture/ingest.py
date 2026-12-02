@@ -55,12 +55,13 @@ def _store_container_list(
             )
         conn.execute(
             "INSERT INTO containers (id, name, image, state, health, restart_count, started_at, "
-            "oom_killed, exit_marker, first_seen_at, last_seen_at, removed_at, host_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?) "
+            "oom_killed, exit_marker, exit_code, first_seen_at, last_seen_at, removed_at, host_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?) "
             "ON CONFLICT (id) DO UPDATE SET name = excluded.name, image = excluded.image, "
             "state = excluded.state, health = excluded.health, "
             "restart_count = excluded.restart_count, started_at = excluded.started_at, "
             "oom_killed = excluded.oom_killed, exit_marker = excluded.exit_marker, "
+            "exit_code = excluded.exit_code, "
             "last_seen_at = excluded.last_seen_at, removed_at = NULL",
             (
                 c.id,
@@ -72,6 +73,7 @@ def _store_container_list(
                 c.started_at.isoformat() if c.started_at else None,
                 int(c.oom_killed),
                 c.exit_marker,
+                c.exit_code,
                 at,
                 at,
                 host_id,

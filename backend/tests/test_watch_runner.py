@@ -34,12 +34,21 @@ from vegapunk.watch.findings import (
     get_finding,
     list_findings,
     record_investigation,
+    resolve,
     review,
     save_check_settings,
 )
 from vegapunk.watch.investigate import InvestigationError
 from vegapunk.watch.rules import Signal
-from vegapunk.watch.runner import Runner
+from vegapunk.watch.runner import (
+    AGENT_OFF,
+    CAPPED,
+    FAILED,
+    FOUND_NOTHING,
+    WAITING,
+    WATCH_OFF,
+    Runner,
+)
 
 T0 = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
 RESTART = Signal("restart_loop:web", "restart_loop", "web", "Restarted 4 times in 12 min.")
@@ -100,7 +109,7 @@ class Signals:
 
     def __init__(self, monkeypatch) -> None:
         self.now: list[Signal] = []
-        monkeypatch.setattr(rules, "evaluate", lambda conn, now, interval=15: list(self.now))
+        monkeypatch.setattr(rules, "evaluate", lambda conn, now, interval=15, **kw: list(self.now))
 
 
 @pytest.fixture
@@ -280,15 +289,24 @@ def test_a_failed_investigation_backs_off_30_minutes_and_counts_toward_the_cap(w
 
 def test_after_an_answer_the_key_waits_6_hours(world, signals):
     clock, inv = Clock(), Investigator([])
+    inv.gate = asyncio.Event()
     signals.now = [RESTART]
 
     async def go():
         r = runner(world, inv, clock)
-        await r.tick()
-        clock.advance(hours=5, minutes=59)
-        await r.tick()
+        task = asyncio.create_task(r.tick())
+        while not inv.calls:
+            await asyncio.sleep(0.01)
+        # It clears while the agent looks, so the agent's answer never reaches the finding.
+        db(world, lambda c: resolve(c, RESTART.key, clock()))
+        inv.gate.set()
+        await task
+        assert open_findings(world) == []
+        clock.advance(hours=5, minutes=58)
+        await r.tick()  # it returns: the finding reopens, but the key waits
         assert len(inv.calls) == 1
-        clock.advance(minutes=1)
+        assert [f["diagnosis"] for f in open_findings(world)] == [WAITING]
+        clock.advance(minutes=2)  # 6 hours after the first run
         await r.tick()
 
     run(go())
@@ -369,7 +387,9 @@ def test_drafts_with_no_evidence_left_are_discarded(world, signals):
     clock, inv = Clock(), Investigator([draft("db", evidence=())])
     signals.now = [RESTART]
     run(runner(world, inv, clock).tick())
-    assert open_findings(world) == []
+    assert [(f["key"], f["agent_state"]) for f in open_findings(world)] == [
+        ("restart_loop:web", "none")
+    ]
     assert outcomes(world) == [("restart_loop:web", "watch", "discarded")]
 
 
@@ -392,6 +412,8 @@ def test_open_findings_are_passed_to_the_investigation(world, signals):
         await r.tick()
 
     run(go())
+    # Not its own placeholder finding: that one is what the run is about.
+    assert [f["key"] for f in inv.calls[0]["open"]] == []
     assert [f["key"] for f in inv.calls[1]["open"]] == ["restart_loop:web"]
 
 
@@ -482,7 +504,7 @@ def test_a_long_batch_of_investigations_does_not_count_as_absence(world, signals
         signals.now = []
         clock.advance(seconds=15)
         await r.tick()  # 50 min since web last fired, but the first tick that sees it gone
-        assert len(open_findings(world)) == 1
+        assert len(open_findings(world)) == 2  # web's and db's
         clock.advance(minutes=30)
         await r.tick()
 
@@ -561,6 +583,7 @@ def test_a_reviewed_findings_key_stays_quiet_until_the_cooldown_ends(world, sign
         for _ in range(12):  # firing all along, past 24 hours
             clock.advance(hours=2, minutes=1)
             await r.tick()
+            assert open_findings(world) == []  # no new finding while it is quiet
         assert len(inv.calls) == 1
         signals.now = []  # it clears once ...
         clock.advance(minutes=1)
@@ -590,6 +613,7 @@ def test_a_reviewed_key_that_clears_and_returns_within_24_hours_stays_quiet(worl
         signals.now = [RESTART]
         clock.advance(hours=6)  # past the 6 h cooldown, inside the 24 h after review
         await r.tick()
+        assert open_findings(world) == []
 
     run(go())
     assert len(inv.calls) == 1
@@ -631,7 +655,7 @@ def test_a_signal_run_does_not_bring_back_a_reviewed_scheduled_finding(world, si
         await r.tick()
 
     run(go())
-    assert open_findings(world) == []
+    assert [f["key"] for f in open_findings(world)] == ["restart_loop:web"]
     assert outcomes(world)[-1] == ("restart_loop:web", "watch", "nothing")
 
 
@@ -839,7 +863,9 @@ def test_with_the_watch_off_a_firing_signal_starts_nothing_until_it_is_on(world,
             clock.advance(seconds=15)
         assert inv.calls == []
         # Its rule stopped firing, so the open finding resolved though the watch is off.
-        assert open_findings(world) == []
+        assert [(f["key"], f["agent_state"], f["diagnosis"]) for f in open_findings(world)] == [
+            (RESTART.key, "off", WATCH_OFF)
+        ]
         set_watch(world, True)  # read fresh on the next tick
         for _ in range(100):
             await r.tick()
@@ -847,8 +873,9 @@ def test_with_the_watch_off_a_firing_signal_starts_nothing_until_it_is_on(world,
 
     run(go())
     assert [c["focus"] for c in inv.calls] == [RESTART]  # once, then the cooldown holds
-    assert rows(world, "SELECT key, status FROM findings") == [
-        {"key": DB_MEM.key, "status": "resolved"}
+    assert rows(world, "SELECT key, status, agent_state FROM findings ORDER BY id") == [
+        {"key": DB_MEM.key, "status": "resolved", "agent_state": "done"},
+        {"key": RESTART.key, "status": "open", "agent_state": "none"},
     ]
 
 
@@ -1012,7 +1039,11 @@ def test_run_check_now_runs_regardless_of_the_hour_and_refuses_while_busy(world,
     run(go())
     assert datetime.fromisoformat(check_row(world)["last_run_at"]) == T0
     assert outcomes(world) == [("scheduled:check", "scheduled", "finding")]
-    assert [f["key"] for f in open_findings(world)] == ["scheduled:web"]
+    # The rule's finding was made at once, though the busy tick started no run for it.
+    assert {f["key"]: f["agent_state"] for f in open_findings(world)} == {
+        "scheduled:web": "done",
+        "restart_loop:web": "waiting",
+    }
 
 
 def test_run_check_now_during_a_watch_run_returns_false(world, signals):
@@ -1055,7 +1086,10 @@ def test_stop_during_an_investigation_ends_it_and_writes_no_half_finding(world, 
         await asyncio.sleep(0.05)
 
     run(go())
-    assert rows(world, "SELECT * FROM findings") == []
+    # Only the rule's own finding, still waiting: nothing half-written by the run.
+    assert rows(world, "SELECT key, agent_state, diagnosis FROM findings") == [
+        {"key": RESTART.key, "agent_state": "waiting", "diagnosis": WAITING}
+    ]
     assert outcomes(world) == [("restart_loop:web", "watch", "failed")]
 
 
@@ -1253,7 +1287,7 @@ def test_a_finding_with_a_fix_stores_it(world, signals):
 def test_a_host_fix_targets_the_host(world, signals):
     clock = Clock()
     inv = Investigator([fixed("host", "host")])
-    signals.now = [Signal("disk:host", "disk", "host", "Storage at 93%.")]
+    signals.now = [Signal("disk_filling:host", "disk_filling", "host", "Storage at 93%.")]
     run(runner(world, inv, clock).tick())
     (fix,) = fix_rows(world)
     assert (fix["kind"], fix["target_id"], fix["target_name"]) == ("host", None, "host")
@@ -1318,3 +1352,481 @@ def test_a_rejected_fix_is_not_proposed_again_by_a_new_investigation(world, sign
         ("rejected", "Restart it."),
         ("proposed", "S."),
     ]
+
+
+# ---- a rule's finding comes first, then the agent fills it in
+def test_the_placeholder_texts_are_exact():
+    assert WAITING == "The agent will look into this shortly."
+    assert AGENT_OFF == (
+        "The agent is off or has no AI provider, so nothing has looked into this yet."
+    )
+    assert WATCH_OFF == (
+        "Investigations are switched off in Settings, so nothing has looked into this yet."
+    )
+    assert FOUND_NOTHING == "The agent looked into this and found no cause."
+    assert FAILED == "The agent couldn't look into this: "
+    assert CAPPED == (
+        "The agent will look into this when the daily limit of 20 investigations allows."
+    )
+
+
+def full(settings, finding_id):
+    return db(settings, lambda c: get_finding(c, finding_id))
+
+
+def test_with_no_provider_a_rule_still_creates_its_finding_and_calls_nothing(
+    settings, db_path, signals
+):
+    db(settings, lambda c: listing(c, T0, obs("a", "web")))
+    clock, inv = Clock(), Investigator([draft()])
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(settings, inv, clock)
+        for _ in range(40):  # ten minutes of ticks
+            await r.tick()
+            clock.advance(seconds=15)
+
+    run(go())
+    assert inv.calls == [] and outcomes(settings) == []
+    (finding,) = open_findings(settings)
+    f = full(settings, finding["id"])
+    assert (f["key"], f["subject"], f["title"], f["trigger"]) == (
+        "restart_loop:web",
+        "web",
+        "web keeps restarting",
+        "watch",
+    )
+    assert (f["agent_state"], f["diagnosis"], f["suggested_fix"]) == ("off", AGENT_OFF, "")
+    assert [(e["source"], e["text"]) for e in f["evidence"]] == [
+        ("metric", "Restarted 4 times in 12 min.")
+    ]
+
+
+def test_the_placeholder_is_not_rewritten_on_every_tick(settings, db_path, signals):
+    db(settings, lambda c: listing(c, T0, obs("a", "web")))
+    clock = Clock()
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(settings, Investigator([]), clock)
+        for _ in range(10):
+            await r.tick()
+            clock.advance(seconds=15)
+
+    run(go())
+    (finding,) = open_findings(settings)
+    assert finding["last_seen_at"] == finding["first_seen_at"]
+
+
+def test_a_host_signal_gets_the_host_title(settings, db_path, signals):
+    signals.now = [Signal("high_memory:host", "high_memory", "host", "Memory at 95% for 10 min.")]
+    run(runner(settings, Investigator([]), Clock()).tick())
+    assert [f["title"] for f in open_findings(settings)] == ["Host memory has been high"]
+
+
+def test_the_investigation_replaces_the_placeholder_and_keeps_the_fact_first(world, signals):
+    clock, inv = Clock(), Investigator([draft()])
+    inv.gate = asyncio.Event()
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(world, inv, clock)
+        task = asyncio.create_task(r.tick())
+        while not inv.calls:
+            await asyncio.sleep(0.01)
+        (waiting,) = open_findings(world)  # there while the agent looks
+        assert (waiting["agent_state"], waiting["diagnosis"]) == ("waiting", WAITING)
+        inv.gate.set()
+        await task
+        return waiting["id"]
+
+    first_id = run(go())
+    (finding,) = open_findings(world)
+    assert finding["id"] == first_id
+    f = full(world, finding["id"])
+    assert (f["title"], f["diagnosis"], f["suggested_fix"], f["agent_state"]) == (
+        "The database is locked",
+        "diagnosis",
+        "fix",
+        "done",
+    )
+    assert [(e["source"], e["text"]) for e in f["evidence"]] == [
+        ("metric", "Restarted 4 times in 12 min."),
+        ("log", "database is locked"),
+    ]
+
+
+def test_when_the_agent_finds_nothing_the_finding_stays_open_and_is_not_looked_at_again(
+    world, signals
+):
+    clock, inv = Clock(), Investigator([])
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(world, inv, clock)
+        for _ in range(4 * 24):  # a day of ticks, 15 minutes apart: well past the cooldown
+            await r.tick()
+            clock.advance(minutes=15)
+
+    run(go())
+    assert len(inv.calls) == 1
+    (finding,) = open_findings(world)
+    assert (finding["agent_state"], finding["diagnosis"]) == ("none", FOUND_NOTHING)
+    assert finding["title"] == "web keeps restarting"
+
+
+def test_a_failed_investigation_says_why_and_is_tried_again_after_the_back_off(world, signals):
+    clock = Clock()
+    inv = Investigator(InvestigationError("timeout", "The check took too long."), [draft()])
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(world, inv, clock)
+        await r.tick()
+        (finding,) = open_findings(world)
+        assert (finding["agent_state"], finding["diagnosis"]) == (
+            "failed",
+            "The agent couldn't look into this: The check took too long.",
+        )
+        clock.advance(minutes=15)
+        await r.tick()  # the failure text stays while it backs off
+        assert open_findings(world)[0]["diagnosis"] == FAILED + "The check took too long."
+        clock.advance(minutes=15)
+        await r.tick()
+
+    run(go())
+    assert len(inv.calls) == 2
+    assert open_findings(world)[0]["agent_state"] == "done"
+
+
+def test_an_unexpected_error_says_the_check_hit_a_problem(world, signals):
+    inv = Investigator(RuntimeError("a line from the container logs"))
+    signals.now = [RESTART]
+    run(runner(world, inv, Clock()).tick())
+    (finding,) = open_findings(world)
+    assert finding["diagnosis"] == "The agent couldn't look into this: The check hit a problem."
+    assert "container logs" not in finding["diagnosis"]
+
+
+def test_a_key_rejected_during_a_run_marks_its_finding_off(world, signals):
+    inv = Investigator(InvestigationError("key_rejected", "Your AI provider rejected the API key."))
+    signals.now = [RESTART, DB_MEM]
+    run(runner(world, inv, Clock()).tick())
+    states = {f["key"]: (f["agent_state"], f["diagnosis"]) for f in open_findings(world)}
+    assert states == {RESTART.key: ("off", AGENT_OFF), DB_MEM.key: ("waiting", WAITING)}
+    # The next tick sees the rejected key and says so on the other one too.
+    run(runner(world, inv, Clock(T0 + timedelta(seconds=15))).tick())
+    assert {f["diagnosis"] for f in open_findings(world)} == {AGENT_OFF}
+
+
+def test_an_unsupported_provider_marks_its_finding_off(world, signals):
+    inv = Investigator(InvestigationError("unsupported", "No structured answers."))
+    signals.now = [RESTART]
+    clock = Clock()
+
+    async def go():
+        r = runner(world, inv, clock)
+        await r.tick()
+        clock.advance(seconds=15)
+        await r.tick()
+
+    run(go())
+    (finding,) = open_findings(world)
+    assert (finding["agent_state"], finding["diagnosis"]) == ("off", AGENT_OFF)
+
+
+def test_when_the_daily_limit_is_reached_the_finding_says_so(world, signals):
+    def seed(c):
+        for i in range(20):
+            record_investigation(c, f"other:{i}", "watch", T0 - timedelta(hours=1), "nothing")
+
+    db(world, seed)
+    clock, inv = Clock(), Investigator([draft()])
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(world, inv, clock)
+        await r.tick()
+        (finding,) = open_findings(world)
+        assert (finding["agent_state"], finding["diagnosis"]) == ("waiting", CAPPED)
+        clock.advance(seconds=15)
+        await r.tick()
+        assert open_findings(world)[0]["diagnosis"] == CAPPED  # not flipped back
+        clock.advance(hours=23)  # the 20 fall out of the last 24 hours
+        await r.tick()
+
+    run(go())
+    assert len(inv.calls) == 1
+    assert open_findings(world)[0]["agent_state"] == "done"
+
+
+def test_with_investigations_switched_off_the_finding_says_so_and_is_looked_at_when_on(
+    world, signals
+):
+    set_watch(world, False)
+    clock, inv = Clock(), Investigator([draft()])
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(world, inv, clock)
+        await r.tick()
+        (finding,) = open_findings(world)
+        assert (finding["agent_state"], finding["diagnosis"]) == ("off", WATCH_OFF)
+        assert inv.calls == []
+        set_watch(world, True)
+        clock.advance(seconds=15)
+        await r.tick()
+
+    run(go())
+    assert len(inv.calls) == 1
+    assert open_findings(world)[0]["agent_state"] == "done"
+
+
+def test_the_agent_turned_off_and_on_again_updates_the_placeholder(world, signals):
+    save_config(world, active=False)
+    clock, inv = Clock(), Investigator([draft()])
+    inv.gate = asyncio.Event()
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(world, inv, clock)
+        await r.tick()
+        assert open_findings(world)[0]["diagnosis"] == AGENT_OFF
+        set_watch(world, False)  # the agent off wins over the switch
+        clock.advance(seconds=15)
+        await r.tick()
+        assert open_findings(world)[0]["diagnosis"] == AGENT_OFF
+        save_config(world, active=True)
+        clock.advance(seconds=15)
+        await r.tick()
+        assert open_findings(world)[0]["diagnosis"] == WATCH_OFF
+        set_watch(world, True)
+        clock.advance(seconds=15)
+        task = asyncio.create_task(r.tick())
+        while not inv.calls:
+            await asyncio.sleep(0.01)
+        finding = open_findings(world)[0]
+        assert (finding["agent_state"], finding["diagnosis"]) == ("waiting", WAITING)
+        inv.gate.set()
+        await task
+
+    run(go())
+    assert len(inv.calls) == 1
+    assert open_findings(world)[0]["agent_state"] == "done"
+
+
+def test_a_placeholder_finding_is_investigated_when_a_provider_is_saved(settings, db_path, signals):
+    db(settings, lambda c: listing(c, T0, obs("a", "web")))
+    set_check(settings, enabled=False)
+    clock, inv = Clock(), Investigator([draft()])
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(settings, inv, clock)
+        await r.tick()
+        assert open_findings(settings)[0]["diagnosis"] == AGENT_OFF
+        save_config(settings)
+        clock.advance(seconds=15)
+        await r.tick()
+
+    run(go())
+    assert len(inv.calls) == 1
+    (finding,) = open_findings(settings)
+    assert (finding["agent_state"], finding["title"]) == ("done", "The database is locked")
+
+
+def test_a_placeholder_finding_resolves_after_30_minutes_of_absence(settings, db_path, signals):
+    clock = Clock()
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(settings, Investigator([]), clock)
+        await r.tick()
+        signals.now = []
+        clock.advance(seconds=15)
+        await r.tick()
+        clock.advance(minutes=29)
+        await r.tick()
+        assert len(open_findings(settings)) == 1
+        clock.advance(minutes=1)
+        await r.tick()
+
+    run(go())
+    assert open_findings(settings) == []
+    assert rows(settings, "SELECT status, agent_state FROM findings") == [
+        {"status": "resolved", "agent_state": "off"}
+    ]
+
+
+def test_a_rule_firing_during_review_quiet_makes_no_finding_until_it_clears_and_returns(
+    settings, db_path, signals
+):
+    clock = Clock()
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(settings, Investigator([]), clock)
+        await r.tick()
+        (finding,) = open_findings(settings)
+        db(settings, lambda c: review(c, finding["id"], clock()))
+        for _ in range(30):  # firing all along, past 24 hours
+            clock.advance(hours=1)
+            await r.tick()
+            assert open_findings(settings) == []
+        signals.now = []
+        clock.advance(minutes=1)
+        await r.tick()
+        clock.advance(minutes=30)
+        await r.tick()
+        signals.now = [RESTART]
+        clock.advance(minutes=1)
+        await r.tick()
+
+    run(go())
+    assert [f["agent_state"] for f in open_findings(settings)] == ["off"]
+
+
+def test_the_daily_check_still_stores_scheduled_findings_beside_rule_ones(world, signals):
+    set_check(world, enabled=True, last_run_at=T0 - timedelta(hours=30), watch=False)
+    clock, inv = Clock(), Investigator([draft("db", evidence=(WEB_LINE,))])
+    signals.now = [RESTART]
+    run(runner(world, inv, clock).tick())
+    assert [c["focus"] for c in inv.calls] == [None]
+    assert [f["key"] for f in inv.calls[0]["open"]] == [RESTART.key]
+    assert {f["key"]: f["agent_state"] for f in open_findings(world)} == {
+        RESTART.key: "off",
+        "scheduled:db": "done",
+    }
+
+
+def test_an_open_rule_finding_is_investigated_after_a_restart_though_its_key_was_reviewed(
+    settings, db_path, signals
+):
+    db(settings, lambda c: listing(c, T0, obs("a", "web")))
+    set_check(settings, enabled=False)
+    clock = Clock()
+    signals.now = [RESTART]
+
+    async def first_process():
+        r = runner(settings, Investigator([]), clock)
+        await r.tick()
+        (finding,) = open_findings(settings)
+        db(settings, lambda c: review(c, finding["id"], clock()))
+        signals.now = []
+        clock.advance(hours=24)
+        await r.tick()
+        clock.advance(minutes=30)
+        await r.tick()
+        signals.now = [RESTART]  # it clears and returns after the quiet
+        clock.advance(minutes=1)
+        await r.tick()
+
+    run(first_process())
+    assert [f["agent_state"] for f in open_findings(settings)] == ["off"]
+
+    save_config(settings)
+    clock.advance(seconds=15)
+    inv = Investigator([draft()])
+    run(runner(settings, inv, clock).tick())  # a new process: nothing in memory
+    assert len(inv.calls) == 1
+    assert open_findings(settings)[0]["agent_state"] == "done"
+
+
+def test_a_focus_run_is_told_only_of_findings_the_agent_has_diagnosed(world, signals):
+    db(
+        world,
+        lambda c: findings_module.upsert_finding(
+            c, draft(subject="db"), key="scheduled:db", trigger="scheduled", now=T0
+        ),
+    )
+    clock, inv = Clock(), Investigator([])
+    signals.now = [RESTART, DB_MEM]  # both get placeholders before either run
+    run(runner(world, inv, clock).tick())
+    assert [[f["key"] for f in c["open"]] for c in inv.calls] == [
+        ["scheduled:db"],
+        ["scheduled:db"],
+    ]
+
+
+def test_a_finding_reviewed_while_its_run_goes_on_is_not_reopened(world, signals):
+    clock, inv = Clock(), Investigator([draft()])
+    inv.gate = asyncio.Event()
+    signals.now = [RESTART]
+
+    async def go():
+        r = runner(world, inv, clock)
+        task = asyncio.create_task(r.tick())
+        while not inv.calls:
+            await asyncio.sleep(0.01)
+        (finding,) = open_findings(world)
+        db(world, lambda c: review(c, finding["id"], clock()))
+        inv.gate.set()
+        await task
+
+    run(go())
+    assert open_findings(world) == []
+    assert rows(world, "SELECT status, agent_state, diagnosis FROM findings") == [
+        {
+            "status": "reviewed",
+            "agent_state": "off",
+            "diagnosis": "Reviewed before the agent looked into it.",
+        }
+    ]
+
+
+def test_a_flapping_signal_keeps_one_finding_and_is_looked_at_once_per_cooldown(world, signals):
+    """Firing 15 minutes out of every 50 for 5 hours: each return within 6 hours of the
+    last clear reopens the same finding, and the agent's answer is kept."""
+    clock, inv = Clock(), Investigator([draft()])
+
+    async def go():
+        r = runner(world, inv, clock)
+        for minute in range(5 * 60):
+            signals.now = [RESTART] if minute % 50 < 15 else []
+            await r.tick()
+            clock.advance(minutes=1)
+
+    run(go())
+    every = rows(world, "SELECT id, status, agent_state, diagnosis FROM findings")
+    assert len(every) == 1
+    assert (every[0]["agent_state"], every[0]["diagnosis"]) == ("done", "diagnosis")
+    assert len(inv.calls) == 1
+    assert outcomes(world) == [("restart_loop:web", "watch", "finding")]
+    f = full(world, every[0]["id"])
+    assert [e["text"] for e in f["evidence"]] == [
+        "Restarted 4 times in 12 min.",
+        "database is locked",
+    ]
+
+
+def test_a_flapping_signal_never_leaves_a_resolved_finding_waiting(world, signals):
+    """The agent is busy with the cap all day: every episode clears before it looks."""
+    clock, inv = Clock(), Investigator([draft()])
+    for i in range(20):
+        db(world, lambda c, i=i: record_investigation(c, f"k{i}", "watch", T0, "nothing"))
+
+    async def go():
+        r = runner(world, inv, clock)
+        for minute in range(5 * 60):
+            signals.now = [RESTART] if minute % 50 < 15 else []
+            await r.tick()
+            clock.advance(minutes=1)
+
+    run(go())  # the last episode ends at 4 h 25 min and has cleared by 4 h 55 min
+    assert inv.calls == []
+    (f,) = rows(world, "SELECT status, agent_state, diagnosis FROM findings")
+    assert (f["status"], f["agent_state"], f["diagnosis"]) == (
+        "resolved",
+        "off",
+        "It cleared before the agent looked into it.",
+    )
+
+
+def test_the_runner_gives_the_rules_its_start_time(world, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        rules, "evaluate", lambda conn, now, interval=15, **kw: seen.append(kw) or []
+    )
+    run(runner(world, Investigator([]), Clock()).tick())
+    assert seen and all(kw == {"started_at": T0} for kw in seen)

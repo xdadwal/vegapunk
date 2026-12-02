@@ -10,6 +10,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Added
 
+- Rules for a container that stopped with an error (exit code other than 0, 130, 137 or 143) and for a container whose health check reports unhealthy.
 - Fixes. A finding can carry a fix: a short summary and a prompt for an executor agent. Finding detail shows it (the prompt under "What the agent will be told", editable before you approve), with Approve, Reject and Stop, and "Propose a fix" when there is none. After you approve a container fix, the executor starts, stops or restarts that container (at most 15 actions, 20 reads and 10 minutes) and each action is shown as a step. Host and repository fixes can be proposed but not approved yet. Fixes need Docker `POST`, so they fail behind the socket proxy. Chat and investigations stay read-only. See SECURITY.md.
 - With a GitHub token saved, Settings lists the repositories it can read to pick from, with a Refresh button and "Other…" for any public repository. A token GitHub rejects is not saved.
 - The agent can read a container's linked GitHub repository: release notes, open issues, folders, files and (with a token) a code search, in chat and in investigations. It can reach only repositories you linked.
@@ -25,6 +26,8 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Changed
 
+- A finding appears as soon as a rule fires, even with no AI provider. The agent fills in its diagnosis afterwards, or the finding says why it couldn't (off, found no cause, or failed). Finding list and detail show this.
+- Reading a container's logs is capped at 1 MB of the newest output.
 - Creating the admin account now needs a setup token, which Vegapunk prints when it starts without an account (`docker logs vegapunk`). Before, whoever reached a new install first could create it.
 - The background watch is now called Investigation on screen. Switches and fields in Settings say what they do, and what they cost, in a line under each.
 - "Turn off AI" in Settings is now an "Enabled" switch. Switching it off pauses chat, the daily check and the background watch but keeps the provider's settings and key; before, turning AI off deleted them.

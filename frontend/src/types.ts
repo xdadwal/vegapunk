@@ -235,12 +235,16 @@ export type AiSettings = {
 
 export type FindingStatus = 'open' | 'resolved' | 'reviewed'
 
+/** Where the agent is on a finding: `done` once it has written a diagnosis. */
+export type AgentState = 'waiting' | 'done' | 'none' | 'failed' | 'off'
+
 export type FindingItem = {
   id: string
   key: string
   subject: string
   title: string
   status: FindingStatus
+  agent_state: AgentState
   trigger: 'scheduled' | 'watch'
   first_seen_at: string
   last_seen_at: string

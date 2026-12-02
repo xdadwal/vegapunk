@@ -207,6 +207,7 @@ export function findingItem(over: Partial<FindingItem> = {}): FindingItem {
     subject: 'web',
     title: 'web keeps restarting',
     status: 'open',
+    agent_state: 'done',
     trigger: 'watch',
     first_seen_at: '2026-11-26T15:00:00Z',
     last_seen_at: '2026-11-26T15:00:00Z',

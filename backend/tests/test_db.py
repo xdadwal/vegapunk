@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 17
+LATEST = 18
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -133,3 +133,18 @@ def test_0006_links_conversations_to_findings_on_a_database_at_0005(tmp_path):
     conn.execute("DELETE FROM findings WHERE id = ?", (fid,))
     row = conn.execute("SELECT * FROM conversations WHERE id = 'c1'").fetchone()
     assert row is not None and row["finding_id"] is None
+
+
+def test_migration_18_keeps_existing_findings_done(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    for number, sql in _migration_files():
+        if number <= 17:
+            conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;")
+    conn.execute(
+        "INSERT INTO findings (key, subject, title, diagnosis, suggested_fix, status, trigger, "
+        "first_seen_at, last_seen_at) VALUES ('k','s','t','d','f','open','watch','a','b')"
+    )
+    conn.commit()
+    assert migrate(conn) == 18
+    assert conn.execute("SELECT agent_state FROM findings").fetchone()[0] == "done"
+    assert conn.execute("SELECT exit_code FROM containers LIMIT 1").fetchone() is None

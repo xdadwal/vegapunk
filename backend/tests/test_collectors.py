@@ -274,3 +274,14 @@ def test_oom_kill_and_exit_marker_are_carried():
     assert (a.oom_killed, a.exit_marker) == (True, "2026-01-02T03:04:05.5Z")
     assert (b.oom_killed, b.exit_marker) == (False, None)
     assert (c.oom_killed, c.exit_marker) == (False, None)
+
+
+def test_exit_code_is_carried_only_for_containers_that_exited():
+    dead = attrs("a", "web", state="exited")
+    dead["State"].update({"ExitCode": 137, "FinishedAt": "2026-01-02T03:04:05Z"})
+    never = attrs("b", "db")
+    never["State"].update({"ExitCode": 0, "FinishedAt": "0001-01-01T00:00:00Z"})
+    plain = attrs("c", "x")
+    docker = FakeDocker([dead, never, plain], {"b": stats(1, 1), "c": stats(1, 1)})
+    a, b, c = split(DockerCollector(docker).collect(NOW))[1][0].items
+    assert (a.exit_code, b.exit_code, c.exit_code) == (137, None, None)

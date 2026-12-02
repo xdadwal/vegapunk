@@ -145,6 +145,24 @@ describe('Finding detail', () => {
     expect(screen.queryByRole('button', { name: 'Mark as reviewed' })).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['waiting', 'Agent: looking into it'],
+    ['off', 'Agent: not run'],
+    ['failed', "Agent: couldn't look"],
+    ['none', 'Agent: found no cause'],
+  ] as const)('says %s under the diagnosis', async (agent_state, label) => {
+    page({ 'GET /findings/f1': { body: findingDetail({ agent_state }) } })
+    renderApp('/findings/f1')
+    expect(await screen.findByText(label)).toBeInTheDocument()
+  })
+
+  it('says nothing about the agent once it has a diagnosis', async () => {
+    page({ 'GET /findings/f1': { body: findingDetail({ agent_state: 'done' }) } })
+    renderApp('/findings/f1')
+    await screen.findByRole('heading', { name: 'Diagnosis' })
+    expect(screen.queryByText(/^Agent: /)).not.toBeInTheDocument()
+  })
+
   it('has the Ask link with the right href', async () => {
     page({ 'GET /findings/f1': { body: findingDetail() } })
     renderApp('/findings/f1')

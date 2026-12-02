@@ -72,6 +72,7 @@ def test_list_filters_and_counts(api):
     item = next(i for i in body["items"] if i["key"] == "b")
     assert item["trigger"] == "watch" and item["first_seen_at"].endswith("Z")
     assert "diagnosis" not in item
+    assert item["agent_state"] == "done"
     assert [i["key"] for i in api.get("/api/findings?status=reviewed").json()["items"]] == ["a"]
     assert [i["key"] for i in api.get("/api/findings?q=DISK").json()["items"]] == ["b"]
     assert api.get("/api/findings?status=bogus").status_code == 422
@@ -147,6 +148,7 @@ def test_detail_has_evidence(api):
         {"source": "metric", "text": "cpu 99", "at": None},
     ]
     assert body["status"] == "open" and body["reviewed_at"] is None
+    assert body["agent_state"] == "done"
 
 
 @pytest.mark.parametrize("fid", ["999", "abc", "0", "-1", "1.5", "99999999999999999999"])

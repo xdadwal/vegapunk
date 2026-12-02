@@ -13,6 +13,7 @@ import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
 import { Select } from '../components/Select'
 import { Spinner } from '../components/Spinner'
+import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
 import { formatClockSafe, formatHour } from '../format'
 import type { FindingChecks, FindingItem, FindingList, FindingStatus, Status } from '../types'
@@ -60,6 +61,7 @@ function FindingRow({ finding }: { finding: FindingItem }) {
       </div>
       <div className="vp-service-status" role="cell">
         <StatusBadge status={badge.status} label={badge.label} />
+        <AgentStateNote state={finding.agent_state} />
       </div>
     </div>
   )

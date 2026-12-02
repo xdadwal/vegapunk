@@ -1,13 +1,14 @@
 import docker.errors
 import pytest
 
-from vegapunk.host.docker import DockerError, DockerHost
+from vegapunk.host.docker import MAX_LOG_BYTES, DockerError, DockerHost
 
 
 class FakeContainer:
     def __init__(self, calls, attrs=None, stats=None, missing=False, logs=b""):
         self.attrs = attrs or {}
         self._calls, self._stats, self._missing, self._logs = calls, stats or {}, missing, logs
+        self._streams = []
 
     def stats(self, **kwargs):
         self._calls.append(("stats", kwargs))
@@ -19,7 +20,24 @@ class FakeContainer:
         self._calls.append(("logs", kwargs))
         if self._missing:
             raise docker.errors.NotFound("gone")
-        return self._logs
+        stream = FakeStream([self._logs] if isinstance(self._logs, bytes) else self._logs)
+        self._streams.append(stream)
+        return stream
+
+
+class FakeStream:
+    def __init__(self, chunks):
+        self._it = iter(chunks)
+        self.closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._it)
+
+    def close(self):
+        self.closed = True
 
 
 class FakeContainers:
@@ -195,7 +213,14 @@ def test_container_logs_asks_for_timestamps_both_streams_and_the_tail():
     host.container_logs("a", 50)
     assert (
         "logs",
-        {"tail": 50, "timestamps": True, "stdout": True, "stderr": True},
+        {
+            "tail": 50,
+            "timestamps": True,
+            "stdout": True,
+            "stderr": True,
+            "stream": True,
+            "follow": False,
+        },
     ) in client.calls
 
 
@@ -218,3 +243,27 @@ def test_container_logs_of_a_vanished_container_is_none():
 def test_container_logs_failure_is_a_docker_error():
     with pytest.raises(DockerError):
         DockerHost("unix:///x", client=Broken(RuntimeError("boom"))).container_logs("a", 10)
+
+
+def test_container_logs_keeps_the_newest_megabyte_from_a_whole_line():
+    line = b"2026-12-02T00:00:00Z " + b"x" * 78 + b"\n"  # 100 bytes
+    chunks = [line * 1000 for _ in range(50)]  # 5 MB in 100 KB chunks
+    chunks[-1] = chunks[-1][:-100] + b"2026-12-02T00:00:00Z the very last line\n"
+    host, _ = _logs_host(chunks)
+    lines = host.container_logs("a", 100000)
+    assert lines[-1].endswith("the very last line")
+    assert all(ln.startswith("2026-12-02T") for ln in lines)
+    total = sum(len(ln) + 1 for ln in lines)
+    assert 900_000 < total <= MAX_LOG_BYTES
+
+
+def test_container_logs_with_one_huge_line_never_raises():
+    host, _ = _logs_host([b"y" * 1_000_000 for _ in range(3)])
+    assert host.container_logs("a", 10) == []
+
+
+def test_container_logs_closes_the_stream():
+    host, client = _logs_host([b"a\n", b"b\n"])
+    assert host.container_logs("a", 10) == ["a", "b"]
+    # the fake container is the one in the client
+    assert client.containers._items[0]._streams[-1].closed
