@@ -59,6 +59,10 @@ PROBLEM = "The check hit a problem."
 WAITING = "The agent will look into this shortly."  # waiting
 AGENT_OFF = "The agent is off or has no AI provider, so nothing has looked into this yet."  # off
 WATCH_OFF = "Investigations are switched off in Settings, so nothing has looked into this yet."
+CAP_OFF = (  # off, while `investigations.daily_cap` is 0
+    "The daily limit of investigations is set to 0 in Settings, so nothing has looked into "
+    "this yet."
+)
 FOUND_NOTHING = "The agent looked into this and found no cause."  # none
 FAILED = "The agent couldn't look into this: "  # failed, + the investigation's error message
 
@@ -151,6 +155,7 @@ class Runner:
         self._watch_error: str | None = None
         self._unsupported_for: str | None = None  # the provider settings' updated_at
         self._skipped: str | None = None
+        self._run_options: Options | None = None  # the options of the run in progress
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -260,6 +265,8 @@ class Runner:
             state, text = "off", AGENT_OFF
         elif not seen.watch_enabled:
             state, text = "off", WATCH_OFF
+        elif opts.investigations.daily_cap == 0:
+            state, text = "off", CAP_OFF
         else:
             state, text = "waiting", WAITING
         new: dict[str, tuple[str, FindingDraft, str]] = {}
@@ -292,19 +299,20 @@ class Runner:
             return
         async with self._lock:
             ran = False
-            for signal in seen.signals if seen.watch_enabled else ():
+            watching = seen.watch_enabled and opts.investigations.daily_cap > 0
+            for signal in seen.signals if watching else ():
                 if seen.agent.get(signal.key, ("",))[0] in SETTLED:
                     continue
                 fresh = await self._db(lambda c, s=signal, r=ran: self._still_due(c, s, r, opts))
                 if fresh is None:
                     continue
                 ran = True
-                if not await self._run(config, fresh):
+                if not await self._run(config, fresh, opts):
                     return  # the provider cannot be used: stop until it changes
             # Read again under the lock: a "run now" may have finished since the tick began.
             check = await self._db(findings.load_check_state)
             if self._check_due(check, self._clock()):
-                await self._run(config, None)
+                await self._run(config, None, opts)
 
     def _still_due(
         self, conn: sqlite3.Connection, signal: Signal, recheck: bool, opts: Options
@@ -402,12 +410,19 @@ class Runner:
         return first <= mark <= now and check.last_run_at < mark
 
     # ---- one investigation
-    async def _run(self, config: AiConfig, focus: Signal | None) -> bool:
+    async def _run(
+        self, config: AiConfig, focus: Signal | None, opts: Options | None = None
+    ) -> bool:
         """Run one investigation and store what it found. False when the provider turned
-        out to be unusable (rejected key, no structured answers)."""
+        out to be unusable (rejected key, no structured answers). `opts` are the tick's
+        options; None (a check run now) reads the settings file."""
         key, trigger = (focus.key, "watch") if focus else (CHECK_KEY, "scheduled")
         now = self._clock()
-        review_quiet = current_options(self._options).investigations.review_quiet
+        opts = opts if opts is not None else current_options(self._options)
+        review_quiet = opts.investigations.review_quiet
+        # For `_investigate`, whose signature is the investigator's; runs hold the lock, so
+        # only one is ever set.
+        self._run_options = opts
 
         def begin(conn):
             if focus is None:
@@ -526,7 +541,8 @@ class Runner:
             self._unsupported_for = updated_at
             self._skipped = "unsupported"
 
-    async def _factory(self, config: AiConfig):
+    async def _factory(self, config: AiConfig, opts: Options | None = None):
+        """The check's agent factory, with `opts` (None reads the settings file)."""
         host = await self._db(Operator._host_facts)
         return investigation_agent_factory(
             config=config,
@@ -536,7 +552,7 @@ class Runner:
             host=host,
             make_agent=self._make_agent,
             repos=self._repos,
-            options=current_options(self._options),
+            options=opts if opts is not None else current_options(self._options),
         )
 
     async def _investigate(
@@ -546,7 +562,7 @@ class Runner:
         open_findings: list[dict],
         subjects: Collection[str],
     ) -> list[FindingDraft]:
-        factory = await self._factory(config)
+        factory = await self._factory(config, self._run_options)
         return await investigate(
             factory, focus=focus, open_findings=open_findings, subjects=subjects
         )
@@ -612,7 +628,7 @@ class Runner:
         finding = await self._db(wanted)
         if finding is None:
             return  # it closed, or got a fix, since it was asked for
-        draft = await propose_fix(await self._factory(config), finding)
+        draft = await propose_fix(await self._factory(config, None), finding)
         if draft is None:
             return
         done = self._clock()

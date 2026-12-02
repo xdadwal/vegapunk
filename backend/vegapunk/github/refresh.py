@@ -87,11 +87,14 @@ class Refresher:
             self._task.cancel()
             await asyncio.wait([self._task])
 
+    def _check(self, now: datetime) -> int:
+        # In the worker thread: reading the settings file may stat or read it.
+        return check_due(*self._args, now, current_options(self._options))
+
     async def _loop(self) -> None:
         while True:
             try:
-                opts = current_options(self._options)
-                await asyncio.to_thread(check_due, *self._args, datetime.now(UTC), opts)
+                await asyncio.to_thread(self._check, datetime.now(UTC))
             except Exception:
                 log.exception("Checking linked repositories failed")
             await asyncio.sleep(TICK_SECONDS)

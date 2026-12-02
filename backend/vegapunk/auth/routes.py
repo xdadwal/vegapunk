@@ -44,9 +44,13 @@ def session_token(
     return token
 
 
-def require_admin(conn: Db, token: Annotated[str | None, Depends(session_token)]) -> Admin:
+def require_admin(
+    conn: Db, request: Request, token: Annotated[str | None, Depends(session_token)]
+) -> Admin:
     admin = admin_store.get_admin(conn)
-    if admin is None or not token or not sessions.session_is_valid(conn, token, _now()):
+    if admin is None or not token:
+        raise HTTPException(401, "Not signed in.")
+    if not sessions.session_is_valid(conn, token, _now(), app_options(request.app)):
         raise HTTPException(401, "Not signed in.")
     return admin
 

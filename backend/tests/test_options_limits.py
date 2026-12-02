@@ -85,16 +85,6 @@ def test_a_daily_cap_of_one_holds_back_the_second_signal(world, signals):
     assert len(inv.calls) == 1
 
 
-def test_a_daily_cap_of_zero_still_raises_the_finding_but_never_investigates(world, signals):
-    inv = Investigator([])
-    signals.now = [RESTART]
-    store = FixedOptions({"investigations.daily_cap": 0})
-    asyncio.run(runner(world, inv, Clock(), options=store).tick())
-    assert inv.calls == []
-    (finding,) = open_findings(world)
-    assert (finding["agent_state"], finding["diagnosis"]) == ("waiting", capped(0))
-
-
 def test_the_cooldown_comes_from_the_options(world, signals):
     clock, inv = Clock(), Investigator([])
     signals.now = [RESTART]
@@ -462,3 +452,109 @@ def test_the_session_lifetime_sets_the_cookie_and_the_expiry(admin_client, conn)
 def test_the_default_session_lifetime_is_thirty_days(admin_client):
     r = admin_client.post("/api/auth/sign-in", json=CREDENTIALS)
     assert f"max-age={30 * 86400}" in r.headers["set-cookie"].lower()
+
+
+# ---- fix round 1
+def test_a_tick_uses_one_set_of_options_even_if_the_file_changes_mid_tick(
+    world, signals, monkeypatch
+):
+    from vegapunk.watch import runner as runner_module
+
+    used = []
+
+    async def fake_investigate(factory, **kw):
+        used.append(factory.options)
+        return []
+
+    monkeypatch.setattr(runner_module, "investigate", fake_investigate)
+    signals.now = [RESTART]
+    store = FixedOptions({"checks.max_steps": 3})
+    r = runner_module.Runner(world, None, b"k" * 44, T0, clock=Clock(), start=False, options=store)
+    monkeypatch.setattr(
+        runner_module, "_provider", lambda c, k: runner_module._Provider(object(), None, None)
+    )
+    original = r._still_due
+
+    def still_due(*args):
+        fresh = original(*args)
+        store.options = opts(checks__max_steps=7)  # the file changes before the run
+        return fresh
+
+    r._still_due = still_due
+    asyncio.run(r.tick())
+    assert [o.checks.max_steps for o in used] == [3]
+
+
+def test_a_daily_cap_of_zero_says_investigations_are_off(world, signals):
+    inv = Investigator([])
+    signals.now = [RESTART]
+    store = FixedOptions({"investigations.daily_cap": 0})
+    clock = Clock()
+    r = runner(world, inv, clock, options=store)
+    asyncio.run(r.tick())
+    assert inv.calls == []
+    (finding,) = open_findings(world)
+    assert (finding["agent_state"], finding["diagnosis"]) == (
+        "off",
+        "The daily limit of investigations is set to 0 in Settings, so nothing has looked "
+        "into this yet.",
+    )
+    # Raised again: the finding is waiting, then investigated.
+    store.options = opts(investigations__daily_cap=20)
+    clock.advance(seconds=15)
+    asyncio.run(r.tick())
+    assert len(inv.calls) == 1
+
+
+def test_a_shorter_session_lifetime_ends_existing_sign_ins(admin_client, conn):
+    assert admin_client.post("/api/auth/sign-in", json=CREDENTIALS).status_code == 204
+    assert admin_client.get("/api/me").status_code == 200
+    old = (datetime.now(UTC) - timedelta(days=10)).isoformat()
+    conn.execute("UPDATE sessions SET created_at = ?", (old,))
+    conn.commit()
+    assert admin_client.get("/api/me").status_code == 200  # 30 days by default
+    admin_client.app.state.options = FixedOptions({"sign_in.session_lifetime": timedelta(days=1)})
+    assert admin_client.get("/api/me").status_code == 401
+
+
+def test_session_validity_takes_the_lifetime(conn):
+    from vegapunk.auth.sessions import create_session, session_is_valid
+
+    t = datetime(2026, 1, 1, tzinfo=UTC)
+    token = create_session(conn, t)
+    later = t + timedelta(days=10)
+    assert session_is_valid(conn, token, later)
+    assert not session_is_valid(
+        conn, token, later, opts(sign_in__session_lifetime=timedelta(days=1))
+    )
+
+
+def test_the_refresher_reads_the_options_in_its_worker_thread(settings, monkeypatch):
+    import threading
+
+    from vegapunk.github import refresh
+
+    seen = []
+
+    class Store:
+        def current(self):
+            seen.append(threading.current_thread() is threading.main_thread())
+            return Options.defaults()
+
+    def fake_check_due(*args):
+        seen.append(("checked", args[-1] == Options.defaults()))
+        return 0
+
+    monkeypatch.setattr(refresh, "check_due", fake_check_due)
+
+    async def go():
+        r = refresh.Refresher(settings.db_path, b"k", lambda t: None, options=Store())
+        r.start()
+        for _ in range(100):
+            if len(seen) >= 2:
+                break
+            await asyncio.sleep(0.01)
+        await r.stop()
+
+    asyncio.run(go())
+    assert seen[:2] == [False, ("checked", True)]

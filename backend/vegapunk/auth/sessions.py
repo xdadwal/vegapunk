@@ -30,13 +30,20 @@ def create_session(conn: sqlite3.Connection, now: datetime, options: Options | N
     return token
 
 
-def session_is_valid(conn: sqlite3.Connection, token: str, now: datetime) -> bool:
+def session_is_valid(
+    conn: sqlite3.Connection, token: str, now: datetime, options: Options | None = None
+) -> bool:
+    """Valid until its stored expiry, and only while it is younger than the current session
+    lifetime, so shortening the lifetime ends older sign-ins at once."""
     row = conn.execute(
-        "SELECT token_hash, expires_at FROM sessions WHERE token_hash = ?", (_digest(token),)
+        "SELECT token_hash, created_at, expires_at FROM sessions WHERE token_hash = ?",
+        (_digest(token),),
     ).fetchone()
     if row is None or not hmac.compare_digest(row["token_hash"], _digest(token)):
         return False
-    return datetime.fromisoformat(row["expires_at"]) > now
+    lifetime = _limits(options).session_lifetime
+    created = datetime.fromisoformat(row["created_at"])
+    return datetime.fromisoformat(row["expires_at"]) > now and created + lifetime > now
 
 
 def delete_session(conn: sqlite3.Connection, token: str) -> None:
