@@ -1,4 +1,4 @@
-import { Bot, FilterX, History as HistoryIcon, Trash2 } from 'lucide-react'
+import { Bot, History as HistoryIcon, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 
@@ -12,7 +12,7 @@ import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
-import { formatDayTime, zoneLabel } from '../format'
+import { formatDayTime, zoneLabel, errorText } from '../format'
 import type { Conversation } from '../types'
 import { usePolling } from '../usePolling'
 import './history.css'
@@ -87,7 +87,7 @@ export default function History() {
           title="Couldn't load conversations"
           action={<Button onClick={() => void list.reload()}>Try again</Button>}
         >
-          {list.error?.detail} Your conversations are not affected.
+          {errorText(list.error?.detail, 'Your conversations are not affected.')}
         </EmptyState>
       </div>
     )
@@ -117,6 +117,7 @@ export default function History() {
       ) : (
         <>
           <FilterBar
+            resetLabel="Reset search"
             active={query !== ''}
             onReset={() => setQuery('')}
             status={<FilterCount shown={shown.length} total={all.length} />}
@@ -131,17 +132,7 @@ export default function History() {
             />
           </FilterBar>
           {shown.length === 0 ? (
-            <EmptyState
-              kind="no-results"
-              compact
-              title={`No conversations match “${text}”`}
-              action={
-                <Button onClick={() => setQuery('')}>
-                  <Icon icon={FilterX} />
-                  Reset
-                </Button>
-              }
-            />
+            <EmptyState kind="no-results" compact title={`No conversations match “${text}”`} />
           ) : (
             <ul className="vp-list" aria-label="Conversations">
               {shown.map((c) => (

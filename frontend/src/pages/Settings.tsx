@@ -15,7 +15,7 @@ import { Skeleton } from '../components/Skeleton'
 import { Switch } from '../components/Switch'
 import { Tabs } from '../components/Tabs'
 import { useDisplay } from '../display-context'
-import { formatClock, halfHours, zoneLabel } from '../format'
+import { formatClock, halfHours, zoneLabel, errorText } from '../format'
 import type { AiSettings, CheckSettings } from '../types'
 import { usePolling } from '../usePolling'
 import './overview.css'
@@ -213,7 +213,7 @@ export default function Settings() {
           title="Couldn't load settings"
           action={<Button onClick={() => void reload()}>Try again</Button>}
         >
-          {error?.detail} Your saved settings are not affected.
+          {errorText(error?.detail, 'Your saved settings are not affected.')}
         </EmptyState>
       )}
     </div>

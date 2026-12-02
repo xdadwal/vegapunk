@@ -191,7 +191,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const unsaved = text !== fix.prompt
   const base = `/fixes/${fix.id}`
   const where = fix.kind === 'host' ? 'the host' : fix.target_name
-  const report = fix.report && <p className="finding-text">{fix.report}</p>
+  const report = fix.report && <p className="vp-alert-text">{fix.report}</p>
 
   return (
     <div className="fix-panel">

@@ -28,6 +28,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Changed
 
+- The interface follows the Vegapunk design system: fixes use an approval card with their steps in a log, stopping a fix asks first, results show as notifications, thresholds in Settings → Limits are sliders, pages show placeholders while they load, lists have a filter bar with Reset, and wording follows the brand book (for example Try again, Remove API key, and the Prompts tabs This host and Fix proposals).
 - The host instructions moved from Settings > AI provider to the Prompts page as "About this host"; an existing value is copied over on upgrade.
 - A single tool call in a fix may now take 80 seconds by default (`fixes.tool_time_limit`), raised if needed to cover the Docker stop timeout.
 - A finding appears as soon as a rule fires, even with no AI provider. The agent fills in its diagnosis afterwards, or the finding says why it couldn't (off, found no cause, or failed). Finding list and detail show this.

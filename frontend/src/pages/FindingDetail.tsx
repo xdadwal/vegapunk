@@ -14,7 +14,7 @@ import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
 import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
-import { formatClockSafe, zoneLabel } from '../format'
+import { formatClockSafe, zoneLabel, errorText } from '../format'
 import type { FindingDetail as Detail, FindingStatus, Status } from '../types'
 import { usePolling } from '../usePolling'
 import './findings.css'
@@ -88,7 +88,7 @@ export default function FindingDetail() {
           title="Couldn't load this finding"
           action={<Button onClick={() => void reload()}>Try again</Button>}
         >
-          {error.detail} The finding and its fix are not affected.
+          {errorText(error.detail, 'The finding and its fix are not affected.')}
         </EmptyState>
       </div>
     )

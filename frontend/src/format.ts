@@ -164,3 +164,9 @@ export function halfHours(): { hour: number; minute: number; label: string }[] {
 export function formatClockSafe(iso: string): string {
   return Number.isNaN(new Date(iso).getTime()) ? iso : formatClock(iso)
 }
+
+/** An error's detail, then a sentence saying what is not affected: no leading space, one full stop between. */
+export function errorText(detail: string | undefined, rest: string): string {
+  const d = detail?.trim()
+  return d ? `${/[.!?…]$/.test(d) ? d : `${d}.`} ${rest}` : rest
+}

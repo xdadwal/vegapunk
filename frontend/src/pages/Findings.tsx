@@ -1,4 +1,4 @@
-import { Check, FilterX } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
@@ -8,7 +8,6 @@ import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
-import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
@@ -17,7 +16,7 @@ import { Skeleton } from '../components/Skeleton'
 import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
 import { useToast } from '../components/toast-context'
-import { formatClockSafe, formatHour } from '../format'
+import { formatClockSafe, formatHour, errorText } from '../format'
 import type { FindingChecks, FindingItem, FindingList, FindingStatus, Status } from '../types'
 import { usePolling } from '../usePolling'
 import './findings.css'
@@ -123,7 +122,7 @@ export default function Findings() {
           title="Couldn't load findings"
           action={<Button onClick={() => void list.reload()}>Try again</Button>}
         >
-          {list.error?.detail} Checks and investigations keep running.
+          {errorText(list.error?.detail, 'Checks and investigations keep running.')}
         </EmptyState>
       </div>
     )
@@ -196,6 +195,7 @@ export default function Findings() {
       ) : (
         <>
           <FilterBar
+            resetLabel="Reset search and filters"
             active={query !== '' || status !== 'any'}
             onReset={reset}
             status={<FilterCount shown={shown.length} total={items.length} />}
@@ -222,17 +222,7 @@ export default function Findings() {
             />
           </FilterBar>
           {shown.length === 0 ? (
-            <EmptyState
-              kind="no-results"
-              compact
-              title="No findings match"
-              action={
-                <Button onClick={reset}>
-                  <Icon icon={FilterX} />
-                  Reset
-                </Button>
-              }
-            />
+            <EmptyState kind="no-results" compact title="No findings match" />
           ) : (
             <>
               <div className="vp-list" role="table" aria-label="Findings">

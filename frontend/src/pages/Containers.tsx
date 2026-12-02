@@ -1,4 +1,4 @@
-import { Boxes, FilterX } from 'lucide-react'
+import { Boxes } from 'lucide-react'
 import { useState } from 'react'
 
 import { Alert } from '../components/Alert'
@@ -6,11 +6,11 @@ import { Button } from '../components/Button'
 import { ContainerRow } from '../components/ContainerRow'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
-import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Select } from '../components/Select'
 import { Skeleton } from '../components/Skeleton'
+import { errorText } from '../format'
 import type { ContainerItem, Host, Status } from '../types'
 import { usePolling } from '../usePolling'
 import { CaptureAlerts } from './CaptureAlerts'
@@ -48,7 +48,7 @@ export default function Containers() {
           title="Couldn't load containers"
           action={<Button onClick={() => void list.reload()}>Try again</Button>}
         >
-          {list.error?.detail} Your containers are not affected.
+          {errorText(list.error?.detail, 'Your containers are not affected.')}
         </EmptyState>
       </div>
     )
@@ -96,6 +96,7 @@ export default function Containers() {
       ) : (
         <>
           <FilterBar
+            resetLabel="Reset search and filters"
             active={query !== '' || status !== 'any'}
             onReset={reset}
             status={<FilterCount shown={shown.length} total={items.length} />}
@@ -121,12 +122,6 @@ export default function Containers() {
               kind="no-results"
               compact
               title={text ? `No containers match “${text}”` : 'No containers match'}
-              action={
-                <Button onClick={reset}>
-                  <Icon icon={FilterX} />
-                  Reset
-                </Button>
-              }
             />
           ) : (
             <div className="vp-list" role="table" aria-label="Containers">

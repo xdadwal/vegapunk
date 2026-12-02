@@ -4,6 +4,7 @@ import { AiProviderForm } from '../components/AiProviderForm'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { Skeleton } from '../components/Skeleton'
+import { errorText } from '../format'
 import type { AiSettings } from '../types'
 import { usePolling } from '../usePolling'
 import './auth.css'
@@ -32,7 +33,7 @@ export default function SetupAi() {
             title="Couldn't load settings"
             action={<Button onClick={() => void reload()}>Try again</Button>}
           >
-            {error?.detail} Your saved settings are not affected.
+            {errorText(error?.detail, 'Your saved settings are not affected.')}
           </EmptyState>
         ) : (
           <div className="vp-card auth-form">

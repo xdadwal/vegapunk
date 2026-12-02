@@ -9,7 +9,7 @@ import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
 import { Stat } from '../components/Stat'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
-import { formatAgo, formatBytes, formatUptime, percentValue as percent } from '../format'
+import { formatAgo, formatBytes, formatUptime, percentValue as percent, errorText } from '../format'
 import type { FindingList, Host, HostMetrics } from '../types'
 import { usePolling } from '../usePolling'
 import { CaptureAlerts } from './CaptureAlerts'
@@ -75,7 +75,7 @@ export default function Overview() {
           title="Couldn't load the overview"
           action={<Button onClick={() => void host.reload()}>Try again</Button>}
         >
-          {host.error?.detail} Capture keeps running, and your containers are not affected.
+          {errorText(host.error?.detail, 'Capture keeps running, and your containers are not affected.')}
         </EmptyState>
       </div>
     )

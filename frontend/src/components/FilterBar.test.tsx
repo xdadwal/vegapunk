@@ -21,6 +21,15 @@ function Harness() {
 }
 
 describe('FilterBar', () => {
+  it('takes its own accessible name for Reset', () => {
+    render(
+      <FilterBar active onReset={() => {}} resetLabel="Reset search">
+        <input aria-label="q" />
+      </FilterBar>,
+    )
+    expect(screen.getByRole('button', { name: 'Reset search' })).toBeEnabled()
+  })
+
   it('keeps Reset visible but disabled until something is filtered', async () => {
     render(<Harness />)
     const reset = screen.getByRole('button', { name: 'Reset search, filters and selection' })

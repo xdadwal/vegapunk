@@ -15,11 +15,20 @@ type Props = {
   onReset: () => void
   /** After Reset: how much the filters hide, such as a FilterCount. */
   status?: ReactNode
+  /** The Reset button's accessible name. */
+  resetLabel?: string
   className?: string
 }
 
 /** The search and filters above a list, with one Reset that clears them all. */
-export function FilterBar({ children, active, onReset, status, className }: Props) {
+export function FilterBar({
+  children,
+  active,
+  onReset,
+  status,
+  resetLabel = 'Reset search, filters and selection',
+  className,
+}: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const refocus = useRef(false)
 
@@ -42,13 +51,7 @@ export function FilterBar({ children, active, onReset, status, className }: Prop
   return (
     <div ref={ref} className={cx('vp-filterbar', className)}>
       {children}
-      <Button
-        variant="ghost"
-        className="vp-filterbar-reset"
-        disabled={!active}
-        aria-label="Reset search, filters and selection"
-        onClick={reset}
-      >
+      <Button variant="ghost" className="vp-filterbar-reset" disabled={!active} aria-label={resetLabel} onClick={reset}>
         <Icon icon={FilterX} />
         Reset
       </Button>

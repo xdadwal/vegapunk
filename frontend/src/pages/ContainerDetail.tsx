@@ -16,7 +16,7 @@ import { StatusBadge } from '../components/StatusBadge'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
 import { RANGES } from '../ranges'
 import type { RangeId } from '../ranges'
-import { formatAgo, formatBytes, formatDayTime, formatUptime, percentValue, zoneLabel } from '../format'
+import { formatAgo, formatBytes, formatDayTime, formatUptime, percentValue, zoneLabel, errorText } from '../format'
 import type { ContainerDetail as Detail } from '../types'
 import { usePolling } from '../usePolling'
 import './overview.css'
@@ -57,7 +57,7 @@ export default function ContainerDetail() {
           title="Couldn't load this container"
           action={<Button onClick={() => void reload()}>Try again</Button>}
         >
-          {error.detail} The container itself is not affected.
+          {errorText(error.detail, 'The container itself is not affected.')}
         </EmptyState>
       </div>
     )

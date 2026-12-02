@@ -29,6 +29,7 @@ import {
   formatUptime,
   percentValue,
   zoneLabel,
+  errorText,
 } from '../format'
 import { RANGES } from '../ranges'
 import type { RangeId } from '../ranges'
@@ -222,7 +223,7 @@ export default function HostPage() {
           title="Couldn't load the host"
           action={<Button onClick={() => void host.reload()}>Try again</Button>}
         >
-          {host.error?.detail} Capture keeps running, and your containers are not affected.
+          {errorText(host.error?.detail, 'Capture keeps running, and your containers are not affected.')}
         </EmptyState>
       </div>
     )

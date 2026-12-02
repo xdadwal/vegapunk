@@ -131,7 +131,7 @@ describe('Containers', () => {
     const user = userEvent.setup()
     await screen.findByText('3 Docker containers · 1 running')
     const names = () => screen.queryAllByRole('row').map((r) => within(r).getByRole('link').textContent)
-    const barReset = screen.getByRole('button', { name: 'Reset search, filters and selection' })
+    const barReset = screen.getByRole('button', { name: 'Reset search and filters' })
     expect(barReset).toBeDisabled()
 
     await user.type(screen.getByLabelText('Search containers'), 'REDIS')
@@ -148,7 +148,8 @@ describe('Containers', () => {
 
     await user.type(screen.getByLabelText('Search containers'), 'zzz')
     expect(screen.getByText('No containers match “zzz”')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
+    await user.click(barReset)
     expect(names()).toEqual(['db', 'cache', 'web'])
     expect(screen.getByLabelText('Status')).toHaveValue('any')
     expect(barReset).toBeDisabled()
