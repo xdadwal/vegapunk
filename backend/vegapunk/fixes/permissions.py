@@ -1,0 +1,32 @@
+"""The agent's permission level: how much it may do without the administrator's approval.
+
+One row in `agent_settings` (migration 0021). `observe_only`: fixes are proposed and read,
+never approved. `ask_first`: every fix waits for approval. `auto_fix`: a container fix that
+only starts or restarts runs on its own; everything else still asks.
+"""
+
+import sqlite3
+from typing import Literal
+
+from vegapunk.db import transaction
+
+Level = Literal["observe_only", "ask_first", "auto_fix"]
+LEVELS: tuple[Level, ...] = ("observe_only", "ask_first", "auto_fix")
+DEFAULT: Level = "ask_first"
+
+
+def load_level(conn: sqlite3.Connection) -> Level:
+    row = conn.execute("SELECT permission_level FROM agent_settings WHERE id = 1").fetchone()
+    level = row["permission_level"] if row else None
+    return level if level in LEVELS else DEFAULT
+
+
+def save_level(conn: sqlite3.Connection, level: Level) -> None:
+    if level not in LEVELS:
+        raise ValueError(f"Unknown permission level: {level!r}")
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO agent_settings (id, permission_level) VALUES (1, ?) "
+            "ON CONFLICT (id) DO UPDATE SET permission_level = excluded.permission_level",
+            (level,),
+        )

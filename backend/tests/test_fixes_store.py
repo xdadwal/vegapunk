@@ -196,3 +196,49 @@ def test_reviewing_a_closed_finding_touches_no_fix(conn):
     resolve(conn, "a", LATER)
     assert not review(conn, f, LATER)
     assert store.get(conn, fix)["report"] == "Closed: the finding was resolved."
+
+
+def test_new_fix_columns_start_empty(conn):
+    fix = store.get(conn, propose(conn, finding(conn)))
+    assert fix["verification"] == "not_applicable" and fix["verified_at"] is None
+    assert fix["approved_by"] is None and fix["rollback_container"] is None
+
+
+def test_set_verification_records_when_it_settled(conn):
+    fid = propose(conn, finding(conn))
+    assert store.set_verification(conn, fid, "pending", NOW)
+    assert store.get(conn, fid)["verified_at"] is None
+    assert store.set_verification(conn, fid, "not_verified", NOW)
+    fix = store.get(conn, fid)
+    assert fix["verification"] == "not_verified" and fix["verified_at"] == "2026-12-01T12:00:00Z"
+    assert store.set_verification(conn, fid, "verified", NOW)
+    assert store.get(conn, fid)["verification"] == "verified"
+    assert not store.set_verification(conn, 999, "verified", NOW)
+    with pytest.raises(ValueError):
+        store.set_verification(conn, fid, "maybe", NOW)
+
+
+def test_set_approved_by_and_rollback_container(conn):
+    fid = propose(conn, finding(conn))
+    assert store.set_approved_by(conn, fid, "auto-fix")
+    assert store.get(conn, fid)["approved_by"] == "auto-fix"
+    with pytest.raises(ValueError):
+        store.set_approved_by(conn, fid, "someone")
+    assert store.set_rollback_container(conn, fid, "web.vegapunk-rollback-1")
+    assert store.get(conn, fid)["rollback_container"] == "web.vegapunk-rollback-1"
+    assert store.set_rollback_container(conn, fid, None)
+    assert store.get(conn, fid)["rollback_container"] is None
+    assert not store.set_approved_by(conn, 999, "you")
+    assert not store.set_rollback_container(conn, 999, None)
+
+
+def test_a_docker_fix_can_be_stored(conn):
+    fid = store.propose(
+        conn,
+        finding(conn),
+        FixDraft("docker", "Clean up", "Remove dangling images."),
+        target_id=None,
+        target_name="Docker",
+        now=NOW,
+    )
+    assert store.get(conn, fid)["kind"] == "docker"

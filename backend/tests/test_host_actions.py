@@ -46,7 +46,13 @@ class FakeClient:
 
 
 def test_public_methods_are_pinned():
-    assert {n for n in dir(ContainerActions) if not n.startswith("_")} == {"run", "own_id"}
+    assert {n for n in dir(ContainerActions) if not n.startswith("_")} == {
+        "run",
+        "own_id",
+        "rollback",
+        "discard_rollback",
+        "docker_cleanup",
+    }
 
 
 @pytest.mark.parametrize(

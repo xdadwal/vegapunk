@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 20
+LATEST = 21
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -206,3 +206,77 @@ def test_migration_20_adds_agent_runs_and_prices_to_an_old_database(tmp_path):
         "agent_runs_fix",
         "agent_runs_conversation",
     } <= indexes
+
+
+def _fix(conn, finding_id, status, decided_at=None):
+    return conn.execute(
+        "INSERT INTO fixes (finding_id, finding_title, kind, target_id, target_name, summary, "
+        "prompt, prompt_edited, status, report, created_at, decided_at) "
+        "VALUES (?, 't', 'container', 'cid', 'web', 's', 'p', 1, ?, 'r', 'c', ?)",
+        (finding_id, status, decided_at),
+    ).lastrowid
+
+
+def test_migration_21_rebuilds_fixes_keeping_fixes_steps_and_run_links(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 20)
+    finding = _finding(conn)
+    done = _fix(conn, finding, "done", "d")
+    rejected = _fix(conn, finding, "rejected", "d")
+    second = _finding(conn, "k2")
+    proposed = _fix(conn, second, "proposed")
+    for position in (1, 2):
+        conn.execute(
+            "INSERT INTO fix_steps (fix_id, position, at, tool, input, output, ok) "
+            "VALUES (?, ?, 'a', 'container_action', 'restart', 'Restarted.', 1)",
+            (done, position),
+        )
+    run = conn.execute(
+        "INSERT INTO agent_runs (kind, fix_id, model, started_at) VALUES ('fix', ?, 'm', 's')",
+        (done,),
+    ).lastrowid
+    conn.commit()
+    before = [dict(r) for r in conn.execute("SELECT * FROM fixes ORDER BY id")]
+
+    assert migrate(conn) == LATEST
+
+    after = [dict(r) for r in conn.execute("SELECT * FROM fixes ORDER BY id")]
+    assert [{k: r[k] for k in before[0]} for r in after] == before
+    assert {r["id"]: r["approved_by"] for r in after} == {
+        done: "you",
+        rejected: None,
+        proposed: None,
+    }
+    assert {r["verification"] for r in after} == {"not_applicable"}
+    assert {(r["verified_at"], r["rollback_container"]) for r in after} == {(None, None)}
+    steps = conn.execute("SELECT fix_id, position FROM fix_steps ORDER BY position").fetchall()
+    assert [tuple(s) for s in steps] == [(done, 1), (done, 2)]
+    assert conn.execute("SELECT fix_id FROM agent_runs WHERE id = ?", (run,)).fetchone()[0] == done
+    temp = conn.execute("SELECT name FROM sqlite_temp_master WHERE type='table'").fetchall()
+    assert temp == []
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+    # The rebuilt table keeps its rules: one live fix per finding, the steps cascade.
+    with pytest.raises(sqlite3.IntegrityError):
+        _fix(conn, second, "approved")
+    conn.execute("UPDATE fixes SET kind = 'docker' WHERE id = ?", (rejected,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE fixes SET kind = 'other' WHERE id = ?", (rejected,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE fixes SET verification = 'maybe' WHERE id = ?", (rejected,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE fixes SET approved_by = 'someone' WHERE id = ?", (rejected,))
+    conn.execute("DELETE FROM fixes WHERE id = ?", (done,))
+    assert conn.execute("SELECT count(*) FROM fix_steps").fetchone()[0] == 0
+    assert conn.execute("SELECT fix_id FROM agent_runs").fetchone()[0] is None
+
+
+def test_migration_21_adds_the_permission_level(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    assert migrate(conn) == LATEST
+    rows = [dict(r) for r in conn.execute("SELECT * FROM agent_settings")]
+    assert rows == [{"id": 1, "permission_level": "ask_first"}]
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE agent_settings SET permission_level = 'anything'")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO agent_settings (id) VALUES (2)")

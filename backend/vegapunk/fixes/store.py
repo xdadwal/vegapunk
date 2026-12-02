@@ -10,7 +10,11 @@ from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.db import transaction
 from vegapunk.timefmt import z
 
-Kind = Literal["container", "host", "repository"]
+Kind = Literal["container", "host", "repository", "docker"]
+Verification = Literal["pending", "verified", "not_verified", "not_applicable"]
+ApprovedBy = Literal["you", "auto-fix"]
+VERIFICATIONS = ("pending", "verified", "not_verified", "not_applicable")
+APPROVERS = ("you", "auto-fix")
 LIVE = ("proposed", "approved", "running")
 
 MAX_SUMMARY = 400
@@ -24,7 +28,8 @@ INTERRUPTED = "Interrupted: Vegapunk restarted while this fix ran."
 _LIVE_SQL = "('proposed', 'approved', 'running')"
 _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
-    "prompt_edited, status, report, created_at, decided_at, started_at, finished_at"
+    "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
+    "verification, verified_at, approved_by, rollback_container"
 )
 
 
@@ -199,6 +204,37 @@ def finish(
             "WHERE id = ? AND status IN ('approved', 'running')",
             (status, _cut(report, MAX_REPORT), z(now), fix_id),
         )
+        return cur.rowcount == 1
+
+
+def set_verification(
+    conn: sqlite3.Connection, fix_id: int, verification: Verification, now: datetime
+) -> bool:
+    """Record whether the fix held. `verified_at` is when it was settled: set for verified
+    and not verified, cleared for pending and not applicable."""
+    if verification not in VERIFICATIONS:
+        raise ValueError(f"Unknown verification: {verification!r}")
+    settled = z(now) if verification in ("verified", "not_verified") else None
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET verification = ?, verified_at = ? WHERE id = ?",
+            (verification, settled, fix_id),
+        )
+        return cur.rowcount == 1
+
+
+def set_approved_by(conn: sqlite3.Connection, fix_id: int, approved_by: ApprovedBy) -> bool:
+    if approved_by not in APPROVERS:
+        raise ValueError(f"Unknown approver: {approved_by!r}")
+    with transaction(conn):
+        cur = conn.execute("UPDATE fixes SET approved_by = ? WHERE id = ?", (approved_by, fix_id))
+        return cur.rowcount == 1
+
+
+def set_rollback_container(conn: sqlite3.Connection, fix_id: int, name: str | None) -> bool:
+    """The stopped copy an update kept for rollback, by Docker name; None once it is gone."""
+    with transaction(conn):
+        cur = conn.execute("UPDATE fixes SET rollback_container = ? WHERE id = ?", (name, fix_id))
         return cur.rowcount == 1
 
 
