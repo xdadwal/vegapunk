@@ -13,6 +13,8 @@ from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.capture.ingest import ingest
 from vegapunk.capture.rollup import prune, rollup
 from vegapunk.db import connect, transaction
+from vegapunk.options import OptionStore, capture_interval
+from vegapunk.options import current as current_options
 
 log = logging.getLogger(__name__)
 
@@ -29,14 +31,15 @@ class Scheduler:
         self,
         db_path: Path,
         collectors: Sequence[Collector],
-        interval: int,
         clock: Callable[[], datetime] = _utcnow,
         host_id: int = LOCAL_HOST_ID,
+        options: OptionStore | None = None,
     ) -> None:
         self._db_path = db_path
         self._host_id = host_id  # the host these collectors read
         self._collectors = tuple(collectors)
-        self._interval = interval
+        # The settings file: the interval and the retention are read at each cycle.
+        self._options = options
         self._clock = clock
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -91,7 +94,7 @@ class Scheduler:
             if stored:
                 rollup(conn, now)
             if self._last_prune is None or now - self._last_prune >= PRUNE_EVERY:
-                prune(conn, now)
+                prune(conn, now, current_options(self._options))
                 self._last_prune = now
         except Exception:
             log.exception("Capture maintenance failed")
@@ -114,8 +117,9 @@ class Scheduler:
             started = time.monotonic()
             self.run_once()
             # Measured from the start of the cycle: a slow one shortens the wait and the
-            # next never overlaps it.
-            if self._stop.wait(max(0.0, self._interval - (time.monotonic() - started))):
+            # next never overlaps it. Read each cycle, so a changed interval applies at once.
+            interval = capture_interval(current_options(self._options))
+            if self._stop.wait(max(0.0, interval - (time.monotonic() - started))):
                 return
 
     def start(self) -> None:

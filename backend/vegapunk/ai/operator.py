@@ -50,7 +50,7 @@ from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
-from vegapunk.options import Options, OptionStore, current
+from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.watch.findings import get_finding
 
 log = logging.getLogger(__name__)
@@ -625,7 +625,7 @@ class Operator:
                     tools=build_tools(
                         self._settings.db_path,
                         self._docker,
-                        interval=self._settings.capture_interval,
+                        interval=capture_interval(opts),
                         started_at=self._started_at,
                         host_mounted=self._settings.host_root is not None,
                         repos=self._repos,

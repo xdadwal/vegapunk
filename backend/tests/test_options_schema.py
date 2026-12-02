@@ -68,60 +68,13 @@ def test_every_option_has_the_expected_default():
     assert {o.name: o.default for o in OPTIONS} == EXPECTED
 
 
-def test_defaults_match_the_constants_in_the_code():
-    # The agent's limits (chat, checks, fixes, titles, tools) are read from the options, and
-    # their defaults are pinned by EXPECTED; these still have constants of their own.
-    from vegapunk.auth import sessions
-    from vegapunk.capture import rollup
+def test_the_capture_interval_default_matches_the_environment_default():
+    # Every limit is read from the options now, and EXPECTED pins its default; only the
+    # environment variable's own default (checked at startup) is kept apart.
     from vegapunk.config import Settings
-    from vegapunk.github import refresh
-    from vegapunk.watch import rules, runner
 
-    o = Options.defaults()
-    s = timedelta(seconds=1)
-    i = o.investigations
-    assert (i.cooldown, i.backoff, i.daily_cap) == (
-        runner.COOLDOWN,
-        runner.BACKOFF,
-        runner.DAILY_CAP,
-    )
-    assert (i.clear_after, i.review_quiet) == (runner.CLEAR_AFTER, runner.REVIEW_QUIET)
-    r = o.rules
-    assert (r.restarts, r.restart_window, r.high_percent) == (
-        rules.RESTARTS,
-        rules.RESTART_WINDOW,
-        rules.HIGH,
-    )
-    assert (r.sustain, r.coverage, r.disk_high_percent) == (
-        rules.SUSTAIN,
-        rules.COVERAGE,
-        rules.DISK_HIGH,
-    )
-    assert (r.disk_horizon, r.disk_trend_window, r.disk_min_history) == (
-        rules.DISK_HORIZON,
-        rules.DISK_TREND_WINDOW,
-        rules.DISK_MIN_HISTORY,
-    )
-    assert (r.disk_min_slope, r.disk_min_r2) == (rules.DISK_MIN_SLOPE, rules.DISK_MIN_R2)
-    assert set(r.clean_exit_codes) == rules.CLEAN_EXITS
-    c = o.capture
-    assert c.interval / s == Settings.__dataclass_fields__["capture_interval"].default
-    assert (c.raw_keep / s, c.rollup_keep / s, c.restart_keep / s) == (
-        rollup.RAW_KEEP,
-        rollup.ROLLUP_KEEP,
-        rollup.RESTART_KEEP,
-    )
-    assert (c.investigation_keep / s, c.finding_keep / s, c.fix_keep / s) == (
-        rollup.INVESTIGATION_KEEP,
-        rollup.FINDING_KEEP,
-        rollup.FIX_KEEP,
-    )
-    assert (o.github.refresh_every, o.github.per_tick) == (refresh.REFRESH_EVERY, refresh.PER_TICK)
-    assert (o.sign_in.session_lifetime, o.sign_in.max_failures, o.sign_in.lockout) == (
-        sessions.SESSION_LIFETIME,
-        sessions.MAX_FAILURES,
-        sessions.LOCKOUT,
-    )
+    interval = Options.defaults().capture.interval
+    assert interval == timedelta(seconds=Settings.__dataclass_fields__["capture_interval"].default)
 
 
 def test_every_option_has_a_hint_and_sane_bounds():

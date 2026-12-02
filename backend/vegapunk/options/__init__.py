@@ -10,6 +10,18 @@ def current(store: OptionStore | None) -> Options:
     return store.current() if store is not None else Options.defaults()
 
 
+def app_options(app) -> Options:
+    """The options in effect now for a request: the app's store (made at startup) or the
+    defaults before it exists."""
+    return current(getattr(app.state, "options", None))
+
+
+def capture_interval(options: Options) -> int:
+    """The capture interval in whole seconds: how often the host is read, and what every
+    "is this fresh?" and "how many samples to expect" is measured against."""
+    return int(options.capture.interval.total_seconds())
+
+
 __all__ = [
     "OPTIONS",
     "BrokenFile",
@@ -17,5 +29,7 @@ __all__ = [
     "OptionStore",
     "Options",
     "StaleFile",
+    "app_options",
+    "capture_interval",
     "current",
 ]

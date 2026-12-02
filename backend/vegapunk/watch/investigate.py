@@ -49,7 +49,7 @@ from vegapunk.config import Settings
 from vegapunk.fixes.store import MAX_PROMPT, MAX_SUMMARY, FixDraft, Kind
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
-from vegapunk.options import Options
+from vegapunk.options import Options, capture_interval
 from vegapunk.timefmt import z
 from vegapunk.watch.findings import (
     MAX_DIAGNOSIS,
@@ -156,7 +156,7 @@ class InvestigationAgentFactory:
             tools=build_tools(
                 self.settings.db_path,
                 self.docker,
-                interval=self.settings.capture_interval,
+                interval=capture_interval(self.options),
                 started_at=self.started_at,
                 host_mounted=self.settings.host_root is not None,
                 repos=self.repos,

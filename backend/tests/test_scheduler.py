@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.agent_helpers import FixedOptions
 from vegapunk.app import create_app
 from vegapunk.capture.records import (
     ContainerList,
@@ -36,6 +37,9 @@ class Fake:
         return result
 
 
+ONE_SECOND = FixedOptions({"capture.interval": timedelta(seconds=1)})
+
+
 def status(db_path):
     conn = connect(db_path)
     try:
@@ -62,7 +66,7 @@ def wait_for(predicate, timeout=5.0):
 
 
 def scheduler(db_path, *collectors, clock=lambda: T0):
-    return Scheduler(db_path, collectors, interval=15, clock=clock)
+    return Scheduler(db_path, collectors, clock=clock)
 
 
 def test_a_cycle_ingests_every_collector_and_records_success(db_path):
@@ -148,7 +152,7 @@ def test_a_collector_raising_anything_does_not_escape(db_path):
 
 def test_thread_runs_cycles_and_stops_promptly(db_path):
     fake = Fake("host", [SAMPLE])
-    s = Scheduler(db_path, [fake], interval=1)
+    s = Scheduler(db_path, [fake], options=ONE_SECOND)
     s.start()
     assert wait_for(lambda: fake.calls >= 2)
     started = time.monotonic()
@@ -170,7 +174,7 @@ def test_a_slow_cycle_never_overlaps_the_next(db_path):
         running[0] -= 1
         return [SAMPLE]
 
-    s = Scheduler(db_path, [Fake("host", slow)], interval=1)
+    s = Scheduler(db_path, [Fake("host", slow)], options=ONE_SECOND)
     s.start()
     time.sleep(1.6)
     s.stop()
@@ -191,10 +195,9 @@ def test_app_starts_and_stops_the_scheduler(tmp_path):
         static_dir=None,
         secure_cookies=False,
         capture=True,
-        capture_interval=1,
     )
     collectors = [Fake("host", [SAMPLE]), Fake("docker", [LISTING])]
-    with TestClient(create_app(settings, collectors=collectors)):
+    with TestClient(create_app(settings, collectors=collectors, options=ONE_SECOND)):
         assert wait_for(lambda: collectors[0].calls >= 1 and collectors[1].calls >= 1)
         assert "vegapunk-capture" in {t.name for t in threading.enumerate()}
     assert "vegapunk-capture" not in {t.name for t in threading.enumerate()}
@@ -207,11 +210,10 @@ def test_docker_down_at_startup_still_serves(tmp_path: Path):
         static_dir=None,
         secure_cookies=False,
         capture=True,
-        capture_interval=1,
         docker_url="unix:///nonexistent.sock",
         disk_path=tmp_path,
     )
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings, options=ONE_SECOND)) as client:
         assert client.get("/api/health").status_code == 200
         assert wait_for(lambda: "docker" in status(settings.db_path))
     row = status(settings.db_path)["docker"]

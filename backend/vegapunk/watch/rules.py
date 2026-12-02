@@ -6,24 +6,15 @@ and the runner decides whether to investigate.
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import Literal
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 from vegapunk.capture.hosts import LOCAL_HOST_ID
+from vegapunk.options import Options
 from vegapunk.watch.findings import used_markers
 
-RESTARTS = 3
-RESTART_WINDOW = timedelta(minutes=15)
-HIGH = 90  # percent, for CPU and memory
-SUSTAIN = timedelta(minutes=10)
-COVERAGE = 0.8  # share of the expected samples that must be present
+# The thresholds are `rules.*` in the settings file, passed in by the runner each tick.
 MAX_GAP_INTERVALS = 2  # largest allowed gap between samples, in capture intervals
-DISK_HIGH = 90  # percent used
-DISK_HORIZON = timedelta(hours=24)
-DISK_TREND_WINDOW = timedelta(hours=6)
-DISK_MIN_HISTORY = timedelta(hours=2)
-DISK_MIN_SLOPE = 0.5  # percentage points an hour
-DISK_MIN_R2 = 0.8
 ROLLUP_RES = 300
 
 Rule = Literal[
@@ -74,20 +65,27 @@ def evaluate(
     now: datetime,
     interval: int = 15,
     started_at: datetime | None = None,
+    options: Options | None = None,
 ) -> list[Signal]:
     """The signals firing now. `started_at` is when this process started: an exit after it
-    counts for `container_down` even before the container's first capture."""
+    counts for `container_down` even before the container's first capture. `options` gives
+    the thresholds (the defaults when None); `interval` is the capture interval in seconds."""
+    r = (options or Options.defaults()).rules
     ts = int(now.timestamp())
     signals: list[Signal] = []
-    signals += _restart_loops(conn, ts)
+    signals += _restart_loops(conn, ts, r)
     signals += _oom_kills(conn)
-    signals += _containers_down(conn, now, interval, started_at)
+    signals += _containers_down(conn, now, interval, started_at, r)
     signals += _containers_unhealthy(conn)
-    signals += _host_sustained(conn, ts, interval)
-    signals += _container_memory(conn, ts, interval)
+    signals += _host_sustained(conn, ts, interval, r)
+    signals += _container_memory(conn, ts, interval, r)
     # One storage finding for the host: the measured disk first, else its fullest filesystem.
-    signals += _disk(conn, ts) or _filesystems(conn, ts, interval)
+    signals += _disk(conn, ts, r) or _filesystems(conn, ts, interval, r)
     return signals
+
+
+def _minutes(span) -> str:
+    return f"{max(1, round(span.total_seconds() / 60))} min"
 
 
 def _current_containers(conn: sqlite3.Connection) -> list[sqlite3.Row]:
@@ -102,8 +100,8 @@ def _current_containers(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return list(latest.values())
 
 
-def _restart_loops(conn: sqlite3.Connection, now: int) -> list[Signal]:
-    since = now - int(RESTART_WINDOW.total_seconds())
+def _restart_loops(conn: sqlite3.Connection, now: int, r: Any) -> list[Signal]:
+    since = now - int(r.restart_window.total_seconds())
     out = []
     for c in _current_containers(conn):
         rows = conn.execute(
@@ -111,8 +109,8 @@ def _restart_loops(conn: sqlite3.Connection, now: int) -> list[Signal]:
             "WHERE container_id = ? AND ts >= ? AND ts <= ? ORDER BY ts",
             (c["id"], since, now),
         ).fetchall()
-        n = sum(max(0, r["restart_count"] - r["previous_count"]) for r in rows)
-        if n >= RESTARTS:
+        n = sum(max(0, w["restart_count"] - w["previous_count"]) for w in rows)
+        if n >= r.restarts:
             minutes = max(1, round((now - rows[0]["ts"]) / 60))
             out.append(_signal("restart_loop", c["name"], f"Restarted {n} times in {minutes} min."))
     return out
@@ -131,9 +129,6 @@ def _oom_kills(conn: sqlite3.Connection) -> list[Signal]:
                 )
             )
     return out
-
-
-CLEAN_EXITS = {0, 130, 137, 143}  # clean, Ctrl-C, killed, stopped
 
 
 def _finished_at(marker: str | None) -> datetime | None:
@@ -159,15 +154,20 @@ def _when(at: datetime, now: datetime) -> str:
 
 
 def _containers_down(
-    conn: sqlite3.Connection, now: datetime, interval: int, started_at: datetime | None
+    conn: sqlite3.Connection,
+    now: datetime,
+    interval: int,
+    started_at: datetime | None,
+    r: Any,
 ) -> list[Signal]:
+    clean = set(r.clean_exit_codes)  # by default: clean, Ctrl-C, killed, stopped
     out = []
     for c in _current_containers(conn):
         # exit_code keeps the previous exit while running, so only read it once stopped.
         if c["state"] not in ("exited", "dead"):
             continue
         code = c["exit_code"]
-        if code is None or code in CLEAN_EXITS:
+        if code is None or code in clean:
             continue
         at = _finished_at(c["exit_marker"])
         if at is None or (now - at).total_seconds() < 2 * interval:
@@ -205,14 +205,17 @@ def active_oom_keys(conn: sqlite3.Connection) -> set[str]:
     return {f"oom_kill:{c['name']}" for c in _current_containers(conn) if c["oom_killed"]}
 
 
-def _sustained(samples: list[tuple[int, float | None]], now: int, interval: int) -> float | None:
-    """The latest value if every sample over the last SUSTAIN is at least HIGH, with enough
-    coverage and no large gap; otherwise None. `samples` are (ts, percent), oldest first."""
-    start = now - int(SUSTAIN.total_seconds())
+def _sustained(
+    samples: list[tuple[int, float | None]], now: int, interval: int, r: Any
+) -> float | None:
+    """The latest value if every sample over the last `sustain` is at least `high_percent`,
+    with enough coverage and no large gap; otherwise None. `samples` are (ts, percent), oldest
+    first."""
+    start = now - int(r.sustain.total_seconds())
     window = [(t, v) for t, v in samples if start <= t <= now]
-    if len(window) < COVERAGE * (SUSTAIN.total_seconds() / interval):
+    if len(window) < r.coverage * (r.sustain.total_seconds() / interval):
         return None
-    if any(v is None or v < HIGH for _, v in window):
+    if any(v is None or v < r.high_percent for _, v in window):
         return None
     max_gap = MAX_GAP_INTERVALS * interval
     edges = [start] + [t for t, _ in window] + [now]
@@ -227,25 +230,28 @@ def _pct(used: int | None, total: int | None) -> float | None:
     return used * 100 / total
 
 
-def _host_sustained(conn: sqlite3.Connection, now: int, interval: int) -> list[Signal]:
-    since = now - int(SUSTAIN.total_seconds())
+def _host_sustained(conn: sqlite3.Connection, now: int, interval: int, r: Any) -> list[Signal]:
+    since = now - int(r.sustain.total_seconds())
     rows = conn.execute(
         "SELECT ts, cpu_pct, mem_used, mem_total FROM host_metrics "
         "WHERE host_id = ? AND res = 0 AND ts >= ? AND ts <= ? ORDER BY ts",
         (LOCAL_HOST_ID, since, now),
     ).fetchall()
     out = []
-    cpu = _sustained([(r["ts"], r["cpu_pct"]) for r in rows], now, interval)
+    span = _minutes(r.sustain)
+    cpu = _sustained([(w["ts"], w["cpu_pct"]) for w in rows], now, interval, r)
     if cpu is not None:
-        out.append(_signal("high_cpu", "host", f"CPU at {cpu:.0f}% for 10 min."))
-    mem = _sustained([(r["ts"], _pct(r["mem_used"], r["mem_total"])) for r in rows], now, interval)
+        out.append(_signal("high_cpu", "host", f"CPU at {cpu:.0f}% for {span}."))
+    mem = _sustained(
+        [(w["ts"], _pct(w["mem_used"], w["mem_total"])) for w in rows], now, interval, r
+    )
     if mem is not None:
-        out.append(_signal("high_memory", "host", f"Memory at {mem:.0f}% for 10 min."))
+        out.append(_signal("high_memory", "host", f"Memory at {mem:.0f}% for {span}."))
     return out
 
 
-def _container_memory(conn: sqlite3.Connection, now: int, interval: int) -> list[Signal]:
-    since = now - int(SUSTAIN.total_seconds())
+def _container_memory(conn: sqlite3.Connection, now: int, interval: int, r: Any) -> list[Signal]:
+    since = now - int(r.sustain.total_seconds())
     out = []
     for c in _current_containers(conn):
         if c["state"] != "running":
@@ -258,7 +264,7 @@ def _container_memory(conn: sqlite3.Connection, now: int, interval: int) -> list
         if not rows or not rows[-1]["mem_limit"]:
             continue
         mem = _sustained(
-            [(r["ts"], _pct(r["mem_used"], r["mem_limit"])) for r in rows], now, interval
+            [(w["ts"], _pct(w["mem_used"], w["mem_limit"])) for w in rows], now, interval, r
         )
         if mem is not None:
             limit = rows[-1]["mem_limit"] // (1024 * 1024)
@@ -266,14 +272,14 @@ def _container_memory(conn: sqlite3.Connection, now: int, interval: int) -> list
                 _signal(
                     "high_memory",
                     c["name"],
-                    f"Memory at {mem:.0f}% of its {limit} MiB limit for 10 min.",
+                    f"Memory at {mem:.0f}% of its {limit} MiB limit for {_minutes(r.sustain)}.",
                 )
             )
     return out
 
 
-def _filesystems(conn: sqlite3.Connection, now: int, interval: int) -> list[Signal]:
-    """A real filesystem of the host at DISK_HIGH or more, from its newest readings. Only
+def _filesystems(conn: sqlite3.Connection, now: int, interval: int, r: Any) -> list[Signal]:
+    """A real filesystem of the host at `disk_high_percent` or more, from its newest readings. Only
     recent readings count, so a filesystem that is no longer captured stops firing."""
     newest = conn.execute(
         "SELECT MAX(ts) FROM host_series WHERE host_id = ? AND metric = 'fs_pct' AND res = 0 "
@@ -285,13 +291,14 @@ def _filesystems(conn: sqlite3.Connection, now: int, interval: int) -> list[Sign
     full = conn.execute(
         "SELECT instance, value FROM host_series WHERE host_id = ? AND metric = 'fs_pct' "
         "AND res = 0 AND ts = ? AND value >= ? ORDER BY value DESC, instance",
-        (LOCAL_HOST_ID, newest, DISK_HIGH),
+        (LOCAL_HOST_ID, newest, r.disk_high_percent),
     ).fetchall()
     if not full:
         return []
     worst = full[0]
     more = len(full) - 1
-    others = f" {more} more {'is' if more == 1 else 'are'} at {DISK_HIGH}% or more." if more else ""
+    verb = "is" if more == 1 else "are"
+    others = f" {more} more {verb} at {r.disk_high_percent}% or more." if more else ""
     return [
         _signal(
             "disk_filling",
@@ -301,7 +308,7 @@ def _filesystems(conn: sqlite3.Connection, now: int, interval: int) -> list[Sign
     ]
 
 
-def _disk(conn: sqlite3.Connection, now: int) -> list[Signal]:
+def _disk(conn: sqlite3.Connection, now: int, r: Any) -> list[Signal]:
     latest = conn.execute(
         "SELECT disk_used, disk_total FROM host_metrics WHERE host_id = ? AND res = 0 "
         "AND ts <= ? AND disk_used IS NOT NULL AND disk_total > 0 ORDER BY ts DESC LIMIT 1",
@@ -309,17 +316,17 @@ def _disk(conn: sqlite3.Connection, now: int) -> list[Signal]:
     ).fetchone()
     if latest:
         pct = latest["disk_used"] * 100 / latest["disk_total"]
-        if pct >= DISK_HIGH:
+        if pct >= r.disk_high_percent:
             return [_signal("disk_filling", "host", f"Storage at {pct:.0f}% used.")]
     rows = conn.execute(
         "SELECT ts, disk_used, disk_total FROM host_metrics WHERE host_id = ? AND res = ? "
         "AND ts >= ? AND ts <= ? AND disk_used IS NOT NULL AND disk_total > 0 ORDER BY ts",
-        (LOCAL_HOST_ID, ROLLUP_RES, now - int(DISK_TREND_WINDOW.total_seconds()), now),
+        (LOCAL_HOST_ID, ROLLUP_RES, now - int(r.disk_trend_window.total_seconds()), now),
     ).fetchall()
-    if len(rows) < 2 or rows[-1]["ts"] - rows[0]["ts"] < DISK_MIN_HISTORY.total_seconds():
+    if len(rows) < 2 or rows[-1]["ts"] - rows[0]["ts"] < r.disk_min_history.total_seconds():
         return []
-    xs = [(r["ts"] - now) / 3600 for r in rows]  # hours relative to now
-    ys = [r["disk_used"] * 100 / r["disk_total"] for r in rows]
+    xs = [(w["ts"] - now) / 3600 for w in rows]  # hours relative to now
+    ys = [w["disk_used"] * 100 / w["disk_total"] for w in rows]
     n = len(xs)
     mx, my = sum(xs) / n, sum(ys) / n
     sxx = sum((x - mx) ** 2 for x in xs)
@@ -328,11 +335,11 @@ def _disk(conn: sqlite3.Connection, now: int) -> list[Signal]:
     if sxx == 0 or syy == 0:
         return []
     slope = sxy / sxx
-    if slope < DISK_MIN_SLOPE - 1e-9 or sxy * sxy / (sxx * syy) < DISK_MIN_R2:
+    if slope < r.disk_min_slope - 1e-9 or sxy * sxy / (sxx * syy) < r.disk_min_r2:
         return []
     current = my - slope * mx  # the fitted line at now (x = 0)
     hours = (100 - current) / slope
-    if hours > DISK_HORIZON.total_seconds() / 3600:
+    if hours > r.disk_horizon.total_seconds() / 3600:
         return []
     return [
         _signal(

@@ -16,16 +16,22 @@ from vegapunk.api.payloads import (
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.capture.hosts import clean_name, host_by_key, rename_host
+from vegapunk.options import app_options, capture_interval
 
 router = APIRouter(prefix="/api")
 Admin_ = Annotated[Admin, Depends(require_admin)]
+
+
+def _interval(request: Request) -> int:
+    """The capture interval now, from the settings file: what "stale" is measured against."""
+    return capture_interval(app_options(request.app))
 
 
 @router.get("/host")
 def host(conn: Db, request: Request, _: Admin_) -> dict:
     return host_payload(
         conn,
-        interval=request.app.state.settings.capture_interval,
+        interval=_interval(request),
         started_at=request.app.state.started_at,
         now=utcnow(),
     )
@@ -33,9 +39,7 @@ def host(conn: Db, request: Request, _: Admin_) -> dict:
 
 @router.get("/host/metrics")
 def host_metrics(conn: Db, request: Request, _: Admin_, range: Range = "1h") -> dict:
-    return host_metrics_payload(
-        conn, range_=range, interval=request.app.state.settings.capture_interval
-    )
+    return host_metrics_payload(conn, range_=range, interval=_interval(request))
 
 
 # ---- by host. `/api/host` above is the host Vegapunk runs on; these name the host, so the
@@ -55,7 +59,7 @@ def hosts(conn: Db, _: Admin_) -> dict:
 def _one_host(conn, request: Request, host_id: int) -> dict:
     payload = host_payload(
         conn,
-        interval=request.app.state.settings.capture_interval,
+        interval=_interval(request),
         started_at=request.app.state.started_at,
         now=utcnow(),
         host_id=host_id,
@@ -92,7 +96,7 @@ def one_host_metrics(key: str, conn: Db, request: Request, _: Admin_, range: Ran
     return host_metrics_payload(
         conn,
         range_=range,
-        interval=request.app.state.settings.capture_interval,
+        interval=_interval(request),
         host_id=_host_id(conn, key),
     )
 
@@ -122,7 +126,7 @@ def one_host_detail(key: str, conn: Db, request: Request, _: Admin_) -> dict:
     settings = request.app.state.settings
     return host_detail_payload(
         conn,
-        interval=settings.capture_interval,
+        interval=_interval(request),
         now=utcnow(),
         configured=settings.host_root is not None,
         host_id=_host_id(conn, key),
@@ -137,6 +141,6 @@ def one_host_series(
         conn,
         metric=metric,
         range_=range,
-        interval=request.app.state.settings.capture_interval,
+        interval=_interval(request),
         host_id=_host_id(conn, key),
     )

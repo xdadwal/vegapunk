@@ -106,7 +106,7 @@ def create_app(
             scheduler = Scheduler(
                 settings.db_path,
                 collectors if collectors is not None else build_collectors(settings),
-                settings.capture_interval,
+                options=app.state.options,
             )
             scheduler.start()
             app.state.runner = Runner(
@@ -119,7 +119,12 @@ def create_app(
                 options=app.state.options,
             )
             app.state.runner.start()
-            refresher = Refresher(settings.db_path, app.state.crypto_key, app.state.make_github)
+            refresher = Refresher(
+                settings.db_path,
+                app.state.crypto_key,
+                app.state.make_github,
+                options=app.state.options,
+            )
             refresher.start()
         try:
             yield
