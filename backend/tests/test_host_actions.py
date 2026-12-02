@@ -180,15 +180,23 @@ def test_a_client_built_before_any_fix_waits_as_long_as_a_default_stop(monkeypat
     assert built == [{"base_url": "unix://x", "timeout": 30 + CLIENT_MARGIN}]
 
 
-def test_a_replaced_client_is_closed(monkeypatch):
+def test_a_client_another_call_uses_is_never_closed(monkeypatch):
+    # A fix and a rollback may run at once with different read timeouts: neither may close
+    # the client under the other.
     clients = []
 
     class Closing(FakeClient):
         closed = False
 
+        def __init__(self):
+            super().__init__()
+            self.api = self
+
+        def prune_builds(self):
+            return {"SpaceReclaimed": 0}
+
         def close(self):
             self.closed = True
-            raise RuntimeError("already gone")  # an error closing it is ignored
 
     def fake(**kwargs):
         clients.append(Closing())
@@ -197,5 +205,10 @@ def test_a_replaced_client_is_closed(monkeypatch):
     monkeypatch.setattr("docker.DockerClient", fake)
     actions = ContainerActions("unix://x")
     actions.run("abc", "start", stop_timeout=30)
+    first = actions._docker(30 + CLIENT_MARGIN)
     actions.run("abc", "start", stop_timeout=5)
-    assert [c.closed for c in clients] == [True, False]
+    actions.docker_cleanup("build_cache", timeout=900)
+    assert [c.closed for c in clients] == [False, False, False]
+    assert actions._docker(30 + CLIENT_MARGIN) is first  # each timeout keeps its own client
+    actions.run("abc", "start", stop_timeout=30)
+    assert len(clients) == 3

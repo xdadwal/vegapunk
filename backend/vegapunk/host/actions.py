@@ -13,6 +13,8 @@ never put in a returned sentence (Docker's own error messages are scrubbed of th
 import contextlib
 import re
 import socket
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -46,7 +48,7 @@ STARTED = "Started."
 STOPPED = "Stopped."
 RESTARTED = "Restarted."
 UPDATED = "Updated."
-UP_TO_DATE = "Already up to date: the newest image is the one it runs."
+UP_TO_DATE = "Already up to date: the newest image is the one it runs. Nothing was changed."
 ROLLED_BACK = "Rolled back."
 DISCARDED = "Discarded the kept copy."
 SUCCESS_SENTENCES = (STARTED, STOPPED, RESTARTED, UPDATED)
@@ -62,6 +64,9 @@ AUTO_REMOVE = (
     "rollback. Nothing was changed."
 )
 KEPT_GONE = "The kept copy is gone, so there is nothing to roll back to."
+KEPT_EXISTS = (
+    "A copy of this container is already kept for rollback from this fix. Nothing was changed."
+)
 NOT_THE_UPDATED = (
     "The container is no longer the one the update made, so rolling back would remove "
     "something else. Nothing was changed."
@@ -258,26 +263,25 @@ def _networks(attrs: dict) -> tuple[tuple[str, dict] | None, list[tuple[str, dic
 class ContainerActions:
     def __init__(self, url: str, client: Any = None, proc_self: Path = PROC_SELF) -> None:
         self._url = url
-        self._client = client
-        self._own_client = client is None  # one given to us is never replaced
-        self._timeout: int | None = None  # the read timeout our client was built with
+        self._given = client  # a client given to us (tests) serves every timeout
+        # One client per read timeout, never closed while Vegapunk runs: a fix and a rollback
+        # may run at once with different timeouts, and closing one's client under it would
+        # break its call. Timeouts take a handful of values (each stop timeout, a clean-up's).
+        self._clients: dict[int, Any] = {}
+        self._clients_lock = threading.Lock()
         self._proc_self = proc_self
 
     def _docker(self, timeout: int | None = None) -> Any:
-        """The client; built again when a fix needs a different read timeout."""
-        if (
-            self._own_client
-            and self._client is not None
-            and timeout is not None
-            and timeout != self._timeout
-        ):
-            old, self._client = self._client, None
-            with contextlib.suppress(Exception):
-                old.close()
-        if self._client is None:
-            self._timeout = timeout or DEFAULT_CLIENT_TIMEOUT
-            self._client = docker.DockerClient(base_url=self._url, timeout=self._timeout)
-        return self._client
+        """The client with this read timeout, built the first time it is needed."""
+        if self._given is not None:
+            return self._given
+        timeout = timeout or DEFAULT_CLIENT_TIMEOUT
+        with self._clients_lock:
+            client = self._clients.get(timeout)
+            if client is None:
+                client = docker.DockerClient(base_url=self._url, timeout=timeout)
+                self._clients[timeout] = client
+            return client
 
     def run(
         self,
@@ -287,12 +291,15 @@ class ContainerActions:
         stop_timeout: int,
         token: str | None = None,
         own_id: str | None = None,
+        before_update: Callable[[str, dict | None], None] | None = None,
     ) -> str:
         """`stop_timeout` is how many seconds Docker waits for the container to stop before it
         kills it (`fixes.docker_stop_timeout`). An update needs `token` (the fix's id), which
         names the kept copy `<name>.vegapunk-rollback-<token>`, and returns an `Outcome`
         carrying that name. `own_id`, when known, is Vegapunk's own container, which an
-        update refuses."""
+        update refuses. `before_update(kept name, original restart policy)` is called just
+        before the container is renamed, so a restart of Vegapunk in the middle of an update
+        still knows where the original is; if it raises, nothing is changed."""
         if action not in ("start", "stop", "restart", "update"):
             raise ValueError(f"Unknown container action: {action!r}")
         if action == "update" and (token is None or not _TOKEN.fullmatch(str(token))):
@@ -310,7 +317,12 @@ class ContainerActions:
                 container.restart(timeout=stop_timeout)
                 return Outcome(RESTARTED)
             return self._update(
-                client, container, token=str(token), stop_timeout=stop_timeout, own_id=own_id
+                client,
+                container,
+                token=str(token),
+                stop_timeout=stop_timeout,
+                own_id=own_id,
+                before_update=before_update,
             )
         except docker.errors.NotFound:
             return Outcome(GONE, ok=False)
@@ -335,7 +347,14 @@ class ContainerActions:
         return client.api.inspect_image(_full_reference(repo, tag))["Id"]
 
     def _update(
-        self, client: Any, old: Any, *, token: str, stop_timeout: int, own_id: str | None
+        self,
+        client: Any,
+        old: Any,
+        *,
+        token: str,
+        stop_timeout: int,
+        own_id: str | None,
+        before_update: Callable[[str, dict | None], None] | None = None,
     ) -> Outcome:
         if old.id == (own_id or self.own_id()):
             return Outcome(OWN_CONTAINER, ok=False)
@@ -367,6 +386,21 @@ class ContainerActions:
         was_running = bool((attrs.get("State") or {}).get("Running"))
         policy = (attrs.get("HostConfig") or {}).get("RestartPolicy")
         kept = f"{name}{ROLLBACK_MARK}{token}"
+        try:
+            client.containers.get(kept)
+        except docker.errors.NotFound:
+            pass
+        else:
+            return Outcome(KEPT_EXISTS, ok=False)
+        if before_update is not None:
+            try:
+                before_update(kept, _policy(policy))
+            except Exception:
+                return Outcome(
+                    "Vegapunk couldn't record where it would keep the old container. "
+                    "Nothing was changed.",
+                    ok=False,
+                )
 
         try:
             old.rename(kept)
@@ -404,8 +438,17 @@ class ContainerActions:
             client.api.start(new_id)
         except Exception as exc:
             reason = self._message(exc, env)
-            back = self._restore(client, old, name, kept, new_id, was_running, changed_policy)
-            return Outcome(f"The update failed while {stage}: {reason}. {back}", ok=False)
+            back, still_kept, left = self._restore(
+                client, old, name, kept, new_id, was_running, changed_policy
+            )
+            # Where the old container could not get its name back, it is still the kept copy.
+            return Outcome(
+                f"The update failed while {stage}: {reason}. {back}",
+                ok=False,
+                rollback_container=kept if still_kept else None,
+                new_container_id=left if still_kept else None,
+                restart_policy=_policy(policy) if still_kept else None,
+            )
         return Outcome(
             UPDATED,
             rollback_container=kept,
@@ -422,12 +465,16 @@ class ContainerActions:
         new_id: str | None,
         was_running: bool,
         policy: dict | None,
-    ) -> str:
+    ) -> tuple[str, bool, str | None]:
         """Remove a half-made new container and put the old one back as it was: its restart
-        policy, its name, running if it was. Returns the sentence that says where it is."""
+        policy, its name, running if it was. Returns the sentence that says where it is,
+        whether the old one is still under the kept name, and the new container's id if it
+        could not be removed."""
+        left = new_id
         if new_id is not None:
             with contextlib.suppress(Exception):
                 client.api.remove_container(new_id, force=True)
+                left = None
         policy_back = True
         if policy:
             try:
@@ -445,26 +492,34 @@ class ContainerActions:
                 else:
                     return (
                         "Vegapunk couldn't give it back its name: the old container runs "
-                        f"as {kept}."
+                        f"as {kept}.",
+                        True,
+                        left,
                     )
-            return f"Vegapunk couldn't put it back: the old container is {kept}, stopped."
+            return (
+                f"Vegapunk couldn't put it back: the old container is {kept}, stopped.",
+                True,
+                left,
+            )
         if was_running:
             try:
                 old.start()
             except Exception:
                 return (
                     f"{name} has its name back but didn't start again: nothing is running "
-                    f"as {name} now."
+                    f"as {name} now.",
+                    False,
+                    None,
                 )
         if not policy_back:
-            return f"{name} is back, but its restart policy is now 'no'."
-        return f"{name} is back as it was."
+            return f"{name} is back, but its restart policy is now 'no'.", False, None
+        return f"{name} is back as it was.", False, None
 
     def rollback(
         self,
         name: str,
         rollback_container: str,
-        new_container_id: str,
+        new_container_id: str | None,
         *,
         stop_timeout: int,
         own_id: str | None = None,
@@ -516,7 +571,7 @@ class ContainerActions:
                 f"container is {rollback_container}, stopped.",
                 ok=False,
             )
-        policy_back = True
+        policy_back = bool(policy) or current is not None  # no policy known: it stays "no"
         if policy:
             try:
                 client.api.update_container(kept.id, restart_policy=policy)

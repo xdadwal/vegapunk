@@ -15,7 +15,7 @@ import logging
 import re
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import aclosing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,7 +50,7 @@ from vegapunk.fixes.tools import (
     tool_names,
 )
 from vegapunk.github.access import RepoAccess
-from vegapunk.host.actions import CLIENT_MARGIN, ContainerActions
+from vegapunk.host.actions import CLIENT_MARGIN, UP_TO_DATE, ContainerActions
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
@@ -72,6 +72,8 @@ NO_REPORT = "The agent ended without a report."
 NO_ACTION = "No action was carried out."
 NOT_SUPPORTED = "Only fixes to a container or to Docker can be carried out."
 OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
+STILL_ACTING = "An action was still in progress and may have completed."
+NOTHING_CHANGED = "Nothing was changed: the container already runs the newest image."
 
 
 class ExecutorBusy(Exception):
@@ -108,6 +110,8 @@ class Executor:
         # still be changing the container when the fix is stopped: its worker thread runs on.
         self._pending: list[tuple[str, str, dict]] = []
         self._acted = 0  # this run's actions that returned a success sentence
+        self._changed = 0  # of those, the ones that changed something (not "up to date")
+        self._pre_recorded = False  # the running update recorded its kept copy before renaming
         # Held while an action runs on its worker thread, which nothing can stop: a stopped
         # or timed-out fix's update may still be recreating the container.
         self._action_lock = threading.Lock()
@@ -128,6 +132,11 @@ class Executor:
         now = datetime.now(UTC)
         return await self._db(lambda c: store.finish(c, fix_id, status, report, now))  # type: ignore[arg-type]
 
+    def _still_acting(self, report: str) -> str:
+        """`report`, plus a sentence when an action's thread is still at work (its tool call
+        was answered, by logpose's tool timeout, before the action ended)."""
+        return f"{report} {STILL_ACTING}" if self._action_lock.locked() else report
+
     def _cut_short(self, report: str) -> str:
         """`report`, plus a sentence for each action the fix was stopped in the middle of."""
         notes = [
@@ -137,6 +146,8 @@ class Executor:
             for _, name, args in self._pending
             if name in ACTION_TOOL_NAMES
         ]
+        if not notes:
+            return self._still_acting(report)
         return " ".join([report, *notes])
 
     async def refresh_own_id(self) -> str | None:
@@ -155,10 +166,26 @@ class Executor:
         return self.own_id
 
     # ---- the one running fix
+    def running(self) -> bool:
+        """A fix is starting or its run is live."""
+        return self._starting or (self._task is not None and not self._task.done())
+
     def busy(self) -> bool:
-        """A fix is starting or running, or an action of an ended one is still at work."""
-        running = self._task is not None and not self._task.done()
-        return self._starting or running or self._action_lock.locked()
+        """A fix is starting or running, or an action (a fix's, even one that has ended, or
+        a rollback) is still at work."""
+        return self.running() or self._action_lock.locked()
+
+    @contextlib.contextmanager
+    def hold_action(self) -> Iterator[None]:
+        """Hold the one action lock for an action outside a fix (a rollback or a discard),
+        so no fix starts or acts meanwhile. Raises ExecutorBusy, without waiting, when an
+        action already holds it."""
+        if not self._action_lock.acquire(blocking=False):
+            raise ExecutorBusy
+        try:
+            yield
+        finally:
+            self._action_lock.release()
 
     async def start(self, fix_id: int, config: AiConfig) -> None:
         """Mark an approved fix running and carry it out in the background. Does nothing
@@ -174,6 +201,8 @@ class Executor:
             self._stopping = False
             self._pending = []
             self._acted = 0
+            self._changed = 0
+            self._pre_recorded = False
             self._task = asyncio.create_task(self._run(fix_id, config))
         finally:
             self._starting = False
@@ -304,7 +333,9 @@ class Executor:
                             # still says the action may have completed.
                             at = _find(pending, event.id)
                             call = pending[at] if at is not None else None
-                            if call is not None and call[1] in own_tools:
+                            # The tool body records its own result (`_on_result`); here only
+                            # what never reached it: a refusal, an error, logpose's timeout.
+                            if call is not None and call[1] in own_tools and event.is_error:
                                 await self._step(fix_id, call[1], call[2], event)
                             if at is not None:
                                 del pending[at]
@@ -330,8 +361,11 @@ class Executor:
         # without calling any tool.
         report = text.strip()
         if self._acted == 0:
-            return "failed", f"{NO_ACTION}\n\n{report}" if report else NO_ACTION
-        return "done", report or NO_REPORT
+            return "failed", self._still_acting(f"{NO_ACTION}\n\n{report}" if report else NO_ACTION)
+        report = report or NO_REPORT
+        if self._changed == 0:
+            report = f"{report}\n\n{NOTHING_CHANGED}"
+        return "done", self._still_acting(report)
 
     def _agent(
         self,
@@ -378,7 +412,8 @@ class Executor:
             token=str(fix_id),
             own_id=own_id,
             lock=self._action_lock,
-            on_outcome=lambda out: self._kept(fix_id, out),
+            on_outcome=lambda *result: self._on_result(fix_id, *result),
+            before_update=lambda kept, policy: self._before_update(fix_id, kept, policy),
         )
         return build_agent(
             self._make_agent,
@@ -399,30 +434,50 @@ class Executor:
             tool_timeout=tool_timeout,
         )
 
-    def _kept(self, fix_id: int, outcome: str) -> None:
-        """Count a successful action and record the copy an update kept for rollback, on the
-        action's own thread: so both hold even when logpose gave up waiting for the tool, or
-        the fix was stopped, while the update ran."""
-        if getattr(outcome, "ok", False) and succeeded(outcome):
+    def _before_update(self, fix_id: int, kept: str, policy: dict | None) -> None:
+        """Record where an update is about to keep the original, before it is renamed: should
+        Vegapunk stop in the middle, the fix still says where the original is."""
+        self._with_db(lambda c: store.set_rollback_container(c, fix_id, kept, None, policy))
+        self._pre_recorded = True
+
+    def _on_result(self, fix_id: int, name: str, args: dict, outcome: str, shown: str) -> None:
+        """Record one result of an action tool, on the action's own thread, before the tool
+        answers: so it is recorded, and counted, even when logpose stopped waiting for the
+        tool or the fix was stopped while the action ran. The one place actions are counted."""
+        if getattr(outcome, "ok", True) and succeeded(str(outcome)):
             self._acted += 1
+            if str(outcome) != UP_TO_DATE:
+                self._changed += 1
         kept = getattr(outcome, "rollback_container", None)
-        if not kept:
-            return
-        self._with_db(
-            lambda c: store.set_rollback_container(
-                c,
+        pre_recorded, self._pre_recorded = self._pre_recorded, False
+
+        def write(conn) -> None:
+            if kept:
+                store.set_rollback_container(
+                    conn,
+                    fix_id,
+                    kept,
+                    getattr(outcome, "new_container_id", None),
+                    getattr(outcome, "restart_policy", None),
+                )
+            elif pre_recorded:  # the update failed and put the original back
+                store.set_rollback_container(conn, fix_id, None)
+            store.add_step(
+                conn,
                 fix_id,
-                kept,
-                getattr(outcome, "new_container_id", None),
-                getattr(outcome, "restart_policy", None),
+                tool=name,
+                input=json.dumps(args, separators=(",", ":"), sort_keys=True, default=str),
+                output=shown,
+                ok=True,
+                now=datetime.now(UTC),
+                running_only=False,
             )
-        )
+
+        self._with_db(write)
 
     async def _step(self, fix_id: int, name: str, args: dict, event: ToolResult) -> None:
         content = event.content if isinstance(event.content, str) else json.dumps(event.content)
         text = json.dumps(args, separators=(",", ":"), sort_keys=True, default=str)
-        if not event.is_error and succeeded(content):
-            self._acted += 1
         now = datetime.now(UTC)
         await self._db(
             lambda c: store.add_step(

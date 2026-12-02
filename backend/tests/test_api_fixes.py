@@ -1,7 +1,9 @@
 """The fix routes: a finding's fix, approving, rejecting, editing, stopping and proposing."""
 
+import contextlib
 import json
 import sqlite3
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -31,11 +33,12 @@ class FakeExecutor:
         self.own_id = own_id
         self.started: list[int] = []
         self.stopped: list[int] = []
-        self.running = False
+        self.live = False
         self.race = False
         self.stop_result = True
         self.late_own_id = None  # what a second look at Docker would find
         self.refreshed = 0
+        self.lock = threading.Lock()  # the one action lock, as the real executor has
 
     async def refresh_own_id(self):
         self.refreshed += 1
@@ -44,7 +47,19 @@ class FakeExecutor:
         return self.own_id
 
     def busy(self):
-        return self.running
+        return self.live or self.lock.locked()
+
+    def running(self):
+        return self.live
+
+    @contextlib.contextmanager
+    def hold_action(self):
+        if not self.lock.acquire(blocking=False):
+            raise ExecutorBusy
+        try:
+            yield
+        finally:
+            self.lock.release()
 
     async def start(self, fix_id, config):
         if self.race:
@@ -197,7 +212,7 @@ def test_finding_detail_has_its_fix(api):
 
 def test_finding_detail_says_why_it_cannot_be_approved(api):
     fix_id = add_fix(api)
-    api.executor.running = True
+    api.executor.live = True
     fix = api.get(f"/api/findings/{store.get(api.conn, fix_id)['finding_id']}").json()["fix"]
     assert fix["can_approve"] is False and fix["cannot_approve"] == RUNNING
 
@@ -264,7 +279,7 @@ def _rejected(api, fix_id):
 
 
 def _running(api, fix_id):
-    api.executor.running = True
+    api.executor.live = True
 
 
 def _running_in_db(api, fix_id):
@@ -496,7 +511,7 @@ def test_a_docker_fix_can_be_approved_whatever_vegapunks_own_container(api):
 
 def test_a_docker_fix_still_waits_for_another_fix(api):
     fix_id = add_docker_fix(api)
-    api.executor.running = True
+    api.executor.live = True
     r = api.post(f"/api/fixes/{fix_id}/approve")
     assert r.status_code == 409 and r.json()["detail"] == RUNNING
 
@@ -528,7 +543,7 @@ def test_an_updated_fix_offers_rollback_and_discard(api):
     assert fix["rollback_container"] == KEPT
     assert fix["can_rollback"] is True and fix["can_discard_rollback"] is True
     assert fix["verification"] == "pending" and fix["approved_by"] == "you"
-    api.executor.running = True  # nothing is rolled back while a fix runs
+    api.executor.live = True  # nothing is rolled back while a fix runs
     fix = payload(api, fix_id)
     assert fix["can_rollback"] is False and fix["can_discard_rollback"] is False
 
@@ -606,7 +621,7 @@ def _docker_kind(api, fix_id):
 
 
 def _busy(api, fix_id):
-    api.executor.running = True
+    api.executor.live = True
 
 
 def _live(api, fix_id):
@@ -628,14 +643,6 @@ def test_rollback_and_discard_refuse(api, change, message, suffix):
     assert store.get(api.conn, fix_id)["steps"] == []
 
 
-def test_rollback_needs_the_updated_containers_id_but_discard_does_not(api):
-    fix_id = updated_fix(api)
-    store.set_rollback_container(api.conn, fix_id, KEPT, None)
-    r = api.post(f"/api/fixes/{fix_id}/rollback")
-    assert r.status_code == 409 and r.json()["detail"] == NO_ROLLBACK
-    assert api.post(f"/api/fixes/{fix_id}/discard-rollback").json()["ok"] is True
-
-
 def test_a_fix_that_never_updated_has_nothing_to_roll_back(api):
     fix_id = add_fix(api)
     fix = payload(api, fix_id)
@@ -646,11 +653,38 @@ def test_a_fix_that_never_updated_has_nothing_to_roll_back(api):
 
 
 def test_one_rollback_at_a_time(api):
-    from vegapunk.api import fixes as fixes_api
-
     fix_id = updated_fix(api)
-    with fixes_api._ROLLBACK_LOCK:
+    with api.executor.lock:  # another rollback, or a fix's action, holds the action lock
         r = api.post(f"/api/fixes/{fix_id}/rollback")
-    assert r.status_code == 409 and r.json()["detail"] == fixes_api.ROLLBACK_BUSY
+    assert r.status_code == 409 and r.json()["detail"] == RUNNING
     assert api.actions.calls == []
     assert api.post(f"/api/fixes/{fix_id}/rollback").json()["ok"] is True
+
+
+def test_approve_during_a_rollback_is_refused(api):
+    fix_id = updated_fix(api)
+    other = add_fix(api, target_name="db", target_id="c2", key="k2")
+    seen = {}
+
+    def rollback_then_approve(*args, **kwargs):
+        seen["busy"] = api.executor.busy()
+        seen["approve"] = api.post(f"/api/fixes/{other}/approve")
+        return Outcome("Rolled back.")
+
+    api.actions.rollback = rollback_then_approve
+    assert api.post(f"/api/fixes/{fix_id}/rollback").json()["ok"] is True
+    assert seen["busy"] is True
+    r = seen["approve"]
+    assert r.status_code == 409 and r.json()["detail"] == RUNNING
+    assert api.executor.started == [] and status(api, other) == "proposed"
+
+
+def test_a_kept_copy_from_an_interrupted_update_can_be_rolled_back(api):
+    # Recorded just before the rename; Vegapunk restarted before the update could say more.
+    fix_id = updated_fix(api)
+    store.set_rollback_container(api.conn, fix_id, KEPT, None, POLICY)
+    fix = payload(api, fix_id)
+    assert fix["can_rollback"] is True
+    body = api.post(f"/api/fixes/{fix_id}/rollback").json()
+    assert body["ok"] is True
+    assert api.actions.calls == [("rollback", "web", KEPT, None, 30, None, POLICY)]

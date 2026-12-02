@@ -8,6 +8,7 @@ import pytest
 
 from vegapunk.host.actions import (
     AUTO_REMOVE,
+    KEPT_EXISTS,
     KEPT_GONE,
     NEVER,
     NO_TAG,
@@ -699,7 +700,8 @@ def test_rollback_with_nothing_under_the_name_restores_the_kept_copy():
 def test_rollback_with_nothing_under_the_name_and_no_known_policy_leaves_it_no():
     fake, out = updated_outcome()
     del fake.store[out.new_container_id]
-    assert rollback(fake, out.new_container_id) == "Rolled back."
+    back = rollback(fake, out.new_container_id)
+    assert back == "Rolled back. Its restart policy is now 'no'." and back.ok
     assert web(fake).policy == NEVER
 
 
@@ -770,3 +772,60 @@ def test_rollback_failure_before_anything_changed_is_wrapped():
     with pytest.raises(DockerError, match="broke"):
         rollback(fake, new_id)
     assert web(fake).id == new_id
+
+
+# Fix round 2 (Task 2 review): record the kept copy before renaming.
+
+
+def test_before_update_is_told_the_kept_name_and_policy_just_before_the_rename():
+    fake = Fake(web_attrs())
+    seen = []
+
+    def before(kept, policy):
+        seen.append((kept, policy, list(fake.calls)))
+
+    out = update(fake, before_update=before)
+    assert out == "Updated."
+    ((kept, policy, calls_then),) = seen
+    assert kept == KEPT and policy == POLICY
+    assert "pull" in calls_then
+    assert ("rename", "web", KEPT) not in calls_then
+
+
+def test_an_update_that_cannot_record_first_changes_nothing():
+    fake = Fake(web_attrs())
+
+    def broken(kept, policy):
+        raise RuntimeError("database is locked")
+
+    out = update(fake, before_update=broken)
+    assert not out.ok and out.endswith("Nothing was changed.")
+    assert web(fake).id == OLD_ID and web(fake).running
+    assert not any(isinstance(op, tuple) and op[0] == "rename" for op in fake.calls)
+
+
+def test_an_update_refuses_when_a_copy_is_already_kept():
+    fake, _ = updated_outcome()
+    seen = []
+    out = update(fake, before_update=lambda *a: seen.append(a))
+    assert out == KEPT_EXISTS and not out.ok and seen == []
+
+
+def test_up_to_date_says_nothing_was_changed():
+    assert UP_TO_DATE.endswith("Nothing was changed.")
+
+
+def test_a_failed_update_that_restores_keeps_nothing():
+    fake = Fake(web_attrs(), fail={"create"})
+    out = update(fake)
+    assert out.rollback_container is None and out.new_container_id is None
+
+
+def test_a_failed_update_that_cannot_rename_back_still_names_the_kept_copy():
+    fake = Fake(web_attrs(), fail={"start_new", "remove_new"})
+    out = update(fake)
+    assert not out.ok and out.rollback_container == KEPT
+    assert out.new_container_id == "b" * 64 and out.restart_policy == POLICY
+    fake = Fake(web_attrs(), fail={"create", ("rename", KEPT, "web")})
+    out = update(fake)
+    assert out.rollback_container == KEPT and out.new_container_id is None

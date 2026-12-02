@@ -60,17 +60,30 @@ def build_action_tools(
     token: str | None = None,
     own_id: str | None = None,
     lock: "threading.Lock | None" = None,
-    on_outcome: Callable[[str], None] | None = None,
+    on_outcome: Callable[[str, dict, str, str], None] | None = None,
+    before_update: Callable[[str, dict | None], None] | None = None,
 ) -> list[ToolDef]:
     """`stop_timeout`: seconds Docker waits for the container to stop before killing it.
     `token` (the fix's id) names the copy an update keeps; `own_id` is Vegapunk's own
-    container, which an update refuses. `on_outcome` gets each action's result, on the
-    action's own thread."""
+    container, which an update refuses. `on_outcome(tool, args, result, shown)` gets every
+    result the tool body returns (the action's own, with its attributes, and what the model
+    is shown), on the action's own thread, before the tool answers: the one place an
+    action is recorded and counted. `before_update` is passed to an update (see
+    `ContainerActions.run`)."""
     guard = lock or threading.Lock()
 
-    def guarded(do: Callable[[], str]) -> str:
+    def report(name: str, args: dict, text: str) -> str:
+        shown = limit_text(redact(text), MAX_OUTPUT)
+        if on_outcome is not None:
+            try:
+                on_outcome(name, args, text, shown)
+            except Exception as exc:
+                log.error("Could not record an action's result: %s", type(exc).__name__)
+        return shown
+
+    def guarded(name: str, args: dict, do: Callable[[], str]) -> str:
         if not guard.acquire(blocking=False):
-            return BUSY
+            return report(name, args, BUSY)
         try:
             try:
                 text = do()
@@ -78,14 +91,9 @@ def build_action_tools(
                 text = str(exc)
             except ValueError:
                 text = NOT_AVAILABLE
-            if on_outcome is not None:
-                try:
-                    on_outcome(text)
-                except Exception as exc:
-                    log.error("Could not record an action's result: %s", type(exc).__name__)
+            return report(name, args, text)
         finally:
             guard.release()
-        return limit_text(redact(text), MAX_OUTPUT)
 
     @tool
     def container_action(action: Literal["start", "stop", "restart", "update"]) -> str:
@@ -97,19 +105,27 @@ def build_action_tools(
         Args:
             action: What to do: start, stop, restart or update.
         """
+        args = {"action": action}
         if container_id is None:
-            return NOT_AVAILABLE
+            return report("container_action", args, NOT_AVAILABLE)
         if action == "update":
             return guarded(
+                "container_action",
+                args,
                 lambda: actions.run(
                     container_id,
                     "update",
                     stop_timeout=stop_timeout,
                     token=token,
                     own_id=own_id,
-                )
+                    before_update=before_update,
+                ),
             )
-        return guarded(lambda: actions.run(container_id, action, stop_timeout=stop_timeout))
+        return guarded(
+            "container_action",
+            args,
+            lambda: actions.run(container_id, action, stop_timeout=stop_timeout),
+        )
 
     @tool
     def docker_cleanup(what: Literal["dangling_images", "build_cache"]) -> str:
@@ -120,7 +136,11 @@ def build_action_tools(
         Args:
             what: What to remove: dangling_images or build_cache.
         """
-        return guarded(lambda: actions.docker_cleanup(what, timeout=ACTION_TIME_LIMIT))
+        return guarded(
+            "docker_cleanup",
+            {"what": what},
+            lambda: actions.docker_cleanup(what, timeout=ACTION_TIME_LIMIT),
+        )
 
     tools = {"container_action": container_action, "docker_cleanup": docker_cleanup}
     return [tools[name] for name in tool_names(kind)]

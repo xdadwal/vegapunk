@@ -8,7 +8,6 @@ the same text `cannot_approve` shows beside the fix before anyone presses Approv
 import contextlib
 import json
 import logging
-import threading
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -52,16 +51,12 @@ NO_RUNNER = "Checks aren't running on this server."
 RACE_REPORT = "Another fix was running."
 COULD_NOT_START = "The fix couldn't start."
 NO_ROLLBACK = "This fix kept no copy to roll back to."
-ROLLBACK_BUSY = "A rollback or discard is already running for a fix."
 
 _FIELDS = (
     "id finding_id finding_title kind target_id target_name summary prompt prompt_edited "
     "status report created_at decided_at started_at finished_at steps verification verified_at "
     "approved_by rollback_container"
 ).split()
-# One rollback or discard at a time: each changes Docker, and two at once on the same kept
-# copy would race.
-_ROLLBACK_LOCK = threading.Lock()
 
 
 class PromptIn(BaseModel):
@@ -117,10 +112,11 @@ def fix_payload(conn, fix: dict, *, own_id: str | None, crypto_key: bytes, busy:
 
 
 def _kept_problem(fix: dict, busy: bool, *, rollback: bool) -> str | None:
-    """Why the copy an update kept can't be rolled back to (or discarded) now; None if it can."""
+    """Why the copy an update kept can't be rolled back to (or discarded) now; None if it can.
+    A kept copy without the new container's id (an update cut off after it renamed the
+    original) can still be rolled back: the rollback puts it back only when nothing else
+    has the name."""
     if fix["kind"] != "container" or not fix["rollback_container"]:
-        return NO_ROLLBACK
-    if rollback and not fix["new_container_id"]:
         return NO_ROLLBACK
     if busy or fix["status"] in store.LIVE:
         return FIX_RUNNING
@@ -233,53 +229,61 @@ async def _kept_action(request: Request, conn, fid: int, *, rollback: bool) -> d
     own_id = await executor.refresh_own_id()
     stop_timeout = int(app_options(request.app).fixes.docker_stop_timeout.total_seconds())
 
-    def act() -> dict:
-        fix = _get(conn, fid)
-        problem = _kept_problem(fix, executor.busy(), rollback=rollback)
+    def act() -> tuple[bool, str]:
+        fix = _get(conn, fid)  # read again under the lock: a fix may have ended or started
+        problem = _kept_problem(fix, executor.running(), rollback=rollback)
         if problem is not None:
             raise HTTPException(409, problem)
-        if not _ROLLBACK_LOCK.acquire(blocking=False):
-            raise HTTPException(409, ROLLBACK_BUSY)
+        kept = fix["rollback_container"]
         try:
-            kept = fix["rollback_container"]
-            try:
-                if rollback:
-                    out = actions.rollback(
-                        fix["target_name"],
-                        kept,
-                        fix["new_container_id"],
-                        stop_timeout=stop_timeout,
-                        own_id=own_id,
-                        restart_policy=fix["rollback_policy"],
-                    )
-                else:
-                    out = actions.discard_rollback(kept, stop_timeout=stop_timeout, own_id=own_id)
-            except DockerError as exc:
-                out = Outcome(str(exc), ok=False)
-            except ValueError:
-                raise HTTPException(409, NO_ROLLBACK) from None
-            ok = bool(getattr(out, "ok", False))
-            now = datetime.now(UTC)
-            store.add_step(
-                conn,
-                fid,
-                tool="rollback" if rollback else "discard_rollback",
-                input=json.dumps({"container": kept}, separators=(",", ":")),
-                output=str(out),
-                ok=ok,
-                now=now,
-                running_only=False,
-            )
-            # Gone (rolled back, discarded, or already removed): nothing is kept any more.
-            if ok or out == KEPT_GONE:
-                store.set_rollback_container(conn, fid, None)
-            if ok and rollback and fix["verification"] == "pending":
-                store.set_verification(conn, fid, "not_verified", now)
-        finally:
-            _ROLLBACK_LOCK.release()
-        return {"ok": ok, "message": str(out), "fix": _payload(request, conn, _get(conn, fid))}
+            if rollback:
+                out = actions.rollback(
+                    fix["target_name"],
+                    kept,
+                    fix["new_container_id"],
+                    stop_timeout=stop_timeout,
+                    own_id=own_id,
+                    restart_policy=fix["rollback_policy"],
+                )
+            else:
+                out = actions.discard_rollback(kept, stop_timeout=stop_timeout, own_id=own_id)
+        except DockerError as exc:
+            out = Outcome(str(exc), ok=False)
+        except ValueError:
+            raise HTTPException(409, NO_ROLLBACK) from None
+        ok = bool(getattr(out, "ok", False))
+        now = datetime.now(UTC)
+        store.add_step(
+            conn,
+            fid,
+            tool="rollback" if rollback else "discard_rollback",
+            input=json.dumps({"container": kept}, separators=(",", ":")),
+            output=str(out),
+            ok=ok,
+            now=now,
+            running_only=False,
+        )
+        # Gone (rolled back, discarded, or already removed): nothing is kept any more.
+        if ok or out == KEPT_GONE:
+            store.set_rollback_container(conn, fid, None)
+        if ok and rollback and fix["verification"] == "pending":
+            store.set_verification(conn, fid, "not_verified", now)
+        return ok, str(out)
 
-    return await run_in_threadpool(act)
+    def held() -> dict:
+        problem = _kept_problem(_get(conn, fid), executor.busy(), rollback=rollback)
+        if problem is not None:
+            raise HTTPException(409, problem)
+        try:
+            # The executor's one action lock: no fix starts or acts while this runs, and
+            # `busy()` says so to anyone who asks.
+            with executor.hold_action():
+                ok, message = act()
+        except ExecutorBusy:
+            raise HTTPException(409, FIX_RUNNING) from None
+        return {"ok": ok, "message": message, "fix": _payload(request, conn, _get(conn, fid))}
+
+    return await run_in_threadpool(held)
 
 
 @router.post("/{fix_id}/rollback")

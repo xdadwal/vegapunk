@@ -14,7 +14,7 @@ from vegapunk.fixes.tools import (
     succeeded,
     tool_names,
 )
-from vegapunk.host.actions import Outcome
+from vegapunk.host.actions import UP_TO_DATE, Outcome
 from vegapunk.host.docker import DockerError
 
 
@@ -94,11 +94,21 @@ def test_docker_cleanup_runs_with_the_long_deadline():
 def test_update_names_the_kept_copy_after_the_fix_and_refuses_vegapunk():
     actions = FakeActions(result="Updated.")
     seen = []
-    tool = tools_for(actions, token="7", own_id="own", on_outcome=seen.append)["container_action"]
+
+    def before(kept, policy):
+        pass
+
+    tool = tools_for(
+        actions,
+        token="7",
+        own_id="own",
+        on_outcome=lambda *a: seen.append(a),
+        before_update=before,
+    )["container_action"]
     assert tool.handler(action="update") == "Updated."
     assert actions.calls == [("cid", "update")]
-    assert actions.kwargs == [{"token": "7", "own_id": "own"}]
-    assert seen == ["Updated."]
+    assert actions.kwargs == [{"token": "7", "own_id": "own", "before_update": before}]
+    assert seen == [("container_action", {"action": "update"}, "Updated.", "Updated.")]
     tool.handler(action="restart")
     assert actions.kwargs[1] == {}  # start, stop and restart take no token
 
@@ -106,10 +116,12 @@ def test_update_names_the_kept_copy_after_the_fix_and_refuses_vegapunk():
 def test_a_second_action_is_refused_while_one_is_still_running():
     lock = threading.Lock()
     actions = FakeActions()
-    tool = tools_for(actions, lock=lock)["container_action"]
+    seen = []
+    tool = tools_for(actions, lock=lock, on_outcome=lambda *a: seen.append(a))["container_action"]
     with lock:  # an update whose tool call logpose gave up on, still at work
         assert tool.handler(action="restart") == BUSY
     assert actions.calls == []
+    assert seen == [("container_action", {"action": "restart"}, BUSY, BUSY)]  # still a step
     assert tool.handler(action="restart") == "Restarted." and not lock.locked()
 
 
@@ -122,7 +134,7 @@ def test_the_lock_is_released_when_the_action_fails():
 
 
 def test_a_failing_outcome_handler_does_not_break_the_tool():
-    def broken(_):
+    def broken(*_):
         raise RuntimeError("db down")
 
     tool = tools_for(FakeActions(), on_outcome=broken)["container_action"]
@@ -136,7 +148,8 @@ def test_a_failing_outcome_handler_does_not_break_the_tool():
         ("Stopped.", True),
         ("Restarted.", True),
         ("Updated.", True),
-        ("Already up to date: the newest image is the one it runs.", True),
+        (UP_TO_DATE, True),
+        ("Already up to date: the newest image is the one it runs.", False),
         ("Reclaimed 0 B.", True),
         ("Reclaimed 1.2 GB.", True),
         ("The container is gone.", False),

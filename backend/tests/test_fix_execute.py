@@ -574,7 +574,8 @@ def test_an_update_keeps_its_rollback_and_counts_as_acted(settings, db_path):
     provider = FakeProvider([Turn.tool("container_action", {"action": "update"}), report()])
     asyncio.run(run_to_end(executor(settings, provider, actions, calls), fid))
     assert actions.calls == [("c1", "update")]
-    assert actions.kwargs == {"token": str(fid), "own_id": "own-container-id"}
+    assert actions.kwargs["token"] == str(fid)
+    assert actions.kwargs["own_id"] == "own-container-id"
     fix = read_fix(db_path, fid)
     assert fix["status"] == "done"
     assert fix["rollback_container"] == f"web.vegapunk-rollback-{fid}"
@@ -732,3 +733,119 @@ def test_host_and_repository_fixes_are_not_carried_out(settings, db_path):
     provider = FakeProvider([])
     asyncio.run(run_to_end(executor(settings, provider), fid))
     assert read_fix(db_path, fid)["report"] == NOT_SUPPORTED and provider.requests == []
+
+
+# ---- fix round (Task 2 review): one action lock, records from the action's thread
+def test_hold_action_shares_the_one_lock_and_makes_the_executor_busy(settings, db_path):
+    fid = make_fix(db_path)
+    ex = executor(settings, FakeProvider([]))
+
+    async def go():
+        with ex.hold_action():
+            assert ex.busy() and not ex.running()
+            with pytest.raises(ExecutorBusy):
+                with ex.hold_action():
+                    pass
+            with pytest.raises(ExecutorBusy):
+                await ex.start(fid, CONFIG)
+        assert not ex.busy()
+
+    asyncio.run(go())
+    assert read_fix(db_path, fid)["status"] == "approved"
+
+
+class CutOffUpdate(FakeActions):
+    """An update that records its kept copy and then never reports back (Vegapunk stopped)."""
+
+    def run(self, container_id, action, *, stop_timeout, **kwargs):
+        kwargs["before_update"](f"web.vegapunk-rollback-{kwargs['token']}", POLICY)
+        raise RuntimeError("Vegapunk stopped here")
+
+
+def test_an_update_records_its_kept_copy_before_renaming(settings, db_path):
+    fid = make_fix(db_path, prompt=UPDATE_PROMPT)
+    provider = FakeProvider([Turn.tool("container_action", {"action": "update"}), report()])
+    asyncio.run(run_to_end(executor(settings, provider, CutOffUpdate()), fid))
+    fix = read_fix(db_path, fid)
+    assert fix["rollback_container"] == f"web.vegapunk-rollback-{fid}"
+    assert fix["new_container_id"] is None and fix["rollback_policy"] == POLICY
+
+
+class FailedUpdate(FakeActions):
+    def run(self, container_id, action, *, stop_timeout, **kwargs):
+        kwargs["before_update"](f"web.vegapunk-rollback-{kwargs['token']}", POLICY)
+        return Outcome("The update failed while creating: no. web is back as it was.", ok=False)
+
+
+def test_a_failed_update_that_put_the_original_back_clears_the_record(settings, db_path):
+    fid = make_fix(db_path, prompt=UPDATE_PROMPT)
+    provider = FakeProvider([Turn.tool("container_action", {"action": "update"}), report()])
+    asyncio.run(run_to_end(executor(settings, provider, FailedUpdate()), fid))
+    fix = read_fix(db_path, fid)
+    assert fix["rollback_container"] is None and fix["rollback_policy"] is None
+    assert fix["status"] == "failed"
+
+
+def test_up_to_date_is_done_and_says_nothing_was_changed(settings, db_path):
+    fid = make_fix(db_path, prompt=UPDATE_PROMPT)
+    provider = FakeProvider([Turn.tool("container_action", {"action": "update"}), report()])
+    asyncio.run(run_to_end(executor(settings, provider, FakeActions(Outcome(UP_TO_DATE))), fid))
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "done"
+    assert fix["report"].endswith(
+        "Nothing was changed: the container already runs the newest image."
+    )
+    assert fix["steps"][0]["output"].endswith("Nothing was changed.")
+
+
+def short_tool_timeout(provider, calls=None):
+    base = agent_factory(provider, calls)
+
+    def make(**kwargs):
+        kwargs["tool_timeout"] = 0.2  # logpose gives up on the tool long before the action ends
+        return base(**kwargs)
+
+    return make
+
+
+def test_an_action_that_outlives_its_tool_call_is_recorded_and_noted(settings, db_path):
+    fid = make_fix(db_path)
+    actions = BlockingActions()
+    provider = FakeProvider(
+        [
+            Turn.tool("container_action", {"action": "restart"}),
+            Turn.tool("container_action", {"action": "restart"}),  # a retry: refused
+            report("It did not answer in time."),
+        ]
+    )
+    ex = Executor(settings, FakeDocker(), actions, b"unused", NOW, short_tool_timeout(provider))
+
+    async def go():
+        await ex.start(fid, CONFIG)
+        await asyncio.wait([ex._task])
+        fix = read_fix(db_path, fid)
+        # The run ended while the restart still ran: no success yet, and it says so.
+        assert fix["status"] == "failed"
+        assert fix["report"].endswith("An action was still in progress and may have completed.")
+        assert ex.busy()  # the restart's thread still holds the action lock
+        actions.release.set()
+        while ex.busy():
+            await asyncio.sleep(0.01)
+
+    asyncio.run(go())
+    steps = read_fix(db_path, fid)["steps"]
+    # The timed-out call, the refused retry, then the restart's real result, recorded late.
+    assert [s["ok"] for s in steps] == [False, True, True]
+    assert steps[1]["output"].startswith("Another action is still running")
+    assert steps[2]["output"] == "Restarted."
+    assert actions.calls == [("c1", "restart")]
+
+
+def test_actions_are_counted_only_once_on_their_thread(settings, db_path):
+    fid = make_fix(db_path)
+    ex = executor(
+        settings,
+        FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()]),
+    )
+    asyncio.run(run_to_end(ex, fid))
+    assert ex._acted == 1
