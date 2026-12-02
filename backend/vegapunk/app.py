@@ -17,6 +17,8 @@ from vegapunk.api.fixes import findings_router as finding_fix_router
 from vegapunk.api.fixes import router as fixes_router
 from vegapunk.api.github import router as github_router
 from vegapunk.api.host import router as host_router
+from vegapunk.api.options import router as options_router
+from vegapunk.api.prompts import router as prompts_router
 from vegapunk.api.settings import router as settings_router
 from vegapunk.auth import admin as admin_store
 from vegapunk.auth import setup_token
@@ -154,6 +156,8 @@ def create_app(
     app.include_router(finding_fix_router)
     app.include_router(fixes_router)
     app.include_router(github_router)
+    app.include_router(options_router)
+    app.include_router(prompts_router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
