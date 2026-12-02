@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from vegapunk.ai.operator import Operator
+from vegapunk.ai.probes import Probes
 from vegapunk.api.agent import router as agent_router
 from vegapunk.api.containers import router as containers_router
 from vegapunk.api.findings import router as findings_router
@@ -142,6 +143,7 @@ def create_app(
             # First: a running fix or answer still needs the databases and key for its cleanup.
             await app.state.executor.shutdown()
             await app.state.operator.shutdown()
+            await app.state.probes.shutdown()
             if app.state.runner is not None:
                 await app.state.runner.stop()
             if refresher is not None:
@@ -152,6 +154,7 @@ def create_app(
     app = FastAPI(title="Vegapunk", lifespan=lifespan)
     app.state.settings = settings
     app.state.make_provider = make_provider or _default_provider
+    app.state.probes = Probes()  # thinking checks, at most one per server
     # Builds the one client that talks to GitHub, given the saved token (or None).
     app.state.make_github = make_github or GitHub
     app.include_router(auth_router)

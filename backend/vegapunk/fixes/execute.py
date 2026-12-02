@@ -36,6 +36,7 @@ from vegapunk.ai.gate import make_split_gate
 from vegapunk.ai.operator import RECALL_TOOL, Operator, build_agent, default_make_agent
 from vegapunk.ai.prompt import build_fix_prompt
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts
+from vegapunk.ai.reasoning import REFUSED_TEXT, refused
 from vegapunk.ai.redact import scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
@@ -356,6 +357,7 @@ class Executor:
             finding_id=fix["finding_id"],
             fix_id=fix_id,
             subject=fix["target_name"],
+            fields=getattr(config, "fields", None),
         )
         self._recorder = recorder
         try:
@@ -424,6 +426,10 @@ class Executor:
                 return "failed", KEY_REJECTED
             except ProviderError as exc:
                 detail = scrub_secret(exc.message, config.api_key)
+                if refused(exc.status_code, getattr(config, "fields", None) or {}):
+                    now = datetime.now(UTC)
+                    await self._db(lambda c: ai_store.mark_thinking_refused(c, now))
+                    return "failed", REFUSED_TEXT.format(model=config.model, detail=detail)
                 return "failed", f"The AI provider couldn't answer: {detail}"
             except RunTimeoutError:
                 return "failed", self._cut_short(TIMEOUT)

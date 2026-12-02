@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
+from vegapunk.ai.reasoning import EFFORTS, THINKING
 from vegapunk.ai.redact import redact
 from vegapunk.db import transaction
 from vegapunk.timefmt import z
@@ -77,13 +78,17 @@ def start_run(
     conversation_id: str | None = None,
     subject: str | None = None,
     now: datetime,
+    thinking: str | None = None,
+    effort: str | None = None,
 ) -> int:
+    """`thinking` and `effort`: what the run's request fields asked for (`reasoning.describe`),
+    None where the model's default was left."""
     if kind not in KINDS:
         raise ValueError(f"unknown run kind: {kind}")
     with transaction(conn):
         cur = conn.execute(
             "INSERT INTO agent_runs (kind, finding_id, fix_id, conversation_id, subject, model, "
-            "started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "started_at, thinking, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 kind,
                 finding_id,
@@ -92,6 +97,8 @@ def start_run(
                 _cut(subject, SUBJECT_CAP) if subject is not None else None,
                 (model or "")[:MODEL_CAP],
                 z(now),
+                thinking if thinking in THINKING else None,
+                effort if effort in EFFORTS else None,
             ),
         )
         return int(cur.lastrowid)  # type: ignore[arg-type]
@@ -201,7 +208,7 @@ def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:
 _COLUMNS = (
     "r.id, r.kind, r.finding_id, r.fix_id, r.conversation_id, r.subject, r.model, "
     "r.started_at, r.finished_at, r.outcome, r.error, r.requests, r.input_tokens, "
-    "r.output_tokens, r.cached_tokens, r.reasoning_tokens, "
+    "r.output_tokens, r.cached_tokens, r.reasoning_tokens, r.thinking, r.effort, "
     "(SELECT count(*) FROM agent_run_events e WHERE e.run_id = r.id "
     "AND e.kind = 'tool_call') AS tool_calls"
 )

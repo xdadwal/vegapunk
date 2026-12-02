@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 22
+LATEST = 23
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -29,6 +29,7 @@ def test_migrate_creates_tables_and_is_repeatable(tmp_path):
         "ai_settings",
         "conversations",
         "ai_models",
+        "ai_capabilities",
     } <= names
 
 

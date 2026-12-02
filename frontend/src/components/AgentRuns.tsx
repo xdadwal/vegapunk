@@ -13,7 +13,7 @@ import { LogView } from './LogView'
 import type { LogLine } from './LogView'
 import { Skeleton } from './Skeleton'
 import { StatusBadge } from './StatusBadge'
-import { formatCount, formatCost, kindWord } from './runFormat'
+import { formatCount, formatCost, kindWord, outputWords, thinkingWords } from './runFormat'
 import './agent-runs.css'
 
 const OUTCOMES: Record<string, { status: Status; label: string }> = {
@@ -130,8 +130,11 @@ function RunRow({ run }: { run: AgentRun }) {
             {calls.toLocaleString('en-US')} {calls === 1 ? 'tool call' : 'tool calls'}
           </span>
         )}
+        {thinkingWords(run.thinking, run.effort) && (
+          <span className="run-figure run-thinking">{thinkingWords(run.thinking, run.effort)}</span>
+        )}
         <span className="run-figure run-tokens">
-          {formatCount(run.input_tokens)} in · {formatCount(run.output_tokens)} out
+          {formatCount(run.input_tokens)} in · {outputWords(run.output_tokens, run.reasoning_tokens)}
         </span>
         {run.cost !== null && <span className="run-figure run-cost">{formatCost(run.cost)}</span>}
       </button>

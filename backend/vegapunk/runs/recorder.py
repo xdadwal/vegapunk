@@ -17,6 +17,7 @@ from typing import Any
 from logpose import RunEnd, RunTimeoutError, ToolCall, ToolResult, TurnEnd
 from logpose.messages import Usage
 
+from vegapunk.ai.reasoning import describe
 from vegapunk.db import connect
 from vegapunk.runs import store
 from vegapunk.runs.store import EventKind, RunEvent, RunKind, RunUsage
@@ -63,8 +64,11 @@ class RunRecorder:
         conversation_id: str | None = None,
         subject: str | None = None,
         keep_events: bool = True,
+        fields: dict | None = None,
     ) -> None:
         self._db_path = db_path
+        # What the run's thinking fields ask for, recorded with it.
+        self._thinking, self._effort = describe(fields or {})
         self._kind: RunKind = kind
         self._model = model
         self._finding_id = finding_id
@@ -126,6 +130,8 @@ class RunRecorder:
                 conversation_id=self._conversation_id,
                 subject=self._subject,
                 now=now,
+                thinking=self._thinking,
+                effort=self._effort,
             ),
         )
 

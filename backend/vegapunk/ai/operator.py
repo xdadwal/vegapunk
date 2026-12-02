@@ -32,6 +32,7 @@ from logpose import (
     RunTimeoutError,
     SessionBusyError,
     TextDelta,
+    ThinkingDelta,
     ToolCall,
     ToolDef,
     ToolResult,
@@ -41,7 +42,8 @@ from vegapunk.ai import store
 from vegapunk.ai.gate import make_gate
 from vegapunk.ai.prompt import build_system_prompt, build_title_request
 from vegapunk.ai.prompts_store import Prompts, load_prompts
-from vegapunk.ai.redact import scrub_secret
+from vegapunk.ai.reasoning import REFUSED_TEXT, refused
+from vegapunk.ai.redact import limit_text, redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.api.payloads import NAME
@@ -61,6 +63,7 @@ SESSION_TTL = timedelta(days=365)
 # Events an answer keeps for readers who join late. Past it, step events are left out of the
 # record (live readers still get them) and text is merged into one event, so no text is lost.
 MAX_EVENTS = 5_000
+THINKING_CAP = 20_000  # characters of an answer's thinking returned with the history
 TITLE_ANSWER_CAP = 1_000  # characters of the answer kept for naming the conversation
 # Swept with the checks' own leftovers (`watch.runner`), whose prefix this starts with.
 TITLE_SCRATCH_PREFIX = "vegapunk-check-title-"
@@ -94,6 +97,7 @@ def build_agent(
     db_path: Path | str,
     session_ttl: timedelta | None,
     tool_timeout: float | None = None,
+    title: bool = False,
 ) -> Agent:
     """An agent for the saved provider, with tracing off and every limit stated.
 
@@ -119,6 +123,10 @@ def build_agent(
         kwargs["session_ttl"] = session_ttl
     if tool_timeout is not None:
         kwargs["tool_timeout"] = tool_timeout
+    # Thinking and effort: only the shapes measured for this server and model.
+    fields = getattr(config, "title_fields" if title else "fields", None)
+    if fields:
+        kwargs["extra_body"] = dict(fields)
     return make_agent(**kwargs)
 
 
@@ -257,10 +265,15 @@ def _fold(messages, max_lines: int | None = None) -> list[dict]:
                 answer["text"] = (
                     f"{answer['text']}\n\n{block.text}" if answer["text"] else block.text
                 )
+            elif block.type == "thinking" and block.thinking:
+                answer["thinking"] = answer.get("thinking", "") + block.thinking
             elif block.type == "tool_use":
                 step = {"label": step_label(block.name, block.input, max_lines), "status": "done"}
                 answer["steps"].append(step)
                 pending[block.id] = step
+    for item in shown:
+        if item.get("thinking"):
+            item["thinking"] = limit_text(redact(item["thinking"]), THINKING_CAP)
     return shown
 
 
@@ -307,9 +320,10 @@ class Answer:
     def _publish(self, event: dict) -> None:
         self._final = self._final or event["type"] in _FINAL
         last = self._record[-1] if self._record else None
-        if event["type"] == "text" and last is not None and last["type"] == "text":
+        kind = event["type"]
+        if kind in ("text", "thinking") and last is not None and last["type"] == kind:
             # A new dict: a reader holding the old one must not see it change.
-            self._record[-1] = {"type": "text", "text": last["text"] + event["text"]}
+            self._record[-1] = {"type": kind, "text": last["text"] + event["text"]}
         elif event["type"] != "step" or len(self._record) < MAX_EVENTS:
             self._record.append(event)
         for queue in self._followers:
@@ -554,6 +568,7 @@ class Operator:
             model=config.model,
             conversation_id=cid,
             keep_events=False,
+            fields=getattr(config, "title_fields", None),
         )
         async with recorder:
             return await self._title_run(recorder, config, question, answer, opts, prompts)
@@ -579,6 +594,7 @@ class Operator:
                 run_timeout=opts.titles.time_limit.total_seconds(),
                 db_path=Path(scratch) / "logpose.db",
                 session_ttl=None,
+                title=True,
             )
             try:
                 result = await agent.run(build_title_request(question, answer))
@@ -665,6 +681,7 @@ class Operator:
                 model=config.model,
                 conversation_id=cid,
                 keep_events=False,  # the conversation itself holds what was said
+                fields=getattr(config, "fields", None),
             )
             async with recorder:
                 agent: Agent | None = None
@@ -713,6 +730,10 @@ class Operator:
                                     if name_it and len(said) < TITLE_ANSWER_CAP:
                                         said += event.text
                                     yield {"type": "text", "text": event.text}
+                                elif isinstance(event, ThinkingDelta):
+                                    # The model's reasoning, shown folded above the answer.
+                                    if event.text:
+                                        yield {"type": "thinking", "text": event.text}
                                 elif isinstance(event, ToolCall):
                                     # Servers may reuse (or omit) ids from one turn to the next.
                                     sid = f"s{len(step_ids) + 1}"
@@ -748,6 +769,10 @@ class Operator:
                 except ProviderError as exc:
                     detail = scrub_secret(exc.message, config.api_key)
                     said_it = f"The AI provider couldn't answer: {detail}"
+                    if refused(exc.status_code, getattr(config, "fields", None) or {}):
+                        now = datetime.now(UTC)
+                        await self._db(lambda c: store.mark_thinking_refused(c, now))
+                        said_it = REFUSED_TEXT.format(model=config.model, detail=detail)
                     recorder.set_outcome("failed", said_it)
                     yield _error("provider_error", said_it)
                 except RunTimeoutError:

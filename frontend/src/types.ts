@@ -186,6 +186,8 @@ export type ChatEvent =
       host_name?: string | null
     }
   | { type: 'text'; text: string }
+  /** The model's reasoning before its answer, when the model shows it. */
+  | { type: 'thinking'; text: string }
   | { type: 'step'; id: string; label: string; status: StepStatus }
   | { type: 'done'; usage: { input_tokens: number; output_tokens: number } }
   | { type: 'error'; code: string; message: string }
@@ -215,6 +217,8 @@ export type StoredMessage = {
   role: 'user' | 'assistant'
   text: string
   steps: { label: string; status: 'done' | 'failed' }[]
+  /** The model's reasoning for this answer, when it showed any (redacted, cut). */
+  thinking?: string
 }
 
 export type AiSettings = {
@@ -233,6 +237,37 @@ export type AiSettings = {
   /** USD per million tokens; both set shows what each run cost. */
   price_in?: number | null
   price_out?: number | null
+  /** Thinking and effort for every run; null is the model's default. */
+  thinking?: Thinking | null
+  effort?: Effort | null
+  /** When a run's provider refused the thinking setting. */
+  thinking_refused_at?: string | null
+  /** What the saved model was measured to support, or null if it was never checked. */
+  capabilities?: Capabilities | null
+}
+
+export type Thinking = 'on' | 'off'
+export type Effort = 'low' | 'medium' | 'high'
+
+/** What a model was measured to support (Test connection checks it). */
+export type Capabilities = {
+  /** It reasons with no field at all. */
+  reasoned: boolean
+  /** Its thinking can be turned on and off. */
+  switch: boolean
+  /** `reasoning_effort` changes how much it reasons. */
+  effort: boolean
+  measured_at: string
+}
+
+/** A thinking check, as `GET /api/settings/ai/thinking` gives it. */
+export type ThinkingCheck = {
+  state: 'idle' | 'running' | 'done' | 'failed'
+  model: string
+  request: number
+  max_requests: number
+  error: string | null
+  capabilities: Capabilities | null
 }
 
 export type FindingStatus = 'open' | 'resolved' | 'reviewed'
@@ -379,6 +414,9 @@ export type AgentRun = {
   output_tokens: number | null
   cached_tokens: number | null
   reasoning_tokens: number | null
+  /** What the run asked of the model's thinking; null where it was left to the model. */
+  thinking?: Thinking | null
+  effort?: Effort | null
   event_count: number
   tool_calls: number
   cost: number | null

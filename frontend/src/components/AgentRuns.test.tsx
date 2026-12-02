@@ -35,6 +35,31 @@ const EVENTS = [
 ]
 
 describe('AgentRunList', () => {
+  it("shows what a run asked of the model's thinking, and its thinking tokens", async () => {
+    show({
+      'GET /agent-runs?finding_id=1': {
+        body: {
+          runs: [
+            agentRun({
+              id: 2,
+              kind: 'fix',
+              thinking: 'on',
+              effort: 'high',
+              output_tokens: 2310,
+              reasoning_tokens: 1880,
+            }),
+            agentRun({ id: 1, kind: 'proposal' }),
+          ],
+        },
+      },
+    })
+    const list = await screen.findByRole('list', { name: 'agent runs' })
+    const [fix, proposal] = within(list).getAllByRole('listitem')
+    expect(within(fix).getByText('Thinking on · Effort high')).toHaveClass('run-thinking')
+    expect(within(fix).getByText('12,345 in · 2,310 out (1,880 thinking)')).toBeVisible()
+    expect(within(proposal).queryByText(/Thinking/)).not.toBeInTheDocument()
+  })
+
   it('shows a skeleton first, then one row per run with kind, time, outcome, tool calls and tokens', async () => {
     show({
       'GET /agent-runs?finding_id=1': {

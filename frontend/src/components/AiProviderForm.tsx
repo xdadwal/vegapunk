@@ -1,12 +1,12 @@
 import { RefreshCw } from 'lucide-react'
-import { useEffect, useId, useImperativeHandle, useState } from 'react'
+import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import type { FormEvent, ReactNode, Ref } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
 import { formatDayTime, zoneLabel } from '../format'
-import type { AiSettings } from '../types'
+import type { AiSettings, Effort, Thinking } from '../types'
 import { Alert } from './Alert'
 import { Button } from './Button'
 import { Icon } from './Icon'
@@ -14,6 +14,7 @@ import { Input } from './Input'
 import type { SectionHandle } from './section'
 import { Select } from './Select'
 import { Switch } from './Switch'
+import { ThinkingSettings } from './ThinkingSettings'
 import './AiProviderForm.css'
 
 type Props = {
@@ -84,6 +85,11 @@ export function AiProviderForm({
   const priceBad = parsePrice(priceIn) === undefined || parsePrice(priceOut) === undefined
   const pricesChanged =
     embedded && (priceIn.trim() !== priceText(initial.price_in) || priceOut.trim() !== priceText(initial.price_out))
+  const [thinking, setThinking] = useState<Thinking | null>(initial.thinking ?? null)
+  const [effort, setEffort] = useState<Effort | null>(initial.effort ?? null)
+  const thinkingChanged = thinking !== (initial.thinking ?? null) || effort !== (initial.effort ?? null)
+  // Each successful test also checks what the model supports.
+  const thinkingCheck = useRef<{ check: () => void }>(null)
   const [tested, setTested] = useState<Listed | null>(null)
   const [other, setOther] = useState(false)
   const [busy, setBusy] = useState<'test' | 'refresh' | 'save' | null>(null)
@@ -129,6 +135,7 @@ export function AiProviderForm({
       if (reply.ok) {
         setTested({ url, models: reply.models, fetchedAt: reply.models_fetched_at ?? null })
         setOther(false) // a fresh list: a name it has is picked from it, one it lacks stays under "Other…"
+        thinkingCheck.current?.check()
         const n = reply.models.length
         setTest({ tone: 'success', text: `Connected. ${n} ${n === 1 ? 'model' : 'models'} available.` })
       } else {
@@ -155,6 +162,10 @@ export function AiProviderForm({
       body.price_in = parsePrice(priceIn) ?? null
       body.price_out = parsePrice(priceOut) ?? null
     }
+    if (thinkingChanged) {
+      body.thinking = thinking
+      body.effort = effort
+    }
     if (removeKey) body.remove_key = true
     else if (typedKey) body.api_key = typedKey
     try {
@@ -177,7 +188,12 @@ export function AiProviderForm({
   }
 
   const dirty =
-    urlChanged || typedKey !== '' || model !== initial.model || (switchable && active !== wasActive) || pricesChanged
+    urlChanged ||
+    typedKey !== '' ||
+    model !== initial.model ||
+    (switchable && active !== wasActive) ||
+    pricesChanged ||
+    thinkingChanged
   useEffect(() => onDirty?.(dirty), [dirty, onDirty])
   function reset() {
     setBaseUrl(initial.base_url)
@@ -186,6 +202,8 @@ export function AiProviderForm({
     setActive(wasActive)
     setPriceIn(priceText(initial.price_in))
     setPriceOut(priceText(initial.price_out))
+    setThinking(initial.thinking ?? null)
+    setEffort(initial.effort ?? null)
     setOther(false)
     setTest(null)
     setFailure(null)
@@ -296,6 +314,21 @@ export function AiProviderForm({
           }
         />
       )}
+      <ThinkingSettings
+        baseUrl={normalise(baseUrl)}
+        model={model}
+        apiKey={typedKey}
+        thinking={thinking}
+        effort={effort}
+        onChange={(t, e) => {
+          setThinking(t)
+          setEffort(e)
+          edited()
+        }}
+        disabled={off}
+        ref={thinkingCheck}
+        refused={!!initial.thinking_refused_at && !urlChanged && model === initial.model}
+      />
       {embedded && (
         <>
           <Input
@@ -346,7 +379,12 @@ export function AiProviderForm({
             Remove API key
           </Button>
         )}
-        <Button disabled={busy !== null || off} loading={busy === 'test'} onClick={() => void testConnection('test')}>
+        <Button
+          disabled={busy !== null || off}
+          loading={busy === 'test'}
+          title="Also checks whether the model's thinking can be changed: a few short requests, about 2,000 tokens."
+          onClick={() => void testConnection('test')}
+        >
           Test connection
         </Button>
         {!embedded && (

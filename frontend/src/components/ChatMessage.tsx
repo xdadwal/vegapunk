@@ -1,4 +1,5 @@
 import { Bot, Check, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
 
 import type { Step } from '../types'
 import { AgentInline, AgentText } from './AgentText'
@@ -39,10 +40,54 @@ type Props = {
   /** The agent's own name; "Agent" by default. */
   name?: string
   status?: 'thinking' | 'streaming'
+  /** The model's reasoning, when it shows it: folded above the answer. */
+  thinking?: string
+  /** When the reasoning began (ms), while it is still going. */
+  thinkingSince?: number
+  /** How long it reasoned; unknown for a stored answer. */
+  thoughtSeconds?: number
+}
+
+/** Seconds since `since`, ticking once a second while it is set. */
+function useElapsed(since: number | undefined): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (since === undefined) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [since])
+  return since === undefined ? 0 : Math.max(0, Math.round((now - since) / 1000))
+}
+
+/** The model's reasoning, folded: "Thinking… 12 s" while it goes, then "Thought for 42 s". */
+function Thought({ text, since, seconds }: { text: string; since?: number; seconds?: number }) {
+  const elapsed = useElapsed(since)
+  const live = since !== undefined
+  let summary = 'Show thinking'
+  if (live) summary = `Thinking… ${elapsed} s`
+  else if (seconds !== undefined) summary = `Thought for ${seconds} s`
+  return (
+    <details className="vp-msg-thought">
+      <summary>
+        {live && <Spinner size={14} />}
+        <span>{summary}</span>
+      </summary>
+      <div className="vp-msg-thought-text">{text}</div>
+    </details>
+  )
 }
 
 /** One turn: the person's, on the right, or the agent's answer with what it looked at. */
-export function ChatMessage({ role, text, steps = [], name = 'Agent', status }: Props) {
+export function ChatMessage({
+  role,
+  text,
+  steps = [],
+  name = 'Agent',
+  status,
+  thinking,
+  thinkingSince,
+  thoughtSeconds,
+}: Props) {
   const busy = status === 'streaming' || status === 'thinking'
   const hasText = text.trim() !== ''
 
@@ -65,7 +110,8 @@ export function ChatMessage({ role, text, steps = [], name = 'Agent', status }: 
         <span className="vp-msg-name">{name}</span>
       </div>
       <Steps steps={steps} />
-      {status === 'thinking' && !hasText && (
+      {thinking && <Thought text={thinking} since={thinkingSince} seconds={thoughtSeconds} />}
+      {status === 'thinking' && !hasText && !thinking && (
         <div className="vp-msg-thinking">
           <Spinner size={14} />
           <span>Thinking…</span>

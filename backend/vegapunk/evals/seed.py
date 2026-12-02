@@ -13,7 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts, save_prompts
-from vegapunk.ai.store import AiConfig, load_ai, save_ai
+from vegapunk.ai.reasoning import request_fields
+from vegapunk.ai.store import AiConfig, LoadedAi, load_ai, load_capabilities, save_ai
 from vegapunk.capture.ingest import ingest
 from vegapunk.capture.records import (
     ContainerList,
@@ -89,13 +90,13 @@ def _copy_db(data_dir: Path, scratch: Path) -> Path | None:
     return copy
 
 
-def _saved(data_dir: Path, scratch: Path) -> tuple[AiConfig | None, Prompts]:
+def _saved(data_dir: Path, scratch: Path) -> tuple[LoadedAi | None, Prompts, dict]:
     try:
         copy = _copy_db(data_dir, scratch)
     except sqlite3.Error as exc:
         raise SourceError(f"The database in {data_dir} can't be read ({exc}).") from None
     if copy is None:
-        return None, Prompts.defaults()
+        return None, Prompts.defaults(), {}
     key_file = data_dir / KEY_FILE
     # Read the key, never create it: a missing key just means no saved key can be read.
     crypto_key = key_file.read_bytes().strip() if key_file.is_file() else b"-" * 44
@@ -105,6 +106,12 @@ def _saved(data_dir: Path, scratch: Path) -> tuple[AiConfig | None, Prompts]:
         migrate(conn)  # the copy, so this version's code can read it
         loaded = load_ai(conn, crypto_key)
         prompts = load_prompts(conn)
+        # Every thinking measurement, looked up later by the server and model actually used.
+        measured = {
+            (r["base_url"], r["model"]): m.caps
+            for r in conn.execute("SELECT base_url, model FROM ai_capabilities")
+            if (m := load_capabilities(conn, r["base_url"], r["model"])) is not None
+        }
     except SchemaTooNew as exc:
         raise SourceError(str(exc)) from None
     except sqlite3.DatabaseError as exc:
@@ -112,7 +119,7 @@ def _saved(data_dir: Path, scratch: Path) -> tuple[AiConfig | None, Prompts]:
     finally:
         if conn is not None:
             conn.close()
-    return (loaded.config if loaded else None), prompts
+    return loaded, prompts, measured
 
 
 def read_source(
@@ -126,7 +133,8 @@ def read_source(
     """The provider and prompts saved in `data_dir`, with any of the provider's fields
     replaced. A saved key is only used with the base URL it was saved for. Raises
     SourceError when there is no usable provider."""
-    saved, prompts = _saved(Path(data_dir), scratch)
+    loaded, prompts, measured = _saved(Path(data_dir), scratch)
+    saved = loaded.config if loaded else None
     if saved is None and base_url is None:
         raise SourceError(
             f"No AI provider is saved in {data_dir}. Save one in Settings, or pass "
@@ -141,7 +149,20 @@ def read_source(
         key = saved.api_key
     options = Path(data_dir) / OPTIONS_FILE
     text = options.read_text(encoding="utf-8") if options.is_file() else None
-    return Source(AiConfig(url, name, "", key), prompts, text)
+    # Thinking and effort as saved, sent only if this server and model were measured (a
+    # --base-url or --model override may name one that was not).
+    caps = measured.get((url, name))
+    thinking = loaded.thinking if loaded else None
+    effort = loaded.effort if loaded else None
+    config = AiConfig(
+        url,
+        name,
+        "",
+        key,
+        fields=request_fields(caps, thinking, effort),
+        title_fields=request_fields(caps, thinking, effort, title=True),
+    )
+    return Source(config, prompts, text)
 
 
 @dataclass(frozen=True)

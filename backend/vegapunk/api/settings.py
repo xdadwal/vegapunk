@@ -8,7 +8,8 @@ from fastapi.concurrency import run_in_threadpool
 from logpose import AuthError, ProviderError
 from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt
 
-from vegapunk.ai import store
+from vegapunk.ai import reasoning, store
+from vegapunk.ai.probes import Busy, Probe
 from vegapunk.ai.redact import scrub_secret
 from vegapunk.api.queries import z
 from vegapunk.auth.admin import Admin
@@ -41,10 +42,20 @@ class AiIn(BaseModel):
     # Optional prices per million tokens. Left out, they stay as they are; null clears one.
     price_in: StrictInt | StrictFloat | None = None
     price_out: StrictInt | StrictFloat | None = None
+    # Thinking and effort for every run. Left out, they stay as they are; null is the
+    # model's default. Checked against the fixed values, so nothing else can be sent.
+    thinking: str | None = None
+    effort: str | None = None
 
 
 class TestIn(BaseModel):
     base_url: str
+    api_key: str | None = None
+
+
+class ThinkingIn(BaseModel):
+    base_url: str
+    model: str
     api_key: str | None = None
 
 
@@ -65,8 +76,13 @@ def _payload(conn, loaded: store.LoadedAi | None) -> dict:
             "models_fetched_at": None,
             "price_in": None,
             "price_out": None,
+            "thinking": None,
+            "effort": None,
+            "thinking_refused_at": None,
+            "capabilities": None,
         }
     kept = store.load_models(conn, loaded.config.base_url)
+    measured = store.load_capabilities(conn, loaded.config.base_url, loaded.config.model)
     return {
         "configured": True,
         # Off: the provider's settings are kept, and nothing is asked of it.
@@ -82,6 +98,10 @@ def _payload(conn, loaded: store.LoadedAi | None) -> dict:
         "models_fetched_at": z(kept[1]) if kept else None,
         "price_in": loaded.price_in,
         "price_out": loaded.price_out,
+        "thinking": loaded.thinking,
+        "effort": loaded.effort,
+        "thinking_refused_at": z(loaded.thinking_refused_at),
+        "capabilities": store.capabilities_payload(measured),
     }
 
 
@@ -107,6 +127,8 @@ def put_ai(body: AiIn, conn: Db, request: Request, _: Admin_) -> dict:
             active=body.active,
             price_in=body.price_in if "price_in" in body.model_fields_set else store.KEEP,
             price_out=body.price_out if "price_out" in body.model_fields_set else store.KEEP,
+            thinking=body.thinking if "thinking" in body.model_fields_set else store.KEEP,  # type: ignore[arg-type]
+            effort=body.effort if "effort" in body.model_fields_set else store.KEEP,  # type: ignore[arg-type]
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
@@ -163,13 +185,7 @@ async def test_ai(body: TestIn, request: Request, _: Admin_) -> dict:
         return {"ok": False, "code": "error", "message": str(exc)}
 
     saved = await run_in_threadpool(_load_saved, request)
-    typed = body.api_key.strip() if body.api_key and body.api_key.strip() else None
-    # The saved key is only ever used with the base URL it was saved for.
-    same_server = saved is not None and saved.config.base_url == url
-    key = typed
-    if key is None and same_server:
-        key = saved.config.api_key  # type: ignore[union-attr]
-    tests_saved = same_server and (typed is None or typed == saved.config.api_key)  # type: ignore[union-attr]
+    key, same_server, tests_saved = _key_for(saved, url, body.api_key)
 
     provider = request.app.state.make_provider(base_url=url, api_key=key or "")
     try:
@@ -208,6 +224,113 @@ async def test_ai(body: TestIn, request: Request, _: Admin_) -> dict:
         except Exception as exc:  # the connection worked: say so, the list is only a convenience
             log.warning("Could not keep the model list (%s)", type(exc).__name__)
     return {"ok": True, "models": listed, "models_fetched_at": z(now)}
+
+
+def _key_for(saved: store.LoadedAi | None, url: str, typed_key: str | None):
+    """The key to use with `url`: the typed one, else the saved one, which is only ever
+    used with the base URL it was saved for. Also: whether `url` is the saved server, and
+    whether the saved key is the one being tried."""
+    typed = typed_key.strip() if typed_key and typed_key.strip() else None
+    same_server = saved is not None and saved.config.base_url == url
+    key = typed
+    if key is None and same_server:
+        key = saved.config.api_key  # type: ignore[union-attr]
+    tests_saved = same_server and (typed is None or typed == saved.config.api_key)  # type: ignore[union-attr]
+    return key, same_server, tests_saved
+
+
+def _check_model(model: str) -> str:
+    model = model.strip()
+    if not 1 <= len(model) <= store.MAX_MODEL or not model.isprintable():
+        raise HTTPException(422, f"Enter a model name of 1 to {store.MAX_MODEL} characters.")
+    return model
+
+
+def _probe_reply(request: Request, url: str, model: str, probe: Probe | None) -> dict:
+    conn = connect(request.app.state.settings.db_path)
+    try:
+        measured = store.load_capabilities(conn, url, model)
+    finally:
+        conn.close()
+    status = (
+        probe.payload()
+        if probe
+        else {
+            "state": "idle",
+            "model": model,
+            "request": 0,
+            "max_requests": reasoning.MAX_REQUESTS,
+            "error": None,
+        }
+    )
+    return {**status, "capabilities": store.capabilities_payload(measured)}
+
+
+@router.post("/ai/thinking", status_code=202)
+async def check_thinking(body: ThinkingIn, request: Request, _: Admin_) -> dict:
+    """Start measuring what a model lets Vegapunk change about its thinking (a few short
+    requests to the provider), or join the check already running. Poll the GET."""
+    try:
+        url = store.normalise_base_url(body.base_url)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    model = _check_model(body.model)
+    saved = await run_in_threadpool(_load_saved, request)
+    key, _same, _tests = _key_for(saved, url, body.api_key)
+    app = request.app
+
+    async def run(probe: Probe) -> None:
+        provider = app.state.make_provider(base_url=url, api_key=key or "")
+
+        def on_request(n: int) -> None:
+            probe.request = n
+
+        try:
+            caps = await asyncio.wait_for(
+                reasoning.measure(provider, model, on_request=on_request),
+                reasoning.PROBE_TIMEOUT,
+            )
+        except reasoning.ProbeStopped as exc:
+            probe.state = "failed"
+            probe.error = f"Couldn't check what {model} supports: {scrub_secret(exc.reason, key)}."
+            return
+        except TimeoutError:
+            probe.state = "failed"
+            minutes = int(reasoning.PROBE_TIMEOUT // 60)
+            probe.error = f"Couldn't check what {model} supports: it took over {minutes} minutes."
+            return
+        finally:
+            await provider.aclose()
+        await run_in_threadpool(_keep_capabilities, request, url, model, caps)
+        probe.state = "done"
+
+    try:
+        probe = app.state.probes.start(url, model, run)
+    except Busy as exc:
+        raise HTTPException(
+            409,
+            f"Vegapunk is already checking {exc.probe.model} on this server. "
+            "Try again when it ends.",
+        ) from None
+    return await run_in_threadpool(_probe_reply, request, url, model, probe)
+
+
+@router.get("/ai/thinking")
+def thinking_status(base_url: str, model: str, request: Request, _: Admin_) -> dict:
+    try:
+        url = store.normalise_base_url(base_url)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    model = _check_model(model)
+    return _probe_reply(request, url, model, request.app.state.probes.get(url, model))
+
+
+def _keep_capabilities(request: Request, url: str, model: str, caps) -> None:
+    conn = connect(request.app.state.settings.db_path)
+    try:
+        store.save_capabilities(conn, url, model, caps, datetime.now(UTC))
+    finally:
+        conn.close()
 
 
 def _unreachable(url: str) -> dict:

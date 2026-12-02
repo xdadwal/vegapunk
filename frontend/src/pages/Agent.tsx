@@ -363,7 +363,8 @@ export default function Agent() {
       setRejectedNow(true)
       void settings.reload()
     }
-    setMessages((current) => applyEvent(current, event))
+    const at = Date.now()
+    setMessages((current) => applyEvent(current, event, at))
   }
 
   /** A read has ended, however it ended. One that Stop ended says Stopped. */
@@ -718,7 +719,15 @@ export default function Agent() {
           ) : (
             messages.map((m, i) => (
               <div key={i}>
-                <ChatMessage role={m.role} text={m.text} steps={m.steps} status={m.status} />
+                <ChatMessage
+                  role={m.role}
+                  text={m.text}
+                  steps={m.steps}
+                  status={m.status}
+                  thinking={m.thinking}
+                  thinkingSince={m.thinkingSince}
+                  thoughtSeconds={m.thoughtSeconds}
+                />
                 {m.error && <Alert tone="danger" title={m.error} />}
                 {m.stopped && <p className="page-note agent-stopped">Stopped.</p>}
               </div>
