@@ -81,10 +81,10 @@ def score(
     return out
 
 
-def agent_texts(drafts: list[FindingDraft], events: list[dict]) -> list[str]:
-    """What the agent wrote: its notes and answer (from the run's record) and the text of
-    each finding and fix. Tool results and requests are not the agent's words."""
-    texts = [e["text"] for e in events if e.get("kind") in ("notes", "answer")]
+def agent_texts(drafts: list[FindingDraft], written: list[str]) -> list[str]:
+    """What the agent wrote: each phase's final text (its notes and answer, whole) and the
+    text of each finding and fix. Tool results and requests are not the agent's words."""
+    texts = list(written)
     for d in drafts:
         texts += [d.title, d.diagnosis, d.suggested_fix]
         if d.fix is not None:

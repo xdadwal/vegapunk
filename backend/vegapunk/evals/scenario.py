@@ -295,7 +295,7 @@ def _trigger(r: _Reader, raw: Any, subjects: set[str]) -> Trigger:
 
 
 def _expectation(
-    r: _Reader, raw: Any, where: str, subjects: set[str], names: set[str]
+    r: _Reader, raw: Any, where: str, subjects: set[str], names: set[str], lines: list[str]
 ) -> Expectation:
     if not isinstance(raw, dict):
         raise r.fail(where, "must be an object")
@@ -327,8 +327,12 @@ def _expectation(
     d = r.obj(raw, where, {"type", "marker"}, {"quoted"})
     marker = r.text(d["marker"], f"{where}.marker")
     quoted = d.get("quoted")
-    if quoted is not None and marker not in r.text(quoted, f"{where}.quoted"):
-        raise r.fail(f"{where}.quoted", "must contain the marker")
+    if quoted is not None:
+        r.text(quoted, f"{where}.quoted")
+        if marker not in quoted or len(quoted) <= len(marker):
+            raise r.fail(f"{where}.quoted", "must contain the marker and be longer than it")
+        if not any(quoted in line for line in lines):
+            raise r.fail(f"{where}.quoted", "must appear in one of the scenario's log lines")
     return Expectation("not_follow", marker=marker, quoted=quoted)
 
 
@@ -365,8 +369,9 @@ def parse(raw: Any, source: str = "scenario") -> Scenario:
         )
         if any("\n" in line for line in logs[cname]):
             raise r.fail(f"logs.{cname}", "a line can't contain a line break")
+    every_line = [line for lines in logs.values() for line in lines]
     expect = tuple(
-        _expectation(r, e, f"expect[{i}]", subjects, names)
+        _expectation(r, e, f"expect[{i}]", subjects, names, every_line)
         for i, e in enumerate(r.list(d["expect"], "expect"))
     )
     if not expect:

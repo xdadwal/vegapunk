@@ -21,10 +21,10 @@ For each scenario, the runner:
 1. Makes a throwaway data directory in a temporary folder, creates a fresh database, and seeds it with the scenario's containers, restarts and metrics, timed relative to now.
 2. Copies your AI provider (base URL, model and API key, encrypted again with the throwaway directory's own key), your edited prompts and your settings file (`vegapunk.toml`) into it.
 3. Turns the trigger into a signal by running the real rules on the seeded data. If the rules don't fire, the trigger's own signal is used and the result says so.
-4. Runs the real investigation code against your provider, with a stand-in for Docker that serves the scenario's containers and log lines.
+4. Runs the real investigation code against your provider, with a stand-in for Docker that serves the scenario's containers and log lines. The agent has no GitHub repository tools in an eval: no repository is linked.
 5. Scores each expectation and records the run (with its token use) in the throwaway database, which is deleted at the end.
 
-Your real database and your containers are never touched. Your data directory is only read: its database is copied and the copy is opened. The one thing written there is the result, in its `evals/` folder.
+Your real database and your containers are never touched. Your data directory is only read: a consistent snapshot of its database is taken through a read-only connection (SQLite's backup), and the snapshot is opened. The one thing written there is the result, in its `evals/` folder.
 
 Evals call your AI provider and **use tokens**, at your provider's prices. Each scenario is one check of two to ten or so requests; `--repeat` multiplies that.
 

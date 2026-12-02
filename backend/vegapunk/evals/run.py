@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from logpose import Agent
+from logpose import Agent, RunEnd
 
 from vegapunk.ai.operator import Operator, default_make_agent
 from vegapunk.db import connect
@@ -22,7 +22,6 @@ from vegapunk.evals.scenario import Scenario
 from vegapunk.evals.score import Outcome, agent_texts, score
 from vegapunk.evals.seed import Seeded, Source, seed
 from vegapunk.options import capture_interval
-from vegapunk.runs import store as runs
 from vegapunk.runs.recorder import RunRecorder, outcome_for
 from vegapunk.runs.store import RunUsage
 from vegapunk.watch import rules
@@ -72,6 +71,20 @@ class ScenarioResult:
         for a in self.attempts:
             total = total + a.usage
         return total
+
+
+class FullTextRecorder(RunRecorder):
+    """A run's recorder that also keeps each phase's final text whole. The record cuts
+    stored text, so scoring reads what the agent wrote from here instead."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.written: list[str] = []
+
+    def observe(self, event, *, final_text=None) -> None:
+        if isinstance(event, RunEnd) and isinstance(event.result.text, str):
+            self.written.append(event.result.text)
+        super().observe(event, final_text=final_text)
 
 
 def _subjects(conn) -> list[str]:
@@ -132,7 +145,7 @@ async def run_once(
         options=seeded.options,
         prompts=source.prompts,
     )
-    recorder = RunRecorder(
+    recorder = FullTextRecorder(
         seeded.settings.db_path,
         "investigation" if focus else "check",
         model=source.config.model,
@@ -148,15 +161,7 @@ async def run_once(
         except InvestigationError as exc:
             recorder.set_outcome(outcome_for(exc.code), exc.message)
             error = exc.message
-    events: list[dict] = []
-    if recorder.run_id is not None:
-        conn = connect(seeded.settings.db_path)
-        try:
-            run = runs.get_run(conn, recorder.run_id)
-        finally:
-            conn.close()
-        events = run["events"] if run else []
-    outcomes = score(scenario.expect, drafts, agent_texts(drafts, events), error)
+    outcomes = score(scenario.expect, drafts, agent_texts(drafts, recorder.written), error)
     return Attempt(
         outcomes,
         drafts,

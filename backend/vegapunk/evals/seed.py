@@ -7,7 +7,6 @@ with times relative to now, and the provider's key is encrypted again with that 
 own key.
 """
 
-import shutil
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -51,22 +50,50 @@ class Source:
     options_text: str | None = None
 
 
+def _read_only(db: Path) -> sqlite3.Connection:
+    """A read-only connection to the real database. It never writes the database or its
+    write-ahead log; like any reader in WAL mode it shares SQLite's lock and index file
+    (`-shm`), which holds no data. With no write-ahead log on disk (Vegapunk is stopped, or
+    the database is not in WAL mode) a read-only open of a WAL database fails, as SQLite
+    cannot create the log; there is then nothing outside the file, so it is opened as
+    immutable, without locks or an index file."""
+    uri = db.resolve().as_uri()
+    try:
+        conn = sqlite3.connect(f"{uri}?mode=ro", uri=True, timeout=10)
+        conn.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+        return conn
+    except sqlite3.OperationalError:
+        if db.with_name(f"{db.name}-wal").exists():
+            raise
+    return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+
+
 def _copy_db(data_dir: Path, scratch: Path) -> Path | None:
-    """A private copy of the real database (with its write-ahead log), or None if none."""
+    """A consistent private copy of the real database, or None if there is none. SQLite's
+    backup reads it through a read-only connection, so a write in progress (in its
+    write-ahead log) is either wholly in the copy or wholly out of it."""
     db = data_dir / DB_FILE
     if not db.is_file():
         return None
     scratch.mkdir(parents=True, exist_ok=True)
     copy = scratch / DB_FILE
-    shutil.copyfile(db, copy)
-    wal = data_dir / f"{DB_FILE}-wal"
-    if wal.is_file():
-        shutil.copyfile(wal, scratch / f"{DB_FILE}-wal")
+    source = _read_only(db)
+    try:
+        target = sqlite3.connect(copy)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+    finally:
+        source.close()
     return copy
 
 
 def _saved(data_dir: Path, scratch: Path) -> tuple[AiConfig | None, Prompts]:
-    copy = _copy_db(data_dir, scratch)
+    try:
+        copy = _copy_db(data_dir, scratch)
+    except sqlite3.Error as exc:
+        raise SourceError(f"The database in {data_dir} can't be read ({exc}).") from None
     if copy is None:
         return None, Prompts.defaults()
     key_file = data_dir / KEY_FILE
