@@ -22,6 +22,7 @@ from logpose import Agent
 
 from vegapunk.ai import store
 from vegapunk.ai.operator import Operator, default_make_agent
+from vegapunk.ai.prompts_store import load_prompts
 from vegapunk.ai.store import AiConfig
 from vegapunk.config import Settings
 from vegapunk.db import connect
@@ -542,8 +543,9 @@ class Runner:
             self._skipped = "unsupported"
 
     async def _factory(self, config: AiConfig, opts: Options | None = None):
-        """The check's agent factory, with `opts` (None reads the settings file)."""
-        host = await self._db(Operator._host_facts)
+        """The check's agent factory, with `opts` (None reads the settings file) and the
+        prompts as they are now: one factory per run, so a run reads its prompts once."""
+        host, prompts = await self._db(lambda c: (Operator._host_facts(c), load_prompts(c)))
         return investigation_agent_factory(
             config=config,
             settings=self._settings,
@@ -553,6 +555,7 @@ class Runner:
             make_agent=self._make_agent,
             repos=self._repos,
             options=opts if opts is not None else current_options(self._options),
+            prompts=prompts,
         )
 
     async def _investigate(

@@ -168,6 +168,15 @@ def test_base_url_is_trimmed_and_loses_trailing_slashes(conn):
     assert load_ai(conn, K).config.base_url == "https://api.example.com/v1"
 
 
+def test_instructions_left_out_keep_the_stored_column(conn):
+    save(conn, instructions="Old notes.")
+    save(conn, instructions=None, model="gpt-y")
+    assert load_ai(conn, K).config.instructions == "Old notes."
+    conn.execute("DELETE FROM ai_settings")
+    save(conn, instructions=None)
+    assert load_ai(conn, K).config.instructions == ""
+
+
 def test_model_instructions_and_key_limits(conn):
     for kwargs, text in [
         ({"model": "  "}, "model"),

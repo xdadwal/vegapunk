@@ -39,7 +39,8 @@ from logpose import (
 
 from vegapunk.ai import store
 from vegapunk.ai.gate import make_gate
-from vegapunk.ai.prompt import TITLE_RULES, build_system_prompt, build_title_request
+from vegapunk.ai.prompt import build_system_prompt, build_title_request
+from vegapunk.ai.prompts_store import Prompts, load_prompts
 from vegapunk.ai.redact import scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
@@ -497,35 +498,53 @@ class Operator:
 
     # ---- the title
     def _title_soon(
-        self, cid: str, was: str, config: AiConfig, question: str, answer: str, opts: Options
+        self,
+        cid: str,
+        was: str,
+        config: AiConfig,
+        question: str,
+        answer: str,
+        opts: Options,
+        prompts: Prompts,
     ) -> None:
         """Ask the model to name a new conversation, in a task of its own: the answer is
-        already complete, and nothing waits for the title. `opts` are the answer's options."""
-        task = asyncio.create_task(self._retitle(cid, was, config, question, answer, opts))
+        already complete, and nothing waits for the title. `opts` and `prompts` are the
+        answer's."""
+        task = asyncio.create_task(self._retitle(cid, was, config, question, answer, opts, prompts))
         self._titling.add(task)
         task.add_done_callback(self._titling.discard)
 
     async def _retitle(
-        self, cid: str, was: str, config: AiConfig, question: str, answer: str, opts: Options
+        self,
+        cid: str,
+        was: str,
+        config: AiConfig,
+        question: str,
+        answer: str,
+        opts: Options,
+        prompts: Prompts,
     ) -> None:
         """Replace the title `was` (the question, cut short) with one the model writes. Any
         failure leaves the title as it is: a title is never worth an error."""
         try:
-            title = store.clean_title(await self._ask_title(config, question, answer, opts))
+            asked = await self._ask_title(config, question, answer, opts, prompts)
+            title = store.clean_title(asked)
             if title is not None and title != was:
                 await self._db(lambda c: store.retitle_conversation(c, cid, title, was))
         except Exception as exc:
             # Only the kind of error: its text could carry the provider's words, or the key.
             log.warning("Could not write a title for a conversation (%s)", type(exc).__name__)
 
-    async def _ask_title(self, config: AiConfig, question: str, answer: str, opts: Options) -> str:
+    async def _ask_title(
+        self, config: AiConfig, question: str, answer: str, opts: Options, prompts: Prompts
+    ) -> str:
         """One model turn with no tools and no stored session. logpose still writes run
         records to its database, so that file lives in a directory deleted afterwards."""
         with tempfile.TemporaryDirectory(prefix=TITLE_SCRATCH_PREFIX) as scratch:
             agent = build_agent(
                 self._make_agent,
                 config=config,
-                system=TITLE_RULES,
+                system=prompts.title,
                 tools=[],
                 on_tool_call=make_gate((), 0),
                 max_iterations=1,
@@ -576,6 +595,7 @@ class Operator:
         async with self._lock:
             config = loaded.config
             opts = current(self._options)  # read once, for this answer and its title
+            prompts = await self._db(load_prompts)  # likewise
             if existing is None and about is not None:
                 title = store.make_title(f"About: {about['title']}")
                 existing = await self._db(
@@ -620,7 +640,7 @@ class Operator:
                     self._make_agent,
                     config=config,
                     system=build_system_prompt(
-                        facts, config.instructions, finding, about_container, about_host
+                        facts, prompts, finding, about_container, about_host
                     ),
                     tools=build_tools(
                         self._settings.db_path,
@@ -680,7 +700,7 @@ class Operator:
                         },
                     }
                     if name_it:
-                        self._title_soon(cid, title, config, message, said, opts)
+                        self._title_soon(cid, title, config, message, said, opts, prompts)
             except AuthError:
                 await self._db(lambda c: store.mark_key_rejected(c, datetime.now(UTC)))
                 yield _error("key_rejected", "Your AI provider rejected the API key.")

@@ -32,6 +32,7 @@ from vegapunk.ai import store as ai_store
 from vegapunk.ai.gate import make_split_gate
 from vegapunk.ai.operator import RECALL_TOOL, Operator, build_agent, default_make_agent
 from vegapunk.ai.prompt import build_fix_prompt
+from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts
 from vegapunk.ai.redact import scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
@@ -50,7 +51,7 @@ log = logging.getLogger(__name__)
 SCRATCH_PREFIX = "vegapunk-check-fix-"  # under the runner's sweep prefix
 TOOL_SLACK = 10  # seconds a fix's tool call outlasts the longest Docker wait
 STOP_WAIT = 5.0  # seconds `stop` waits for the run to finish its cleanup
-REQUEST = "Carry out the fix now."
+REQUEST = DEFAULT_PROMPTS["fix_request"]  # the default; a fix uses its `fix_request` prompt
 
 STOPPED = "Stopped by the administrator."
 KEY_REJECTED = "The AI provider rejected the API key."
@@ -200,17 +201,19 @@ class Executor:
         except Exception as exc:
             log.error("Could not record the end of a fix: %s", type(exc).__name__)
 
-    def _context(self, conn, fix_id: int) -> tuple[dict | None, dict | None, dict]:
+    def _context(self, conn, fix_id: int) -> tuple[dict | None, dict | None, dict, Prompts]:
+        prompts = load_prompts(conn)
         fix = store.get(conn, fix_id)
         if fix is None:
-            return None, None, {}
+            return None, None, {}, prompts
         finding = get_finding(conn, fix["finding_id"]) if fix["finding_id"] else None
         if finding is None:  # pruned: the fix keeps the finding's title
             finding = {"title": fix["finding_title"], "subject": fix["target_name"]}
-        return fix, Operator._host_facts(conn), finding
+        return fix, Operator._host_facts(conn), finding, prompts
 
     async def _execute(self, fix_id: int, config: AiConfig) -> tuple[str, str]:
-        fix, host, finding = await self._db(lambda c: self._context(c, fix_id))
+        # The prompts are read once, with the fix: the whole run uses them.
+        fix, host, finding, prompts = await self._db(lambda c: self._context(c, fix_id))
         if fix is None or fix["kind"] != "container" or not fix["target_id"]:
             return "failed", NOT_SUPPORTED
         own_id = await self.refresh_own_id()
@@ -221,9 +224,11 @@ class Executor:
             agent: Agent | None = None
             try:
                 opts = current(self._options)
-                agent = self._agent(config, host, finding, fix, Path(scratch) / "logpose.db", opts)
+                agent = self._agent(
+                    config, host, finding, fix, Path(scratch) / "logpose.db", opts, prompts
+                )
                 pending = self._pending
-                stream = agent.stream(REQUEST)
+                stream = agent.stream(prompts.fix_request)
                 async with aclosing(stream) as events:
                     async for event in events:
                         if isinstance(event, ToolCall):
@@ -264,7 +269,14 @@ class Executor:
         return "done", report or NO_REPORT
 
     def _agent(
-        self, config: AiConfig, host, finding: dict, fix: dict, db_path: Path, opts: Options
+        self,
+        config: AiConfig,
+        host,
+        finding: dict,
+        fix: dict,
+        db_path: Path,
+        opts: Options,
+        prompts: Prompts,
     ) -> Agent:
         limits = opts.fixes
         stop_timeout = int(limits.docker_stop_timeout.total_seconds())
@@ -289,7 +301,7 @@ class Executor:
         return build_agent(
             self._make_agent,
             config=config,
-            system=build_fix_prompt(host, config.instructions, finding, fix),
+            system=build_fix_prompt(host, prompts, finding, fix),
             tools=[*reads, *acts],
             on_tool_call=make_split_gate(
                 (*TOOL_NAMES, RECALL_TOOL),

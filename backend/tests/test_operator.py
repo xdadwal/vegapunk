@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from logpose import AuthError, ProviderError
@@ -24,6 +24,7 @@ from vegapunk.ai.operator import (
     UnknownConversation,
     step_label,
 )
+from vegapunk.ai.prompts_store import save_prompts
 from vegapunk.ai.store import get_conversation, list_conversations, load_ai
 from vegapunk.db import connect
 
@@ -293,7 +294,10 @@ def test_the_ambient_environment_key_is_not_sent(ready, monkeypatch):
 
 def test_the_saved_key_and_settings_are_what_the_agent_is_built_with(ready):
     calls: list[dict] = []
-    save_config(ready, instructions="The media stack lives on tank.")
+    save_config(ready, instructions="Old column, no longer read.")
+    conn = connect(ready.db_path)
+    save_prompts(conn, {"about_host": "The media stack lives on tank."}, datetime.now(UTC))
+    conn.close()
     run(collect(make_operator(ready, FakeProvider([Turn.text("ok")]), calls=calls), "hi"))
     kw = calls[0]
     assert (kw["api_key"], kw["base_url"], kw["model"]) == (
@@ -302,6 +306,7 @@ def test_the_saved_key_and_settings_are_what_the_agent_is_built_with(ready):
         "test-model",
     )
     assert "The media stack lives on tank." in kw["system"] and "web" not in kw["system"]
+    assert "Old column" not in kw["system"]
     assert (kw["max_iterations"], kw["max_tokens"], kw["run_timeout"]) == (8, 4096, 180)
     assert kw["tracing"] is None and kw["db_path"] == str(ready.conversations_path)
     assert "tool_timeout" not in kw

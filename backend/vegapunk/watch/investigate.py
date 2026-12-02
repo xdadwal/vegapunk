@@ -42,6 +42,7 @@ from pydantic import BaseModel
 from vegapunk.ai.gate import make_gate
 from vegapunk.ai.operator import RECALL_TOOL, build_agent, default_make_agent
 from vegapunk.ai.prompt import build_investigation_prompt, build_proposal_prompt
+from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, SUBJECT, Prompts
 from vegapunk.ai.redact import redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
@@ -114,7 +115,8 @@ class CheckReport(BaseModel):
 class InvestigationAgentFactory:
     """Builds the agent for one check. It carries the saved provider settings, so
     `investigate` always knows the key to scrub from error text (`secret`), and the options
-    read when the run started (`checks.*` and `tools.*`), which the whole run uses."""
+    and prompts read when the run started (`checks.*` and `tools.*`), which the whole run
+    uses."""
 
     config: AiConfig = field(repr=False)  # holds the API key
     settings: Settings
@@ -124,6 +126,7 @@ class InvestigationAgentFactory:
     make_agent: Callable[..., Agent] = default_make_agent
     repos: RepoAccess | None = None
     options: Options = field(default_factory=Options.defaults)
+    prompts: Prompts = field(default_factory=Prompts.defaults)
 
     @property
     def secret(self) -> str | None:
@@ -140,11 +143,11 @@ class InvestigationAgentFactory:
         """With `finding`, the agent is asked for a fix to that finding instead of a check."""
         checks = self.options.checks
         system = (
-            build_proposal_prompt(self.host, self.config.instructions, finding)
+            build_proposal_prompt(self.host, self.prompts, finding)
             if finding is not None
             else build_investigation_prompt(
                 self.host,
-                self.config.instructions,
+                self.prompts,
                 focus_summary=focus_summary,
                 open_subjects=open_subjects,
             )
@@ -181,10 +184,11 @@ def investigation_agent_factory(
     make_agent: Callable[..., Agent] = default_make_agent,
     repos: RepoAccess | None = None,
     options: Options | None = None,
+    prompts: Prompts | None = None,
 ) -> InvestigationAgentFactory:
     """The factory `investigate` calls once, with a throwaway database path and what the
-    prompt needs to know about this check. `options` are read once when the run starts
-    (the defaults when None)."""
+    prompt needs to know about this check. `options` and `prompts` are read once when the
+    run starts (the defaults when None)."""
     return InvestigationAgentFactory(
         config,
         settings,
@@ -194,6 +198,7 @@ def investigation_agent_factory(
         make_agent,
         repos,
         options if options is not None else Options.defaults(),
+        prompts if prompts is not None else Prompts.defaults(),
     )
 
 
@@ -221,16 +226,22 @@ def options_for(agent_factory: AgentFactory) -> Options:
     return Options.defaults()
 
 
-def _request(focus: Signal | None) -> str:
+def prompts_for(agent_factory: AgentFactory) -> Prompts:
+    """The prompts a run uses: those its factory carries, else the defaults."""
+    if isinstance(agent_factory, InvestigationAgentFactory):
+        return agent_factory.prompts
+    return Prompts.defaults()
+
+
+def request_for(focus: Signal | None, prompts: Prompts) -> str:
+    """The message that starts a check: the daily one, or an investigation of what a rule
+    saw, with `{subject}` replaced (plain replacement: other braces are left alone)."""
     if focus is None:
-        return "Run the daily check of this host and its containers now."
-    return f"Look into what the rule saw (subject `{focus.subject}`) now."
+        return prompts.check_request_daily
+    return prompts.check_request_focus.replace(SUBJECT, focus.subject)
 
 
-ANSWER_REQUEST = (
-    "Now give what you found as the required list of findings. Use only what your tools "
-    "returned above. In log_lines, copy whole lines exactly as container_logs returned them."
-)
+ANSWER_REQUEST = DEFAULT_PROMPTS["check_answer"]  # the default; the run uses its prompts
 
 
 async def investigate(
@@ -250,6 +261,7 @@ async def investigate(
     """
     secret = _secret_for(agent_factory, secret)
     checks = options_for(agent_factory).checks
+    prompts = prompts_for(agent_factory)
     open_subjects = sorted({str(f["subject"]) for f in open_findings if f.get("subject")})
     reads: dict[str, list[str]] = {}
 
@@ -260,9 +272,9 @@ async def investigate(
 
     output = await run_structured(
         agent_factory,
-        _request(focus),
+        request_for(focus, prompts),
         CheckReport,
-        answer_request=ANSWER_REQUEST,
+        answer_request=prompts.check_answer,
         secret=secret,
         on_result=keep_logs,
         focus_summary=focus.summary if focus else None,

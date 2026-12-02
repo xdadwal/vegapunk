@@ -30,6 +30,8 @@ MAX_MODELS = 200
 class AiIn(BaseModel):
     base_url: str
     model: str
+    # Deprecated: the host instructions are the `about_host` prompt now (Prompts page).
+    # Still accepted, and ignored, so a page that sends it is not refused.
     instructions: str = ""
     api_key: str | None = None
     remove_key: bool = False
@@ -65,7 +67,7 @@ def _payload(conn, loaded: store.LoadedAi | None) -> dict:
         "active": loaded.active,
         "base_url": loaded.config.base_url,
         "model": loaded.config.model,
-        "instructions": loaded.config.instructions,
+        "instructions": "",  # deprecated: see AiIn
         "key_saved": loaded.key_saved,
         "key_hint": loaded.key_hint,
         "key_rejected_at": z(loaded.key_rejected_at),
@@ -92,7 +94,6 @@ def put_ai(body: AiIn, conn: Db, request: Request, _: Admin_) -> dict:
             crypto_key,
             base_url=body.base_url,
             model=body.model,
-            instructions=body.instructions,
             api_key=key,
             now=datetime.now(UTC),
             active=body.active,
