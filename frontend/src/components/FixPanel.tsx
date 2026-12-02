@@ -38,29 +38,13 @@ const APPROVAL = {
 const LIVE: FixStatus[] = ['proposed', 'approved', 'running']
 const UNDER_WAY: FixStatus[] = ['approved', 'running']
 
-type Verb = 'restart' | 'stop' | 'start'
-
-/** The one container action the fix speaks of, if exactly one is named. */
-function verbOf(fix: Fix): Verb | null {
-  for (const text of [fix.summary, fix.prompt]) {
-    const found = new Set((text.match(/\b(restart|stop|start)\b/gi) ?? []).map((w) => w.toLowerCase() as Verb))
-    if (found.size === 1) return [...found][0]
-    if (found.size > 1) return null
-  }
-  return null
-}
-
 const name = (fix: Fix) => <span className="vp-mono">{fix.target_name}</span>
 
-function question(fix: Fix, verb: Verb | null): ReactNode {
+function question(fix: Fix): ReactNode {
   if (fix.kind === 'host') return 'Run this fix on the host?'
   if (fix.kind === 'repository') return <>Change {name(fix)}&apos;s repository?</>
-  if (!verb) return <>Apply this fix to {name(fix)}?</>
-  return (
-    <>
-      {verb[0].toUpperCase() + verb.slice(1)} {name(fix)}?
-    </>
-  )
+  // The executor chooses the action, so the question names the fix, not a guessed verb.
+  return <>Apply this fix to {name(fix)}?</>
 }
 
 /** "restart → Restarted." from the step's JSON arguments and what the tool said. */
@@ -206,7 +190,6 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   // Approve runs the saved prompt: an unsaved edit would not be what the agent follows.
   const unsaved = text !== fix.prompt
   const base = `/fixes/${fix.id}`
-  const verb = fix.kind === 'container' ? verbOf(fix) : null
   const where = fix.kind === 'host' ? 'the host' : fix.target_name
   const report = fix.report && <p className="finding-text">{fix.report}</p>
 
@@ -219,11 +202,10 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
       {!asks && <p className="finding-text">{fix.summary}</p>}
       <ActionApproval
         state={state}
-        title={question(fix, verb)}
-        reason={verb === 'stop' ? 'Stopping a container always asks.' : 'Vegapunk asks before every fix.'}
+        title={question(fix)}
+        reason="Vegapunk asks before every fix."
         actionLabel="Apply fix"
         runningLabel="Applying…"
-        destructive={verb === 'stop'}
         approveDisabled={busy !== null || !fix.can_approve || unsaved}
         dismissDisabled={busy !== null}
         hint={

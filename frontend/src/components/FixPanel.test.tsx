@@ -43,7 +43,7 @@ describe('FixPanel', () => {
     show(fixFixture())
     expect(screen.getByRole('heading', { name: 'Fix' })).toBeVisible()
     expect(screen.getByText('Waiting for you')).toBeVisible()
-    const card = screen.getByRole('group', { name: 'Restart web?' })
+    const card = screen.getByRole('group', { name: 'Apply this fix to web?' })
     expect(card).toHaveClass('vp-approval-pending')
     expect(within(card).getByText('web')).toHaveClass('vp-mono')
     expect(within(card).getByText('Restart web with a larger memory limit.')).toBeVisible()
@@ -52,20 +52,6 @@ describe('FixPanel', () => {
     expect(within(card).getByRole('button', { name: 'Not now' })).toBeVisible()
     const details = screen.getByText('What the agent will be told').closest('details')
     expect(details).not.toHaveAttribute('open')
-  })
-
-  it('asks to apply the fix when the action is not clear', () => {
-    stubApi({})
-    show(fixFixture({ summary: 'Bring web back.', prompt: 'Make web healthy again.' }))
-    expect(screen.getByRole('group', { name: 'Apply this fix to web?' })).toBeVisible()
-  })
-
-  it('uses the danger button and says stopping always asks for a stop', () => {
-    stubApi({})
-    show(fixFixture({ summary: 'Stop web until the disk is cleared.', prompt: 'Stop web.' }))
-    expect(screen.getByRole('group', { name: 'Stop web?' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Apply fix' })).toHaveClass('vp-btn-danger')
-    expect(screen.getByText('Stopping a container always asks.')).toBeVisible()
   })
 
   it.each([
@@ -132,7 +118,7 @@ describe('FixPanel', () => {
     stubApi({})
     show(fixFixture({ status: 'running', steps: [RESTART] }))
     expect(screen.getByText('Running')).toBeVisible()
-    const card = screen.getByRole('group', { name: 'Restart web?' })
+    const card = screen.getByRole('group', { name: 'Apply this fix to web?' })
     expect(within(card).getByRole('button', { name: 'Applying…' })).toBeDisabled()
     expect(within(card).getByRole('button', { name: 'Not now' })).toBeDisabled()
     const log = screen.getByRole('log', { name: 'container_action on web · times in UTC' })
