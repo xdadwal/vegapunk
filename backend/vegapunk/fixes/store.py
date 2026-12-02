@@ -1,5 +1,6 @@
 """Fixes and their steps, in SQLite."""
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,6 +17,7 @@ ApprovedBy = Literal["you", "auto-fix"]
 VERIFICATIONS = ("pending", "verified", "not_verified", "not_applicable")
 APPROVERS = ("you", "auto-fix")
 LIVE = ("proposed", "approved", "running")
+DOCKER_TARGET = "Docker"  # the target of a `docker` fix: Docker itself, not one container
 
 MAX_SUMMARY = 400
 MAX_PROMPT = 4_000
@@ -29,7 +31,8 @@ _LIVE_SQL = "('proposed', 'approved', 'running')"
 _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
     "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
-    "verification, verified_at, approved_by, rollback_container, new_container_id"
+    "verification, verified_at, approved_by, rollback_container, new_container_id, "
+    "rollback_policy"
 )
 
 
@@ -107,6 +110,7 @@ def latest_for(conn: sqlite3.Connection, finding_id: int) -> dict | None:
 def _payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     out = dict(row)
     out["prompt_edited"] = bool(out["prompt_edited"])
+    out["rollback_policy"] = _policy(out["rollback_policy"])
     out["steps"] = [
         {**dict(s), "ok": bool(s["ok"])}
         for s in conn.execute(
@@ -116,6 +120,14 @@ def _payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         )
     ]
     return out
+
+
+def _policy(text: str | None) -> dict | None:
+    try:
+        value = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def edit_prompt(conn: sqlite3.Connection, fix_id: int, prompt: str) -> bool:
@@ -132,12 +144,18 @@ def decide(
     fix_id: int,
     status: Literal["approved", "rejected"],
     now: datetime,
+    approved_by: ApprovedBy | None = None,
 ) -> bool:
-    """True only for the caller that moved the fix out of proposed."""
+    """True only for the caller that moved the fix out of proposed. `approved_by` (who
+    approved it) is recorded with an approval."""
+    if approved_by is not None and approved_by not in APPROVERS:
+        raise ValueError(f"Unknown approver: {approved_by!r}")
+    by = approved_by if status == "approved" else None
     with transaction(conn):
         cur = conn.execute(
-            "UPDATE fixes SET status = ?, decided_at = ? WHERE id = ? AND status = 'proposed'",
-            (status, z(now), fix_id),
+            "UPDATE fixes SET status = ?, decided_at = ?, approved_by = COALESCE(?, approved_by) "
+            "WHERE id = ? AND status = 'proposed'",
+            (status, z(now), by, fix_id),
         )
         return cur.rowcount == 1
 
@@ -161,13 +179,14 @@ def add_step(
     output: str,
     ok: bool,
     now: datetime,
+    running_only: bool = True,
 ) -> None:
-    """Record one step of a running fix. A fix that is no longer running gets none."""
+    """Record one step of a running fix. A fix that is no longer running gets none, unless
+    `running_only` is false: a rollback or a discard is a step of a fix that has ended."""
     with transaction(conn):
+        status = "status = 'running'" if running_only else "1"
         if (
-            conn.execute(
-                "SELECT 1 FROM fixes WHERE id = ? AND status = 'running'", (fix_id,)
-            ).fetchone()
+            conn.execute(f"SELECT 1 FROM fixes WHERE id = ? AND {status}", (fix_id,)).fetchone()
             is None
         ):
             return
@@ -232,14 +251,21 @@ def set_approved_by(conn: sqlite3.Connection, fix_id: int, approved_by: Approved
 
 
 def set_rollback_container(
-    conn: sqlite3.Connection, fix_id: int, name: str | None, new_container_id: str | None = None
+    conn: sqlite3.Connection,
+    fix_id: int,
+    name: str | None,
+    new_container_id: str | None = None,
+    restart_policy: dict | None = None,
 ) -> bool:
-    """The stopped copy an update kept for rollback, by Docker name, and the id of the
-    container the update made (the only one a rollback may remove); None once it is gone."""
+    """The stopped copy an update kept for rollback, by Docker name, the id of the
+    container the update made (the only one a rollback may remove) and the restart policy
+    the original had; None once it is gone."""
+    policy = json.dumps(restart_policy) if name is not None and restart_policy else None
     with transaction(conn):
         cur = conn.execute(
-            "UPDATE fixes SET rollback_container = ?, new_container_id = ? WHERE id = ?",
-            (name, new_container_id, fix_id),
+            "UPDATE fixes SET rollback_container = ?, new_container_id = ?, rollback_policy = ? "
+            "WHERE id = ?",
+            (name, new_container_id, policy, fix_id),
         )
         return cur.rowcount == 1
 

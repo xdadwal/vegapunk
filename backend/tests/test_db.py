@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 21
+LATEST = 22
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):

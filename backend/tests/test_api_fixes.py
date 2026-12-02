@@ -1,5 +1,6 @@
 """The fix routes: a finding's fix, approving, rejecting, editing, stopping and proposing."""
 
+import json
 import sqlite3
 from datetime import UTC, datetime
 
@@ -12,6 +13,8 @@ from vegapunk.db import connect
 from vegapunk.fixes import store
 from vegapunk.fixes.execute import ExecutorBusy
 from vegapunk.fixes.store import FixDraft
+from vegapunk.host.actions import KEPT_GONE, Outcome
+from vegapunk.host.docker import DockerError
 from vegapunk.watch import findings
 
 T = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
@@ -54,6 +57,28 @@ class FakeExecutor:
         return self.stop_result
 
 
+class KeptActions:
+    """Rolls back and discards with a scripted result, recording each call."""
+
+    def __init__(self):
+        self.calls = []
+        self.result = Outcome("Rolled back.")
+        self.discarded = Outcome("Discarded the kept copy.")
+        self.error = None
+
+    def rollback(self, name, kept, new_id, *, stop_timeout, own_id=None, restart_policy=None):
+        self.calls.append(("rollback", name, kept, new_id, stop_timeout, own_id, restart_policy))
+        if self.error:
+            raise self.error
+        return self.result
+
+    def discard_rollback(self, kept, *, stop_timeout, own_id=None):
+        self.calls.append(("discard", kept, stop_timeout, own_id))
+        if self.error:
+            raise self.error
+        return self.discarded
+
+
 class FakeRunner:
     def __init__(self, skipped=None, running=False, started=True):
         self.skipped, self.running, self.started = skipped, running, started
@@ -81,8 +106,11 @@ def api(client, settings):
     body = {"base_url": "https://api.example.com/v1", "model": "m", "api_key": KEY}
     assert client.put("/api/settings/ai", json=body).status_code == 200
     real_executor = client.app.state.executor
+    real_actions = client.app.state.actions
     client.executor = FakeExecutor()
     client.app.state.executor = client.executor
+    client.actions = KeptActions()
+    client.app.state.actions = client.actions
     client.runner = FakeRunner()
     client.app.state.runner = client.runner
     conn = connect(settings.db_path)
@@ -91,6 +119,7 @@ def api(client, settings):
     yield client
     client.app.state.runner = None
     client.app.state.executor = real_executor
+    client.app.state.actions = real_actions
     conn.close()
 
 
@@ -122,6 +151,8 @@ def test_routes_require_sign_in(client):
         ("post", "/api/fixes/1/approve"),
         ("post", "/api/fixes/1/reject"),
         ("post", "/api/fixes/1/stop"),
+        ("post", "/api/fixes/1/rollback"),
+        ("post", "/api/fixes/1/discard-rollback"),
     ]:
         assert getattr(client, method)(url).status_code == 401
 
@@ -151,7 +182,14 @@ def test_finding_detail_has_its_fix(api):
         "steps",
         "can_approve",
         "cannot_approve",
+        "verification",
+        "verified_at",
+        "approved_by",
+        "rollback_container",
+        "can_rollback",
+        "can_discard_rollback",
     }
+    assert "new_container_id" not in fix and "rollback_policy" not in fix
     assert fix["id"] == fix_id and fix["status"] == "proposed"
     assert fix["can_approve"] is True and fix["cannot_approve"] is None
     assert fix["steps"] == [] and fix["prompt_edited"] is False
@@ -177,6 +215,7 @@ def test_approve_starts_once(api):
     assert r.status_code == 202 and r.json() == {"started": True}
     assert api.executor.started == [fix_id]
     assert status(api, fix_id) == "approved"
+    assert store.get(api.conn, fix_id)["approved_by"] == "you"
     r = api.post(f"/api/fixes/{fix_id}/approve")
     assert r.status_code == 409 and r.json()["detail"] == DECIDED
     assert api.executor.started == [fix_id]
@@ -377,12 +416,16 @@ def test_unknown_or_bad_fix_ids_are_404(api, bad):
         ("post", "/approve", {}),
         ("post", "/reject", {}),
         ("post", "/stop", {}),
+        ("post", "/rollback", {}),
+        ("post", "/discard-rollback", {}),
     ]:
         r = getattr(api, method)(f"/api/fixes/{bad}{suffix}", **kw)
         assert r.status_code == 404 and r.json()["detail"] == "No such fix."
 
 
-@pytest.mark.parametrize("suffix", ["approve", "reject", "stop", "fix"])
+@pytest.mark.parametrize(
+    "suffix", ["approve", "reject", "stop", "fix", "rollback", "discard-rollback"]
+)
 def test_body_less_posts_need_the_header(api, suffix):
     fix_id = add_fix(api)
     url = (
@@ -427,3 +470,187 @@ def test_a_fix_that_cannot_start_fails_and_frees_the_finding(api, monkeypatch, c
     assert fix["status"] == "failed" and fix["report"] == "The fix couldn't start."
     r = api.post(f"/api/findings/{finding_id}/fix")
     assert r.status_code == 202 and api.runner.proposed == [finding_id]
+
+
+# ---- approving a Docker fix
+def add_docker_fix(api, key="k1"):
+    fid = add_finding(api, subject="host", key=key)
+    return store.propose(
+        api.conn,
+        fid,
+        FixDraft("docker", "Remove the build cache.", "Remove Docker's build cache."),
+        target_id=None,
+        target_name="Docker",
+        now=T,
+    )
+
+
+def test_a_docker_fix_can_be_approved_whatever_vegapunks_own_container(api):
+    fix_id = add_docker_fix(api)
+    api.executor.own_id = "c1"
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 202 and api.executor.started == [fix_id]
+    fix = store.get(api.conn, fix_id)
+    assert fix["status"] == "approved" and fix["approved_by"] == "you"
+
+
+def test_a_docker_fix_still_waits_for_another_fix(api):
+    fix_id = add_docker_fix(api)
+    api.executor.running = True
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 409 and r.json()["detail"] == RUNNING
+
+
+# ---- roll back and discard
+KEPT = "web.vegapunk-rollback-1"
+NEW_ID = "n" * 64
+POLICY = {"Name": "unless-stopped", "MaximumRetryCount": 0}
+NO_ROLLBACK = "This fix kept no copy to roll back to."
+
+
+def updated_fix(api, verification="pending"):
+    fix_id = add_fix(api)
+    store.decide(api.conn, fix_id, "approved", T, approved_by="you")
+    store.start(api.conn, fix_id, T)
+    store.finish(api.conn, fix_id, "done", "I updated web.", T)
+    store.set_rollback_container(api.conn, fix_id, KEPT, NEW_ID, POLICY)
+    store.set_verification(api.conn, fix_id, verification, T)
+    return fix_id
+
+
+def payload(api, fix_id):
+    return api.get(f"/api/findings/{store.get(api.conn, fix_id)['finding_id']}").json()["fix"]
+
+
+def test_an_updated_fix_offers_rollback_and_discard(api):
+    fix_id = updated_fix(api)
+    fix = payload(api, fix_id)
+    assert fix["rollback_container"] == KEPT
+    assert fix["can_rollback"] is True and fix["can_discard_rollback"] is True
+    assert fix["verification"] == "pending" and fix["approved_by"] == "you"
+    api.executor.running = True  # nothing is rolled back while a fix runs
+    fix = payload(api, fix_id)
+    assert fix["can_rollback"] is False and fix["can_discard_rollback"] is False
+
+
+def test_rollback_restores_and_records_a_step(api):
+    fix_id = updated_fix(api)
+    api.executor.own_id = "own"
+    r = api.post(f"/api/fixes/{fix_id}/rollback")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True and body["message"] == "Rolled back."
+    assert api.actions.calls == [("rollback", "web", KEPT, NEW_ID, 30, "own", POLICY)]
+    fix = body["fix"]
+    assert fix["rollback_container"] is None and fix["can_rollback"] is False
+    assert fix["verification"] == "not_verified" and fix["verified_at"]
+    (step,) = fix["steps"]
+    assert (step["tool"], step["output"], step["ok"]) == ("rollback", "Rolled back.", True)
+    assert json.loads(step["input"]) == {"container": KEPT}
+    assert store.get(api.conn, fix_id)["new_container_id"] is None
+    # A second rollback is refused: nothing is kept any more.
+    r = api.post(f"/api/fixes/{fix_id}/rollback")
+    assert r.status_code == 409 and r.json()["detail"] == NO_ROLLBACK
+    assert len(api.actions.calls) == 1
+
+
+def test_rollback_leaves_a_settled_verification_alone(api):
+    fix_id = updated_fix(api, verification="verified")
+    assert api.post(f"/api/fixes/{fix_id}/rollback").json()["fix"]["verification"] == "verified"
+
+
+def test_a_failed_rollback_keeps_the_copy_and_says_why(api):
+    fix_id = updated_fix(api)
+    api.actions.result = Outcome("The container is no longer the one the update made.", ok=False)
+    body = api.post(f"/api/fixes/{fix_id}/rollback").json()
+    assert body["ok"] is False and body["message"].startswith("The container is no longer")
+    fix = body["fix"]
+    assert fix["rollback_container"] == KEPT and fix["verification"] == "pending"
+    assert fix["steps"][0]["ok"] is False
+
+
+def test_a_docker_error_on_rollback_is_a_failed_step(api):
+    fix_id = updated_fix(api)
+    api.actions.error = DockerError("Docker can't be reached.")
+    body = api.post(f"/api/fixes/{fix_id}/rollback").json()
+    assert body["ok"] is False and body["message"] == "Docker can't be reached."
+    assert body["fix"]["rollback_container"] == KEPT
+
+
+def test_a_kept_copy_already_gone_is_forgotten(api):
+    fix_id = updated_fix(api)
+    api.actions.result = Outcome(KEPT_GONE, ok=False)
+    body = api.post(f"/api/fixes/{fix_id}/rollback").json()
+    assert body["ok"] is False and body["fix"]["rollback_container"] is None
+
+
+def test_discard_removes_the_kept_copy(api):
+    fix_id = updated_fix(api)
+    body = api.post(f"/api/fixes/{fix_id}/discard-rollback").json()
+    assert body["ok"] is True and body["message"] == "Discarded the kept copy."
+    assert api.actions.calls == [("discard", KEPT, 30, None)]
+    fix = body["fix"]
+    assert fix["rollback_container"] is None and fix["verification"] == "pending"
+    assert [s["tool"] for s in fix["steps"]] == ["discard_rollback"]
+    r = api.post(f"/api/fixes/{fix_id}/discard-rollback")
+    assert r.status_code == 409 and r.json()["detail"] == NO_ROLLBACK
+
+
+def _no_copy(api, fix_id):
+    store.set_rollback_container(api.conn, fix_id, None)
+
+
+def _docker_kind(api, fix_id):
+    api.conn.execute("UPDATE fixes SET kind = 'docker' WHERE id = ?", (fix_id,))
+    api.conn.commit()
+
+
+def _busy(api, fix_id):
+    api.executor.running = True
+
+
+def _live(api, fix_id):
+    api.conn.execute("UPDATE fixes SET status = 'running' WHERE id = ?", (fix_id,))
+    api.conn.commit()
+
+
+@pytest.mark.parametrize(
+    "change,message",
+    [(_no_copy, NO_ROLLBACK), (_docker_kind, NO_ROLLBACK), (_busy, RUNNING), (_live, RUNNING)],
+)
+@pytest.mark.parametrize("suffix", ["rollback", "discard-rollback"])
+def test_rollback_and_discard_refuse(api, change, message, suffix):
+    fix_id = updated_fix(api)
+    change(api, fix_id)
+    r = api.post(f"/api/fixes/{fix_id}/{suffix}")
+    assert r.status_code == 409 and r.json()["detail"] == message
+    assert api.actions.calls == []
+    assert store.get(api.conn, fix_id)["steps"] == []
+
+
+def test_rollback_needs_the_updated_containers_id_but_discard_does_not(api):
+    fix_id = updated_fix(api)
+    store.set_rollback_container(api.conn, fix_id, KEPT, None)
+    r = api.post(f"/api/fixes/{fix_id}/rollback")
+    assert r.status_code == 409 and r.json()["detail"] == NO_ROLLBACK
+    assert api.post(f"/api/fixes/{fix_id}/discard-rollback").json()["ok"] is True
+
+
+def test_a_fix_that_never_updated_has_nothing_to_roll_back(api):
+    fix_id = add_fix(api)
+    fix = payload(api, fix_id)
+    assert fix["can_rollback"] is False and fix["can_discard_rollback"] is False
+    assert fix["rollback_container"] is None and fix["verification"] == "not_applicable"
+    r = api.post(f"/api/fixes/{fix_id}/rollback")
+    assert r.status_code == 409 and r.json()["detail"] == NO_ROLLBACK
+
+
+def test_one_rollback_at_a_time(api):
+    from vegapunk.api import fixes as fixes_api
+
+    fix_id = updated_fix(api)
+    with fixes_api._ROLLBACK_LOCK:
+        r = api.post(f"/api/fixes/{fix_id}/rollback")
+    assert r.status_code == 409 and r.json()["detail"] == fixes_api.ROLLBACK_BUSY
+    assert api.actions.calls == []
+    assert api.post(f"/api/fixes/{fix_id}/rollback").json()["ok"] is True

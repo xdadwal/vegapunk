@@ -90,6 +90,7 @@ def create_app(
             conn.close()
         # The one module that changes a container, used only for an approved fix.
         actions = make_actions(settings) if make_actions else ContainerActions(settings.docker_url)
+        app.state.actions = actions  # also rolls an update back, on the administrator's word
         app.state.executor = Executor(
             settings,
             host,

@@ -310,10 +310,11 @@ def build_fix_prompt(host: dict | None, prompts: Prompts, finding: dict, fix: di
             end,
         ]
     )
-    task = (
-        f"The task, for the container `{_one_line(fix.get('target_name'))}`:\n"
-        + _text(fix.get("prompt")).strip()
-    )
+    if fix.get("kind") == "docker":
+        target = "The task, for Docker itself (not one container):"
+    else:
+        target = f"The task, for the container `{_one_line(fix.get('target_name'))}`:"
+    task = target + "\n" + _text(fix.get("prompt")).strip()
     parts = [prompts.fix, _host_line(host), _instructions(prompts), section, task]
     return "\n\n".join(p for p in parts if p)
 

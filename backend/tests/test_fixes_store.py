@@ -246,3 +246,42 @@ def test_a_docker_fix_can_be_stored(conn):
         now=NOW,
     )
     assert store.get(conn, fid)["kind"] == "docker"
+
+
+def test_the_original_restart_policy_is_kept_with_the_rollback(conn):
+    fid = propose(conn, finding(conn))
+    policy = {"Name": "unless-stopped", "MaximumRetryCount": 0}
+    assert store.set_rollback_container(conn, fid, "web.vegapunk-rollback-1", "b" * 64, policy)
+    assert store.get(conn, fid)["rollback_policy"] == policy
+    store.set_rollback_container(conn, fid, None)
+    assert store.get(conn, fid)["rollback_policy"] is None
+    conn.execute("UPDATE fixes SET rollback_policy = 'not json' WHERE id = ?", (fid,))
+    assert store.get(conn, fid)["rollback_policy"] is None
+
+
+def test_approving_records_who_approved(conn):
+    fid = propose(conn, finding(conn))
+    assert store.decide(conn, fid, "approved", NOW, approved_by="you")
+    assert store.get(conn, fid)["approved_by"] == "you"
+    other = propose(conn, finding(conn, key="b"))
+    assert store.decide(conn, other, "rejected", NOW, approved_by="you")
+    assert store.get(conn, other)["approved_by"] is None
+    with pytest.raises(ValueError):
+        store.decide(conn, other, "approved", NOW, approved_by="someone")
+
+
+def test_a_step_can_be_added_to_an_ended_fix_when_asked(conn):
+    fid = propose(conn, finding(conn))
+    store.add_step(conn, fid, tool="rollback", input="{}", output="Rolled back.", ok=True, now=NOW)
+    assert store.get(conn, fid)["steps"] == []
+    store.add_step(
+        conn,
+        fid,
+        tool="rollback",
+        input="{}",
+        output="Rolled back.",
+        ok=True,
+        now=NOW,
+        running_only=False,
+    )
+    assert [s["tool"] for s in store.get(conn, fid)["steps"]] == ["rollback"]

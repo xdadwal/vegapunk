@@ -21,8 +21,16 @@ from vegapunk.ai.store import AiConfig
 from vegapunk.app import create_app
 from vegapunk.db import connect
 from vegapunk.fixes import store
-from vegapunk.fixes.execute import NOT_SUPPORTED, OWN_CONTAINER, Executor, ExecutorBusy
+from vegapunk.fixes.execute import (
+    NOT_SUPPORTED,
+    OWN_CONTAINER,
+    Executor,
+    ExecutorBusy,
+    may_take_long,
+)
 from vegapunk.fixes.store import FixDraft
+from vegapunk.fixes.tools import ACTION_TIME_LIMIT
+from vegapunk.host.actions import UP_TO_DATE, Outcome
 from vegapunk.watch.findings import FindingDraft, upsert_finding
 
 KEY = "sk-execute-key-000111222333"
@@ -35,8 +43,13 @@ class FakeActions:
         self.text = text
         self.calls: list[tuple[str, str]] = []
 
-    def run(self, container_id: str, action: str, *, stop_timeout: int) -> str:
+    def run(self, container_id: str, action: str, *, stop_timeout: int, **kwargs) -> str:
         self.calls.append((container_id, action))
+        self.kwargs = kwargs
+        return self.text
+
+    def docker_cleanup(self, what: str, *, timeout: int | None = None) -> str:
+        self.calls.append(("docker", what))
         return self.text
 
     def own_id(self) -> str | None:
@@ -373,10 +386,10 @@ class BlockingActions(FakeActions):
         self.entered = threading.Event()
         self.release = threading.Event()
 
-    def run(self, container_id: str, action: str, *, stop_timeout: int) -> str:
+    def run(self, container_id: str, action: str, *, stop_timeout: int, **kwargs) -> str:
         self.entered.set()
         self.release.wait(10)
-        return super().run(container_id, action, stop_timeout=stop_timeout)
+        return super().run(container_id, action, stop_timeout=stop_timeout, **kwargs)
 
 
 async def until_acting(actions: BlockingActions) -> None:
@@ -538,3 +551,184 @@ def test_stopping_while_a_step_is_stored_keeps_the_in_flight_note(settings, db_p
     fix = read_fix(db_path, fid)
     assert fix["status"] == "stopped"
     assert fix["report"] == f"Stopped by the administrator. {IN_FLIGHT}"
+
+
+# ---- update and Docker clean-up
+POLICY = {"Name": "unless-stopped", "MaximumRetryCount": 0}
+UPDATE_PROMPT = "Update `web` to the newest image and check it answers."
+
+
+def updated(fid: int) -> Outcome:
+    return Outcome(
+        "Updated.",
+        rollback_container=f"web.vegapunk-rollback-{fid}",
+        new_container_id="n" * 64,
+        restart_policy=POLICY,
+    )
+
+
+def test_an_update_keeps_its_rollback_and_counts_as_acted(settings, db_path):
+    fid = make_fix(db_path, prompt=UPDATE_PROMPT)
+    actions = FakeActions(updated(fid))
+    calls: list[dict] = []
+    provider = FakeProvider([Turn.tool("container_action", {"action": "update"}), report()])
+    asyncio.run(run_to_end(executor(settings, provider, actions, calls), fid))
+    assert actions.calls == [("c1", "update")]
+    assert actions.kwargs == {"token": str(fid), "own_id": "own-container-id"}
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "done"
+    assert fix["rollback_container"] == f"web.vegapunk-rollback-{fid}"
+    assert fix["new_container_id"] == "n" * 64 and fix["rollback_policy"] == POLICY
+    (step,) = fix["steps"]
+    assert step["output"] == "Updated." and json.loads(step["input"]) == {"action": "update"}
+    # An update has its own deadline: logpose waits for it longer than for a read.
+    assert calls[0]["tool_timeout"] == ACTION_TIME_LIMIT + 10
+
+
+def test_already_up_to_date_is_done_without_a_rollback(settings, db_path):
+    fid = make_fix(db_path, prompt=UPDATE_PROMPT)
+    actions = FakeActions(Outcome(UP_TO_DATE))
+    provider = FakeProvider([Turn.tool("container_action", {"action": "update"}), report()])
+    asyncio.run(run_to_end(executor(settings, provider, actions), fid))
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "done" and fix["rollback_container"] is None
+
+
+def test_a_failed_update_is_failed_and_keeps_nothing(settings, db_path):
+    fid = make_fix(db_path, prompt=UPDATE_PROMPT)
+    actions = FakeActions(
+        Outcome("Couldn't pull nginx:1.27: denied. Nothing was changed.", ok=False)
+    )
+    provider = FakeProvider([Turn.tool("container_action", {"action": "update"}), report()])
+    asyncio.run(run_to_end(executor(settings, provider, actions), fid))
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "failed" and fix["report"].startswith("No action was carried out.")
+    assert fix["rollback_container"] is None
+    assert fix["steps"][0]["output"].startswith("Couldn't pull")
+
+
+@pytest.mark.parametrize(
+    "kind,prompt,timeout",
+    [
+        ("container", "Restart `web` and check it is up.", 80),
+        ("container", "Pull the newest image for `web`.", ACTION_TIME_LIMIT + 10),
+        ("container", "UPDATE web.", ACTION_TIME_LIMIT + 10),
+        ("docker", "Remove the build cache.", ACTION_TIME_LIMIT + 10),
+    ],
+)
+def test_only_a_fix_that_may_take_long_waits_longer_for_tools(kind, prompt, timeout):
+    assert may_take_long({"kind": kind, "prompt": prompt}) is (timeout != 80)
+
+
+def test_a_restart_fix_keeps_the_configured_tool_timeout(settings, db_path):
+    fid = make_fix(db_path)
+    calls: list[dict] = []
+    provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
+    asyncio.run(run_to_end(executor(settings, provider, calls=calls), fid))
+    assert calls[0]["tool_timeout"] == 80
+
+
+class BlockingUpdate(BlockingActions):
+    def __init__(self, outcome: Outcome) -> None:
+        super().__init__()
+        self.text = outcome
+
+
+def test_an_update_still_running_after_a_stop_records_its_rollback_and_holds_the_executor(
+    settings, db_path
+):
+    fid = make_fix(db_path, prompt=UPDATE_PROMPT)
+    actions = BlockingUpdate(updated(fid))
+    provider = FakeProvider([Turn.tool("container_action", {"action": "update"}), report()])
+
+    async def go():
+        ex = executor(settings, provider, actions)
+        await ex.start(fid, CONFIG)
+        await until_acting(actions)
+        assert await ex.stop(fid) is True
+        # The update's thread is still recreating the container: no other fix may start.
+        assert ex.busy()
+        actions.release.set()
+        while ex.busy():
+            await asyncio.sleep(0.01)
+
+    asyncio.run(go())
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "stopped"
+    assert fix["report"].endswith("A `update` was in progress and may have completed.")
+    assert fix["rollback_container"] == f"web.vegapunk-rollback-{fid}"
+
+
+def make_docker_fix(db_path, prompt="Remove Docker's build cache.") -> int:
+    conn = connect(db_path)
+    try:
+        finding = upsert_finding(
+            conn,
+            FindingDraft("host", "Disk is filling", "Docker's build cache is 40 GB.", "x", ()),
+            key="host:disk",
+            trigger="watch",
+            now=NOW,
+        )
+        fid = store.propose(
+            conn,
+            finding,
+            FixDraft("docker", "Remove the build cache.", prompt),
+            target_id=None,
+            target_name="Docker",
+            now=NOW,
+        )
+        store.decide(conn, fid, "approved", NOW)
+        return fid
+    finally:
+        conn.close()
+
+
+def test_a_docker_cleanup_fix_runs_end_to_end(settings, db_path):
+    fid = make_docker_fix(db_path)
+    actions = FakeActions("Reclaimed 4.2 GB.")
+    calls: list[dict] = []
+    provider = FakeProvider(
+        [
+            Turn.tool("container_action", {"action": "restart"}),  # not this fix's tool
+            Turn.tool("docker_cleanup", {"what": "build_cache"}),
+            report("I removed the build cache and reclaimed 4.2 GB."),
+        ]
+    )
+    ex = executor(settings, provider, actions, calls)
+    ex.own_id = "anything"  # Vegapunk's own container does not matter to a Docker fix
+    asyncio.run(run_to_end(ex, fid))
+    assert actions.calls == [("docker", "build_cache")]
+    names = [t.name for t in calls[0]["tools"]]
+    assert "docker_cleanup" in names and "container_action" not in names
+    assert calls[0]["tool_timeout"] == ACTION_TIME_LIMIT + 10
+    assert "for Docker itself" in calls[0]["system"]
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "done"
+    (step,) = fix["steps"]
+    assert step["tool"] == "docker_cleanup" and step["output"] == "Reclaimed 4.2 GB."
+
+
+def test_a_container_fix_has_no_cleanup_tool(settings, db_path):
+    fid = make_fix(db_path)
+    calls: list[dict] = []
+    provider = FakeProvider(
+        [Turn.tool("docker_cleanup", {"what": "build_cache"}), report("I cleaned up.")]
+    )
+    actions = FakeActions()
+    asyncio.run(run_to_end(executor(settings, provider, actions, calls), fid))
+    assert actions.calls == []
+    assert "docker_cleanup" not in [t.name for t in calls[0]["tools"]]
+    assert read_fix(db_path, fid)["status"] == "failed"
+
+
+def test_host_and_repository_fixes_are_not_carried_out(settings, db_path):
+    fid = make_docker_fix(db_path)
+    conn = connect(db_path)
+    try:
+        conn.execute("UPDATE fixes SET kind = 'host' WHERE id = ?", (fid,))
+        conn.commit()
+    finally:
+        conn.close()
+    provider = FakeProvider([])
+    asyncio.run(run_to_end(executor(settings, provider), fid))
+    assert read_fix(db_path, fid)["report"] == NOT_SUPPORTED and provider.requests == []

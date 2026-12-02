@@ -489,14 +489,14 @@ def fix_draft(subject: str, fix: ReportedFix | None) -> FixDraft | None:
     """The fix the model reported for a finding about `subject`, or None when it is dropped."""
     if fix is None:
         return None
-    if fix.kind not in ("container", "host", "repository"):
+    if fix.kind not in ("container", "host", "repository", "docker"):
         return None  # a kind we do not know drops the fix, not the report
     summary = _text(fix.summary, MAX_SUMMARY)
     prompt = _text(fix.prompt, MAX_PROMPT)
     if not summary or not prompt:
         return None
-    if subject.strip() == HOST and fix.kind != "host":
-        return None  # a finding about the host can only get a host fix
+    if subject.strip() == HOST and fix.kind not in ("host", "docker"):
+        return None  # a finding about the host can only get a host or Docker fix
     return FixDraft(cast(Kind, fix.kind), summary, prompt)
 
 

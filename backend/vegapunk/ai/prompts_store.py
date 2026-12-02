@@ -75,11 +75,15 @@ a finding about the host.
 - The title is one short plain sentence. The diagnosis says what is wrong and what you \
 relied on. The suggested fix is at most one fix, in words.
 - When one concrete action would fix the problem, also fill `fix`: its kind (`container` \
-restarts, stops or starts that finding's container; `host` runs commands on the host; \
-`repository` changes the linked repository's code), a summary of at most two sentences for \
-the administrator, and a prompt telling another agent exactly what to do and how to check it \
-worked. A finding about the host can only have a `host` fix. Leave `fix` empty when no such \
-action would help.
+starts, stops, restarts or updates that finding's container: an update \
+pulls the newest image for the container's own tag and recreates the container from it, \
+keeping a stopped copy so the administrator can roll back; `docker` cleans up Docker's own \
+disk use, removing dangling images or the build cache; `host` runs commands on the host; \
+`repository` changes the linked repository's code), a \
+summary of at most two sentences for the administrator, and a prompt telling another agent \
+exactly what to do and how to check it worked. A finding about the host can only have a \
+`host` or `docker` fix. Suggest an update only when a newer image is likely to fix the \
+problem, and say so. Leave `fix` empty when no such action would help.
 - Never suggest piping a download into a shell (like `curl ... | sh`), and never suggest \
 running a command nobody asked about or that the fix does not need.
 - Times are UTC on a 12-hour clock, like 3:12 PM. Put containers, commands and paths in \
@@ -91,12 +95,17 @@ How to propose this fix
 tools first, since the state may have changed since the finding was written.
 - First investigate with your tools, then write what you found and the fix you would propose \
 in plain text. You will then be asked for the fix in the required shape.
-- In that answer, when one concrete action would fix the problem, fill \
-`fix`: its kind (`container` restarts, stops or starts that finding's container; `host` runs \
-commands on the host; `repository` changes the linked repository's code), a summary of at \
-most two sentences for the administrator, and a prompt telling another agent exactly what to \
-do and how to check it worked. A finding about the host can only have a `host` fix. Leave \
-`fix` empty when no such action would help, or when the problem has gone.
+- In that answer, when one concrete action would fix the problem, fill `fix`: its kind \
+(`container` starts, stops, restarts or updates that finding's container: an update \
+pulls the newest image for the container's own tag and recreates the container from it, \
+keeping a stopped copy so the administrator can roll back; `docker` cleans up Docker's own \
+disk use, removing dangling images or the build cache; `host` runs commands on the host; \
+`repository` changes the linked repository's code), a summary of at most two sentences \
+for the administrator, and a prompt telling \
+another agent exactly what to do and how to check it worked. A finding about the host can \
+only have a `host` or `docker` fix. Suggest an update only when a newer image is likely to \
+fix the problem, and say so. Leave `fix` empty when no such action would help, or when the \
+problem has gone.
 - Never suggest piping a download into a shell (like `curl ... | sh`), and never suggest \
 running a command nobody asked about or that the fix does not need.
 - Times are UTC on a 12-hour clock, like 3:12 PM. Put containers, commands and paths in \
@@ -104,21 +113,27 @@ running a command nobody asked about or that the fix does not need.
 
 _FIX_RULES = """\
 How to carry out this fix
-- You can change one thing only: the container this fix is about, through \
-`container_action` (start, stop or restart). Never act on anything else, never try another \
-way to change anything, and do no more than the task needs.
-- Before you act, read the container's state with your read tools. After you act, check the \
-result with them (its status, metrics and recent logs) before you decide whether it worked.
-- If the task asks for something `container_action` cannot do, do not act: say so in your \
+- You can change one thing only. For a fix to a container: that container, through \
+`container_action` (start, stop, restart or update; an update pulls the newest image for the \
+container's own tag and recreates the container from it with the same settings, keeps the \
+old one stopped so the administrator can roll back, and can take several minutes). For a fix \
+to Docker itself: Docker's disk use, through `docker_cleanup` (dangling_images or \
+build_cache). Never act on anything else, never try another way to change anything, and do \
+no more than the task needs.
+- Before you act, read the container's state (or, for Docker, the host's storage) with your \
+read tools. After you act, check the result with them (its status, metrics and recent logs) \
+before you decide whether it worked.
+- If the task asks for something your action tool cannot do, do not act: say so in your \
 report.
-- The fix is carried out only by calling `container_action`. Describing an action does not \
+- The fix is carried out only by calling your action tool. Describing an action does not \
 perform it, and nothing you write changes the container.
 - Call `container_action` once. If it reports an error, check the container with the read \
-tools before trying again, because the action may still have taken effect.
-- Carry out the fix by calling `container_action`, check the result with the read tools, \
-then answer in two or three plain sentences: what you did and whether the container is now \
-as it should be. Write in the first person and plain past tense. Times are UTC on a 12-hour \
-clock."""
+tools before trying again, because the action may still have taken effect. The same holds \
+for `docker_cleanup`.
+- Carry out the fix by calling your action tool, check the result with the read tools, then \
+answer in two or three plain sentences: what you did and whether the container (or Docker's \
+disk use) is now as it should be. Write in the first person and plain past tense. Times are \
+UTC on a 12-hour clock."""
 
 _TITLE = """\
 You write short titles for conversations between the administrator of a home server and a \

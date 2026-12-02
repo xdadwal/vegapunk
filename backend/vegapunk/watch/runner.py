@@ -542,13 +542,17 @@ class Runner:
     def _propose(
         conn: sqlite3.Connection, finding_id: int, subject: str, fix: FixDraft, now: datetime
     ) -> None:
-        """Store a fix for a finding about `subject`; a container fix needs the live container."""
+        """Store a fix for a finding about `subject`; a container (or repository) fix needs
+        the live container. A Docker fix is about Docker itself, whatever the subject."""
         target_id = None
-        if fix.kind != "host":
+        target_name = subject
+        if fix.kind == "docker":
+            target_name = fixes.DOCKER_TARGET
+        elif fix.kind != "host":
             target_id = fixes.current_container_id(conn, subject)
             if target_id is None:
                 return  # no container to act on
-        fixes.propose(conn, finding_id, fix, target_id=target_id, target_name=subject, now=now)
+        fixes.propose(conn, finding_id, fix, target_id=target_id, target_name=target_name, now=now)
 
     @staticmethod
     def _review_quiet(conn: sqlite3.Connection, key: str, now: datetime, quiet: timedelta) -> bool:

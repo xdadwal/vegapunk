@@ -81,11 +81,13 @@ _IMAGE_DEFAULTS = ("Entrypoint", "WorkingDir", "User", "Healthcheck", "StopSigna
 class Outcome(str):
     """The sentence an action reports, which is also what the agent is shown. `ok` says
     whether the action did what was asked; `rollback_container` names the stopped copy an
-    update kept."""
+    update kept, `new_container_id` the container it made, and `restart_policy` the policy
+    the original had (the kept copy's is set to "no"), for a rollback with nothing to remove."""
 
     ok: bool
     rollback_container: str | None
     new_container_id: str | None
+    restart_policy: dict | None
 
     def __new__(
         cls,
@@ -94,11 +96,13 @@ class Outcome(str):
         ok: bool = True,
         rollback_container: str | None = None,
         new_container_id: str | None = None,
+        restart_policy: dict | None = None,
     ):
         self = super().__new__(cls, text)
         self.ok = ok
         self.rollback_container = rollback_container
         self.new_container_id = new_container_id
+        self.restart_policy = restart_policy
         return self
 
 
@@ -143,6 +147,14 @@ def _pull_reference(ref: str, image_id: str | None) -> tuple[str, str] | None:
 
 def _full_reference(repo: str, tag: str) -> str:
     return f"{repo}@{tag}" if tag.startswith("sha256:") else f"{repo}:{tag}"
+
+
+def _policy(policy: Any) -> dict | None:
+    """A restart policy as Docker takes it back: its name and retry count only."""
+    if not isinstance(policy, dict) or not isinstance(policy.get("Name"), str):
+        return None
+    count = policy.get("MaximumRetryCount")
+    return {"Name": policy["Name"], "MaximumRetryCount": count if isinstance(count, int) else 0}
 
 
 def _bind_target(bind: str) -> str | None:
@@ -394,7 +406,12 @@ class ContainerActions:
             reason = self._message(exc, env)
             back = self._restore(client, old, name, kept, new_id, was_running, changed_policy)
             return Outcome(f"The update failed while {stage}: {reason}. {back}", ok=False)
-        return Outcome(UPDATED, rollback_container=kept, new_container_id=new_id)
+        return Outcome(
+            UPDATED,
+            rollback_container=kept,
+            new_container_id=new_id,
+            restart_policy=_policy(policy),
+        )
 
     @staticmethod
     def _restore(
@@ -451,11 +468,15 @@ class ContainerActions:
         *,
         stop_timeout: int,
         own_id: str | None = None,
+        restart_policy: dict | None = None,
     ) -> Outcome:
         """Put back the copy an update kept: stop and remove the container the update made
         (`new_container_id`, now called `name`), give the kept one its name and the restart
-        policy the removed one had, and start it. Refused once the kept copy is gone, so a
-        second rollback does nothing, and refused when `name` is some other container."""
+        policy the removed one had, and start it. When no container is called `name` any
+        more, there is nothing to remove: the kept copy gets its name, `restart_policy` (the
+        one the original had, which the update's Outcome carried) and starts. Refused once the
+        kept copy is gone, so a second rollback does nothing, and refused when `name` is some
+        other container."""
         if not rollback_container.startswith(name + ROLLBACK_MARK) or not _ROLLBACK_NAME.fullmatch(
             rollback_container
         ):
@@ -469,23 +490,28 @@ class ContainerActions:
             try:
                 current = client.containers.get(name)
             except docker.errors.NotFound:
+                current = None  # nothing to remove: the kept copy is simply put back
+            if current is not None and current.id != new_container_id:
                 return Outcome(NOT_THE_UPDATED, ok=False)
-            if current.id != new_container_id:
-                return Outcome(NOT_THE_UPDATED, ok=False)
-            if (own_id or self.own_id()) in (kept.id, current.id):
+            mine = own_id or self.own_id()
+            if mine is not None and mine in (kept.id, current.id if current else None):
                 return Outcome(OWN_CONTAINER, ok=False)
-            policy = (current.attrs.get("HostConfig") or {}).get("RestartPolicy")
-            current.stop(timeout=stop_timeout)
-            current.remove()  # its volumes stay: the kept copy uses them
+            if current is None:
+                policy = _policy(restart_policy)
+            else:
+                policy = (current.attrs.get("HostConfig") or {}).get("RestartPolicy")
+                current.stop(timeout=stop_timeout)
+                current.remove()  # its volumes stay: the kept copy uses them
         except Exception as exc:
             raise DockerError(_describe(exc, self._url)) from exc
         # The updated container is gone now: say so plainly if the kept one does not run.
         env = list(((kept.attrs or {}).get("Config") or {}).get("Env") or [])
+        removed = f"Removed the updated {name}" if current is not None else f"No {name} was there"
         try:
             kept.rename(name)
         except Exception as exc:
             return Outcome(
-                f"Removed the updated {name}, but couldn't rename the kept copy back: "
+                f"{removed}, but couldn't rename the kept copy back: "
                 f"{self._message(exc, env)}. Nothing is running as {name} now; the old "
                 f"container is {rollback_container}, stopped.",
                 ok=False,
@@ -500,7 +526,7 @@ class ContainerActions:
             kept.start()
         except Exception as exc:
             return Outcome(
-                f"Removed the updated {name} and gave the old container its name back, but it "
+                f"{removed} and the old container has its name back, but it "
                 f"didn't start: {self._message(exc, env)}. Nothing is running as {name} now.",
                 ok=False,
             )

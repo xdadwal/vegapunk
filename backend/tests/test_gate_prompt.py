@@ -391,7 +391,11 @@ def test_check_prompt_describes_fixes():
     prompt = build_investigation_prompt(None, told()).lower()
     for phrase in [
         "also fill `fix`",
-        "restarts, stops or starts",
+        "starts, stops, restarts or updates",
+        "keeping a stopped copy so the administrator can roll back",
+        "`docker` cleans up docker's own disk use",
+        "dangling images or the build cache",
+        "can only have a `host` or `docker` fix",
         "runs commands on the host",
         "changes the linked repository",
         "at most two sentences",

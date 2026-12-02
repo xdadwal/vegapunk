@@ -1298,6 +1298,16 @@ def test_a_host_fix_targets_the_host(world, signals):
     assert (fix["kind"], fix["target_id"], fix["target_name"]) == ("host", None, "host")
 
 
+@pytest.mark.parametrize("subject", ["host", "web", "ghost"])
+def test_a_docker_fix_targets_docker_itself(world, signals, subject):
+    clock = Clock()
+    inv = Investigator([fixed(subject, "docker")])
+    signals.now = [Signal(f"disk_filling:{subject}", "disk_filling", subject, "Storage at 93%.")]
+    run(runner(world, inv, clock).tick())
+    (fix,) = fix_rows(world)
+    assert (fix["kind"], fix["target_id"], fix["target_name"]) == ("docker", None, "Docker")
+
+
 def test_a_container_fix_for_a_missing_container_is_skipped(world, signals):
     clock = Clock()
     inv = Investigator([fixed("ghost")])

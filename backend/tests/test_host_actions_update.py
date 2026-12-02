@@ -672,8 +672,49 @@ def test_rollback_refuses_a_container_the_update_did_not_make():
     out = rollback(fake, "e" * 64)
     assert out == NOT_THE_UPDATED and not out.ok
     assert web(fake).id == new_id and web(fake).running and fake.store[OLD_ID].name == KEPT
-    del fake.store[new_id]
-    assert rollback(fake, new_id) == NOT_THE_UPDATED
+
+
+def test_an_update_carries_the_original_restart_policy():
+    _, out = updated_outcome()
+    assert out.restart_policy == POLICY
+
+
+def updated_outcome():
+    fake = Fake(web_attrs())
+    return fake, update(fake)
+
+
+def test_rollback_with_nothing_under_the_name_restores_the_kept_copy():
+    # Ruling R1: the updated container is gone (removed by hand): nothing to remove.
+    fake, out = updated_outcome()
+    del fake.store[out.new_container_id]
+    back = rollback(fake, out.new_container_id, restart_policy=out.restart_policy)
+    assert back == "Rolled back." and back.ok
+    c = web(fake)
+    assert c.id == OLD_ID and c.running and c.policy == POLICY
+    assert not any(op == ("stop", "web") for op in fake.calls)
+    assert rollback(fake, out.new_container_id) == KEPT_GONE
+
+
+def test_rollback_with_nothing_under_the_name_and_no_known_policy_leaves_it_no():
+    fake, out = updated_outcome()
+    del fake.store[out.new_container_id]
+    assert rollback(fake, out.new_container_id) == "Rolled back."
+    assert web(fake).policy == NEVER
+
+
+def test_rollback_with_nothing_under_the_name_says_so_when_the_rename_fails():
+    fake, out = updated_outcome()
+    del fake.store[out.new_container_id]
+    fake.fail.add(("rename", KEPT, "web"))
+    back = rollback(fake, out.new_container_id)
+    assert not back.ok and back.startswith("No web was there, but couldn't rename")
+
+
+def test_rollback_with_nothing_under_the_name_still_refuses_vegapunk_itself():
+    fake, out = updated_outcome()
+    del fake.store[out.new_container_id]
+    assert rollback(fake, out.new_container_id, own_id=OLD_ID) == OWN_CONTAINER
     assert fake.store[OLD_ID].name == KEPT
 
 
