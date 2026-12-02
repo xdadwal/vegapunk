@@ -32,12 +32,18 @@
 }
 
 .run-chevron {
-  transition: transform 120ms ease;
+  transition: transform var(--m-out) var(--ease);
   color: var(--ink-muted);
 }
 
 .run-chevron-open {
   transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-chevron {
+    transition: none;
+  }
 }
 
 .run-kind {

@@ -49,7 +49,7 @@ function priceText(price: number | null | undefined): string {
 }
 
 const PRICE_HINT =
-  'Optional. With both set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page.'
+  'Optional. With both set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page. Cached tokens are counted as input, so the cost may be a little high.'
 
 const OTHER = ' other' // not a name a server can list: the names are trimmed
 const MASK = '•'.repeat(12)
@@ -143,7 +143,7 @@ export function AiProviderForm({
 
   async function save(removeKey: boolean): Promise<boolean> {
     if (embedded && priceBad) {
-      setFailure('A price is a number of dollars, zero or more.')
+      setFailure('Enter a price from 0 to 1,000.')
       return false
     }
     setBusy('save')
@@ -307,7 +307,7 @@ export function AiProviderForm({
             step="any"
             placeholder="USD, such as 2.50"
             value={priceIn}
-            error={parsePrice(priceIn) === undefined ? 'Enter a number of dollars, zero or more.' : undefined}
+            error={parsePrice(priceIn) === undefined ? 'Enter a price from 0 to 1,000.' : undefined}
             onChange={(e) => {
               setPriceIn(e.target.value)
               edited()
@@ -323,7 +323,7 @@ export function AiProviderForm({
             step="any"
             placeholder="USD, such as 10"
             value={priceOut}
-            error={parsePrice(priceOut) === undefined ? 'Enter a number of dollars, zero or more.' : undefined}
+            error={parsePrice(priceOut) === undefined ? 'Enter a price from 0 to 1,000.' : undefined}
             onChange={(e) => {
               setPriceOut(e.target.value)
               edited()

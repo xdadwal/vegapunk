@@ -109,6 +109,15 @@ def add_events(
     events the caller already left out, added to the note that counts those not kept."""
     if not events and not omitted:
         return
+    cleaned = [
+        (
+            event.at,
+            event.kind,
+            _cut(event.name, NAME_CAP) if event.name is not None else None,
+            _cut(event.text, RESULT_CAP if event.kind == "tool_result" else TEXT_CAP),
+        )
+        for event in events[:MAX_EVENTS]
+    ]
     with transaction(conn):
         row = conn.execute(
             "SELECT count(*) AS n FROM agent_run_events WHERE run_id = ?", (run_id,)
@@ -116,19 +125,11 @@ def add_events(
         count = row["n"]
         kept = min(count, MAX_EVENTS)
         room = MAX_EVENTS - kept
-        for offset, event in enumerate(events[:room]):
-            limit = RESULT_CAP if event.kind == "tool_result" else TEXT_CAP
+        for offset, (at, kind, name, text) in enumerate(cleaned[:room]):
             conn.execute(
                 "INSERT INTO agent_run_events (run_id, position, at, kind, name, text) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                (
-                    run_id,
-                    kept + offset,
-                    z(event.at),
-                    event.kind,
-                    _cut(event.name, NAME_CAP) if event.name is not None else None,
-                    _cut(event.text, limit),
-                ),
+                (run_id, kept + offset, z(at), kind, name, text),
             )
         over = max(len(events) - room, 0) + omitted
         if over <= 0:

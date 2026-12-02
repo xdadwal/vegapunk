@@ -326,7 +326,9 @@ describe('Agent page: conversations', () => {
       },
       `/agent?c=${CID}`,
     )
-    expect(await screen.findByText('This conversation: 2 answers · 1,500 in · 100 out tokens · $0.0120')).toBeVisible()
+    expect(
+      await screen.findByText('This conversation (recent answers): 2 answers · 1,500 in · 100 out tokens · $0.0120'),
+    ).toBeVisible()
   })
 
   it('leaves the cost out of the total when prices are not set', async () => {
@@ -341,7 +343,7 @@ describe('Agent page: conversations', () => {
       },
       `/agent?c=${CID}`,
     )
-    expect(await screen.findByText('This conversation: 1 answer · 10 in · 2 out tokens')).toBeVisible()
+    expect(await screen.findByText('This conversation (recent answers): 1 answer · 10 in · 2 out tokens')).toBeVisible()
   })
 
   it('loads and shows a stored conversation from ?c=, and continues it', async () => {

@@ -200,4 +200,9 @@ def test_migration_20_adds_agent_runs_and_prices_to_an_old_database(tmp_path):
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO agent_runs (kind, model, started_at) VALUES ('other', 'm', 'x')")
     indexes = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
-    assert {"agent_runs_finding", "agent_runs_kind"} <= indexes
+    assert {
+        "agent_runs_finding",
+        "agent_runs_kind",
+        "agent_runs_fix",
+        "agent_runs_conversation",
+    } <= indexes

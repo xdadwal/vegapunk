@@ -221,3 +221,12 @@ def test_events_left_out_by_the_caller_are_counted_in_the_note(conn):
     assert events_of(conn, rid)[-1]["text"] == "… 6 more events not kept"
     store.add_events(conn, rid, [])  # nothing to add, nothing changes
     assert len(events_of(conn, rid)) == MAX_EVENTS + 1
+
+
+def test_a_large_batch_is_stored_redacted_and_cut(conn):
+    rid = store.start_run(conn, "check", model="m", now=T)
+    batch = [ev("tool_result", f"password={SECRET}\n" + "z" * 9000) for _ in range(150)]
+    store.add_events(conn, rid, batch)
+    stored = events_of(conn, rid)
+    assert len(stored) == 150
+    assert all(SECRET not in e["text"] and len(e["text"]) <= store.RESULT_CAP for e in stored)

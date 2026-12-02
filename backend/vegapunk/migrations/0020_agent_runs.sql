@@ -24,6 +24,8 @@ CREATE TABLE agent_runs (
 CREATE INDEX agent_runs_finding ON agent_runs (finding_id, started_at);
 CREATE INDEX agent_runs_kind ON agent_runs (kind, started_at);
 CREATE INDEX agent_runs_started ON agent_runs (started_at);
+CREATE INDEX agent_runs_fix ON agent_runs (fix_id);
+CREATE INDEX agent_runs_conversation ON agent_runs (conversation_id, started_at);
 
 -- What happened in a run: tool calls and results, the agent's notes and answer, errors.
 -- Every text is redacted and cut before it is stored.

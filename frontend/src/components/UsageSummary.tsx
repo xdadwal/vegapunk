@@ -45,7 +45,7 @@ export function UsageSummary({ refreshKey }: { refreshKey?: string }) {
   if (!usage) return null
   return (
     <div className="usage">
-      <Totals title="Today" totals={usage.today} />
+      <Totals title={`Today (${usage.days_in})`} totals={usage.today} />
       <Totals title={`Last 7 days (${usage.days_in})`} totals={usage.week} />
     </div>
   )

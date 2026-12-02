@@ -171,10 +171,10 @@ describe('Settings', () => {
     const input = await screen.findByLabelText('Price per million input tokens')
     const output = screen.getByLabelText('Price per million output tokens')
     const hint =
-      'Optional. With both set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page.'
+      'Optional. With both set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page. Cached tokens are counted as input, so the cost may be a little high.'
     expect(input).toHaveAccessibleDescription(hint)
     expect(output).toHaveAccessibleDescription(hint)
-    const today = await screen.findByRole('region', { name: 'Today' })
+    const today = await screen.findByRole('region', { name: 'Today (UTC)' })
     expect(within(today).getByText('12,000')).toBeVisible()
     expect(within(today).getByText('$0.0456')).toBeVisible()
     const week = screen.getByRole('region', { name: 'Last 7 days (UTC)' })
@@ -191,7 +191,7 @@ describe('Settings', () => {
   it('refuses a negative price without sending anything', async () => {
     const { sent } = settingsPage(CONFIGURED)
     await userEvent.type(await screen.findByLabelText('Price per million input tokens'), '-1')
-    expect(screen.getByText('Enter a number of dollars, zero or more.')).toBeVisible()
+    expect(screen.getByText('Enter a price from 0 to 1,000.')).toBeVisible()
     await userEvent.click(saveButton())
     expect(await screen.findByText("Couldn't save AI provider.")).toBeVisible()
     expect(sent('PUT /settings/ai')).toHaveLength(0)

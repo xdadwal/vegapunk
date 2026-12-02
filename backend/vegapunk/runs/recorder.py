@@ -99,6 +99,21 @@ class RunRecorder:
 
     # ---- the run's life
     async def start(self) -> None:
+        """Insert the run. Shielded: a cancellation during the insert still sets `run_id`,
+        so the run is then finished as cancelled instead of being left unrecorded."""
+        write = asyncio.ensure_future(self._insert())
+        cancelled = False
+        while not write.done():
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            # `__aexit__` never runs when `__aenter__` is cancelled: end the run here.
+            await self.finish("cancelled", CANCELLED)
+            raise asyncio.CancelledError
+
+    async def _insert(self) -> None:
         now = _now()
         self.run_id = await self._db(
             "start",

@@ -184,6 +184,34 @@ def test_a_cancellation_during_the_last_flush_still_ends_the_run(db_path, monkey
     assert kinds(run) == ["tool_call"]
 
 
+def test_a_cancellation_during_the_start_insert_still_ends_the_run(db_path, monkeypatch):
+    entered = threading.Event()
+    real = store.start_run
+
+    def slow(*a, **kw):
+        entered.set()
+        time.sleep(0.3)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(store, "start_run", slow)
+
+    async def go():
+        async def work():
+            async with RunRecorder(db_path, "fix", model="m"):
+                pass
+
+        task = asyncio.create_task(work())
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(go())
+    run = only_run(db_path)
+    assert run["finished_at"] and run["outcome"] == "cancelled"
+
+
 def test_events_past_the_cap_are_counted_not_buffered(db_path):
     async def go():
         async with RunRecorder(db_path, "check", model="m") as rec:
@@ -625,7 +653,11 @@ def test_a_failed_chat_answer_ends_failed(chat_world):
     op = make_operator(chat_world, FakeProvider([Turn.fail(RunTimeoutError("slow", [], 1))]))
     asyncio.run(collect(op, "what runs here?"))
     run = only_run(chat_world.db_path)
-    assert (run["kind"], run["outcome"], run["error"]) == ("chat", "timeout", "timeout")
+    assert (run["kind"], run["outcome"], run["error"]) == (
+        "chat",
+        "timeout",
+        "The agent took too long to answer.",
+    )
 
 
 def test_a_stopped_chat_answer_ends_cancelled(chat_world):

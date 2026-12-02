@@ -161,7 +161,7 @@ export default function Agent() {
     finishedRuns.length > 0 && costs.every((c) => c !== null) ? costs.reduce((a, c) => a + (c ?? 0), 0) : null
   const totalLine =
     finishedRuns.length > 0
-      ? `This conversation: ${finishedRuns.length.toLocaleString('en-US')} ${finishedRuns.length === 1 ? 'answer' : 'answers'} · ${finishedRuns
+      ? `This conversation (recent answers): ${finishedRuns.length.toLocaleString('en-US')} ${finishedRuns.length === 1 ? 'answer' : 'answers'} · ${finishedRuns
           .reduce((a, r) => a + (r.input_tokens ?? 0), 0)
           .toLocaleString('en-US')} in · ${finishedRuns
           .reduce((a, r) => a + (r.output_tokens ?? 0), 0)

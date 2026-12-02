@@ -462,10 +462,13 @@ class Runner:
             subject=focus.subject if focus else None,
         )
         self._run_recorder = recorder
-        async with recorder:
-            return await self._investigate_and_store(
-                config, focus, opts, recorder, run_id, open_now, subjects, now, trigger
-            )
+        try:
+            async with recorder:
+                return await self._investigate_and_store(
+                    config, focus, opts, recorder, run_id, open_now, subjects, now, trigger
+                )
+        finally:
+            self._run_recorder = None
 
     async def _investigate_and_store(
         self,

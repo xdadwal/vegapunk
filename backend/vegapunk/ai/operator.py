@@ -729,7 +729,7 @@ class Operator:
                                 elif isinstance(event, RunEnd):
                                     usage = event.result.usage
                     if not produced:
-                        recorder.set_outcome("failed", "empty")
+                        recorder.set_outcome("failed", "The agent didn't answer. Try again.")
                         yield _error("empty", "The agent didn't answer. Try again.")
                     else:
                         yield {
@@ -743,27 +743,26 @@ class Operator:
                             self._title_soon(cid, title, config, message, said, opts, prompts)
                 except AuthError:
                     await self._db(lambda c: store.mark_key_rejected(c, datetime.now(UTC)))
-                    recorder.set_outcome("failed", "key_rejected")
+                    recorder.set_outcome("failed", "Your AI provider rejected the API key.")
                     yield _error("key_rejected", "Your AI provider rejected the API key.")
                 except ProviderError as exc:
                     detail = scrub_secret(exc.message, config.api_key)
-                    recorder.set_outcome("failed", "provider_error")
-                    yield _error("provider_error", f"The AI provider couldn't answer: {detail}")
+                    said_it = f"The AI provider couldn't answer: {detail}"
+                    recorder.set_outcome("failed", said_it)
+                    yield _error("provider_error", said_it)
                 except RunTimeoutError:
-                    recorder.set_outcome("timeout", "timeout")
+                    recorder.set_outcome("timeout", "The agent took too long to answer.")
                     yield _error("timeout", "The agent took too long to answer.")
                 except MaxIterationsError:
-                    recorder.set_outcome("failed", "too_many_steps")
-                    yield _error(
-                        "too_many_steps",
-                        "The agent needed too many steps. Try a narrower question.",
-                    )
+                    said_it = "The agent needed too many steps. Try a narrower question."
+                    recorder.set_outcome("failed", said_it)
+                    yield _error("too_many_steps", said_it)
                 except SessionBusyError:
-                    recorder.set_outcome("failed", "busy")
+                    recorder.set_outcome("failed", "The agent is already answering.")
                     yield _error("busy", "The agent is already answering.")
                 except Exception:
                     log.exception("The agent hit a problem")
-                    recorder.set_outcome("failed", "error")
+                    recorder.set_outcome("failed", "The agent hit a problem.")
                     yield _error("error", "The agent hit a problem.")
                 finally:
                     if agent is not None:
