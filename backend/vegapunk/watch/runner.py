@@ -22,6 +22,7 @@ from logpose import Agent
 
 from vegapunk.ai import store
 from vegapunk.ai.operator import Operator, default_make_agent
+from vegapunk.ai.prompts_store import load_prompts
 from vegapunk.ai.store import AiConfig
 from vegapunk.config import Settings
 from vegapunk.db import connect
@@ -30,6 +31,8 @@ from vegapunk.fixes.propose import propose_fix
 from vegapunk.fixes.store import FixDraft
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
+from vegapunk.options import Options, OptionStore, capture_interval
+from vegapunk.options import current as current_options
 from vegapunk.timefmt import z
 from vegapunk.watch import findings, rules
 from vegapunk.watch.findings import EvidenceLine, FindingDraft
@@ -43,11 +46,10 @@ from vegapunk.watch.rules import Signal
 
 log = logging.getLogger(__name__)
 
-COOLDOWN = timedelta(hours=6)  # per key, after any attempt that did not fail
-BACKOFF = timedelta(minutes=30)  # per key, after a failed attempt
-REVIEW_QUIET = timedelta(hours=24)  # per key, after its finding was reviewed
-DAILY_CAP = 20  # watch investigations in any 24 hours, across all keys
-CLEAR_AFTER = timedelta(minutes=30)  # a signal silent this long has cleared
+# The limits (`investigations.*` in the settings file) are read once per tick: the cooldown
+# per key after an attempt that did not fail, the back-off after a failed one, the review
+# quiet after its finding was reviewed, the daily cap across all keys, and how long a signal
+# must be silent to have cleared.
 SCRATCH_MAX_AGE = timedelta(minutes=10)  # an older check scratch directory was left behind
 CHECK_KEY = "scheduled:check"
 SCHEDULED = "scheduled:"
@@ -58,11 +60,20 @@ PROBLEM = "The check hit a problem."
 WAITING = "The agent will look into this shortly."  # waiting
 AGENT_OFF = "The agent is off or has no AI provider, so nothing has looked into this yet."  # off
 WATCH_OFF = "Investigations are switched off in Settings, so nothing has looked into this yet."
+CAP_OFF = (  # off, while `investigations.daily_cap` is 0
+    "The daily limit of investigations is set to 0 in Settings, so nothing has looked into "
+    "this yet."
+)
 FOUND_NOTHING = "The agent looked into this and found no cause."  # none
 FAILED = "The agent couldn't look into this: "  # failed, + the investigation's error message
-CAPPED = (  # waiting, while the daily cap holds it back
-    f"The agent will look into this when the daily limit of {DAILY_CAP} investigations allows."
-)
+
+
+def capped(cap: int) -> str:
+    """A rule finding's diagnosis (waiting) while the daily cap holds it back."""
+    noun = "investigation" if cap == 1 else "investigations"
+    return f"The agent will look into this when the daily limit of {cap} {noun} allows."
+
+
 SETTLED = findings.LOOKED  # the agent has looked: not again while the finding is open
 
 Investigator = Callable[
@@ -119,8 +130,10 @@ class Runner:
         investigator: Investigator | None = None,
         start: bool = True,
         repos: RepoAccess | None = None,
+        options: OptionStore | None = None,
     ) -> None:
         self._repos = repos
+        self._options = options  # the settings file; each run reads it once, when it starts
         self._settings = settings
         self._docker = docker
         self._crypto_key = crypto_key
@@ -143,6 +156,7 @@ class Runner:
         self._watch_error: str | None = None
         self._unsupported_for: str | None = None  # the provider settings' updated_at
         self._skipped: str | None = None
+        self._run_options: Options | None = None  # the options of the run in progress
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -203,17 +217,20 @@ class Runner:
                 await self.tick()
             except Exception:
                 log.exception("The watch hit a problem")
-            await asyncio.sleep(self._settings.capture_interval)
+            await asyncio.sleep(capture_interval(current_options(self._options)))
 
     # ---- one pass
+    def _evaluate(self, conn: sqlite3.Connection, now: datetime, opts: Options) -> list[Signal]:
+        return rules.evaluate(
+            conn, now, capture_interval(opts), started_at=self._started_at, options=opts
+        )
+
     def _see(
-        self, conn: sqlite3.Connection, now: datetime, first: bool
+        self, conn: sqlite3.Connection, now: datetime, first: bool, opts: Options
     ) -> tuple[_Seen, AiConfig | None]:
         """Evaluate the rules, resolve what has cleared, and give each firing rule its
         finding, all in one database visit. Returns what was seen and the usable provider."""
-        signals = rules.evaluate(
-            conn, now, self._settings.capture_interval, started_at=self._started_at
-        )
+        signals = self._evaluate(conn, now, opts)
         agent = {
             k: v for k, v in findings.open_agent_states(conn).items() if not k.startswith(SCHEDULED)
         }
@@ -224,12 +241,12 @@ class Runner:
         held = rules.active_oom_keys(conn)
         provider = _provider(conn, self._crypto_key)
         seen = _Seen(signals, held, set(agent), provider, check.watch_enabled, agent)
-        for key in self._note_firing(seen, now, first):
+        for key in self._note_firing(seen, now, first, opts.investigations.clear_after):
             if key in agent:
                 findings.resolve(conn, key, now)
                 del agent[key]
         config = self._usable(provider)
-        self._open_rule_findings(conn, signals, seen, now, config)
+        self._open_rule_findings(conn, signals, seen, now, config, opts)
         return seen, config
 
     def _open_rule_findings(
@@ -239,8 +256,9 @@ class Runner:
         seen: _Seen,
         now: datetime,
         config: AiConfig | None,
+        opts: Options,
     ) -> None:
-        """Create (or reopen, if it was resolved within COOLDOWN) the finding of each firing
+        """Create (or reopen, if it was resolved within the cooldown) the finding of each firing
         rule that has none (unless its key is quiet after a review), and keep the placeholders
         of the others in step with whether the agent can look. A placeholder that already
         says the right thing is left alone."""
@@ -248,11 +266,13 @@ class Runner:
             state, text = "off", AGENT_OFF
         elif not seen.watch_enabled:
             state, text = "off", WATCH_OFF
+        elif opts.investigations.daily_cap == 0:
+            state, text = "off", CAP_OFF
         else:
             state, text = "waiting", WAITING
         new: dict[str, tuple[str, FindingDraft, str]] = {}
         for s in signals:
-            if s.key in seen.agent or s.key in new or self._quiet(conn, s.key, now):
+            if s.key in seen.agent or s.key in new or self._quiet(conn, s.key, now, opts):
                 continue
             fact = EvidenceLine("metric", s.summary, None)
             draft = FindingDraft(s.subject, rules.rule_title(s), text, "", (fact,))
@@ -266,41 +286,44 @@ class Runner:
                 changes.append((key, state, text))  # why it cannot look changed, or it can
         # A key that cleared and came back within the cooldown reopens its last finding, so
         # a flapping signal keeps one finding (and the agent's answer, if it has looked).
-        findings.write_placeholders(conn, list(new.values()), changes, now, COOLDOWN)
+        cooldown = opts.investigations.cooldown
+        findings.write_placeholders(conn, list(new.values()), changes, now, cooldown)
 
     async def tick(self) -> None:
         now = self._clock()
         first = self._first_tick is None
         if first:
             self._first_tick = now
-        seen, config = await self._db(lambda c: self._see(c, now, first))
+        opts = current_options(self._options)  # once per tick
+        seen, config = await self._db(lambda c: self._see(c, now, first, opts))
         if config is None or self._lock.locked():
             return
         async with self._lock:
             ran = False
-            for signal in seen.signals if seen.watch_enabled else ():
+            watching = seen.watch_enabled and opts.investigations.daily_cap > 0
+            for signal in seen.signals if watching else ():
                 if seen.agent.get(signal.key, ("",))[0] in SETTLED:
                     continue
-                fresh = await self._db(lambda c, s=signal, r=ran: self._still_due(c, s, r))
+                fresh = await self._db(lambda c, s=signal, r=ran: self._still_due(c, s, r, opts))
                 if fresh is None:
                     continue
                 ran = True
-                if not await self._run(config, fresh):
+                if not await self._run(config, fresh, opts):
                     return  # the provider cannot be used: stop until it changes
             # Read again under the lock: a "run now" may have finished since the tick began.
             check = await self._db(findings.load_check_state)
             if self._check_due(check, self._clock()):
-                await self._run(config, None)
+                await self._run(config, None, opts)
 
-    def _still_due(self, conn: sqlite3.Connection, signal: Signal, recheck: bool) -> Signal | None:
+    def _still_due(
+        self, conn: sqlite3.Connection, signal: Signal, recheck: bool, opts: Options
+    ) -> Signal | None:
         """The signal to investigate now, or None. After an earlier run in the same tick
         (which can take minutes), the rules are evaluated again so a signal that has gone
         away never spends a call."""
         now = self._clock()
         if recheck:
-            current = rules.evaluate(
-                conn, now, self._settings.capture_interval, started_at=self._started_at
-            )
+            current = self._evaluate(conn, now, opts)
             signal = next((s for s in current if s.key == signal.key), None)
             if signal is None:
                 return None
@@ -309,13 +332,16 @@ class Runner:
             return None  # quiet after a review, or the agent has already looked
         # An open rule finding is only made once the key is not quiet after a review, so
         # its review quiet is not asked again (after a restart `_cleared_at` is empty).
-        blocked = self._blocked(conn, signal.key, now, quiet=False)
-        if blocked == "cap" and agent != ("waiting", CAPPED):
-            findings.set_placeholder(conn, signal.key, "waiting", CAPPED, now)
+        blocked = self._blocked(conn, signal.key, now, opts, quiet=False)
+        text = capped(opts.investigations.daily_cap)
+        if blocked == "cap" and agent != ("waiting", text):
+            findings.set_placeholder(conn, signal.key, "waiting", text, now)
         return signal if blocked is None else None
 
-    def _note_firing(self, seen: _Seen, now: datetime, first: bool) -> list[str]:
-        """Update what is firing; return the keys whose absence has lasted CLEAR_AFTER. A
+    def _note_firing(
+        self, seen: _Seen, now: datetime, first: bool, clear_after: timedelta
+    ) -> list[str]:
+        """Update what is firing; return the keys whose absence has lasted `clear_after`. A
         held key (an OOM kill whose marker is used) counts as firing here, though it starts
         no investigation."""
         fired = {s.key for s in seen.signals} | seen.held
@@ -329,7 +355,7 @@ class Runner:
         cleared = []
         for key in self._known - fired:
             since = self._absent_since.setdefault(key, now)
-            if now - since >= CLEAR_AFTER:
+            if now - since >= clear_after:
                 self._cleared_at[key] = now
                 cleared.append(key)
         return cleared
@@ -348,27 +374,29 @@ class Runner:
         return provider.config
 
     def _blocked(
-        self, conn: sqlite3.Connection, key: str, now: datetime, *, quiet: bool = True
+        self, conn: sqlite3.Connection, key: str, now: datetime, opts: Options, *, quiet=True
     ) -> str | None:
         """Why a key may not be investigated now ("wait", "quiet" or "cap"), or None. The
         cap is checked last, so "cap" means it is the only reason. `quiet=False` leaves out
         the review quiet."""
+        limits = opts.investigations
         last, failed, _ = findings.investigation_counts(conn, key, now)
         if last is not None:
-            wait = BACKOFF if failed is not None and failed >= last else COOLDOWN
+            failed_last = failed is not None and failed >= last
+            wait = limits.backoff if failed_last else limits.cooldown
             if now - last < wait:
                 return "wait"
-        if quiet and self._quiet(conn, key, now):
+        if quiet and self._quiet(conn, key, now, opts):
             return "quiet"
-        return "cap" if findings.watch_count(conn, now) >= DAILY_CAP else None
+        return "cap" if findings.watch_count(conn, now) >= limits.daily_cap else None
 
-    def _quiet(self, conn: sqlite3.Connection, key: str, now: datetime) -> bool:
+    def _quiet(self, conn: sqlite3.Connection, key: str, now: datetime, opts: Options) -> bool:
         """A rule key whose finding was reviewed stays quiet, with no new finding and no
-        investigation, for REVIEW_QUIET and until it has cleared since the review."""
+        investigation, for the review quiet and until it has cleared since the review."""
         reviewed = findings.last_reviewed_at(conn, key)
         if reviewed is None:
             return False
-        if now - reviewed < REVIEW_QUIET:
+        if now - reviewed < opts.investigations.review_quiet:
             return True
         return self._cleared_at.get(key, reviewed) <= reviewed  # not cleared since the review
 
@@ -383,11 +411,19 @@ class Runner:
         return first <= mark <= now and check.last_run_at < mark
 
     # ---- one investigation
-    async def _run(self, config: AiConfig, focus: Signal | None) -> bool:
+    async def _run(
+        self, config: AiConfig, focus: Signal | None, opts: Options | None = None
+    ) -> bool:
         """Run one investigation and store what it found. False when the provider turned
-        out to be unusable (rejected key, no structured answers)."""
+        out to be unusable (rejected key, no structured answers). `opts` are the tick's
+        options; None (a check run now) reads the settings file."""
         key, trigger = (focus.key, "watch") if focus else (CHECK_KEY, "scheduled")
         now = self._clock()
+        opts = opts if opts is not None else current_options(self._options)
+        review_quiet = opts.investigations.review_quiet
+        # For `_investigate`, whose signature is the investigator's; runs hold the lock, so
+        # only one is ever set.
+        self._run_options = opts
 
         def begin(conn):
             if focus is None:
@@ -422,7 +458,9 @@ class Runner:
         def finish(conn):
             # A scheduled key stays quiet for a day after its finding was reviewed, as rule
             # keys do; a draft skipped for that is neither a finding nor discarded.
-            items = [(k, d) for k, d in keyed if not self._review_quiet(conn, k, done)]
+            items = [
+                (k, d) for k, d in keyed if not self._review_quiet(conn, k, done, review_quiet)
+            ]
             if focus is not None:
                 # Reviewed while the run went on: the administrator closed it; do not reopen.
                 reviewed = findings.last_reviewed_at(conn, focus.key)
@@ -463,11 +501,11 @@ class Runner:
         fixes.propose(conn, finding_id, fix, target_id=target_id, target_name=subject, now=now)
 
     @staticmethod
-    def _review_quiet(conn: sqlite3.Connection, key: str, now: datetime) -> bool:
+    def _review_quiet(conn: sqlite3.Connection, key: str, now: datetime, quiet: timedelta) -> bool:
         if not key.startswith(SCHEDULED):
             return False  # rule keys are gated before the run, in `_blocked`
         reviewed = findings.last_reviewed_at(conn, key)
-        return reviewed is not None and now - reviewed < REVIEW_QUIET
+        return reviewed is not None and now - reviewed < quiet
 
     @staticmethod
     def _keyed(drafts: list[FindingDraft], focus: Signal | None) -> list[tuple[str, FindingDraft]]:
@@ -504,8 +542,10 @@ class Runner:
             self._unsupported_for = updated_at
             self._skipped = "unsupported"
 
-    async def _factory(self, config: AiConfig):
-        host = await self._db(Operator._host_facts)
+    async def _factory(self, config: AiConfig, opts: Options | None = None):
+        """The check's agent factory, with `opts` (None reads the settings file) and the
+        prompts as they are now: one factory per run, so a run reads its prompts once."""
+        host, prompts = await self._db(lambda c: (Operator._host_facts(c), load_prompts(c)))
         return investigation_agent_factory(
             config=config,
             settings=self._settings,
@@ -514,6 +554,8 @@ class Runner:
             host=host,
             make_agent=self._make_agent,
             repos=self._repos,
+            options=opts if opts is not None else current_options(self._options),
+            prompts=prompts,
         )
 
     async def _investigate(
@@ -523,7 +565,7 @@ class Runner:
         open_findings: list[dict],
         subjects: Collection[str],
     ) -> list[FindingDraft]:
-        factory = await self._factory(config)
+        factory = await self._factory(config, self._run_options)
         return await investigate(
             factory, focus=focus, open_findings=open_findings, subjects=subjects
         )
@@ -589,7 +631,7 @@ class Runner:
         finding = await self._db(wanted)
         if finding is None:
             return  # it closed, or got a fix, since it was asked for
-        draft = await propose_fix(await self._factory(config), finding)
+        draft = await propose_fix(await self._factory(config, None), finding)
         if draft is None:
             return
         done = self._clock()

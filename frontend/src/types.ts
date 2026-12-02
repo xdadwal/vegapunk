@@ -223,7 +223,6 @@ export type AiSettings = {
   active?: boolean
   base_url: string
   model: string
-  instructions: string
   key_saved: boolean
   key_hint: string | null
   key_rejected_at: string | null
@@ -303,3 +302,37 @@ export type FindingDetail = FindingItem & {
 
 /** The daily check starts at `hour`:`minute` UTC; `minute` is 0 or 30. */
 export type CheckSettings = { enabled: boolean; hour: number; minute?: number; watch_enabled: boolean }
+
+export type OptionValue = number | boolean | string | number[]
+export type LimitOption = {
+  key: string
+  name: string
+  type: 'int' | 'float' | 'bool' | 'duration' | 'str' | 'int_list'
+  value: OptionValue
+  default: OptionValue
+  min: number | null
+  max: number | null
+  unit: string | null
+  hint: string
+  locked_by_env: boolean
+  env: string | null
+}
+export type LimitGroup = { key: string; title: string; options: LimitOption[] }
+export type LimitsState = {
+  path: string
+  version: string
+  error: string | null
+  warnings: string[]
+  groups: LimitGroup[]
+}
+
+export type PromptItem = {
+  key: string
+  text: string
+  default: string
+  edited: boolean
+  hint: string
+  max_length: number
+}
+
+export type PromptPreview = { system: string; request: string | null }

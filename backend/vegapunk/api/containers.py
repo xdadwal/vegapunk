@@ -9,16 +9,20 @@ from vegapunk.api.queries import container_row_by_name
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.github import store as github
+from vegapunk.options import app_options, capture_interval
 
 router = APIRouter(prefix="/api")
 Admin_ = Annotated[Admin, Depends(require_admin)]
 
 
+def _interval(request: Request) -> int:
+    """The capture interval now, from the settings file: what "stale" is measured against."""
+    return capture_interval(app_options(request.app))
+
+
 @router.get("/containers")
 def containers(conn: Db, request: Request, _: Admin_) -> dict:
-    payload = containers_payload(
-        conn, interval=request.app.state.settings.capture_interval, now=utcnow()
-    )
+    payload = containers_payload(conn, interval=_interval(request), now=utcnow())
     # Each container's linked repository, added here and not in the payload, which the
     # agent's own tools also read.
     repos = github.list_repos(conn)
@@ -37,7 +41,7 @@ def container(conn: Db, request: Request, name: str, _: Admin_, range: Range = "
         conn,
         name,
         range_=range,
-        interval=request.app.state.settings.capture_interval,
+        interval=_interval(request),
         now=utcnow(),
     )
     if payload is None:

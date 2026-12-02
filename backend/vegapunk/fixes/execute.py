@@ -32,6 +32,7 @@ from vegapunk.ai import store as ai_store
 from vegapunk.ai.gate import make_split_gate
 from vegapunk.ai.operator import RECALL_TOOL, Operator, build_agent, default_make_agent
 from vegapunk.ai.prompt import build_fix_prompt
+from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts
 from vegapunk.ai.redact import scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
@@ -40,23 +41,17 @@ from vegapunk.db import connect
 from vegapunk.fixes import store
 from vegapunk.fixes.tools import ACTION_TOOL_NAMES, build_action_tools
 from vegapunk.github.access import RepoAccess
-from vegapunk.host.actions import CLIENT_TIMEOUT, SUCCESS_SENTENCES, ContainerActions
+from vegapunk.host.actions import CLIENT_MARGIN, SUCCESS_SENTENCES, ContainerActions
 from vegapunk.host.docker import DockerHost
+from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.watch.findings import get_finding
 
 log = logging.getLogger(__name__)
 
 SCRATCH_PREFIX = "vegapunk-check-fix-"  # under the runner's sweep prefix
-MAX_ITERATIONS = 30
-MAX_TOKENS = 4_096
-RUN_TIMEOUT = 600
-# Longer than the Docker client waits, so an action finishes (or fails on Docker's side)
-# before logpose gives up on the tool and the agent retries it.
-TOOL_TIMEOUT = CLIENT_TIMEOUT + 20
-MAX_READS = 20
-MAX_ACTS = 15
+TOOL_SLACK = 10  # seconds a fix's tool call outlasts the longest Docker wait
 STOP_WAIT = 5.0  # seconds `stop` waits for the run to finish its cleanup
-REQUEST = "Carry out the fix now."
+REQUEST = DEFAULT_PROMPTS["fix_request"]  # the default; a fix uses its `fix_request` prompt
 
 STOPPED = "Stopped by the administrator."
 KEY_REJECTED = "The AI provider rejected the API key."
@@ -83,7 +78,9 @@ class Executor:
         started_at: datetime,
         make_agent: Callable[..., Agent] | None = None,
         repos: RepoAccess | None = None,
+        options: OptionStore | None = None,
     ) -> None:
+        self._options = options  # the settings file; each fix reads it once, when it starts
         self._settings = settings
         self._docker = docker
         self._actions = actions
@@ -204,17 +201,19 @@ class Executor:
         except Exception as exc:
             log.error("Could not record the end of a fix: %s", type(exc).__name__)
 
-    def _context(self, conn, fix_id: int) -> tuple[dict | None, dict | None, dict]:
+    def _context(self, conn, fix_id: int) -> tuple[dict | None, dict | None, dict, Prompts]:
+        prompts = load_prompts(conn)
         fix = store.get(conn, fix_id)
         if fix is None:
-            return None, None, {}
+            return None, None, {}, prompts
         finding = get_finding(conn, fix["finding_id"]) if fix["finding_id"] else None
         if finding is None:  # pruned: the fix keeps the finding's title
             finding = {"title": fix["finding_title"], "subject": fix["target_name"]}
-        return fix, Operator._host_facts(conn), finding
+        return fix, Operator._host_facts(conn), finding, prompts
 
     async def _execute(self, fix_id: int, config: AiConfig) -> tuple[str, str]:
-        fix, host, finding = await self._db(lambda c: self._context(c, fix_id))
+        # The prompts are read once, with the fix: the whole run uses them.
+        fix, host, finding, prompts = await self._db(lambda c: self._context(c, fix_id))
         if fix is None or fix["kind"] != "container" or not fix["target_id"]:
             return "failed", NOT_SUPPORTED
         own_id = await self.refresh_own_id()
@@ -224,9 +223,12 @@ class Executor:
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
             agent: Agent | None = None
             try:
-                agent = self._agent(config, host, finding, fix, Path(scratch) / "logpose.db")
+                opts = current(self._options)
+                agent = self._agent(
+                    config, host, finding, fix, Path(scratch) / "logpose.db", opts, prompts
+                )
                 pending = self._pending
-                stream = agent.stream(REQUEST)
+                stream = agent.stream(prompts.fix_request)
                 async with aclosing(stream) as events:
                     async for event in events:
                         if isinstance(event, ToolCall):
@@ -266,33 +268,53 @@ class Executor:
             return "failed", f"{NO_ACTION}\n\n{report}" if report else NO_ACTION
         return "done", report or NO_REPORT
 
-    def _agent(self, config: AiConfig, host, finding: dict, fix: dict, db_path: Path) -> Agent:
+    def _agent(
+        self,
+        config: AiConfig,
+        host,
+        finding: dict,
+        fix: dict,
+        db_path: Path,
+        opts: Options,
+        prompts: Prompts,
+    ) -> Agent:
+        limits = opts.fixes
+        stop_timeout = int(limits.docker_stop_timeout.total_seconds())
+        # Longer than the Docker client can wait, so an action finishes (or fails on Docker's
+        # side) before logpose gives up on the tool and the agent retries it. docker-py adds the
+        # stop timeout to the client's read timeout (stop + margin): a slow stop or restart can
+        # take 2 x stop + margin, and the tool gets 10 seconds more than that.
+        floor = 2 * stop_timeout + CLIENT_MARGIN + TOOL_SLACK
+        tool_timeout = max(limits.tool_time_limit.total_seconds(), floor)
         reads = build_tools(
             self._settings.db_path,
             self._docker,
-            interval=self._settings.capture_interval,
+            interval=capture_interval(opts),
             started_at=self._started_at,
             host_mounted=self._settings.host_root is not None,
             repos=self._repos,
+            options=opts,
         )
-        acts = build_action_tools(self._actions, container_id=fix["target_id"])
+        acts = build_action_tools(
+            self._actions, container_id=fix["target_id"], stop_timeout=stop_timeout
+        )
         return build_agent(
             self._make_agent,
             config=config,
-            system=build_fix_prompt(host, config.instructions, finding, fix),
+            system=build_fix_prompt(host, prompts, finding, fix),
             tools=[*reads, *acts],
             on_tool_call=make_split_gate(
                 (*TOOL_NAMES, RECALL_TOOL),
                 ACTION_TOOL_NAMES,
-                max_reads=MAX_READS,
-                max_acts=MAX_ACTS,
+                max_reads=limits.max_reads,
+                max_acts=limits.max_actions,
             ),
-            max_iterations=MAX_ITERATIONS,
-            max_tokens=MAX_TOKENS,
-            run_timeout=RUN_TIMEOUT,
+            max_iterations=limits.max_steps,
+            max_tokens=limits.max_tokens,
+            run_timeout=limits.time_limit.total_seconds(),
             db_path=db_path,
             session_ttl=None,
-            tool_timeout=TOOL_TIMEOUT,
+            tool_timeout=tool_timeout,
         )
 
     async def _step(self, fix_id: int, name: str, args: dict, event: ToolResult) -> None:

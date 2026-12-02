@@ -111,19 +111,21 @@ def save_ai(
     *,
     base_url: str,
     model: str,
-    instructions: str,
     api_key: "str | None | _Keep",
     now: datetime,
     active: bool | None = None,
+    instructions: str | None = None,
 ) -> None:
     """Save the settings. `api_key`: KEEP leaves the stored key, None removes it, a string
     replaces it. A stored key is only kept for the base URL it was saved with. `active`:
-    None leaves the switch as it is (on, for settings saved for the first time)."""
+    None leaves the switch as it is (on, for settings saved for the first time).
+    `instructions`: no longer read by the agent (the `about_host` prompt took their place,
+    migration 0019); None leaves the stored column as it is."""
     url = normalise_base_url(base_url)
     model = model.strip()
     if not 1 <= len(model) <= MAX_MODEL:
         raise ValueError(f"Enter a model name of 1 to {MAX_MODEL} characters.")
-    if len(instructions) > MAX_INSTRUCTIONS:
+    if instructions is not None and len(instructions) > MAX_INSTRUCTIONS:
         raise ValueError(f"Instructions can be up to {MAX_INSTRUCTIONS:,} characters.")
     checked_key = _check_key(api_key) if isinstance(api_key, str) else api_key
 
@@ -141,6 +143,7 @@ def save_ai(
         else:
             encrypted, hint = encrypt(crypto_key, checked_key), key_hint(checked_key)
         switch = active if active is not None else (bool(existing["active"]) if existing else True)
+        kept = existing["instructions"] if existing else ""
         conn.execute(
             "INSERT INTO ai_settings (id, base_url, model, instructions, api_key_encrypted, "
             "key_hint, key_rejected_at, updated_at, active) VALUES (1, ?, ?, ?, ?, ?, NULL, ?, ?) "
@@ -148,7 +151,15 @@ def save_ai(
             "instructions = excluded.instructions, api_key_encrypted = excluded.api_key_encrypted, "
             "key_hint = excluded.key_hint, key_rejected_at = NULL, "
             "updated_at = excluded.updated_at, active = excluded.active",
-            (url, model, instructions, encrypted, hint, now.isoformat(), int(switch)),
+            (
+                url,
+                model,
+                kept if instructions is None else instructions,
+                encrypted,
+                hint,
+                now.isoformat(),
+                int(switch),
+            ),
         )
 
 

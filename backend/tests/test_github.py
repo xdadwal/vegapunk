@@ -12,7 +12,7 @@ from tests.helpers import listing, now, obs
 from vegapunk.app import create_app
 from vegapunk.github import store
 from vegapunk.github.client import API, GitHub, GitHubError
-from vegapunk.github.refresh import REFRESH_EVERY, Refresher, check_due, check_repo
+from vegapunk.github.refresh import Refresher, check_due, check_repo
 
 TOKEN = "github_pat_SECRETSECRETSECRET1234"
 T = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
@@ -430,7 +430,7 @@ def test_only_repos_not_checked_lately_are_checked_again(settings, conn, hub):
 
     key = Fernet.generate_key()
     add(conn, hub)
-    add(conn, hub, name="api", at=T - REFRESH_EVERY - timedelta(minutes=1))
+    add(conn, hub, name="api", at=T - timedelta(hours=6, minutes=1))
     hub.requests.clear()
     assert check_due(settings.db_path, key, hub.make, T) == 1
     assert {r.url.path for r in hub.requests} == {

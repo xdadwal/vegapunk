@@ -1,5 +1,6 @@
 import { useEffect, useId, useImperativeHandle, useState } from 'react'
 import type { FormEvent, ReactNode, Ref } from 'react'
+import { Link } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
@@ -11,7 +12,6 @@ import { Input } from './Input'
 import type { SectionHandle } from './section'
 import { Select } from './Select'
 import { Switch } from './Switch'
-import { Textarea } from './Textarea'
 import './AiProviderForm.css'
 
 type Props = {
@@ -55,7 +55,6 @@ export function AiProviderForm({
   const [baseUrl, setBaseUrl] = useState(initial.base_url)
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState(initial.model)
-  const [instructions, setInstructions] = useState(initial.instructions)
   // The agent's switch, offered once a provider is saved and the page has its own Save.
   const wasActive = initial.active !== false
   const [active, setActive] = useState(wasActive)
@@ -124,7 +123,7 @@ export function AiProviderForm({
     setBusy('save')
     setFailure(null)
     setSaved(false)
-    const body: Record<string, unknown> = { base_url: baseUrl, model, instructions }
+    const body: Record<string, unknown> = { base_url: baseUrl, model }
     if (switchable) body.active = active
     if (removeKey) body.remove_key = true
     else if (typedKey) body.api_key = typedKey
@@ -147,18 +146,12 @@ export function AiProviderForm({
     if (!embedded) void save(false)
   }
 
-  const dirty =
-    urlChanged ||
-    typedKey !== '' ||
-    model !== initial.model ||
-    instructions !== initial.instructions ||
-    (switchable && active !== wasActive)
+  const dirty = urlChanged || typedKey !== '' || model !== initial.model || (switchable && active !== wasActive)
   useEffect(() => onDirty?.(dirty), [dirty, onDirty])
   function reset() {
     setBaseUrl(initial.base_url)
     setApiKey('')
     setModel(initial.model)
-    setInstructions(initial.instructions)
     setActive(wasActive)
     setOther(false)
     setTest(null)
@@ -269,16 +262,11 @@ export function AiProviderForm({
           }
         />
       )}
-      <Textarea
-        disabled={off}
-        label="Instructions"
-        value={instructions}
-        onChange={(e) => {
-          setInstructions(e.target.value)
-          edited()
-        }}
-        hint="What the agent should know about this host: what runs here, what matters most, what to leave alone. These go to your AI provider, so leave out passwords and keys."
-      />
+      {embedded && (
+        <p className="page-note">
+          What the agent is told about this host is now on the <Link to="/prompts?tab=about_host">Prompts page</Link>.
+        </p>
+      )}
       {test && <Alert tone={test.tone} title={test.text} />}
       <div className="ai-actions">
         {secondaryAction}

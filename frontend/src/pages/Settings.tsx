@@ -22,6 +22,7 @@ import { usePolling } from '../usePolling'
 import './overview.css'
 import './profile.css'
 import { GitHubSection } from './SettingsGitHub'
+import { LimitsSection } from './SettingsLimits'
 
 type SectionProps = { ref: Ref<SectionHandle>; onDirty: (dirty: boolean) => void }
 
@@ -183,6 +184,7 @@ const TABS = [
   { id: 'checks', label: 'Checks' },
   { id: 'github', label: 'GitHub' },
   { id: 'general', label: 'General' },
+  { id: 'limits', label: 'Limits' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
 type Outcome = { tone: 'success' | 'danger'; text: string }
@@ -230,6 +232,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
     checks: false,
     github: false,
     general: false,
+    limits: false,
   })
   const [saving, setSaving] = useState(false)
   // Saving a new time zone redraws the page in it; "Saved." comes back through the address's state.
@@ -240,7 +243,8 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   const checks = useRef<SectionHandle>(null)
   const github = useRef<SectionHandle>(null)
   const general = useRef<SectionHandle>(null)
-  const sections = { ai, checks, github, general }
+  const limits = useRef<SectionHandle>(null)
+  const sections = { ai, checks, github, general, limits }
 
   const mark = useCallback((id: TabId, value: boolean) => {
     setDirty((current) => (current[id] === value ? current : { ...current, [id]: value }))
@@ -250,6 +254,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   const markChecks = useCallback((value: boolean) => mark('checks', value), [mark])
   const markGitHub = useCallback((value: boolean) => mark('github', value), [mark])
   const markGeneral = useCallback((value: boolean) => mark('general', value), [mark])
+  const markLimits = useCallback((value: boolean) => mark('limits', value), [mark])
 
   const changed = TABS.filter((t) => dirty[t.id])
 
@@ -353,6 +358,15 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
         className="vp-card profile-section"
       >
         <GeneralSection ref={general} onDirty={markGeneral} />
+      </section>
+      <section
+        role="tabpanel"
+        id="settings-panel-limits"
+        aria-labelledby="settings-tab-limits"
+        hidden={tab !== 'limits'}
+        className="vp-card profile-section"
+      >
+        <LimitsSection ref={limits} onDirty={markLimits} />
       </section>
 
       <div className="settings-save">

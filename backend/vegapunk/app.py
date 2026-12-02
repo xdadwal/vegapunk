@@ -17,6 +17,8 @@ from vegapunk.api.fixes import findings_router as finding_fix_router
 from vegapunk.api.fixes import router as fixes_router
 from vegapunk.api.github import router as github_router
 from vegapunk.api.host import router as host_router
+from vegapunk.api.options import router as options_router
+from vegapunk.api.prompts import router as prompts_router
 from vegapunk.api.settings import router as settings_router
 from vegapunk.auth import admin as admin_store
 from vegapunk.auth import setup_token
@@ -33,6 +35,7 @@ from vegapunk.github.client import GitHub
 from vegapunk.github.refresh import Refresher
 from vegapunk.host.actions import ContainerActions
 from vegapunk.host.docker import DockerHost
+from vegapunk.options import OptionStore
 from vegapunk.watch.runner import Runner
 
 
@@ -50,11 +53,16 @@ def create_app(
     make_agent=None,
     make_github=None,
     make_actions=None,
+    options: OptionStore | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.started_at = datetime.now(UTC)
         prepare_data_dir(settings)
+        # The settings file: every run reads it when it starts, so a change needs no restart.
+        app.state.options = (
+            options if options is not None else OptionStore(settings.data_dir / "vegapunk.toml")
+        )
         app.state.crypto_key = load_or_create_key(settings.data_dir)
         host = docker or DockerHost(settings.docker_url)
         # What lets the agent read a container's linked repository, and only that.
@@ -66,6 +74,7 @@ def create_app(
             app.state.started_at,
             make_agent,
             repos,
+            app.state.options,
         )
         conn = connect(settings.db_path)
         try:
@@ -85,6 +94,7 @@ def create_app(
             app.state.started_at,
             make_agent,
             repos,
+            app.state.options,
         )
         app.state.executor.own_id = await asyncio.to_thread(actions.own_id)
         app.state.setup_token = None
@@ -98,7 +108,7 @@ def create_app(
             scheduler = Scheduler(
                 settings.db_path,
                 collectors if collectors is not None else build_collectors(settings),
-                settings.capture_interval,
+                options=app.state.options,
             )
             scheduler.start()
             app.state.runner = Runner(
@@ -108,9 +118,15 @@ def create_app(
                 app.state.started_at,
                 make_agent,
                 repos=repos,
+                options=app.state.options,
             )
             app.state.runner.start()
-            refresher = Refresher(settings.db_path, app.state.crypto_key, app.state.make_github)
+            refresher = Refresher(
+                settings.db_path,
+                app.state.crypto_key,
+                app.state.make_github,
+                options=app.state.options,
+            )
             refresher.start()
         try:
             yield
@@ -140,6 +156,8 @@ def create_app(
     app.include_router(finding_fix_router)
     app.include_router(fixes_router)
     app.include_router(github_router)
+    app.include_router(options_router)
+    app.include_router(prompts_router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

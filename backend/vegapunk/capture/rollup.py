@@ -1,23 +1,19 @@
 """Short-term detail, long-term history.
 
-Raw samples (res 0) are kept for a day. Five-minute averages (res 300) are kept for thirty
-days. Roll-ups are rewritten each cycle for the last few buckets, so repeating them is
-harmless and the current, partial bucket stays up to date.
+Raw samples (res 0) are kept for `capture.raw_keep` (a day by default). Five-minute averages
+(res 300) are kept for `capture.rollup_keep` (thirty days). Every retention is read from the
+settings file at each prune. Roll-ups are rewritten each cycle for the last few buckets, so
+repeating them is harmless and the current, partial bucket stays up to date.
 """
 
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from vegapunk.db import transaction
+from vegapunk.options import Options
 from vegapunk.timefmt import z
 
 BUCKET = 300
-RAW_KEEP = 24 * 3600
-ROLLUP_KEEP = 30 * 86_400
-RESTART_KEEP = 30 * 86_400
-INVESTIGATION_KEEP = 7 * 86_400
-FINDING_KEEP = 90 * 86_400
-FIX_KEEP = 90 * 86_400
 RECENT = 600  # roll up the buckets touching the last ten minutes
 
 
@@ -51,19 +47,21 @@ def rollup(conn: sqlite3.Connection, now: datetime) -> None:
         )
 
 
-def prune(conn: sqlite3.Connection, now: datetime) -> None:
-    """Delete what is past its retention, measured from now. Newer rows are never touched,
-    however long the gap since the previous sample."""
-    raw_cutoff = int((now - timedelta(seconds=RAW_KEEP)).timestamp())
-    rollup_cutoff = int((now - timedelta(seconds=ROLLUP_KEEP)).timestamp())
-    removed_cutoff = (now - timedelta(seconds=ROLLUP_KEEP)).isoformat()
+def prune(conn: sqlite3.Connection, now: datetime, options: Options | None = None) -> None:
+    """Delete what is past its retention (`capture.*_keep`; the defaults when `options` is
+    None), measured from now. Newer rows are never touched, however long the gap since the
+    previous sample."""
+    keep = (options or Options.defaults()).capture
+    raw_cutoff = int((now - keep.raw_keep).timestamp())
+    rollup_cutoff = int((now - keep.rollup_keep).timestamp())
+    removed_cutoff = (now - keep.rollup_keep).isoformat()
     with transaction(conn):
         for table in ("host_metrics", "container_metrics", "host_series"):
             conn.execute(f"DELETE FROM {table} WHERE res = 0 AND ts < ?", (raw_cutoff,))
             conn.execute(f"DELETE FROM {table} WHERE res = ? AND ts < ?", (BUCKET, rollup_cutoff))
         conn.execute(
             "DELETE FROM container_restarts WHERE ts < ?",
-            (int((now - timedelta(seconds=RESTART_KEEP)).timestamp()),),
+            (int((now - keep.restart_keep).timestamp()),),
         )
         for table in ("container_metrics", "container_restarts"):
             conn.execute(
@@ -72,23 +70,23 @@ def prune(conn: sqlite3.Connection, now: datetime) -> None:
                 (removed_cutoff,),
             )
         # A used OOM marker is kept while a container still carries it, so a container that
-        # stays OOM-exited does not fire again once the week is up.
+        # stays OOM-exited does not fire again once its record's time is up.
         conn.execute(
             "DELETE FROM investigations WHERE started_at < ? AND (marker IS NULL OR NOT EXISTS "
             "(SELECT 1 FROM containers WHERE containers.exit_marker = investigations.marker))",
-            (z(now - timedelta(seconds=INVESTIGATION_KEEP)),),
+            (z(now - keep.investigation_keep),),
         )
         # Open findings are kept at any age; evidence goes by ON DELETE CASCADE.
         conn.execute(
             "DELETE FROM findings WHERE (status = 'resolved' AND resolved_at < ?) "
             "OR (status = 'reviewed' AND reviewed_at < ?)",
-            (z(now - timedelta(seconds=FINDING_KEEP)),) * 2,
+            (z(now - keep.finding_keep),) * 2,
         )
-        # A live fix is never pruned; the rest go 90 days after they end.
+        # A live fix is never pruned; the rest go `fix_keep` (90 days) after they end.
         conn.execute(
             "DELETE FROM fixes WHERE status NOT IN ('proposed', 'approved', 'running') "
             "AND COALESCE(finished_at, decided_at, created_at) < ?",
-            (z(now - timedelta(seconds=FIX_KEEP)),),
+            (z(now - keep.fix_keep),),
         )
         # A proposal whose finding is gone can never be approved: it goes at once.
         conn.execute("DELETE FROM fixes WHERE finding_id IS NULL AND status = 'proposed'")

@@ -16,6 +16,8 @@ class Settings:
     # Creating the admin account needs the token printed at startup. Off unless built by
     # `load_settings`, so tests can create the account without reading the output.
     setup_token: bool = False
+    # Only checks VEGAPUNK_CAPTURE_INTERVAL at startup: the interval in use is
+    # `capture.interval` from the settings file, where that variable, when set, wins.
     capture_interval: int = 15
     docker_url: str = "unix:///var/run/docker.sock"
     disk_path: Path = Path("/")

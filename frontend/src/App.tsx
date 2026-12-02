@@ -13,6 +13,7 @@ import History from './pages/History'
 import HostPage from './pages/Host'
 import LoadError from './pages/LoadError'
 import Overview from './pages/Overview'
+import Prompts from './pages/Prompts'
 import Profile from './pages/Profile'
 import SignIn from './pages/SignIn'
 import Setup from './pages/Setup'
@@ -58,6 +59,7 @@ function AppRoutes() {
             <Route path="/hosts/:host" element={<HostPage />} />
             <Route path="/findings" element={<Findings />} />
             <Route path="/findings/:id" element={<FindingDetail />} />
+            <Route path="/prompts" element={<Prompts />} />
             <Route path="/profile" element={<Profile />} />
             <Route path="/settings" element={<Settings />} />
           </Route>

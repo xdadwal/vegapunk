@@ -7,6 +7,7 @@ same drop rules as a fix reported by a check. Nothing here is stored: the runner
 
 from pydantic import BaseModel
 
+from vegapunk.ai.prompts_store import DEFAULT_PROMPTS
 from vegapunk.fixes.store import FixDraft
 from vegapunk.watch.investigate import (
     _NOT_GIVEN,
@@ -14,11 +15,13 @@ from vegapunk.watch.investigate import (
     ReportedFix,
     _secret_for,
     fix_draft,
+    prompts_for,
     run_structured,
 )
 
-REQUEST = "Propose a fix for the finding described in your instructions now."
-ANSWER_REQUEST = "Now give the fix in the required shape, or none if there is no concrete action."
+# The defaults; a run uses the prompts its factory carries (`propose_request`, `propose_answer`).
+REQUEST = DEFAULT_PROMPTS["propose_request"]
+ANSWER_REQUEST = DEFAULT_PROMPTS["propose_answer"]
 
 
 class Proposal(BaseModel):
@@ -31,11 +34,12 @@ async def propose_fix(
     """The fix the agent proposes for `finding`, or None when it proposes none (or one the
     drop rules refuse). Raises InvestigationError when the run fails."""
     secret = _secret_for(agent_factory, secret)
+    prompts = prompts_for(agent_factory)
     output = await run_structured(
         agent_factory,
-        REQUEST,
+        prompts.propose_request,
         Proposal,
-        answer_request=ANSWER_REQUEST,
+        answer_request=prompts.propose_answer,
         secret=secret,
         finding=finding,
     )

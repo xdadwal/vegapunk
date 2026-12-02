@@ -1,7 +1,9 @@
 """Seeding helpers for API tests: put data in through the real ingest path."""
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 
+from vegapunk.ai.prompts_store import Prompts
 from vegapunk.capture.ingest import ingest
 from vegapunk.capture.records import (
     ContainerList,
@@ -11,6 +13,11 @@ from vegapunk.capture.records import (
     HostSample,
 )
 from vegapunk.db import transaction
+
+
+def told(about_host: str = "") -> Prompts:
+    """The default prompts, with `about_host` as the administrator's host instructions."""
+    return dataclasses.replace(Prompts.defaults(), about_host=about_host)
 
 
 def now() -> datetime:
@@ -67,7 +74,7 @@ class RecordingActions:
     def __init__(self, *args, **kwargs) -> None:
         self.calls: list[tuple[str, str]] = []
 
-    def run(self, container_id: str, action: str) -> str:
+    def run(self, container_id: str, action: str, *, stop_timeout: int) -> str:
         self.calls.append((container_id, action))
         return {"start": "Started.", "stop": "Stopped."}.get(action, "Restarted.")
 

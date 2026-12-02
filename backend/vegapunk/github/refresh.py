@@ -4,18 +4,20 @@ import asyncio
 import logging
 import sqlite3
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from vegapunk.db import connect
 from vegapunk.github import store
 from vegapunk.github.client import GitHub, GitHubError
+from vegapunk.options import Options, OptionStore
+from vegapunk.options import current as current_options
 
 log = logging.getLogger(__name__)
 
-REFRESH_EVERY = timedelta(hours=6)
+# How often each repository is checked (`github.refresh_every`) and how many are checked in
+# one pass (`github.per_tick`, so a long list never bursts at GitHub) are read at each pass.
 TICK_SECONDS = 600
-PER_TICK = 10  # repositories checked in one pass, so a long list never bursts at GitHub
 
 
 def check_repo(conn: sqlite3.Connection, client: GitHub, repo: dict, now: datetime) -> None:
@@ -31,16 +33,22 @@ def check_repo(conn: sqlite3.Connection, client: GitHub, repo: dict, now: dateti
 
 
 def check_due(
-    db_path: Path, crypto_key: bytes, make_github: Callable[[str | None], GitHub], now: datetime
+    db_path: Path,
+    crypto_key: bytes,
+    make_github: Callable[[str | None], GitHub],
+    now: datetime,
+    options: Options | None = None,
 ) -> int:
-    """Check the repositories not checked for REFRESH_EVERY, oldest first. Returns how many."""
+    """Check the repositories not checked for `github.refresh_every`, oldest first, at most
+    `github.per_tick` of them (the defaults when `options` is None). Returns how many."""
+    limits = (options or Options.defaults()).github
     conn = connect(db_path)
     try:
-        cutoff = (now - REFRESH_EVERY).isoformat()
+        cutoff = (now - limits.refresh_every).isoformat()
         due = conn.execute(
             "SELECT id FROM github_repos WHERE checked_at IS NULL OR checked_at < ? "
             "ORDER BY checked_at IS NOT NULL, checked_at LIMIT ?",
-            (cutoff, PER_TICK),
+            (cutoff, limits.per_tick),
         ).fetchall()
         if not due:
             return 0
@@ -61,9 +69,14 @@ class Refresher:
     """One background task that keeps linked repositories checked."""
 
     def __init__(
-        self, db_path: Path, crypto_key: bytes, make_github: Callable[[str | None], GitHub]
+        self,
+        db_path: Path,
+        crypto_key: bytes,
+        make_github: Callable[[str | None], GitHub],
+        options: OptionStore | None = None,
     ) -> None:
         self._args = (db_path, crypto_key, make_github)
+        self._options = options
         self._task: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -74,10 +87,14 @@ class Refresher:
             self._task.cancel()
             await asyncio.wait([self._task])
 
+    def _check(self, now: datetime) -> int:
+        # In the worker thread: reading the settings file may stat or read it.
+        return check_due(*self._args, now, current_options(self._options))
+
     async def _loop(self) -> None:
         while True:
             try:
-                await asyncio.to_thread(check_due, *self._args, datetime.now(UTC))
+                await asyncio.to_thread(self._check, datetime.now(UTC))
             except Exception:
                 log.exception("Checking linked repositories failed")
             await asyncio.sleep(TICK_SECONDS)

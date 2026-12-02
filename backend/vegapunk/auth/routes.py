@@ -11,6 +11,7 @@ from vegapunk.auth import sessions, setup_token
 from vegapunk.auth.admin import MIN_PASSWORD_LENGTH, USERNAME_PATTERN, Admin
 from vegapunk.auth.passwords import hash_password, verify_password
 from vegapunk.db import get_db, transaction
+from vegapunk.options import Options, app_options
 
 router = APIRouter(prefix="/api")
 
@@ -24,11 +25,12 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _set_session_cookie(response: Response, request: Request, token: str) -> None:
+def _set_session_cookie(response: Response, request: Request, token: str, opts: Options) -> None:
+    # The same options the session was created with, so the cookie and the session end together.
     response.set_cookie(
         sessions.SESSION_COOKIE,
         token,
-        max_age=int(sessions.SESSION_LIFETIME.total_seconds()),
+        max_age=int(opts.sign_in.session_lifetime.total_seconds()),
         httponly=True,
         samesite="lax",
         secure=request.app.state.settings.secure_cookies,
@@ -42,9 +44,13 @@ def session_token(
     return token
 
 
-def require_admin(conn: Db, token: Annotated[str | None, Depends(session_token)]) -> Admin:
+def require_admin(
+    conn: Db, request: Request, token: Annotated[str | None, Depends(session_token)]
+) -> Admin:
     admin = admin_store.get_admin(conn)
-    if admin is None or not token or not sessions.session_is_valid(conn, token, _now()):
+    if admin is None or not token:
+        raise HTTPException(401, "Not signed in.")
+    if not sessions.session_is_valid(conn, token, _now(), app_options(request.app)):
         raise HTTPException(401, "Not signed in.")
     return admin
 
@@ -108,6 +114,7 @@ def setup_status(conn: Db, request: Request) -> dict[str, bool]:
 @router.post("/setup/admin", status_code=201)
 def create_admin(body: SetupIn, conn: Db, request: Request, response: Response) -> AdminOut:
     now = _now()
+    opts = app_options(request.app)
     expected = _expected_token(request)
     # An account that exists is the 409 below whatever the token; the token guards only the
     # first one.
@@ -123,23 +130,24 @@ def create_admin(body: SetupIn, conn: Db, request: Request, response: Response) 
                 password=body.password,
                 now=now,
             )
-            token = sessions.create_session(conn, now)
+            token = sessions.create_session(conn, now, opts)
     except admin_store.AdminExists:
         raise HTTPException(409, "The admin account already exists.") from None
     request.app.state.setup_token = None  # used: it opens nothing any more
-    _set_session_cookie(response, request, token)
+    _set_session_cookie(response, request, token, opts)
     return AdminOut.of(admin)
 
 
 @router.post("/auth/sign-in", status_code=204)
 def sign_in(body: SignInIn, conn: Db, request: Request) -> Response:
     now = _now()
+    opts = app_options(request.app)  # read once: the lock, its message and the session agree
     until: datetime | None = None
     token: str | None = None
     # The whole check-verify-record sequence is one transaction, so a burst of parallel
     # guesses is handled one at a time and the lockout counts every one of them.
     with transaction(conn):
-        until = sessions.locked_until(conn, now)
+        until = sessions.locked_until(conn, now, opts)
         if until is None:
             admin = admin_store.get_admin(conn)
             if admin is not None and admin.username == body.username:
@@ -149,14 +157,14 @@ def sign_in(body: SignInIn, conn: Db, request: Request) -> Response:
                 ok = False
             if ok:
                 sessions.clear_failures(conn)
-                token = sessions.create_session(conn, now)
+                token = sessions.create_session(conn, now, opts)
             else:
-                sessions.record_failure(conn, now)
+                sessions.record_failure(conn, now, opts)
     if until is not None:
         seconds = max(1, int((until - now).total_seconds()))
         return JSONResponse(
             {
-                "detail": f"Sign-in is paused after {sessions.MAX_FAILURES} failed tries.",
+                "detail": f"Sign-in is paused after {opts.sign_in.max_failures} failed tries.",
                 "locked_until": until.isoformat(),
             },
             status_code=429,
@@ -165,7 +173,7 @@ def sign_in(body: SignInIn, conn: Db, request: Request) -> Response:
     if token is None:
         raise HTTPException(401, "That username or password doesn't match.")
     response = Response(status_code=204)
-    _set_session_cookie(response, request, token)
+    _set_session_cookie(response, request, token, opts)
     return response
 
 

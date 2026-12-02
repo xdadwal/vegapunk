@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 18
+LATEST = 19
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -145,6 +145,44 @@ def test_migration_18_keeps_existing_findings_done(tmp_path):
         "first_seen_at, last_seen_at) VALUES ('k','s','t','d','f','open','watch','a','b')"
     )
     conn.commit()
-    assert migrate(conn) == 18
+    assert migrate(conn) == LATEST
     assert conn.execute("SELECT agent_state FROM findings").fetchone()[0] == "done"
     assert conn.execute("SELECT exit_code FROM containers LIMIT 1").fetchone() is None
+
+
+def _ai_settings(conn, instructions):
+    conn.execute(
+        "INSERT INTO ai_settings (id, base_url, model, instructions, updated_at) "
+        "VALUES (1, 'https://x.example/v1', 'm', ?, '2026-11-30T10:00:00+00:00')",
+        (instructions,),
+    )
+    conn.commit()
+
+
+def test_migration_19_makes_the_host_instructions_the_about_host_prompt(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 18)
+    text = '  Media lives on `tank`.\n"Quotes", \\backslash, {braces}, caf\u00e9 \U0001f600\n'
+    _ai_settings(conn, text)
+    assert migrate(conn) == LATEST
+    rows = [dict(r) for r in conn.execute("SELECT * FROM agent_prompts")]
+    assert rows == [{"key": "about_host", "text": text, "updated_at": "2026-11-30T10:00:00+00:00"}]
+    assert conn.execute("SELECT instructions FROM ai_settings").fetchone()[0] == text
+    assert migrate(conn) == LATEST  # once: a second run copies nothing again
+    assert conn.execute("SELECT count(*) FROM agent_prompts").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("instructions", ["", "   \n\t "])
+def test_migration_19_copies_no_empty_instructions(tmp_path, instructions):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 18)
+    _ai_settings(conn, instructions)
+    assert migrate(conn) == LATEST
+    assert conn.execute("SELECT count(*) FROM agent_prompts").fetchone()[0] == 0
+
+
+def test_migration_19_without_ai_settings(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 18)
+    assert migrate(conn) == LATEST
+    assert conn.execute("SELECT count(*) FROM agent_prompts").fetchone()[0] == 0

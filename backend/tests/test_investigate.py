@@ -4,6 +4,7 @@ against what the tools really returned during that run."""
 import asyncio
 import json
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,9 @@ from tests.helpers import listing, now, obs
 from vegapunk.ai.operator import RECALL_TOOL
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES
+from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.options import Options
 from vegapunk.watch.findings import (
     MAX_DIAGNOSIS,
     MAX_EVIDENCE_LINES,
@@ -747,14 +750,19 @@ def test_errors_in_phase_two_are_mapped_as_before(error, code):
     assert "response_format" in provider.requests[1].extra
 
 
-def test_the_run_timeout_spans_both_phases(monkeypatch):
-    monkeypatch.setattr("vegapunk.watch.investigate.RUN_TIMEOUT", 1.0)
+def test_the_run_timeout_spans_both_phases():
     slow = Turn(message=Turn.text("Looked.").message, delay=0.6)
     provider = FakeProvider([slow, Turn(message=Turn.text('{"findings": []}').message, delay=0.6)])
-    make = agent_factory(provider)
-
-    def factory(db_path, **_):
-        return make(model="m", db_path=str(db_path), tracing=None)
+    config = AiConfig(base_url="https://x.example/v1", model="m", instructions="", api_key=KEY)
+    factory = investigation_agent_factory(
+        config=config,
+        settings=Settings(data_dir=Path("unused"), static_dir=None, secure_cookies=False),
+        docker=FakeDocker(),
+        started_at=now(),
+        host=HOST,
+        make_agent=agent_factory(provider),
+        options=Options.defaults().replace({"checks.time_limit": timedelta(seconds=1)}),
+    )
 
     with pytest.raises(InvestigationError) as caught:
         asyncio.run(investigate(factory, focus=None, open_findings=[], subjects=ALL, secret=KEY))

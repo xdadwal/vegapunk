@@ -79,7 +79,7 @@ def test_unconfigured_defaults(api):
 
 
 def test_save_then_get_never_returns_the_key(api):
-    put = api.put("/api/settings/ai", json=body(instructions="NAS runs the media stack"))
+    put = api.put("/api/settings/ai", json=body())
     assert put.status_code == 200
     got = api.get("/api/settings/ai")
     for response in (put, got):
@@ -87,7 +87,6 @@ def test_save_then_get_never_returns_the_key(api):
         assert response.json()["key_hint"] == "…1234"
         assert response.json()["configured"] is True
         assert response.json()["key_saved"] is True
-    assert got.json()["instructions"] == "NAS runs the media stack"
     assert (got.json()["base_url"], got.json()["model"]) == (URL, "gpt-x")
 
 
@@ -115,7 +114,6 @@ def test_a_new_key_and_remove_key_together_is_422(api):
         ({"base_url": "ftp://x"}, "Base URL"),
         ({"base_url": ""}, "Base URL"),
         ({"model": ""}, "model"),
-        ({"instructions": "i" * 4_001}, "Instructions"),
         ({"api_key": "has space"}, "API key"),
         ({"api_key": ""}, "API key"),
     ],
@@ -462,3 +460,17 @@ def test_the_connection_can_still_be_tested_while_the_agent_is_off(api, fake):
     api.put("/api/settings/ai", json=body(active=False))
     assert api.post("/api/settings/ai/test", json={"base_url": URL}).json()["ok"] is True
     assert fake.built[-1]["api_key"] == SECRET
+
+
+def test_instructions_are_accepted_and_ignored(api, conn):
+    # Deprecated: the host instructions are the `about_host` prompt now. The current page
+    # still sends them, so they must not be refused, and they change nothing.
+    api.put("/api/settings/ai", json=body())
+    conn.execute("UPDATE ai_settings SET instructions = 'kept' WHERE id = 1")
+    conn.commit()
+    put = api.put("/api/settings/ai", json=body(instructions="i" * 5_000))
+    assert put.status_code == 200 and put.json()["instructions"] == ""
+    assert api.get("/api/settings/ai").json()["instructions"] == ""
+    row = conn.execute("SELECT instructions FROM ai_settings").fetchone()
+    assert row[0] == "kept"
+    assert conn.execute("SELECT count(*) FROM agent_prompts").fetchone()[0] == 0

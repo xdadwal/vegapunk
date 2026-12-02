@@ -7,7 +7,7 @@ import pytest
 
 from tests.agent_helpers import FakeProvider, Turn, collect, make_operator, save_config
 from tests.fake_openai import FakeOpenAI
-from tests.helpers import facts, now
+from tests.helpers import facts, now, told
 from tests.test_agent_e2e import stack
 from vegapunk.ai.operator import UnknownHost
 from vegapunk.ai.prompt import build_system_prompt
@@ -80,13 +80,15 @@ def test_renaming_an_unknown_host_is_404(signed_in):
 
 
 def test_the_agent_is_told_the_given_name_and_the_reported_one():
-    told = build_system_prompt({"name": "Mac mini", "hostname": "docker-desktop", "os": "X"}, "")
-    assert "Host: Mac mini (it reports its name as docker-desktop; X)" in told
-    plain = build_system_prompt({"name": None, "hostname": "nas", "os": "TrueNAS"}, "")
+    given = build_system_prompt(
+        {"name": "Mac mini", "hostname": "docker-desktop", "os": "X"}, told()
+    )
+    assert "Host: Mac mini (it reports its name as docker-desktop; X)" in given
+    plain = build_system_prompt({"name": None, "hostname": "nas", "os": "TrueNAS"}, told())
     assert "Host: nas (TrueNAS)" in plain
-    same = build_system_prompt({"name": "nas", "hostname": "nas", "os": None}, "")
+    same = build_system_prompt({"name": "nas", "hostname": "nas", "os": None}, told())
     assert "Host: nas" in same and "reports its name" not in same
-    only = build_system_prompt({"name": "Mac mini", "hostname": None, "os": None}, "")
+    only = build_system_prompt({"name": "Mac mini", "hostname": None, "os": None}, told())
     assert "Host: Mac mini" in only
 
 

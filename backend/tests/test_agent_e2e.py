@@ -3,15 +3,15 @@
 import json
 import time
 from contextlib import contextmanager
+from datetime import timedelta
 
 import httpx
 import pytest
 
-from tests.agent_helpers import FakeDocker
+from tests.agent_helpers import FakeDocker, FixedOptions
 from tests.conftest import CREDENTIALS
 from tests.fake_openai import FakeOpenAI, create_app, free_port, serve
 from tests.helpers import listing, now, obs
-from vegapunk.ai import operator as operator_module
 from vegapunk.ai.tools import TOOL_NAMES
 from vegapunk.app import create_app as create_vegapunk
 from vegapunk.db import connect
@@ -26,10 +26,10 @@ PEM = (
 
 
 @contextmanager
-def stack(settings, fake, *, docker=None, key=KEY, base_url=None):
+def stack(settings, fake, *, docker=None, key=KEY, base_url=None, options=None):
     """Vegapunk and the fake model running, signed in, with the provider saved."""
     with serve(create_app(fake)) as model_url:
-        app = create_vegapunk(settings, docker=docker or FakeDocker())
+        app = create_vegapunk(settings, docker=docker or FakeDocker(), options=options)
         with serve(app) as url, httpx.Client(base_url=url, timeout=30) as client:
             assert client.post("/api/setup/admin", json=CREDENTIALS).status_code == 201
             saved = client.put(
@@ -165,9 +165,9 @@ def test_end_to_end_provider_error_status(settings):
     assert events[-1]["code"] == "provider_error"
 
 
-def test_end_to_end_provider_hangs(settings, monkeypatch):
-    monkeypatch.setattr(operator_module, "RUN_TIMEOUT", 1.0)
-    with stack(settings, FakeOpenAI(script=[{"hang": True}])) as (client, _):
+def test_end_to_end_provider_hangs(settings):
+    options = FixedOptions({"chat.time_limit": timedelta(seconds=1)})
+    with stack(settings, FakeOpenAI(script=[{"hang": True}]), options=options) as (client, _):
         events = ask(client)
         assert events[-1]["code"] == "timeout"
         # and the agent is not left stuck

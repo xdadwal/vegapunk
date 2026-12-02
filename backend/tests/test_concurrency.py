@@ -9,11 +9,13 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 
 import httpx
 import pytest
 import uvicorn
 
+from tests.agent_helpers import FixedOptions
 from vegapunk.app import create_app
 from vegapunk.config import Settings
 from vegapunk.db import connect
@@ -95,13 +97,20 @@ def test_sign_in_works_while_capture_is_writing(tmp_path):
         static_dir=None,
         secure_cookies=False,
         capture=True,
-        capture_interval=1,
     )
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     server = uvicorn.Server(
-        uvicorn.Config(create_app(settings, collectors=[Busy()]), port=port, log_level="warning")
+        uvicorn.Config(
+            create_app(
+                settings,
+                collectors=[Busy()],
+                options=FixedOptions({"capture.interval": timedelta(seconds=1)}),
+            ),
+            port=port,
+            log_level="warning",
+        )
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

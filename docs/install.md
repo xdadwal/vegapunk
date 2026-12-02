@@ -116,7 +116,7 @@ The rest are read by Vegapunk itself, once at start:
 | Variable | Default | What it does |
 |---|---|---|
 | `VEGAPUNK_SECURE_COOKIES` | off | Set to `1` when Vegapunk is behind an HTTPS reverse proxy, so the sign-in cookie is only sent over HTTPS. |
-| `VEGAPUNK_CAPTURE_INTERVAL` | `15` | Seconds between captures. A whole number, 1 or more; anything else stops Vegapunk from starting. |
+| `VEGAPUNK_CAPTURE_INTERVAL` | `15` | Seconds between captures. A whole number, 1 or more; anything else stops Vegapunk from starting. When set, it overrides `capture.interval` in the [settings file](#settings-file), which Settings then shows as read-only. |
 | `VEGAPUNK_DISK_PATH` | `/` | The path whose disk is shown as Storage. `/` inside the container is the disk Docker keeps its data on. |
 | `VEGAPUNK_HOST_ROOT` | unset (`/host` in `compose.yaml`) | Where the host's `/proc`, `/sys` and `/` are mounted read-only, as `proc`, `sys` and `root` under it. Unset, only the totals are captured. |
 | `VEGAPUNK_DOCKER_URL` | `unix:///var/run/docker.sock` | Where Docker is. The [socket proxy](socket-proxy.md) sets it to `tcp://socket-proxy:2375`. |
@@ -150,10 +150,23 @@ Create the folder and hand it to user 10001 before the first start (otherwise Do
 
 `compose.override.yaml` and `.env` are your own settings for this install; git ignores both.
 
+## Settings file
+
+Vegapunk's limits (how long the agent may run, how often it investigates, how long data is kept, sign-in lockout and more) live in one file, `vegapunk.toml`, in the data folder (`/data/vegapunk.toml` in the container). Settings, under Limits, edits it, and so can you. Vegapunk creates it on first start; every option is listed in it with what it does, commented out at its default.
+
+- **Editing by hand.** Remove the `#` before a line and change the value; durations take a unit (`15s`, `30m`, `6h`, `30d`). Vegapunk notices the change within a couple of seconds and needs no restart (a new capture interval applies from the next capture). Saving from Settings rewrites the file: values that differ from the default are written as they are and the rest as commented lines, so comments you wrote yourself are replaced. Keys Vegapunk does not know are kept and reported as warnings.
+- **A mistake in the file.** Vegapunk keeps the last good values and Settings shows the error and its line. Settings cannot save until you fix the file, or choose to overwrite it with the values in effect. If the file changed after you opened Settings, a save is refused and you reload first.
+- **The environment wins for one option.** `VEGAPUNK_CAPTURE_INTERVAL`, when set, overrides `capture.interval` and Settings shows it as read-only. Remove the variable to edit it in the file.
+- **Some combinations cancel each other.** Each value is checked on its own, not against the others. An investigation `cooldown` or a `review_quiet` time longer than how long investigations (`investigation_keep`) or findings (`finding_keep`) are kept means the record is gone before the quiet time ends, so it has no effect. A rule's `sustain` time longer than `raw_keep` (how long every sample is kept) can never be met, because the samples it needs are already averaged.
+- **Lowering the capture interval** briefly delays the high CPU and memory rules: they wait until enough samples at the new interval exist.
+
+The file holds no secrets: the API key, the GitHub token and the admin account stay in the database. The agent's prompts are not in it either; they are on the Prompts page.
+
 ## Data and backups
 
 Everything Vegapunk keeps is in one Docker volume, mounted at `/data` in the container:
 
+- `vegapunk.toml`: the settings file: the limits and rules from Settings > Limits. You can edit it by hand. It holds no secrets (the agent's prompts are not in it).
 - `vegapunk.db`: the admin account, settings, captured history and findings.
 - `conversations.db`: the agent conversations (created the first time you use the chat).
 - `secret.key`: the key that encrypts the saved AI provider API key.

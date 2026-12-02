@@ -8,7 +8,7 @@ from vegapunk.capture.records import (
     ContainerSample,
     HostSample,
 )
-from vegapunk.capture.rollup import BUCKET, RAW_KEEP, ROLLUP_KEEP, prune, rollup
+from vegapunk.capture.rollup import BUCKET, prune, rollup
 from vegapunk.capture.scheduler import Scheduler
 
 T = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)  # on a 5-minute boundary
@@ -37,7 +37,7 @@ def host_rows(conn, res):
 
 
 def test_bucket_constants():
-    assert (BUCKET, RAW_KEEP, ROLLUP_KEEP) == (300, 86_400, 30 * 86_400)
+    assert BUCKET == 300
 
 
 def test_rollup_averages_raw_samples_into_a_bucket(conn):
@@ -171,7 +171,7 @@ def test_scheduler_rolls_up_once_per_cycle_and_prunes_hourly(db_path):
     from vegapunk.db import connect
 
     clock = {"t": T}
-    s = Scheduler(db_path, [HostOnly()], interval=15, clock=lambda: clock["t"])
+    s = Scheduler(db_path, [HostOnly()], clock=lambda: clock["t"])
 
     def count(sql):
         c = connect(db_path)
@@ -208,7 +208,7 @@ def test_scheduler_rolls_up_once_per_cycle_and_prunes_hourly(db_path):
 def test_scheduler_does_not_roll_up_when_every_collector_failed(db_path):
     from vegapunk.db import connect
 
-    Scheduler(db_path, [HostOnly(fail=True)], interval=15, clock=lambda: T).run_once()
+    Scheduler(db_path, [HostOnly(fail=True)], clock=lambda: T).run_once()
     c = connect(db_path)
     assert c.execute("SELECT count(*) FROM host_metrics").fetchone()[0] == 0
     c.close()

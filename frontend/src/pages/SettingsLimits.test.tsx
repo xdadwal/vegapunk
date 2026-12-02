@@ -1,0 +1,208 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+import { CONFIGURED, SOURCE_NEVER, hostPayload, metricsPayload } from '../test-fixtures'
+import { ADMIN, renderApp, stubApi } from '../test-utils'
+
+const option = (over: object) => ({
+  key: 'x.y',
+  name: 'Thing',
+  type: 'int',
+  value: 5,
+  default: 5,
+  min: 1,
+  max: 100,
+  unit: null,
+  hint: 'What it does.',
+  locked_by_env: false,
+  env: null,
+  ...over,
+})
+
+function state(over: object = {}) {
+  return {
+    path: '/data/settings.toml',
+    version: 'v1',
+    error: null,
+    warnings: [],
+    groups: [
+      {
+        key: 'watch',
+        title: 'Investigations',
+        options: [
+          option({ key: 'watch.per_day', name: 'Investigations a day', value: 20, default: 20, hint: 'The cap.' }),
+          option({
+            key: 'watch.cooldown',
+            name: 'Cooldown',
+            type: 'duration',
+            value: '6h',
+            default: '6h',
+            min: null,
+            max: null,
+            hint: 'Between runs.',
+          }),
+          option({ key: 'watch.on', name: 'Watch on', type: 'bool', value: true, default: true, hint: 'Switch.' }),
+          option({
+            key: 'watch.steps',
+            name: 'Steps',
+            type: 'int_list',
+            value: [1, 2],
+            default: [1, 2],
+            hint: 'A list.',
+          }),
+        ],
+      },
+      {
+        key: 'capture',
+        title: 'Capture',
+        options: [
+          option({
+            key: 'capture.interval',
+            name: 'Interval',
+            value: 15,
+            default: 15,
+            unit: 'seconds',
+            hint: 'How often.',
+            locked_by_env: true,
+            env: 'VEGAPUNK_CAPTURE_INTERVAL',
+          }),
+        ],
+      },
+    ],
+    ...over,
+  }
+}
+
+async function limitsPage(options: object, extra: Parameters<typeof stubApi>[0] = {}) {
+  const api = stubApi({
+    'GET /setup/status': { body: { admin_created: true } },
+    'GET /me': { body: ADMIN },
+    'GET /settings/ai': { body: CONFIGURED },
+    'GET /host': {
+      body: hostPayload({ capture: { interval_seconds: 15, sources: { host: SOURCE_NEVER, docker: SOURCE_NEVER } } }),
+    },
+    'GET /host/metrics?range=1h': { body: metricsPayload() },
+    'GET /options': { body: options },
+    ...extra,
+  })
+  renderApp('/settings?tab=limits')
+  await screen.findByRole('tab', { name: /^Limits/ })
+  return api
+}
+
+describe('Settings limits', () => {
+  it('shows groups, fields, hints, defaults and the file path', async () => {
+    await limitsPage(state())
+    expect(await screen.findByText('Investigations')).toBeVisible()
+    expect(screen.getByText(/Saved in \/data\/settings.toml/)).toBeVisible()
+    expect(screen.getByLabelText('Investigations a day')).toHaveValue(20)
+    expect(screen.getByText('The cap. Default: 20.')).toBeVisible()
+    expect(screen.getByLabelText('Cooldown')).toHaveValue('6h')
+    expect(screen.getByLabelText('Steps')).toHaveValue('1, 2')
+    expect(screen.getByRole('switch', { name: 'Watch on' })).toBeChecked()
+    expect(screen.getByLabelText('Interval (seconds)')).toBeDisabled()
+    expect(screen.getByText('How often. Set by VEGAPUNK_CAPTURE_INTERVAL; change it there.')).toBeVisible()
+  })
+
+  it('sends only changed keys with the version, then reloads', async () => {
+    const saved = state({ version: 'v2' })
+    const { sent } = await limitsPage(state(), { 'PUT /options': { body: saved } })
+    const field = await screen.findByLabelText('Investigations a day')
+    await userEvent.clear(field)
+    await userEvent.type(field, '10')
+    expect(screen.getByRole('tab', { name: /Limits.*edited/ })).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeVisible()
+    expect(sent('PUT /options')).toEqual([{ changes: { 'watch.per_day': 10 }, version: 'v1' }])
+  })
+
+  it('sends a list and a switch as typed values', async () => {
+    const { sent } = await limitsPage(state(), { 'PUT /options': { body: state() } })
+    const steps = await screen.findByLabelText('Steps')
+    await userEvent.clear(steps)
+    await userEvent.type(steps, '3, 4')
+    await userEvent.click(screen.getByRole('switch', { name: 'Watch on' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Saved.')
+    expect(sent('PUT /options')).toEqual([{ changes: { 'watch.steps': [3, 4], 'watch.on': false }, version: 'v1' }])
+  })
+
+  it('puts a field back to its default with Reset', async () => {
+    const { sent } = await limitsPage(
+      state({
+        groups: [
+          {
+            key: 'watch',
+            title: 'Investigations',
+            options: [option({ key: 'a.b', name: 'Cap', value: 7, default: 20 })],
+          },
+        ],
+      }),
+      { 'PUT /options': { body: state() } },
+    )
+    const field = await screen.findByLabelText('Cap')
+    expect(field).toHaveValue(7)
+    await userEvent.click(screen.getByRole('button', { name: 'Reset Cap to its default' }))
+    expect(field).toHaveValue(20)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Saved.')
+    expect(sent('PUT /options')).toEqual([{ changes: { 'a.b': 20 }, version: 'v1' }])
+  })
+
+  it('shows server field errors and opens the tab', async () => {
+    await limitsPage(state(), {
+      'PUT /options': { status: 422, body: { detail: { 'watch.per_day': 'At most 100.' } } },
+    })
+    const field = await screen.findByLabelText('Investigations a day')
+    await userEvent.type(field, '5')
+    await userEvent.click(await screen.findByRole('tab', { name: /^AI provider/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByRole('tab', { name: /^Limits/ })).toHaveAttribute('aria-selected', 'true'))
+    expect(await screen.findByText('At most 100.')).toBeVisible()
+    expect(screen.getByText("Couldn't save Limits.")).toBeVisible()
+  })
+
+  it('blocks a bad duration on the client', async () => {
+    const { sent } = await limitsPage(state())
+    const field = await screen.findByLabelText('Cooldown')
+    await userEvent.clear(field)
+    await userEvent.type(field, 'soon')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText(/Use a number with s, m, h or d/)).toBeVisible()
+    expect(sent('PUT /options')).toEqual([])
+  })
+
+  it('offers a reload when the file changed underneath', async () => {
+    const { sent } = await limitsPage(state(), {
+      'PUT /options': { status: 409, body: { detail: 'The file changed. Reload.' } },
+    })
+    await userEvent.type(await screen.findByLabelText('Investigations a day'), '1')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const alert = await screen.findByText('The file changed. Reload.')
+    expect(alert).toBeVisible()
+    await userEvent.click(
+      within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Reload' }),
+    )
+    expect(await screen.findByLabelText('Investigations a day')).toHaveValue(20)
+    expect(sent('PUT /options')).toHaveLength(1)
+  })
+
+  it('shows a broken file and rewrites it with Use these values', async () => {
+    const { sent } = await limitsPage(
+      state({ error: 'settings.toml: line 3 is not valid.', warnings: ['Unknown key z.'] }),
+      {
+        'POST /options/overwrite': { body: state() },
+      },
+    )
+    expect(await screen.findByText('settings.toml: line 3 is not valid.')).toBeVisible()
+    expect(screen.getByText('Unknown key z.')).toBeVisible()
+    expect(
+      screen.getByText(
+        'Vegapunk is using the values below: the last good ones, or the defaults if the file was already broken when it started. "Use these values" replaces the file with them.',
+      ),
+    ).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Use these values' }))
+    await screen.findByText('Investigations')
+    expect(sent('POST /options/overwrite')).toHaveLength(1)
+  })
+})

@@ -1,7 +1,9 @@
+from pathlib import Path
+
 import docker.errors
 import pytest
 
-from vegapunk.host.actions import CLIENT_TIMEOUT, TIMEOUT, ContainerActions
+from vegapunk.host.actions import CLIENT_MARGIN, ContainerActions
 from vegapunk.host.docker import DockerError
 
 
@@ -57,19 +59,19 @@ def test_public_methods_are_pinned():
 )
 def test_each_action_calls_docker(action, call, text):
     client = FakeClient()
-    assert ContainerActions("u", client).run("abc", action) == text
+    assert ContainerActions("u", client).run("abc", action, stop_timeout=30) == text
     assert client.calls == [("get", "abc"), call]
 
 
 def test_unknown_action_is_refused():
     client = FakeClient()
     with pytest.raises(ValueError):
-        ContainerActions("u", client).run("abc", "kill")
+        ContainerActions("u", client).run("abc", "kill", stop_timeout=30)
     assert client.calls == []
 
 
 def test_gone_container():
-    assert ContainerActions("u", FakeClient(missing=True)).run("abc", "start") == (
+    assert ContainerActions("u", FakeClient(missing=True)).run("abc", "start", stop_timeout=30) == (
         "The container is gone."
     )
 
@@ -77,7 +79,7 @@ def test_gone_container():
 def test_docker_failure_is_wrapped():
     client = FakeClient(error=ConnectionError("boom"))
     with pytest.raises(DockerError, match="Can't reach Docker at u"):
-        ContainerActions("u", client).run("abc", "start")
+        ContainerActions("u", client).run("abc", "start", stop_timeout=30)
 
 
 def test_own_id(monkeypatch, tmp_path):
@@ -127,14 +129,66 @@ def test_own_id_never_raises_on_unreadable_proc(tmp_path):
     assert ContainerActions("u", FakeClient(missing=True), tmp_path).own_id() is None
 
 
-def test_client_timeout_outlasts_the_action(monkeypatch):
-    seen = {}
+def test_client_timeout_outlasts_the_stop_timeout_and_follows_it(monkeypatch):
+    built = []
 
     def fake(**kwargs):
-        seen.update(kwargs)
+        built.append(kwargs)
         return FakeClient()
 
     monkeypatch.setattr("docker.DockerClient", fake)
-    ContainerActions("unix://x").run("abc", "start")
-    assert seen == {"base_url": "unix://x", "timeout": CLIENT_TIMEOUT}
-    assert CLIENT_TIMEOUT > TIMEOUT
+    actions = ContainerActions("unix://x")
+    actions.run("abc", "start", stop_timeout=30)
+    actions.run("abc", "stop", stop_timeout=30)  # same timeout: the client is kept
+    actions.run("abc", "restart", stop_timeout=5)  # a new timeout: a new client
+    assert built == [
+        {"base_url": "unix://x", "timeout": 30 + CLIENT_MARGIN},
+        {"base_url": "unix://x", "timeout": 5 + CLIENT_MARGIN},
+    ]
+
+
+def test_the_stop_timeout_reaches_docker():
+    client = FakeClient()
+    ContainerActions("u", client).run("abc", "restart", stop_timeout=7)
+    assert ("restart", {"timeout": 7}) in client.calls
+
+
+def test_a_client_that_was_given_is_kept_whatever_the_timeout():
+    client = FakeClient()
+    actions = ContainerActions("u", client)
+    actions.run("abc", "start", stop_timeout=30)
+    actions.run("abc", "start", stop_timeout=5)
+    assert actions._docker() is client
+
+
+def test_a_client_built_before_any_fix_waits_as_long_as_a_default_stop(monkeypatch):
+    built = []
+
+    def fake(**kwargs):
+        built.append(kwargs)
+        return FakeClient(missing=True)
+
+    monkeypatch.setattr("docker.DockerClient", fake)
+    ContainerActions("unix://x", proc_self=Path("/nowhere")).own_id()
+    assert built == [{"base_url": "unix://x", "timeout": 30 + CLIENT_MARGIN}]
+
+
+def test_a_replaced_client_is_closed(monkeypatch):
+    clients = []
+
+    class Closing(FakeClient):
+        closed = False
+
+        def close(self):
+            self.closed = True
+            raise RuntimeError("already gone")  # an error closing it is ignored
+
+    def fake(**kwargs):
+        clients.append(Closing())
+        return clients[-1]
+
+    monkeypatch.setattr("docker.DockerClient", fake)
+    actions = ContainerActions("unix://x")
+    actions.run("abc", "start", stop_timeout=30)
+    actions.run("abc", "start", stop_timeout=5)
+    assert [c.closed for c in clients] == [True, False]

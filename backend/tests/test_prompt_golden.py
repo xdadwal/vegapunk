@@ -1,0 +1,130 @@
+"""Every prompt and request the agent is given, byte for byte as it was before prompts could
+be edited (captured in `golden_prompts.json`, with the markers' random values numbered), for
+representative inputs. With the default prompts nothing the agent is told changes, except
+one thing on purpose: in the `propose` and `fix` prompts the rules used to follow the finding,
+and now the whole editable prompt comes first and the data the code adds follows it.
+"""
+
+import dataclasses
+import json
+from itertools import count
+from pathlib import Path
+
+from vegapunk.ai import prompt as prompt_module
+from vegapunk.ai.prompt import (
+    build_fix_prompt,
+    build_investigation_prompt,
+    build_proposal_prompt,
+    build_system_prompt,
+    build_title_request,
+)
+from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts
+from vegapunk.watch import investigate
+from vegapunk.watch.rules import Signal
+
+GOLDEN = Path(__file__).with_name("golden_prompts.json")
+
+HOST = {"hostname": "nas-01", "os": "TrueNAS SCALE"}
+RENAMED = {"name": "Mac mini", "hostname": "docker-desktop", "os": "Docker Desktop"}
+INSTRUCTIONS = "  Media lives on `tank`.\nBackups run at 2 AM.\n"
+FINDING = {
+    "id": 7,
+    "key": "container:web:restarts",
+    "subject": "web",
+    "title": "Web keeps restarting",
+    "diagnosis": "It runs out of memory and is killed.",
+    "suggested_fix": "Raise its memory limit.",
+    "status": "open",
+    "trigger": "watch",
+    "first_seen_at": "2026-11-27T13:44:00Z",
+    "last_seen_at": "2026-11-27T15:12:00Z",
+    "resolved_at": None,
+    "reviewed_at": None,
+    "evidence": [
+        {"source": "log", "text": "FATAL: out of memory", "at": "2026-11-27T15:11:58Z"},
+        {"source": "metric", "text": "Memory at 99% for 10 min", "at": None},
+    ],
+}
+CONTAINER = {
+    "name": "web",
+    "image": "nginx:1.27",
+    "state": "running",
+    "health": "unhealthy",
+    "restart_count": 3,
+    "started_at": "2026-11-27T13:00:00Z",
+    "removed": False,
+}
+FIX = {"target_name": "web", "prompt": "Restart `web`, then check it stays up for a minute."}
+SIGNAL = Signal("container:web:restarts", "restart_loop", "web", "Restarted 4 times in 12 min.")
+
+
+def _cases(instructions_of):
+    """name -> a function that builds it. `instructions_of(text)` turns the administrator's
+    host instructions into what the builders take."""
+    none, some = instructions_of(""), instructions_of(INSTRUCTIONS)
+    return {
+        "chat_bare": lambda: build_system_prompt(None, none),
+        "chat_host": lambda: build_system_prompt(HOST, none),
+        "chat_renamed_instructions": lambda: build_system_prompt(RENAMED, some),
+        "chat_finding": lambda: build_system_prompt(HOST, some, FINDING),
+        "chat_container": lambda: build_system_prompt(HOST, some, None, CONTAINER),
+        "chat_about_host": lambda: build_system_prompt(HOST, some, None, None, True),
+        "chat_about_host_bare": lambda: build_system_prompt(None, none, None, None, True),
+        "check_bare": lambda: build_investigation_prompt(None, none),
+        "check_daily": lambda: build_investigation_prompt(HOST, some, open_subjects=["db", "host"]),
+        "check_focus": lambda: build_investigation_prompt(
+            HOST, some, focus_summary=" Restarted 4 times in 12 min. ", open_subjects=["web"]
+        ),
+        "propose": lambda: build_proposal_prompt(HOST, some, FINDING),
+        "propose_bare": lambda: build_proposal_prompt(None, none, {"title": "T"}),
+        "fix": lambda: build_fix_prompt(HOST, some, FINDING, FIX),
+        "fix_bare": lambda: build_fix_prompt(None, none, {"title": "T"}, {}),
+        "title_rules": lambda: none.title,
+        "title_request": lambda: build_title_request("Why is `web` slow?", "Its CPU was 99%."),
+        "check_request_daily": lambda: investigate.request_for(None, none),
+        "check_request_focus": lambda: investigate.request_for(SIGNAL, none),
+        "check_answer": lambda: none.check_answer,
+        "propose_request": lambda: none.propose_request,
+        "propose_answer": lambda: none.propose_answer,
+        "fix_request": lambda: none.fix_request,
+    }
+
+
+def _instructions(text: str) -> Prompts:
+    """The default prompts, with the host instructions as the `about_host` prompt."""
+    return dataclasses.replace(Prompts.defaults(), about_host=text)
+
+
+def _render(monkeypatch=None) -> dict[str, str]:
+    numbers = count(1)
+
+    def token_hex(n: int) -> str:
+        return f"{next(numbers):0{2 * n}x}"
+
+    if monkeypatch is not None:
+        monkeypatch.setattr(prompt_module.secrets, "token_hex", token_hex)
+    return {name: build() for name, build in _cases(_instructions).items()}
+
+
+# Cases whose rules (the default prompt's last paragraph) moved from the end to the front.
+MOVED = {"propose": "propose", "propose_bare": "propose", "fix": "fix", "fix_bare": "fix"}
+
+
+def _rules_first(before: str, key: str) -> str:
+    """`before` (head, data, rules) as it is now: head and rules (the whole default prompt),
+    then the same data, unchanged."""
+    default = DEFAULT_PROMPTS[key]
+    head, rules = default.rsplit("\n\n", 1)
+    assert rules.startswith("How to ") and before.endswith("\n\n" + rules)
+    assert before.startswith(head + "\n\n")
+    data = before[len(head) + 2 : -len(rules) - 2]
+    return default + "\n\n" + data
+
+
+def test_every_prompt_is_unchanged_with_the_defaults(monkeypatch):
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    rendered = _render(monkeypatch)
+    assert rendered.keys() == golden.keys()
+    for name, text in golden.items():
+        expected = _rules_first(text, MOVED[name]) if name in MOVED else text
+        assert rendered[name] == expected, name

@@ -5,6 +5,7 @@ module is called only for a fix the administrator has approved. The public metho
 by a test; adding one is a deliberate, reviewed step.
 """
 
+import contextlib
 import re
 import socket
 from pathlib import Path
@@ -14,12 +15,18 @@ import docker
 import docker.errors
 
 from vegapunk.host.docker import DockerError, _describe
+from vegapunk.options import Options
 
 ContainerAction = Literal["start", "stop", "restart"]
 
-TIMEOUT = 30  # seconds Docker waits for a container to stop before killing it
-# The HTTP read timeout must outlast a stop or restart, or a slow stop looks like an outage.
-CLIENT_TIMEOUT = TIMEOUT + 10
+# Seconds the HTTP read timeout outlasts Docker's stop timeout, so a slow stop or restart does
+# not look like an outage.
+CLIENT_MARGIN = 10
+# The read timeout of a client built before any fix (to find Vegapunk's own container): the
+# default Docker stop timeout plus the margin, as the first fix at the defaults would use.
+DEFAULT_CLIENT_TIMEOUT = (
+    int(Options.defaults().fixes.docker_stop_timeout.total_seconds()) + CLIENT_MARGIN
+)
 
 PROC_SELF = Path("/proc/self")
 # Docker bind-mounts these per-container files from its own directory for the container.
@@ -38,25 +45,41 @@ class ContainerActions:
     def __init__(self, url: str, client: Any = None, proc_self: Path = PROC_SELF) -> None:
         self._url = url
         self._client = client
+        self._own_client = client is None  # one given to us is never replaced
+        self._timeout: int | None = None  # the read timeout our client was built with
         self._proc_self = proc_self
 
-    def _docker(self) -> Any:
+    def _docker(self, timeout: int | None = None) -> Any:
+        """The client; built again when a fix needs a different read timeout."""
+        if (
+            self._own_client
+            and self._client is not None
+            and timeout is not None
+            and timeout != self._timeout
+        ):
+            old, self._client = self._client, None
+            with contextlib.suppress(Exception):
+                old.close()
         if self._client is None:
-            self._client = docker.DockerClient(base_url=self._url, timeout=CLIENT_TIMEOUT)
+            self._timeout = timeout or DEFAULT_CLIENT_TIMEOUT
+            self._client = docker.DockerClient(base_url=self._url, timeout=self._timeout)
         return self._client
 
-    def run(self, container_id: str, action: ContainerAction) -> str:
+    def run(self, container_id: str, action: ContainerAction, *, stop_timeout: int) -> str:
+        """`stop_timeout` is how many seconds Docker waits for the container to stop before it
+        kills it (`fixes.docker_stop_timeout`)."""
         if action not in ("start", "stop", "restart"):
             raise ValueError(f"Unknown container action: {action!r}")
         try:
-            container = self._docker().containers.get(container_id)
+            client = self._docker(stop_timeout + CLIENT_MARGIN)
+            container = client.containers.get(container_id)
             if action == "start":
                 container.start()
                 return STARTED
             if action == "stop":
-                container.stop(timeout=TIMEOUT)
+                container.stop(timeout=stop_timeout)
                 return STOPPED
-            container.restart(timeout=TIMEOUT)
+            container.restart(timeout=stop_timeout)
             return RESTARTED
         except docker.errors.NotFound:
             return "The container is gone."

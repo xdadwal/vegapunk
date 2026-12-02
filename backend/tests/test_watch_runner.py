@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.agent_helpers import CRYPTO_KEY, FakeDocker, save_config
+from tests.agent_helpers import CRYPTO_KEY, FakeDocker, FixedOptions, save_config
 from tests.fake_openai import FakeOpenAI, create_app, serve
 from tests.helpers import listing, obs
 from vegapunk.ai import store
@@ -42,12 +42,12 @@ from vegapunk.watch.investigate import InvestigationError
 from vegapunk.watch.rules import Signal
 from vegapunk.watch.runner import (
     AGENT_OFF,
-    CAPPED,
     FAILED,
     FOUND_NOTHING,
     WAITING,
     WATCH_OFF,
     Runner,
+    capped,
 )
 
 T0 = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
@@ -1094,13 +1094,19 @@ def test_stop_during_an_investigation_ends_it_and_writes_no_half_finding(world, 
 
 
 def test_a_crash_inside_tick_is_logged_and_the_loop_continues(world, signals, caplog):
-    fast = Settings(
-        data_dir=world.data_dir, static_dir=None, secure_cookies=False, capture_interval=0
-    )
+    fast = FixedOptions({"capture.interval": timedelta(0)})  # below the page's lowest
     calls = []
 
     async def go():
-        r = Runner(fast, FakeDocker(), CRYPTO_KEY, T0, investigator=Investigator([]), start=True)
+        r = Runner(
+            world,
+            FakeDocker(),
+            CRYPTO_KEY,
+            T0,
+            investigator=Investigator([]),
+            start=True,
+            options=fast,
+        )
 
         async def tick():
             calls.append(1)
@@ -1245,7 +1251,6 @@ def test_the_app_starts_and_stops_the_runner_with_capture(tmp_path):
         static_dir=None,
         secure_cookies=False,
         capture=True,
-        capture_interval=1,
     )
     app = create_vegapunk(settings, collectors=[], docker=FakeDocker())
     with TestClient(app):
@@ -1365,7 +1370,7 @@ def test_the_placeholder_texts_are_exact():
     )
     assert FOUND_NOTHING == "The agent looked into this and found no cause."
     assert FAILED == "The agent couldn't look into this: "
-    assert CAPPED == (
+    assert capped(20) == (
         "The agent will look into this when the daily limit of 20 investigations allows."
     )
 
@@ -1549,10 +1554,10 @@ def test_when_the_daily_limit_is_reached_the_finding_says_so(world, signals):
         r = runner(world, inv, clock)
         await r.tick()
         (finding,) = open_findings(world)
-        assert (finding["agent_state"], finding["diagnosis"]) == ("waiting", CAPPED)
+        assert (finding["agent_state"], finding["diagnosis"]) == ("waiting", capped(20))
         clock.advance(seconds=15)
         await r.tick()
-        assert open_findings(world)[0]["diagnosis"] == CAPPED  # not flipped back
+        assert open_findings(world)[0]["diagnosis"] == capped(20)  # not flipped back
         clock.advance(hours=23)  # the 20 fall out of the last 24 hours
         await r.tick()
 
@@ -1829,4 +1834,4 @@ def test_the_runner_gives_the_rules_its_start_time(world, monkeypatch):
         rules, "evaluate", lambda conn, now, interval=15, **kw: seen.append(kw) or []
     )
     run(runner(world, Investigator([]), Clock()).tick())
-    assert seen and all(kw == {"started_at": T0} for kw in seen)
+    assert seen and all(kw.get("started_at") == T0 for kw in seen)
