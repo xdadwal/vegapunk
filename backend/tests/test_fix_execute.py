@@ -724,17 +724,21 @@ def test_a_container_fix_has_no_cleanup_tool(settings, db_path):
     assert read_fix(db_path, fid)["status"] == "failed"
 
 
-def test_host_and_repository_fixes_are_not_carried_out(settings, db_path):
+@pytest.mark.parametrize(
+    "kind, report",
+    [("repository", NOT_SUPPORTED), ("host", "Host fixes can't run here.")],
+)
+def test_fixes_that_cannot_run_here_are_not_carried_out(settings, db_path, kind, report):
     fid = make_docker_fix(db_path)
     conn = connect(db_path)
     try:
-        conn.execute("UPDATE fixes SET kind = 'host' WHERE id = ?", (fid,))
+        conn.execute("UPDATE fixes SET kind = ? WHERE id = ?", (kind, fid))
         conn.commit()
     finally:
         conn.close()
     provider = FakeProvider([])
     asyncio.run(run_to_end(executor(settings, provider), fid))
-    assert read_fix(db_path, fid)["report"] == NOT_SUPPORTED and provider.requests == []
+    assert read_fix(db_path, fid)["report"] == report and provider.requests == []
 
 
 # ---- fix round (Task 2 review): one action lock, records from the action's thread

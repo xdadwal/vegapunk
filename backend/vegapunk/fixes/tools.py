@@ -1,7 +1,8 @@
 """The executor's action tools: one per kind of fix.
 
 A container fix gets `container_action` (start, stop, restart or update the fix's own
-container); a Docker fix gets `docker_cleanup` (remove dangling images or the build cache).
+container); a Docker fix gets `docker_cleanup` (remove dangling images or the build cache);
+a host fix gets `host_command` (one shell command as root on the host, `host/shell.py`).
 The container id is closed over, so the model can choose an action but never a container.
 Failures come back as a short sentence rather than an exception.
 
@@ -20,15 +21,17 @@ from typing import Literal
 
 from logpose import ToolDef, tool
 
-from vegapunk.ai.redact import limit_text, redact
-from vegapunk.host.actions import SUCCESS_SENTENCES, UP_TO_DATE, ContainerActions
+from vegapunk.ai.redact import REDACTED, limit_text, redact
+from vegapunk.host.actions import SUCCESS_SENTENCES, UP_TO_DATE, ContainerActions, Outcome
 from vegapunk.host.docker import DockerError
+from vegapunk.host.shell import CommandRefused, HostShell, ShellResult
 
 log = logging.getLogger(__name__)
 
 CONTAINER_TOOLS = ("container_action",)
 DOCKER_TOOLS = ("docker_cleanup",)
-ACTION_TOOL_NAMES = CONTAINER_TOOLS + DOCKER_TOOLS
+HOST_TOOLS = ("host_command",)
+ACTION_TOOL_NAMES = CONTAINER_TOOLS + DOCKER_TOOLS + HOST_TOOLS
 MAX_OUTPUT = 2_000
 # Seconds an update (pull and recreate) or a clean-up may take: the tool's own deadline, and
 # the read timeout of a prune, which answers only when it is done.
@@ -47,7 +50,20 @@ _RECLAIMED = re.compile(r"Reclaimed \d+(?:\.\d)? [kMGT]?B\.")
 
 def tool_names(kind: str) -> tuple[str, ...]:
     """The action tools a fix of `kind` gets: none for a kind that can't be carried out."""
-    return {"container": CONTAINER_TOOLS, "docker": DOCKER_TOOLS}.get(kind, ())
+    return {"container": CONTAINER_TOOLS, "docker": DOCKER_TOOLS, "host": HOST_TOOLS}.get(kind, ())
+
+
+def host_outcome(result: ShellResult, timeout: int) -> Outcome:
+    """A host command's result as the agent and the step see it: what ended it, then its
+    output. It worked only if it exited 0."""
+    if result.stopped:
+        head = "Stopped by the administrator."
+    elif result.timed_out:
+        head = f"Stopped after {timeout} seconds, with everything it started."
+    else:
+        head = f"Exit code {result.exit_code}."
+    output = result.output.rstrip()
+    return Outcome(f"{head}\n{output}" if output else head, ok=result.exit_code == 0)
 
 
 def succeeded(text: str) -> bool:
@@ -67,6 +83,9 @@ def build_action_tools(
     on_outcome: Callable[[str, dict, str, str], None] | None = None,
     before_update: Callable[[str, dict | None], None] | None = None,
     allowed: frozenset[str] | None = None,
+    shell: HostShell | None = None,
+    command_timeout: int = 60,
+    secret: str | None = None,
 ) -> list[ToolDef]:
     """`stop_timeout`: seconds Docker waits for the container to stop before killing it.
     `token` (the fix's id) names the copy an update keeps; `own_id` is Vegapunk's own
@@ -79,7 +98,9 @@ def build_action_tools(
     guard = lock or threading.Lock()
 
     def report(name: str, args: dict, text: str) -> str:
-        shown = limit_text(redact(text), MAX_OUTPUT)
+        # The API key is scrubbed by value too: a host command, as root, can read anything.
+        safe = text.replace(secret, REDACTED) if secret else str(text)
+        shown = limit_text(redact(safe), MAX_OUTPUT)
         if on_outcome is not None:
             try:
                 on_outcome(name, args, text, shown)
@@ -94,6 +115,8 @@ def build_action_tools(
             try:
                 text = do()
             except DockerError as exc:
+                text = str(exc)
+            except CommandRefused as exc:
                 text = str(exc)
             except ValueError:
                 text = NOT_AVAILABLE
@@ -150,5 +173,29 @@ def build_action_tools(
             lambda: actions.docker_cleanup(what, timeout=ACTION_TIME_LIMIT),
         )
 
-    tools = {"container_action": container_action, "docker_cleanup": docker_cleanup}
+    @tool
+    def host_command(command: str) -> str:
+        """Run one shell command as root on the host and report its exit code and output
+        (the end of it, if long). Each command runs on its own in /bin/sh, starting in /, so
+        nothing (cd, variables) carries over to the next one. It has no input: never run
+        anything that asks a question or opens a pager. It is stopped, with everything it
+        started, after the fix's command time limit.
+
+        Args:
+            command: The shell command to run.
+        """
+        args = {"command": command}
+        if shell is None:
+            return report("host_command", args, NOT_AVAILABLE)
+        return guarded(
+            "host_command",
+            args,
+            lambda: host_outcome(shell.run(command, command_timeout), command_timeout),
+        )
+
+    tools = {
+        "container_action": container_action,
+        "docker_cleanup": docker_cleanup,
+        "host_command": host_command,
+    }
     return [tools[name] for name in tool_names(kind)]

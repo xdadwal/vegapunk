@@ -1297,7 +1297,7 @@ def test_a_host_fix_targets_the_host(world, signals):
     signals.now = [Signal("disk_filling:host", "disk_filling", "host", "Storage at 93%.")]
     run(runner(world, inv, clock).tick())
     (fix,) = fix_rows(world)
-    assert (fix["kind"], fix["target_id"], fix["target_name"]) == ("host", None, "host")
+    assert (fix["kind"], fix["target_id"], fix["target_name"]) == ("host", None, "Host")
 
 
 @pytest.mark.parametrize("subject", ["host", "web", "ghost"])

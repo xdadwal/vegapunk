@@ -59,8 +59,59 @@ describe('FixPanel', () => {
     ['repository', "Change web's repository?"],
   ] as const)('names a %s fix in its question', (kind, title) => {
     stubApi({})
-    show(fixFixture({ kind, can_approve: false, cannot_approve: 'Host fixes come in a later version.' }))
+    show(fixFixture({ kind, can_approve: false, cannot_approve: 'Repository fixes come in a later version.' }))
     expect(screen.getByRole('group', { name: title })).toBeVisible()
+  })
+
+  it('says what a host fix will do, and why it cannot run here', () => {
+    stubApi({})
+    const host = {
+      kind: 'host' as const,
+      target_id: null,
+      target_name: 'Host',
+      command_limit_seconds: 60,
+      max_actions: 15,
+      approval_reason: 'Host fixes run commands as root on the host. They always ask, at every agent permission level.',
+    }
+    show(fixFixture(host))
+    const apply = screen.getByRole('button', { name: 'Apply fix' })
+    expect(apply).toHaveAccessibleDescription(
+      "The agent will run shell commands as root on the host (on Docker Desktop, in Docker's Linux VM), one at a time: at most 15, each stopped after 60 seconds. There is no rollback.",
+    )
+    expect(screen.getByText(/Host fixes run commands as root on the host/)).toBeVisible()
+  })
+
+  it('holds a host fix the host cannot run, with the reason', () => {
+    stubApi({})
+    const reason = "Vegapunk isn't running as root. See docs/host-fixes.md."
+    show(fixFixture({ kind: 'host', target_name: 'Host', can_approve: false, cannot_approve: reason }))
+    const apply = screen.getByRole('button', { name: 'Apply fix' })
+    expect(apply).toBeDisabled()
+    expect(apply).toHaveAccessibleDescription(reason)
+  })
+
+  it("lists a host fix's commands with their exit codes, a failed one as an error", () => {
+    stubApi({})
+    const step = (position: number, command: string, output: string, ok: boolean) => ({
+      position,
+      at: '2026-11-26T15:01:02Z',
+      tool: 'host_command',
+      input: JSON.stringify({ command }),
+      output,
+      ok,
+    })
+    show(
+      fixFixture({
+        kind: 'host',
+        target_name: 'Host',
+        status: 'failed',
+        report: 'No command exited successfully.',
+        steps: [step(1, 'df -h /', 'Exit code 0.\n/dev/sda1 91%', true), step(2, 'rm /x', 'Exit code 1.', false)],
+      }),
+    )
+    expect(screen.getByText('The fix on the host failed.')).toBeVisible()
+    expect(screen.getByText(/\$ df -h \/ → Exit code 0\./)).toBeVisible()
+    expect(screen.getByText(/\$ rm \/x → Exit code 1\./)).toBeVisible()
   })
 
   it('applies and reloads', async () => {

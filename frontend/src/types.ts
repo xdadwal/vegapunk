@@ -347,6 +347,10 @@ export type Fix = {
   verify_minutes?: number
   /** Hours a kept copy stays after the fix is verified. */
   rollback_keep_hours?: number
+  /** Seconds one host command may run before it is stopped. */
+  command_limit_seconds?: number
+  /** Most actions (host commands) one fix may take. */
+  max_actions?: number
 }
 
 export type FindingDetail = FindingItem & {

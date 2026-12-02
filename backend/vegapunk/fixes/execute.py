@@ -37,7 +37,7 @@ from vegapunk.ai.operator import RECALL_TOOL, Operator, build_agent, default_mak
 from vegapunk.ai.prompt import build_fix_prompt
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts
 from vegapunk.ai.reasoning import REFUSED_TEXT, refused
-from vegapunk.ai.redact import scrub_secret
+from vegapunk.ai.redact import redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
@@ -55,6 +55,7 @@ from vegapunk.fixes.verify import expiry_text
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.actions import CLIENT_MARGIN, KEPT_GONE, UP_TO_DATE, ContainerActions, Outcome
 from vegapunk.host.docker import DockerError, DockerHost
+from vegapunk.host.shell import HostShell
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.findings import get_finding
@@ -73,10 +74,12 @@ TOO_MANY_STEPS = "The fix needed too many steps."
 PROBLEM = "The fix hit a problem."
 NO_REPORT = "The agent ended without a report."
 NO_ACTION = "No action was carried out."
-NOT_SUPPORTED = "Only fixes to a container or to Docker can be carried out."
+NOT_SUPPORTED = "Only fixes to a container, to Docker or to the host can be carried out."
+HOST_RECHECK = timedelta(minutes=1)  # how often an unavailable host shell is probed again
 OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
 STILL_ACTING = "An action was still in progress and may have completed."
 NOTHING_CHANGED = "Nothing was changed: the container already runs the newest image."
+NO_COMMAND_WORKED = "No command exited successfully."
 
 
 DISCARD_RETRY = timedelta(hours=1)  # after an automatic discard of a kept copy failed
@@ -97,11 +100,16 @@ class Executor:
         make_agent: Callable[..., Agent] | None = None,
         repos: RepoAccess | None = None,
         options: OptionStore | None = None,
+        shell: HostShell | None = None,
     ) -> None:
         self._options = options  # the settings file; each fix reads it once, when it starts
         self._settings = settings
         self._docker = docker
         self._actions = actions
+        # Runs a host fix's commands; None (as in most tests) and host fixes can't run.
+        self._shell = shell
+        self._host_reason: str | None = None if shell is not None else "Host fixes can't run here."
+        self._host_checked: datetime | None = None
         self._crypto_key = crypto_key
         self._started_at = started_at
         self._make_agent = make_agent or default_make_agent
@@ -156,6 +164,8 @@ class Executor:
         notes = [
             f"A `{args.get('action')}` was in progress and may have completed."
             if name == "container_action"
+            else "A command was running and was stopped, with everything it started."
+            if name == "host_command"
             else "A clean-up was in progress and may have completed."
             for _, name, args in self._pending
             if name in ACTION_TOOL_NAMES
@@ -163,6 +173,29 @@ class Executor:
         if not notes:
             return self._still_acting(report)
         return " ".join([report, *notes])
+
+    async def check_host(self, *, force: bool = False) -> str | None:
+        """Why host commands can't run, or None when they can. Probed (in a thread, never on
+        a page load) at startup, and again at most once a minute while it says no."""
+        if self._shell is None:
+            return self._host_reason
+        now = datetime.now(UTC)
+        due = self._host_checked is None or (
+            self._host_reason is not None and now - self._host_checked >= HOST_RECHECK
+        )
+        if force or due:
+            self._host_checked = now
+            try:
+                self._host_reason = await asyncio.to_thread(self._shell.available)
+            except Exception as exc:
+                log.error("Could not check host commands: %s", type(exc).__name__)
+                self._host_reason = "Vegapunk couldn't check whether it can run host commands."
+        return self._host_reason
+
+    @property
+    def host_reason(self) -> str | None:
+        """The last known reason host commands can't run (None: they can), without probing."""
+        return self._host_reason
 
     async def refresh_own_id(self) -> str | None:
         """The container Vegapunk runs in, read again when it is not known yet (Docker may have
@@ -292,6 +325,8 @@ class Executor:
         if self._fix_id != fix_id or task is None or task.done():
             return False
         self._stopping = True
+        if self._shell is not None:
+            self._shell.kill()  # a host command runs on a thread cancelling can't reach
         report = self._cut_short(STOPPED)
         if self._recorder is not None:
             self._recorder.set_outcome("stopped", STOPPED)
@@ -308,6 +343,8 @@ class Executor:
         task = self._task
         if task is None or task.done():
             return
+        if self._shell is not None:
+            self._shell.kill()
         task.cancel()
         await asyncio.wait([task])
 
@@ -350,6 +387,10 @@ class Executor:
             own_id = await self.refresh_own_id()
             if own_id is not None and fix["target_id"] == own_id:
                 return "failed", OWN_CONTAINER
+        if fix["kind"] == "host":
+            reason = await self.check_host()
+            if reason is not None:
+                return "failed", reason
         recorder = RunRecorder(
             self._settings.db_path,
             "fix",
@@ -444,9 +485,10 @@ class Executor:
         # without calling any tool.
         report = text.strip()
         if self._acted == 0:
-            return "failed", self._still_acting(f"{NO_ACTION}\n\n{report}" if report else NO_ACTION)
+            none = NO_COMMAND_WORKED if fix["kind"] == "host" else NO_ACTION
+            return "failed", self._still_acting(f"{none}\n\n{report}" if report else none)
         report = report or NO_REPORT
-        if self._changed == 0:
+        if self._changed == 0 and fix["kind"] == "container":
             report = f"{report}\n\n{NOTHING_CHANGED}"
         return "done", self._still_acting(report)
 
@@ -476,6 +518,10 @@ class Executor:
         # until then; a second action meanwhile is refused.
         if may_take_long(fix):
             floor = max(floor, ACTION_TIME_LIMIT + TOOL_SLACK)
+        # A host command has its own limit, and is killed with its group when it passes it.
+        command_timeout = int(limits.host_command_timeout.total_seconds())
+        if fix["kind"] == "host":
+            floor = max(floor, command_timeout + TOOL_SLACK)
         tool_timeout = max(limits.tool_time_limit.total_seconds(), floor)
         reads = build_tools(
             self._settings.db_path,
@@ -498,6 +544,9 @@ class Executor:
             on_outcome=lambda *result: self._on_result(fix_id, *result),
             before_update=lambda kept, policy: self._before_update(fix_id, kept, policy),
             allowed=AUTO_ACTIONS if fix.get("approved_by") == "auto-fix" else None,
+            shell=self._shell if fix["kind"] == "host" else None,
+            command_timeout=command_timeout,
+            secret=config.api_key,
         )
         return build_agent(
             self._make_agent,
@@ -528,7 +577,8 @@ class Executor:
         """Record one result of an action tool, on the action's own thread, before the tool
         answers: so it is recorded, and counted, even when logpose stopped waiting for the
         tool or the fix was stopped while the action ran. The one place actions are counted."""
-        if getattr(outcome, "ok", True) and succeeded(str(outcome)):
+        ok = bool(getattr(outcome, "ok", True))
+        if name == "host_command" and ok or ok and succeeded(str(outcome)):
             self._acted += 1
             if str(outcome) != UP_TO_DATE:
                 self._changed += 1
@@ -550,9 +600,10 @@ class Executor:
                 conn,
                 fix_id,
                 tool=name,
-                input=json.dumps(args, separators=(",", ":"), sort_keys=True, default=str),
+                # Redacted: a command can carry a secret as well as its output can.
+                input=redact(json.dumps(args, separators=(",", ":"), sort_keys=True, default=str)),
                 output=shown,
-                ok=True,
+                ok=ok,
                 now=datetime.now(UTC),
                 running_only=False,
             )
@@ -561,7 +612,7 @@ class Executor:
 
     async def _step(self, fix_id: int, name: str, args: dict, event: ToolResult) -> None:
         content = event.content if isinstance(event.content, str) else json.dumps(event.content)
-        text = json.dumps(args, separators=(",", ":"), sort_keys=True, default=str)
+        text = redact(json.dumps(args, separators=(",", ":"), sort_keys=True, default=str))
         now = datetime.now(UTC)
         await self._db(
             lambda c: store.add_step(

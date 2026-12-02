@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -30,7 +31,7 @@ from vegapunk.capture.collectors import Collector, build_collectors
 from vegapunk.capture.scheduler import Scheduler
 from vegapunk.config import Settings
 from vegapunk.crypto import load_or_create_key
-from vegapunk.db import connect, migrate, prepare_data_dir
+from vegapunk.db import connect, keep_data_owned, migrate, prepare_data_dir
 from vegapunk.fixes import store as fixes_store
 from vegapunk.fixes.execute import Executor
 from vegapunk.github.access import RepoAccess
@@ -38,6 +39,7 @@ from vegapunk.github.client import GitHub
 from vegapunk.github.refresh import Refresher
 from vegapunk.host.actions import ContainerActions
 from vegapunk.host.docker import DockerHost
+from vegapunk.host.shell import HostShell
 from vegapunk.options import OptionStore
 from vegapunk.runs import store as runs_store
 from vegapunk.watch.runner import Runner
@@ -58,6 +60,7 @@ def create_app(
     make_github=None,
     make_actions=None,
     options: OptionStore | None = None,
+    make_shell=None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -68,6 +71,9 @@ def create_app(
             options if options is not None else OptionStore(settings.data_dir / "vegapunk.toml")
         )
         app.state.crypto_key = load_or_create_key(settings.data_dir)
+        # Running as root (host fixes), files made by an earlier run are given back to the
+        # image's user, so Vegapunk still works if root is taken away again.
+        await asyncio.to_thread(keep_data_owned, settings.data_dir)
         host = docker or DockerHost(settings.docker_url)
         # What lets the agent read a container's linked repository, and only that.
         repos = RepoAccess(settings.db_path, app.state.crypto_key, app.state.make_github)
@@ -102,8 +108,12 @@ def create_app(
             make_agent,
             repos,
             app.state.options,
+            # The one module that runs a command on the host, used only for an approved
+            # host fix. Whether it can (root, the host's namespaces) is probed once here.
+            shell=make_shell(settings) if make_shell else HostShell(),
         )
         app.state.executor.own_id = await asyncio.to_thread(actions.own_id)
+        await app.state.executor.check_host(force=True)
         app.state.setup_token = None
         if settings.setup_token and needs_admin:
             app.state.setup_token = setup_token.new_token()
@@ -150,6 +160,8 @@ def create_app(
                 await refresher.stop()
             if scheduler is not None:
                 scheduler.stop()
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(keep_data_owned, settings.data_dir)
 
     app = FastAPI(title="Vegapunk", lifespan=lifespan)
     app.state.settings = settings
