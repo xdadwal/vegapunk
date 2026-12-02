@@ -223,7 +223,6 @@ export type AiSettings = {
   active?: boolean
   base_url: string
   model: string
-  instructions: string
   key_saved: boolean
   key_hint: string | null
   key_rejected_at: string | null
@@ -325,3 +324,14 @@ export type LimitsState = {
   warnings: string[]
   groups: LimitGroup[]
 }
+
+export type PromptItem = {
+  key: string
+  text: string
+  default: string
+  edited: boolean
+  hint: string
+  max_length: number
+}
+
+export type PromptPreview = { system: string; request: string | null }

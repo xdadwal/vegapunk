@@ -51,6 +51,13 @@ describe('Settings', () => {
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1) // the other panels are hidden
   })
 
+  it('points to the Prompts page for what the agent is told about the host', async () => {
+    settingsPage(CONFIGURED)
+    await screen.findByLabelText('Base URL')
+    expect(screen.queryByLabelText('Instructions')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Prompts page' })).toHaveAttribute('href', '/prompts?tab=about_host')
+  })
+
   it('has one Save button, with nothing to save until something changes', async () => {
     settingsPage(CONFIGURED)
     await screen.findByLabelText('Base URL')
@@ -113,7 +120,6 @@ describe('Settings', () => {
       {
         base_url: 'https://api.example.com/v1',
         model: 'gpt-x',
-        instructions: 'The media stack lives on tank.',
         active: true,
         api_key: 'sk-new-key-123456',
       },
@@ -169,7 +175,6 @@ describe('Settings', () => {
       {
         base_url: 'https://api.example.com/v1',
         model: 'gpt-x',
-        instructions: 'The media stack lives on tank.',
         active: false,
       },
     ])
@@ -202,7 +207,6 @@ describe('Settings', () => {
       screen.getByLabelText('Base URL'),
       screen.getByLabelText('API key'),
       screen.getByLabelText('Model'),
-      screen.getByLabelText('Instructions'),
       screen.getByRole('button', { name: 'Refresh the model list' }),
       screen.getByRole('button', { name: 'Test connection' }),
       screen.getByRole('button', { name: 'Remove key' }),
@@ -260,14 +264,14 @@ describe('Settings: one Save for every tab', () => {
     let saved = CONFIGURED
     const { sent } = settingsPage(() => saved, {
       'PUT /settings/ai': () => {
-        saved = { ...CONFIGURED, instructions: 'New notes.' }
+        saved = { ...CONFIGURED, model: 'gpt-y' }
         return { body: saved }
       },
       'PUT /settings/checks': { body: { enabled: true, hour: 5, minute: 30, watch_enabled: true } },
     })
-    const notes = await screen.findByLabelText('Instructions')
+    const notes = await screen.findByLabelText('Model')
     await userEvent.clear(notes)
-    await userEvent.type(notes, 'New notes.')
+    await userEvent.type(notes, 'gpt-y')
     const checks = await openTab('Checks')
     await userEvent.selectOptions(await within(checks).findByLabelText('Time of day'), '5:30')
     expect(screen.getByText('Unsaved changes in AI provider and Checks.')).toBeVisible()
@@ -278,7 +282,7 @@ describe('Settings: one Save for every tab', () => {
     await userEvent.click(saveButton())
     expect(await screen.findByText('Saved.')).toBeVisible()
     expect(sent('PUT /settings/ai')).toHaveLength(1)
-    expect(sent('PUT /settings/ai')[0]).toMatchObject({ instructions: 'New notes.' })
+    expect(sent('PUT /settings/ai')[0]).toMatchObject({ model: 'gpt-y' })
     expect(sent('PUT /settings/checks')).toEqual([{ enabled: true, hour: 5, minute: 30, watch_enabled: true }])
     expect(sent('PUT /settings/display')).toHaveLength(0) // nothing changed there
     await vi.waitFor(() => expect(screen.getByText('Nothing to save.')).toBeVisible())
@@ -289,8 +293,8 @@ describe('Settings: one Save for every tab', () => {
       'PUT /settings/ai': { status: 422, body: { detail: 'Enter a model name of 1 to 200 characters.' } },
       'PUT /settings/checks': { body: { enabled: false, hour: 2, minute: 0, watch_enabled: true } },
     })
-    const notes = await screen.findByLabelText('Instructions')
-    await userEvent.type(notes, ' More.')
+    const notes = await screen.findByLabelText('Model')
+    await userEvent.type(notes, '-more')
     const checks = await openTab('Checks')
     await userEvent.click(await within(checks).findByRole('switch', { name: 'Run a check every day' }))
     await userEvent.click(saveButton())
@@ -301,7 +305,7 @@ describe('Settings: one Save for every tab', () => {
       expect(screen.getByRole('tab', { name: /AI provider/ })).toHaveAttribute('aria-selected', 'true'),
     )
     expect(await screen.findByText('Enter a model name of 1 to 200 characters.')).toBeVisible()
-    expect(screen.getByLabelText('Instructions')).toHaveValue('The media stack lives on tank. More.')
+    expect(screen.getByLabelText('Model')).toHaveValue('gpt-x-more')
     expect(sent('PUT /settings/checks')).toHaveLength(1)
     expect(screen.getByText('Unsaved changes in AI provider.')).toBeVisible()
   })
@@ -323,8 +327,8 @@ describe('Settings: one Save for every tab', () => {
     const { sent } = settingsPage(CONFIGURED, {
       'GET /settings/display': { body: { timezone: null, host_timezone: 'Europe/Berlin', effective: 'Europe/Berlin' } },
     })
-    const notes = await screen.findByLabelText('Instructions')
-    await userEvent.type(notes, ' More.')
+    const notes = await screen.findByLabelText('Model')
+    await userEvent.type(notes, '-more')
     await userEvent.type(screen.getByLabelText('API key'), 'sk-typed-key-00001')
     const checks = await openTab('Checks')
     await userEvent.click(await within(checks).findByRole('switch', { name: 'Run a check every day' }))
@@ -343,7 +347,7 @@ describe('Settings: one Save for every tab', () => {
     expect(within(again).getByRole('switch', { name: 'Run a check every day' })).toBeChecked()
     expect(within(again).getByLabelText('Time of day')).toHaveValue('2:0')
     await openTab('AI provider')
-    expect(screen.getByLabelText('Instructions')).toHaveValue('The media stack lives on tank.')
+    expect(screen.getByLabelText('Model')).toHaveValue('gpt-x')
     expect(screen.getByLabelText('API key')).toHaveValue('')
     for (const route of ['PUT /settings/ai', 'PUT /settings/checks', 'PUT /settings/display']) {
       expect(sent(route)).toHaveLength(0)

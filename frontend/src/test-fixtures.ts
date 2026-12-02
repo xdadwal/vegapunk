@@ -178,7 +178,6 @@ export function aiSettings(over: Partial<AiSettings> = {}): AiSettings {
     active: false,
     base_url: 'https://api.openai.com/v1',
     model: '',
-    instructions: '',
     key_saved: false,
     key_hint: null,
     key_rejected_at: null,
@@ -195,7 +194,6 @@ export const CONFIGURED = aiSettings({
   active: true,
   base_url: 'https://api.example.com/v1',
   model: 'gpt-x',
-  instructions: 'The media stack lives on tank.',
   key_saved: true,
   key_hint: '…1234',
 })

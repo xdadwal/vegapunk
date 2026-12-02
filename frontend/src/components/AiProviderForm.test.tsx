@@ -46,11 +46,11 @@ describe('AiProviderForm', () => {
     expect(screen.getByRole('button', { name: 'Remove key' })).toBeVisible()
   })
 
-  it('starts with the saved base URL, model and instructions', async () => {
+  it('starts with the saved base URL, model and no instructions', async () => {
     renderForm(CONFIGURED)
     expect(await field('Base URL')).toHaveValue('https://api.example.com/v1')
     expect(screen.getByLabelText('Model')).toHaveValue('gpt-x')
-    expect(screen.getByLabelText('Instructions')).toHaveValue('The media stack lives on tank.')
+    expect(screen.queryByLabelText('Instructions')).not.toBeInTheDocument()
   })
 
   it('has a different hint and no Remove key when no key is saved', async () => {
@@ -201,16 +201,14 @@ describe('AiProviderForm', () => {
     expect(await screen.findByText("Couldn't reach the server.")).toBeVisible()
   })
 
-  it('saves base URL, model and instructions, and sends the key only when one was typed', async () => {
+  it('saves base URL and model, never instructions, and sends the key only when one was typed', async () => {
     const { sent, onSaved } = renderForm(CONFIGURED, { 'PUT /settings/ai': () => ({ body: CONFIGURED }) })
     const model = await field('Model')
     await userEvent.clear(model)
     await userEvent.type(model, 'gpt-y')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Saved.')).toBeVisible()
-    expect(sent('PUT /settings/ai')).toEqual([
-      { base_url: 'https://api.example.com/v1', model: 'gpt-y', instructions: 'The media stack lives on tank.' },
-    ])
+    expect(sent('PUT /settings/ai')).toEqual([{ base_url: 'https://api.example.com/v1', model: 'gpt-y' }])
     expect(onSaved).toHaveBeenCalledWith(CONFIGURED)
 
     await userEvent.type(screen.getByLabelText('API key'), 'sk-new-key-123456')
@@ -264,7 +262,6 @@ describe('AiProviderForm', () => {
       {
         base_url: 'https://api.example.com/v1',
         model: 'gpt-x',
-        instructions: 'The media stack lives on tank.',
         remove_key: true,
       },
     ])
