@@ -40,6 +40,7 @@ class Turn:
     # Waits for this event before sending the delta at index `wait_at` (a test-held gate).
     wait: asyncio.Event | None = None
     wait_at: int = 0
+    usage: Usage | None = None  # what the model reports for this turn (none: zero)
 
     @classmethod
     def text(cls, text: str, chunks: list[str] | None = None) -> "Turn":
@@ -115,7 +116,8 @@ class FakeProvider:
             if turn.wait is not None and index == turn.wait_at:
                 await turn.wait.wait()
             yield delta
-        yield CompletionDone(message=turn.message, stop_reason=turn.stop_reason, usage=Usage())  # type: ignore[arg-type]
+        usage = turn.usage or Usage()
+        yield CompletionDone(message=turn.message, stop_reason=turn.stop_reason, usage=usage)  # type: ignore[arg-type]
 
 
 class FakeDocker:

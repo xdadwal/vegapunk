@@ -295,6 +295,9 @@ OPTIONS: tuple[Option, ...] = (
         "How long a resolved or reviewed finding is kept."),
     _dur("capture", "fix_keep", _d(90), _d(1), _d(3650),
         "How long a fix is kept after it ends."),
+    _dur("capture", "run_keep", _d(14), _d(1), _d(90),
+        "How long the record of each agent run — its tool calls, notes and token use — "
+        "is kept."),
     # GitHub: release checks of linked repositories.
     _dur("github", "refresh_every", _h(6), _m(10), _d(7),
         "How often each linked repository's latest release is checked. Each check is one "

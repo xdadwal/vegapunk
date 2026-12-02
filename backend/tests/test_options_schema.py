@@ -56,6 +56,7 @@ EXPECTED = {
     "capture.investigation_keep": timedelta(days=7),
     "capture.finding_keep": timedelta(days=90),
     "capture.fix_keep": timedelta(days=90),
+    "capture.run_keep": timedelta(days=14),
     "github.refresh_every": timedelta(hours=6),
     "github.per_tick": 10,
     "sign_in.session_lifetime": timedelta(days=30),

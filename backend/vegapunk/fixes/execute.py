@@ -44,6 +44,7 @@ from vegapunk.github.access import RepoAccess
 from vegapunk.host.actions import CLIENT_MARGIN, SUCCESS_SENTENCES, ContainerActions
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval, current
+from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.findings import get_finding
 
 log = logging.getLogger(__name__)
@@ -98,6 +99,7 @@ class Executor:
         # still be changing the container when the fix is stopped: its worker thread runs on.
         self._pending: list[tuple[str, str, dict]] = []
         self._acted = 0  # this run's actions that returned a success sentence
+        self._recorder: RunRecorder | None = None  # the record of the running fix's agent run
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -168,6 +170,8 @@ class Executor:
             return False
         self._stopping = True
         report = self._cut_short(STOPPED)
+        if self._recorder is not None:
+            self._recorder.set_outcome("stopped", STOPPED)
         task.cancel()
         # Recorded here, not only by the task, so it holds even if the cleanup is slow.
         stopped = await self._finish(fix_id, "stopped", report)
@@ -219,6 +223,33 @@ class Executor:
         own_id = await self.refresh_own_id()
         if own_id is not None and fix["target_id"] == own_id:
             return "failed", OWN_CONTAINER
+        recorder = RunRecorder(
+            self._settings.db_path,
+            "fix",
+            model=config.model,
+            finding_id=fix["finding_id"],
+            fix_id=fix_id,
+            subject=fix["target_name"],
+        )
+        self._recorder = recorder
+        async with recorder:
+            status, report = await self._agent_run(
+                fix_id, config, host, finding, fix, prompts, recorder
+            )
+            outcome = "timeout" if report == TIMEOUT else status
+            recorder.set_outcome(outcome, None if status == "done" else report)
+        return status, report
+
+    async def _agent_run(
+        self,
+        fix_id: int,
+        config: AiConfig,
+        host,
+        finding: dict,
+        fix: dict,
+        prompts: Prompts,
+        recorder: RunRecorder,
+    ) -> tuple[str, str]:
         text = ""
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
             agent: Agent | None = None
@@ -228,9 +259,11 @@ class Executor:
                     config, host, finding, fix, Path(scratch) / "logpose.db", opts, prompts
                 )
                 pending = self._pending
+                recorder.add("request", prompts.fix_request)
                 stream = agent.stream(prompts.fix_request)
                 async with aclosing(stream) as events:
                     async for event in events:
+                        recorder.observe(event, final_text="answer")
                         if isinstance(event, ToolCall):
                             args = event.input if isinstance(event.input, dict) else {}
                             pending.append((event.id, event.name, args))

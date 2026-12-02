@@ -33,6 +33,8 @@ from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval
 from vegapunk.options import current as current_options
+from vegapunk.runs import store as runs
+from vegapunk.runs.recorder import RunRecorder, outcome_for
 from vegapunk.timefmt import z
 from vegapunk.watch import findings, rules
 from vegapunk.watch.findings import EvidenceLine, FindingDraft
@@ -113,6 +115,11 @@ def _provider(conn: sqlite3.Connection, crypto_key: bytes) -> _Provider:
     return _Provider(loaded.config, None, updated)
 
 
+def _model(config: AiConfig) -> str:
+    """The model a run's record names (a stand-in config in tests may have none)."""
+    return str(getattr(config, "model", "") or "")
+
+
 def _subjects(conn: sqlite3.Connection) -> list[str]:
     rows = conn.execute("SELECT DISTINCT name FROM containers WHERE removed_at IS NULL")
     return sorted({r["name"] for r in rows} | {HOST})
@@ -157,6 +164,7 @@ class Runner:
         self._unsupported_for: str | None = None  # the provider settings' updated_at
         self._skipped: str | None = None
         self._run_options: Options | None = None  # the options of the run in progress
+        self._run_recorder: RunRecorder | None = None  # the record of the run in progress
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -420,9 +428,8 @@ class Runner:
         key, trigger = (focus.key, "watch") if focus else (CHECK_KEY, "scheduled")
         now = self._clock()
         opts = opts if opts is not None else current_options(self._options)
-        review_quiet = opts.investigations.review_quiet
         # For `_investigate`, whose signature is the investigator's; runs hold the lock, so
-        # only one is ever set.
+        # only one is ever set (the options, and the run's record).
         self._run_options = opts
 
         def begin(conn):
@@ -438,17 +445,51 @@ class Runner:
                 # Only findings the agent has diagnosed: a placeholder (the focus's own among
                 # them) has no diagnosis to say "what changed since" about.
                 open_now = [f for f in open_now if f["agent_state"] == "done"]
-            return run_id, open_now, _subjects(conn)
+            about = None
+            if focus is not None:
+                row = conn.execute(
+                    "SELECT id FROM findings WHERE key = ? AND status = 'open'", (focus.key,)
+                ).fetchone()
+                about = row["id"] if row else None
+            return run_id, open_now, _subjects(conn), about
 
-        run_id, open_now, subjects = await self._db(begin)
+        run_id, open_now, subjects, about = await self._db(begin)
+        recorder = RunRecorder(
+            self._settings.db_path,
+            "investigation" if focus else "check",
+            model=_model(config),
+            finding_id=about,
+            subject=focus.subject if focus else None,
+        )
+        self._run_recorder = recorder
+        async with recorder:
+            return await self._investigate_and_store(
+                config, focus, opts, recorder, run_id, open_now, subjects, now, trigger
+            )
+
+    async def _investigate_and_store(
+        self,
+        config: AiConfig,
+        focus: Signal | None,
+        opts: Options,
+        recorder: RunRecorder,
+        run_id: int,
+        open_now: list[dict],
+        subjects: list[str],
+        now: datetime,
+        trigger: str,
+    ) -> bool:
+        review_quiet = opts.investigations.review_quiet
         try:
             drafts = await self._investigator(config, focus, open_now, subjects)
         except InvestigationError as exc:
+            recorder.set_outcome(outcome_for(exc.code), exc.message)
             await self._failed(run_id, focus, exc.code, exc.message)
             return exc.code not in ("key_rejected", "unsupported")
         except Exception as exc:
             # By type only: an exception's text or traceback may hold container log text.
             log.error("A check hit a problem: %s", type(exc).__name__)
+            recorder.set_outcome("failed", PROBLEM)
             await self._failed(run_id, focus, "error", PROBLEM)
             return True
 
@@ -469,6 +510,12 @@ class Runner:
             outcome = "finding" if items else "discarded" if len(keyed) < len(drafts) else "nothing"
             if items:
                 ids = findings.store_findings(conn, items, trigger=trigger, now=done)
+                for finding_id, (k, _) in zip(ids, items, strict=True):
+                    if focus is not None and k == focus.key and recorder.run_id is not None:
+                        try:
+                            runs.update_run_link(conn, recorder.run_id, finding_id)
+                        except Exception as exc:
+                            log.warning("Could not link a run (%s)", type(exc).__name__)
                 for finding_id, (_, d) in zip(ids, items, strict=True):
                     # One fix per finding from investigations: after it is rejected or ends,
                     # another comes only when the administrator asks ("Propose a fix").
@@ -567,7 +614,11 @@ class Runner:
     ) -> list[FindingDraft]:
         factory = await self._factory(config, self._run_options)
         return await investigate(
-            factory, focus=focus, open_findings=open_findings, subjects=subjects
+            factory,
+            focus=focus,
+            open_findings=open_findings,
+            subjects=subjects,
+            recorder=self._run_recorder,
         )
 
     # ---- for the API
@@ -631,7 +682,21 @@ class Runner:
         finding = await self._db(wanted)
         if finding is None:
             return  # it closed, or got a fix, since it was asked for
-        draft = await propose_fix(await self._factory(config, None), finding)
+        recorder = RunRecorder(
+            self._settings.db_path,
+            "proposal",
+            model=_model(config),
+            finding_id=finding_id,
+            subject=str(finding.get("subject") or "") or None,
+        )
+        async with recorder:
+            try:
+                draft = await propose_fix(
+                    await self._factory(config, None), finding, recorder=recorder
+                )
+            except InvestigationError as exc:
+                recorder.set_outcome(outcome_for(exc.code), exc.message)
+                raise
         if draft is None:
             return
         done = self._clock()

@@ -36,6 +36,7 @@ from vegapunk.github.refresh import Refresher
 from vegapunk.host.actions import ContainerActions
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import OptionStore
+from vegapunk.runs import store as runs_store
 from vegapunk.watch.runner import Runner
 
 
@@ -81,6 +82,8 @@ def create_app(
             migrate(conn)
             # A fix that was running (or about to) did not survive the restart.
             fixes_store.interrupt_all(conn, app.state.started_at)
+            # Likewise an agent run that was still going.
+            runs_store.interrupt_all(conn, app.state.started_at)
             needs_admin = admin_store.get_admin(conn) is None
         finally:
             conn.close()

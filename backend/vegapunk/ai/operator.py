@@ -52,6 +52,7 @@ from vegapunk.db import connect
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval, current
+from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.findings import get_finding
 
 log = logging.getLogger(__name__)
@@ -527,7 +528,7 @@ class Operator:
         """Replace the title `was` (the question, cut short) with one the model writes. Any
         failure leaves the title as it is: a title is never worth an error."""
         try:
-            asked = await self._ask_title(config, question, answer, opts, prompts)
+            asked = await self._ask_title(cid, config, question, answer, opts, prompts)
             title = store.clean_title(asked)
             if title is not None and title != was:
                 await self._db(lambda c: store.retitle_conversation(c, cid, title, was))
@@ -536,10 +537,36 @@ class Operator:
             log.warning("Could not write a title for a conversation (%s)", type(exc).__name__)
 
     async def _ask_title(
-        self, config: AiConfig, question: str, answer: str, opts: Options, prompts: Prompts
+        self,
+        cid: str,
+        config: AiConfig,
+        question: str,
+        answer: str,
+        opts: Options,
+        prompts: Prompts,
     ) -> str:
         """One model turn with no tools and no stored session. logpose still writes run
-        records to its database, so that file lives in a directory deleted afterwards."""
+        records to its database, so that file lives in a directory deleted afterwards. The
+        run is recorded with its token use only."""
+        recorder = RunRecorder(
+            self._settings.db_path,
+            "title",
+            model=config.model,
+            conversation_id=cid,
+            keep_events=False,
+        )
+        async with recorder:
+            return await self._title_run(recorder, config, question, answer, opts, prompts)
+
+    async def _title_run(
+        self,
+        recorder: RunRecorder,
+        config: AiConfig,
+        question: str,
+        answer: str,
+        opts: Options,
+        prompts: Prompts,
+    ) -> str:
         with tempfile.TemporaryDirectory(prefix=TITLE_SCRATCH_PREFIX) as scratch:
             agent = build_agent(
                 self._make_agent,
@@ -555,6 +582,7 @@ class Operator:
             )
             try:
                 result = await agent.run(build_title_request(question, answer))
+                recorder.add_usage(result.usage, result.iterations)
                 return result.text
             finally:
                 with contextlib.suppress(Exception):
@@ -631,101 +659,122 @@ class Operator:
                 "host_name": existing["host_name"] if existing else None,
             }
 
-            agent: Agent | None = None
-            try:
-                facts, finding, about_container, about_host = await self._db(
-                    lambda c: self._context(c, cid)
-                )
-                agent = build_agent(
-                    self._make_agent,
-                    config=config,
-                    system=build_system_prompt(
-                        facts, prompts, finding, about_container, about_host
-                    ),
-                    tools=build_tools(
-                        self._settings.db_path,
-                        self._docker,
-                        interval=capture_interval(opts),
-                        started_at=self._started_at,
-                        host_mounted=self._settings.host_root is not None,
-                        repos=self._repos,
-                        options=opts,
-                    ),
-                    on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), opts.chat.max_lookups),
-                    max_iterations=opts.chat.max_steps,
-                    max_tokens=opts.chat.max_tokens,
-                    run_timeout=opts.chat.time_limit.total_seconds(),
-                    db_path=self._settings.conversations_path,
-                    session_ttl=SESSION_TTL,
-                )
-                labels: dict[str, str] = {}
-                max_lines = opts.tools.max_log_lines
-                step_ids: dict[str, str] = {}  # the provider's id -> ours, unique per answer
-                produced = False
-                said = ""  # the start of the answer, for the title
-                break_before_text = False
-                usage = None
-                async with agent.session(cid) as handle:
-                    async with aclosing(agent.stream(message, session=handle)) as events:
-                        async for event in events:
-                            if isinstance(event, TextDelta):
-                                if break_before_text and event.text.strip():
-                                    yield {"type": "text", "text": "\n\n"}
-                                    break_before_text = False
-                                produced = produced or bool(event.text.strip())
-                                if name_it and len(said) < TITLE_ANSWER_CAP:
-                                    said += event.text
-                                yield {"type": "text", "text": event.text}
-                            elif isinstance(event, ToolCall):
-                                # Servers may reuse (or omit) ids from one turn to the next.
-                                sid = f"s{len(step_ids) + 1}"
-                                step_ids[event.id] = sid
-                                labels[sid] = step_label(event.name, event.input, max_lines)
-                                break_before_text = produced
-                                yield self._step(sid, labels[sid], "running")
-                            elif isinstance(event, ToolResult):
-                                sid = step_ids.get(event.id) or f"s{len(step_ids) + 1}"
-                                label = labels.get(sid) or step_label(event.name, {}, max_lines)
-                                yield self._step(sid, label, "failed" if event.is_error else "done")
-                            elif isinstance(event, RunEnd):
-                                usage = event.result.usage
-                if not produced:
-                    yield _error("empty", "The agent didn't answer. Try again.")
-                else:
-                    yield {
-                        "type": "done",
-                        "usage": {
-                            "input_tokens": usage.input_tokens if usage else 0,
-                            "output_tokens": usage.output_tokens if usage else 0,
-                        },
-                    }
-                    if name_it:
-                        self._title_soon(cid, title, config, message, said, opts, prompts)
-            except AuthError:
-                await self._db(lambda c: store.mark_key_rejected(c, datetime.now(UTC)))
-                yield _error("key_rejected", "Your AI provider rejected the API key.")
-            except ProviderError as exc:
-                detail = scrub_secret(exc.message, config.api_key)
-                yield _error("provider_error", f"The AI provider couldn't answer: {detail}")
-            except RunTimeoutError:
-                yield _error("timeout", "The agent took too long to answer.")
-            except MaxIterationsError:
-                yield _error(
-                    "too_many_steps", "The agent needed too many steps. Try a narrower question."
-                )
-            except SessionBusyError:
-                yield _error("busy", "The agent is already answering.")
-            except Exception:
-                log.exception("The agent hit a problem")
-                yield _error("error", "The agent hit a problem.")
-            finally:
-                if agent is not None:
-                    with contextlib.suppress(Exception):
-                        await agent.aclose()
+            recorder = RunRecorder(
+                self._settings.db_path,
+                "chat",
+                model=config.model,
+                conversation_id=cid,
+                keep_events=False,  # the conversation itself holds what was said
+            )
+            async with recorder:
+                agent: Agent | None = None
                 try:
-                    await self._db(lambda c: store.touch_conversation(c, cid, datetime.now(UTC)))
+                    facts, finding, about_container, about_host = await self._db(
+                        lambda c: self._context(c, cid)
+                    )
+                    agent = build_agent(
+                        self._make_agent,
+                        config=config,
+                        system=build_system_prompt(
+                            facts, prompts, finding, about_container, about_host
+                        ),
+                        tools=build_tools(
+                            self._settings.db_path,
+                            self._docker,
+                            interval=capture_interval(opts),
+                            started_at=self._started_at,
+                            host_mounted=self._settings.host_root is not None,
+                            repos=self._repos,
+                            options=opts,
+                        ),
+                        on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), opts.chat.max_lookups),
+                        max_iterations=opts.chat.max_steps,
+                        max_tokens=opts.chat.max_tokens,
+                        run_timeout=opts.chat.time_limit.total_seconds(),
+                        db_path=self._settings.conversations_path,
+                        session_ttl=SESSION_TTL,
+                    )
+                    labels: dict[str, str] = {}
+                    max_lines = opts.tools.max_log_lines
+                    step_ids: dict[str, str] = {}  # the provider's id -> ours, unique per answer
+                    produced = False
+                    said = ""  # the start of the answer, for the title
+                    break_before_text = False
+                    usage = None
+                    async with agent.session(cid) as handle:
+                        async with aclosing(agent.stream(message, session=handle)) as events:
+                            async for event in events:
+                                recorder.observe(event)
+                                if isinstance(event, TextDelta):
+                                    if break_before_text and event.text.strip():
+                                        yield {"type": "text", "text": "\n\n"}
+                                        break_before_text = False
+                                    produced = produced or bool(event.text.strip())
+                                    if name_it and len(said) < TITLE_ANSWER_CAP:
+                                        said += event.text
+                                    yield {"type": "text", "text": event.text}
+                                elif isinstance(event, ToolCall):
+                                    # Servers may reuse (or omit) ids from one turn to the next.
+                                    sid = f"s{len(step_ids) + 1}"
+                                    step_ids[event.id] = sid
+                                    labels[sid] = step_label(event.name, event.input, max_lines)
+                                    break_before_text = produced
+                                    yield self._step(sid, labels[sid], "running")
+                                elif isinstance(event, ToolResult):
+                                    sid = step_ids.get(event.id) or f"s{len(step_ids) + 1}"
+                                    label = labels.get(sid) or step_label(event.name, {}, max_lines)
+                                    yield self._step(
+                                        sid, label, "failed" if event.is_error else "done"
+                                    )
+                                elif isinstance(event, RunEnd):
+                                    usage = event.result.usage
+                    if not produced:
+                        recorder.set_outcome("failed", "empty")
+                        yield _error("empty", "The agent didn't answer. Try again.")
+                    else:
+                        yield {
+                            "type": "done",
+                            "usage": {
+                                "input_tokens": usage.input_tokens if usage else 0,
+                                "output_tokens": usage.output_tokens if usage else 0,
+                            },
+                        }
+                        if name_it:
+                            self._title_soon(cid, title, config, message, said, opts, prompts)
+                except AuthError:
+                    await self._db(lambda c: store.mark_key_rejected(c, datetime.now(UTC)))
+                    recorder.set_outcome("failed", "key_rejected")
+                    yield _error("key_rejected", "Your AI provider rejected the API key.")
+                except ProviderError as exc:
+                    detail = scrub_secret(exc.message, config.api_key)
+                    recorder.set_outcome("failed", "provider_error")
+                    yield _error("provider_error", f"The AI provider couldn't answer: {detail}")
+                except RunTimeoutError:
+                    recorder.set_outcome("timeout", "timeout")
+                    yield _error("timeout", "The agent took too long to answer.")
+                except MaxIterationsError:
+                    recorder.set_outcome("failed", "too_many_steps")
+                    yield _error(
+                        "too_many_steps",
+                        "The agent needed too many steps. Try a narrower question.",
+                    )
+                except SessionBusyError:
+                    recorder.set_outcome("failed", "busy")
+                    yield _error("busy", "The agent is already answering.")
                 except Exception:
-                    log.exception("Could not record the end of an answer")
+                    log.exception("The agent hit a problem")
+                    recorder.set_outcome("failed", "error")
+                    yield _error("error", "The agent hit a problem.")
+                finally:
+                    if agent is not None:
+                        with contextlib.suppress(Exception):
+                            await agent.aclose()
+                    try:
+                        await self._db(
+                            lambda c: store.touch_conversation(c, cid, datetime.now(UTC))
+                        )
+                    except Exception:
+                        log.exception("Could not record the end of an answer")
 
     @staticmethod
     def _step(id: str, label: str, status: str) -> dict:

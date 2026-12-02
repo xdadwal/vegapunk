@@ -1,0 +1,213 @@
+"""The record of agent runs: rows, events within their caps, redaction, usage and retention."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from vegapunk.capture.rollup import prune as prune_all
+from vegapunk.db import connect
+from vegapunk.options import Options
+from vegapunk.runs import store
+from vegapunk.runs.store import MAX_EVENTS, RESULT_CAP, TEXT_CAP, RunEvent, RunUsage
+from vegapunk.watch.findings import FindingDraft, upsert_finding
+
+T = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
+SECRET = "sk-abcdefghijklmnopqrstuvwxyz0123"
+
+
+@pytest.fixture
+def conn(db_path):
+    c = connect(db_path)
+    yield c
+    c.close()
+
+
+def ev(kind="tool_call", text="x", name="container_logs", at=T) -> RunEvent:
+    return RunEvent(kind, text, at, name)
+
+
+def events_of(conn, run_id) -> list[dict]:
+    return store.get_run(conn, run_id)["events"]
+
+
+def test_a_run_starts_open_and_finishes_once(conn):
+    rid = store.start_run(conn, "investigation", model="m", subject="web", now=T)
+    run = store.get_run(conn, rid)
+    assert run["finished_at"] is None and run["outcome"] is None
+    assert (run["kind"], run["model"], run["subject"]) == ("investigation", "m", "web")
+    usage = RunUsage(2, 100, 20, 30, 5)
+    assert store.finish_run(conn, rid, outcome="done", usage=usage, now=T + timedelta(seconds=9))
+    # A second end (a stop racing the run's own end) changes nothing.
+    assert not store.finish_run(conn, rid, outcome="failed", error="x", usage=RunUsage(), now=T)
+    run = store.get_run(conn, rid)
+    assert run["outcome"] == "done" and run["error"] is None
+    assert run["finished_at"] == "2026-12-02T09:00:09Z"
+    assert (
+        run["requests"],
+        run["input_tokens"],
+        run["output_tokens"],
+        run["cached_tokens"],
+        run["reasoning_tokens"],
+    ) == (2, 100, 20, 30, 5)
+
+
+def test_an_unknown_kind_is_refused(conn):
+    with pytest.raises(ValueError):
+        store.start_run(conn, "other", model="m", now=T)  # type: ignore[arg-type]
+
+
+def test_event_text_is_redacted_then_cut(conn):
+    rid = store.start_run(conn, "check", model="m", now=T)
+    long = "\n".join(["y" * 99] * 100)  # 10,000 characters in lines of 100
+    store.add_events(
+        conn,
+        rid,
+        [
+            ev("tool_result", f"password={SECRET}\n" + long),
+            ev("notes", f"the key is {SECRET} " + long, name=None),
+            ev("tool_call", f'{{"token": "{SECRET}"}}'),
+        ],
+    )
+    result, notes, call = events_of(conn, rid)
+    assert SECRET not in result["text"] and "[redacted]" in result["text"]
+    assert len(result["text"]) == RESULT_CAP
+    assert SECRET not in notes["text"] and len(notes["text"]) == TEXT_CAP
+    assert SECRET not in call["text"]
+    assert [e["position"] for e in (result, notes, call)] == [0, 1, 2]
+
+
+def test_a_private_key_across_lines_is_redacted(conn):
+    rid = store.start_run(conn, "check", model="m", now=T)
+    key = "-----BEGIN RSA PRIVATE KEY-----\nMIIE\nabc\n-----END RSA PRIVATE KEY-----"
+    store.add_events(conn, rid, [ev("tool_result", f"before\n{key}\nafter")])
+    (only,) = events_of(conn, rid)
+    assert "MIIE" not in only["text"] and "after" in only["text"]
+
+
+def test_the_error_is_redacted(conn):
+    rid = store.start_run(conn, "check", model="m", now=T)
+    store.finish_run(conn, rid, outcome="failed", error=f"bad {SECRET}", usage=RunUsage(), now=T)
+    assert SECRET not in store.get_run(conn, rid)["error"]
+
+
+def test_hundreds_of_tool_calls_keep_200_events_and_count_the_rest(conn):
+    rid = store.start_run(conn, "investigation", model="m", now=T)
+    for batch in range(5):  # 5 batches of 120 events: 600 in all
+        store.add_events(conn, rid, [ev(text=f"{batch}-{i}") for i in range(120)])
+    events = events_of(conn, rid)
+    assert len(events) == MAX_EVENTS + 1
+    assert [e["position"] for e in events] == list(range(MAX_EVENTS + 1))
+    assert events[MAX_EVENTS - 1]["text"] == "1-79"
+    note = events[-1]
+    assert (note["kind"], note["name"]) == ("notes", store.OMITTED)
+    assert note["text"] == "… 400 more events not kept"
+    assert store.get_run(conn, rid)["tool_calls"] == MAX_EVENTS
+
+
+def test_one_event_over_the_cap_is_said_in_the_singular(conn):
+    rid = store.start_run(conn, "check", model="m", now=T)
+    store.add_events(conn, rid, [ev() for _ in range(MAX_EVENTS + 1)])
+    assert events_of(conn, rid)[-1]["text"] == "… 1 more event not kept"
+
+
+def test_list_runs_filters_and_orders_newest_first(conn):
+    finding = upsert_finding(
+        conn, FindingDraft("web", "t", "d", "f", ()), key="k", trigger="watch", now=T
+    )
+    a = store.start_run(conn, "investigation", model="m", finding_id=finding, now=T)
+    b = store.start_run(conn, "check", model="m", now=T + timedelta(minutes=1))
+    c = store.start_run(conn, "proposal", model="m", now=T + timedelta(minutes=2))
+    store.update_run_link(conn, c, finding)
+    store.add_events(conn, a, [ev(), ev("tool_result"), ev()])
+    assert [r["id"] for r in store.list_runs(conn)] == [c, b, a]
+    assert [r["id"] for r in store.list_runs(conn, finding_id=finding)] == [c, a]
+    assert [r["id"] for r in store.list_runs(conn, kind="check")] == [b]
+    assert [r["id"] for r in store.list_runs(conn, limit=1)] == [c]
+    assert store.list_runs(conn, finding_id=finding)[1]["tool_calls"] == 2
+    assert "events" not in store.list_runs(conn)[0]
+    assert store.get_run(conn, 999) is None
+
+
+def test_a_pruned_finding_leaves_its_runs_unlinked(conn):
+    finding = upsert_finding(
+        conn, FindingDraft("web", "t", "d", "f", ()), key="k", trigger="watch", now=T
+    )
+    rid = store.start_run(conn, "investigation", model="m", finding_id=finding, now=T)
+    conn.execute("DELETE FROM findings WHERE id = ?", (finding,))
+    assert store.get_run(conn, rid)["finding_id"] is None
+
+
+def test_usage_totals_by_kind_since_a_time(conn):
+    for at, kind, tokens in [
+        (T - timedelta(days=2), "chat", 1000),
+        (T, "chat", 10),
+        (T + timedelta(hours=1), "chat", 20),
+        (T, "title", 3),
+    ]:
+        rid = store.start_run(conn, kind, model="m", now=at)
+        store.finish_run(conn, rid, outcome="done", usage=RunUsage(1, tokens, 1, 2, 0), now=at)
+    store.start_run(conn, "check", model="m", now=T)  # still running: no usage yet
+    totals = store.usage_totals(conn, T)
+    assert totals["chat"] == {
+        "runs": 2,
+        "requests": 2,
+        "input_tokens": 30,
+        "output_tokens": 2,
+        "cached_tokens": 4,
+        "reasoning_tokens": 0,
+    }
+    assert totals["title"]["input_tokens"] == 3
+    assert totals["check"]["runs"] == 1 and totals["check"]["input_tokens"] == 0
+
+
+def test_runs_still_open_at_startup_end_interrupted(conn):
+    open_run = store.start_run(conn, "fix", model="m", now=T)
+    done = store.start_run(conn, "fix", model="m", now=T)
+    store.finish_run(conn, done, outcome="done", usage=RunUsage(), now=T)
+    assert store.interrupt_all(conn, T + timedelta(hours=1)) == 1
+    run = store.get_run(conn, open_run)
+    assert run["outcome"] == "interrupted" and run["finished_at"]
+    assert store.get_run(conn, done)["outcome"] == "done"
+
+
+def test_the_app_ends_open_runs_at_startup(settings, db_path):
+    from fastapi.testclient import TestClient
+
+    from vegapunk.app import create_app
+
+    c = connect(db_path)
+    rid = store.start_run(c, "chat", model="m", now=T)
+    c.close()
+    with TestClient(create_app(settings)):
+        pass
+    c = connect(db_path)
+    try:
+        assert store.get_run(c, rid)["outcome"] == "interrupted"
+    finally:
+        c.close()
+
+
+def test_retention_prunes_runs_and_their_events(conn):
+    old = store.start_run(conn, "check", model="m", now=T - timedelta(days=15))
+    new = store.start_run(conn, "check", model="m", now=T - timedelta(days=13))
+    store.add_events(conn, old, [ev(), ev()])
+    store.add_events(conn, new, [ev()])
+    prune_all(conn, T)  # the default keeps 14 days
+    assert [r["id"] for r in store.list_runs(conn)] == [new]
+    left = conn.execute("SELECT DISTINCT run_id FROM agent_run_events").fetchall()
+    assert [r[0] for r in left] == [new]
+    prune_all(conn, T, Options.defaults().replace({"capture.run_keep": timedelta(days=1)}))
+    assert store.list_runs(conn) == []
+    assert conn.execute("SELECT count(*) FROM agent_run_events").fetchone()[0] == 0
+
+
+def test_run_keep_is_bounded_to_1_to_90_days():
+    from vegapunk.options.schema import OPTIONS
+
+    (option,) = [o for o in OPTIONS if o.name == "capture.run_keep"]
+    assert option.coerce("1d") == timedelta(days=1)
+    assert option.coerce("90d") == timedelta(days=90)
+    for bad in ("23h", "91d"):
+        with pytest.raises(ValueError):
+            option.coerce(bad)
+    assert "token use" in option.hint

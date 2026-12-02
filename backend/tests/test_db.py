@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 19
+LATEST = 20
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -186,3 +186,18 @@ def test_migration_19_without_ai_settings(tmp_path):
     _at(conn, 18)
     assert migrate(conn) == LATEST
     assert conn.execute("SELECT count(*) FROM agent_prompts").fetchone()[0] == 0
+
+
+def test_migration_20_adds_agent_runs_and_prices_to_an_old_database(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 19)
+    _ai_settings(conn, "")
+    assert migrate(conn) == LATEST
+    names = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"agent_runs", "agent_run_events"} <= names
+    row = conn.execute("SELECT model, price_in, price_out FROM ai_settings").fetchone()
+    assert (row["model"], row["price_in"], row["price_out"]) == ("m", None, None)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO agent_runs (kind, model, started_at) VALUES ('other', 'm', 'x')")
+    indexes = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert {"agent_runs_finding", "agent_runs_kind"} <= indexes

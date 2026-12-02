@@ -11,6 +11,7 @@ from datetime import datetime
 
 from vegapunk.db import transaction
 from vegapunk.options import Options
+from vegapunk.runs import store as runs
 from vegapunk.timefmt import z
 
 BUCKET = 300
@@ -90,6 +91,8 @@ def prune(conn: sqlite3.Connection, now: datetime, options: Options | None = Non
         )
         # A proposal whose finding is gone can never be approved: it goes at once.
         conn.execute("DELETE FROM fixes WHERE finding_id IS NULL AND status = 'proposed'")
+        # A run's events go with it, by ON DELETE CASCADE.
+        runs.prune(conn, now - keep.run_keep)
         conn.execute(
             "DELETE FROM containers WHERE removed_at IS NOT NULL AND removed_at < ?",
             (removed_cutoff,),
