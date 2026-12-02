@@ -22,7 +22,7 @@ function settingsPage(payload: object | (() => object), extra: Parameters<typeof
 const saveButton = () => screen.getByRole('button', { name: 'Save' })
 
 /** Open a tab and give its panel. Only the open tab's panel can be reached. */
-async function openTab(name: 'AI provider' | 'Checks' | 'GitHub' | 'General'): Promise<HTMLElement> {
+async function openTab(name: 'AI provider' | 'Checks' | 'GitHub' | 'General' | 'Limits'): Promise<HTMLElement> {
   await userEvent.click(await screen.findByRole('tab', { name: new RegExp(`^${name}`) }))
   return screen.getByRole('tabpanel', { name: new RegExp(`^${name}`) })
 }
@@ -41,7 +41,13 @@ describe('Settings', () => {
     expect(await screen.findByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByLabelText('Base URL')).toHaveValue('https://api.example.com/v1')
     expect(screen.queryByText('AI is off')).not.toBeInTheDocument()
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['AI provider', 'Checks', 'GitHub', 'General'])
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      'AI provider',
+      'Checks',
+      'GitHub',
+      'General',
+      'Limits',
+    ])
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1) // the other panels are hidden
   })
 
@@ -64,12 +70,12 @@ describe('Settings', () => {
     await userEvent.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveFocus()
-    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{End}')
-    expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Limits' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{Home}{ArrowLeft}')
-    expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Limits' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('falls back to the first tab for a tab it does not have', async () => {

@@ -303,3 +303,25 @@ export type FindingDetail = FindingItem & {
 
 /** The daily check starts at `hour`:`minute` UTC; `minute` is 0 or 30. */
 export type CheckSettings = { enabled: boolean; hour: number; minute?: number; watch_enabled: boolean }
+
+export type OptionValue = number | boolean | string | number[]
+export type LimitOption = {
+  key: string
+  name: string
+  type: 'int' | 'float' | 'bool' | 'duration' | 'str' | 'int_list'
+  value: OptionValue
+  default: OptionValue
+  min: number | null
+  max: number | null
+  unit: string | null
+  hint: string
+  locked_by_env: boolean
+}
+export type LimitGroup = { key: string; title: string; options: LimitOption[] }
+export type LimitsState = {
+  path: string
+  version: string
+  error: string | null
+  warnings: string[]
+  groups: LimitGroup[]
+}
