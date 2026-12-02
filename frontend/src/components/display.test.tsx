@@ -255,10 +255,10 @@ describe('TimeSeriesChart width', () => {
     const one = [SERIES[0]]
     const { container, rerender } = render(<TimeSeriesChart series={one} unit="%" label="CPU" />)
     expect(container.querySelector('svg path[fill-opacity="0.1"]')).not.toBeNull()
-    expect(container.querySelector('.vp-chart-end')?.textContent).toBe('40%') // the last value that exists
+    expect(container.querySelector('.vp-chart-endlabel')?.textContent).toBe('40%') // the last value that exists
     rerender(<TimeSeriesChart series={SERIES} unit="%" label="CPU and memory" />)
     expect(container.querySelector('svg path[fill-opacity="0.1"]')).toBeNull()
-    expect(container.querySelector('.vp-chart-end')).toBeNull()
+    expect(container.querySelector('.vp-chart-endlabel')).toBeNull()
   })
 
   it('draws the area one run at a time, so a gap stays a gap', () => {

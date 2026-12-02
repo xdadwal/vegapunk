@@ -10,8 +10,8 @@ export function DescriptionList({ items, label }: { items: Fact[]; label: string
     <dl className="vp-dl" aria-label={label}>
       {items.map((item) => (
         <div key={item.term} className="vp-dl-row">
-          <dt>{item.term}</dt>
-          <dd className={cx(item.mono && 'vp-mono')}>{item.value ?? '\u2014'}</dd>
+          <dt className="vp-dl-term">{item.term}</dt>
+          <dd className={cx('vp-dl-value', item.mono && 'vp-mono')}>{item.value ?? '\u2014'}</dd>
         </div>
       ))}
     </dl>

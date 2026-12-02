@@ -14,19 +14,19 @@ type Props = {
 export function Pagination({ page, pageSize, total, noun, onPage }: Props) {
   const last = Math.max(0, Math.ceil(total / pageSize) - 1)
   return (
-    <div className="vp-pager">
-      <span className="vp-pager-count" aria-live="polite">
+    <div className="vp-pagination">
+      <span className="vp-pagination-range" aria-live="polite">
         {total} {total === 1 ? `${noun} matches` : `${noun}s match`}
       </span>
       {last > 0 && (
-        <div className="vp-pager-buttons">
-          <Button size="sm" disabled={page <= 0} onClick={() => onPage(page - 1)}>
+        <>
+          <Button size="sm" variant="ghost" disabled={page <= 0} onClick={() => onPage(page - 1)}>
             Previous page
           </Button>
-          <Button size="sm" disabled={page >= last} onClick={() => onPage(page + 1)}>
+          <Button size="sm" variant="ghost" disabled={page >= last} onClick={() => onPage(page + 1)}>
             Next page
           </Button>
-        </div>
+        </>
       )}
     </div>
   )

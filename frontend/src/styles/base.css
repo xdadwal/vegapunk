@@ -87,3 +87,36 @@ body {
 .vp-root .vp-switch-block:has(.vp-switch:disabled) .vp-hint {
   opacity: 0.5;
 }
+
+/* A link drawn as a button keeps the button's own colours and has no underline. */
+a.vp-btn {
+  text-decoration: none;
+}
+
+/* Linked rows (the app's own; the design system links only cards): the name is the link,
+   the whole row is the click target through the link's stretched ::after (.vp-card-link),
+   and buttons inside stay clickable. */
+.vp-service-linked {
+  position: relative;
+  transition: background-color var(--m-out) var(--ease);
+}
+
+.vp-service-linked .vp-btn {
+  position: relative;
+  z-index: 1;
+}
+
+.vp-service-linked:hover .vp-card-link {
+  text-decoration: underline;
+}
+
+.vp-service-linked:focus-within:has(.vp-card-link:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .vp-service-linked:hover {
+    background: color-mix(in oklab, var(--surface-200) 94%, var(--ink));
+  }
+}

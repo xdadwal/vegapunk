@@ -292,7 +292,7 @@ export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateA
             <text
               x={Math.min(xOf(latestAt), LEFT + plotWidth)}
               y={Math.max(TOP + 10, yOf(only.points[latestAt].value as number) - 8)}
-              className="vp-chart-end"
+              className="vp-chart-endlabel"
               textAnchor="end"
               aria-hidden="true"
             >

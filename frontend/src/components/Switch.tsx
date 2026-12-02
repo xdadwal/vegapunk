@@ -26,7 +26,7 @@ export function Switch({ label, checked, onChange, hint, className, id, ...rest 
           type="button"
           role="switch"
           aria-checked={checked}
-          className="vp-switch"
+          className={cx('vp-switch', checked && 'vp-switch-on')}
           onClick={() => onChange(!checked)}
         >
           <span className="vp-switch-thumb" aria-hidden="true" />
