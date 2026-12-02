@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Every tunable limit of Vegapunk and of its agent runs (logpose), and every prompt the agent is given, becomes a setting stored in one TOML file in the data folder, edited on two pages (Settings → Limits, and a new Prompts page) and by hand, with changes picked up live.
+**Goal:** Every tunable limit of Vegapunk and of its agent runs (logpose) becomes a setting stored in one TOML file in the data folder, edited on Settings → Limits and by hand, with changes picked up live. Separately, every prompt the agent is given becomes editable on a new Prompts page and is stored in the database.
 
 **Architecture:** A new package `backend/vegapunk/options/` holds the schema (every option: key, type, default, bounds, unit, group, hint), a TOML reader (stdlib `tomllib`) and a small writer of our own (no new dependency), and `OptionStore`: the one in-memory current set, reloaded when the file changes, keeping the last good values when the file is invalid. Code that used module constants reads the current options instead. Routes in `api/options.py`; pages `pages/SettingsLimits` (a Settings tab) and `pages/Prompts.tsx`.
 
@@ -12,6 +12,7 @@
 
 - The file is the store. The pages read and write it; editing the file by hand is picked up within a few seconds, without a restart. An invalid file keeps the last good values and the pages show the error. No import or export.
 - TOML. Only non-sensitive settings: API keys, the GitHub token and the admin account stay in the database (encrypted); startup-only settings (data folder, static folder, Docker URL, disk path, host root, secure cookies) stay environment variables.
+- Prompts are kept in the database, not the file (owner, 2026-12-02): migration 0019 adds `agent_prompts (key TEXT PRIMARY KEY, text TEXT NOT NULL, updated_at TEXT NOT NULL)`, holding only prompts that differ from their default. The TOML file holds application limits only.
 - Everything in every prompt is editable, including the safety lines, with today's wording as the default and "Reset to default" per task. Code-enforced limits (approval, the executor's one container, evidence checking, redaction, tool and time limits) do not depend on the prompt. The host instructions move from Settings → AI provider to the Prompts page as "About this host", shared by every task.
 
 ## Author's calls (change any)
@@ -19,7 +20,7 @@
 - **File:** `<data dir>/vegapunk.toml`. Only values that differ from the default are written as `key = value`; every other option is written as a commented line `# key = default` with its hint above it, so the file lists everything and a future update can improve untouched defaults. Unknown keys are kept on rewrite and reported as warnings; a value of the wrong type or out of bounds makes the file invalid (last good values stay).
 - **Live reload:** `OptionStore.current()` checks the file's modification time at most every 2 seconds (a `stat`, no thread) and reloads it when it changed.
 - **Environment:** `VEGAPUNK_CAPTURE_INTERVAL` still wins when set; the page shows that option as set by the environment and read-only.
-- **Migration of instructions:** on start, if the file has no `about_host` and `ai_settings.instructions` is not empty, it is written into the file once; afterwards the column is unused (no schema change). `PUT /api/settings/ai` stops taking `instructions`.
+- **Instructions:** migration 0019 copies a non-empty `ai_settings.instructions` into `agent_prompts` as `about_host`; afterwards the column is unused. `PUT /api/settings/ai` stops taking `instructions`.
 - **Limits:** a prompt is at most 20,000 characters; may be empty (the hint warns the task then gets only the data the code adds).
 
 ## The options (key, default, bounds)
@@ -36,7 +37,7 @@ Groups and keys, defaults equal today's constants (verify each against the code;
 - `[capture]` `interval` 15 s (env override), `raw_keep` 24 h, `rollup_keep` 30 d, `restart_keep` 30 d, `investigation_keep` 7 d, `finding_keep` 90 d, `fix_keep` 90 d
 - `[github]` `refresh_every` 6 h, `per_tick` 10
 - `[sign_in]` `session_lifetime` 30 d, `max_failures` 5, `lockout` 15 min
-- `[prompts]` `about_host`, and per task: `chat`, `check`, `check_answer` (phase-2 message), `propose`, `propose_request`, `propose_answer`, `fix`, `fix_request`, `title` — each a multi-line string whose default is today's full static text.
+- Prompts (database, not the file): `about_host`, and per task: `chat`, `check`, `check_answer` (phase-2 message), `propose`, `propose_request`, `propose_answer`, `fix`, `fix_request`, `title` — each a multi-line string whose default is today's full static text.
 
 Durations are written with units in the file (`cooldown = "6h"`, `"30m"`, `"15s"`, `"30d"`); numbers are plain.
 
@@ -52,11 +53,12 @@ Durations are written with units in the file (`cooldown = "6h"`, `"30m"`, `"15s"
 
 ## Review Focus
 
+0. Prompts never end up in the TOML file, and the file never holds a secret.
 1. A hand edit that breaks the file (bad TOML, a string where a number goes, a value out of bounds): the last good values stay in effect, the page shows the error and its line, and saving from the page is refused until the file is fixed or "Use the page's values" overwrites it.
 2. The page and a hand edit at the same time: the page sends the file's modification time it loaded; a save against a changed file is refused with "The file changed since you opened this page. Reload to see it."
-3. A prompt with TOML-hostile text (`'''`, `"""`, backslashes, unicode, a leading newline) round-trips exactly.
+3. A prompt with unusual text (quotes, backslashes, unicode, a leading newline, 20,000 characters) is stored and used exactly; a string option in the file with TOML-hostile text round-trips exactly.
 4. An option set to its bound or beyond (daily cap 0, coverage 1.0, a 1-second time limit) behaves sensibly and doesn't crash a run.
-5. Upgrade: an existing install with host instructions in the database ends up with them in the file once, and nothing is lost.
+5. Upgrade: an existing install's host instructions become the `about_host` prompt, and nothing is lost.
 
 ---
 
@@ -73,12 +75,12 @@ Durations are written with units in the file (`cooldown = "6h"`, `"30m"`, `"15s"
 **Files:** `watch/runner.py`, `watch/rules.py` (`evaluate(conn, now, options, ...)`), `capture/rollup.py`, `capture/scheduler.py` (interval per cycle), `github/refresh.py`, `auth/sessions.py`, the API stale-after computation that uses the capture interval. Tests per module that a changed option changes behaviour.
 - [ ] TDD, commit "Read watch, retention and sign-in limits from the settings file".
 
-### Task 4: Prompts come from the options
-**Files:** `ai/prompt.py` (each builder takes the task's static text from options and appends the dynamic parts exactly as today; `DEFAULT_PROMPTS` holds today's texts, used as the schema defaults), the request/follow-up messages in `investigate.py`, `propose.py`, `execute.py`, `operator.py` (title); `about_host` replaces `config.instructions`; startup migration of `ai_settings.instructions` into the file once; `api/settings.py` drops `instructions`. Tests: with defaults, every built prompt is byte-identical to today's (golden tests captured before the change); an edited prompt is used; empty prompt works; migration once.
+### Task 4: Prompts come from the database
+**Files:** migration `0019_agent_prompts.sql` (table + copy of instructions), `ai/prompts_store.py` (`DEFAULT_PROMPTS`, `PROMPT_KEYS`, `load_prompts(conn) -> Prompts` with defaults filled in, `save_prompts(conn, changes, now)`, reset = delete the row; at most 20,000 characters each), `ai/prompt.py` (each builder takes the task's static text from the loaded prompts and appends the dynamic parts exactly as today; `DEFAULT_PROMPTS` holds today's texts, used as the schema defaults), the request/follow-up messages in `investigate.py`, `propose.py`, `execute.py`, `operator.py` (title); `about_host` replaces `config.instructions`; prompts are read fresh from the database at the start of each run; `api/settings.py` drops `instructions`. Tests: with defaults, every built prompt is byte-identical to today's (golden tests captured before the change); an edited prompt is used; empty prompt works; the migration copies instructions; `tests/test_db.py` LATEST = 19.
 - [ ] TDD, commit "Take the agent's prompts from the settings file".
 
-### Task 5: Options API
-**Files:** `api/options.py`: `GET /api/options` (groups with each option's key, type, value, default, bounds, unit, hint, `locked_by_env`; file path, mtime, error, warnings), `PUT /api/options` `{changes: {key: value}, mtime}` (validates, writes, returns the new state; 409 stale, 422 invalid with per-key messages), `POST /api/options/overwrite` (writes the page's last good values over an invalid file), `POST /api/prompts/preview` `{task, text}` → the full prompt with example data (fixed sample host, finding, container, fix). Admin + header rules as elsewhere. Tests for all.
+### Task 5: Options and prompts API
+**Files:** `api/options.py`: `GET /api/options` (groups with each option's key, type, value, default, bounds, unit, hint, `locked_by_env`; file path, mtime, error, warnings), `PUT /api/options` `{changes: {key: value}, mtime}` (validates, writes, returns the new state; 409 stale, 422 invalid with per-key messages), `POST /api/options/overwrite` (writes the page's last good values over an invalid file). `api/prompts.py`: `GET /api/prompts` (each key: value, default, edited, hint, task), `PUT /api/prompts` `{changes: {key: text | null}}` (null resets to default), `POST /api/prompts/preview` `{task, texts}` → the full prompt with example data (fixed sample host, finding, container, fix). Admin + header rules as elsewhere. Tests for all.
 - [ ] TDD, commit "Add the settings file API".
 
 ### Task 6: Settings → Limits tab
@@ -90,5 +92,5 @@ Durations are written with units in the file (`cooldown = "6h"`, `"30m"`, `"15s"
 - [ ] TDD, commit "Add the Prompts page".
 
 ### Task 8: Docs and checks
-**Files:** `AGENTS.md` (new convention entry "Settings file", update entries whose numbers are now defaults, Settings page tabs, Prompts screen in scope list, `about_host`), `SECURITY.md` (the file holds no secrets; prompts are editable, code limits are not), `docs/install.md` (the file, hand edits, env override), `README.md` (one line), `CHANGELOG.md`.
+**Files:** `AGENTS.md` (new convention entry "Settings file", update entries whose numbers are now defaults, Settings page tabs, Prompts screen in scope list, `about_host`), `SECURITY.md` (the file holds no secrets; prompts are editable and stored in the database, code limits are not), `docs/install.md` (the file, hand edits, env override), `README.md` (one line), `CHANGELOG.md`.
 - [ ] `make check` and `sh scripts/smoke.sh` pass; commit "Document the settings file".
