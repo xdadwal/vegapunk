@@ -166,6 +166,7 @@ The file holds no secrets: the API key, the GitHub token and the admin account s
 
 Everything Vegapunk keeps is in one Docker volume, mounted at `/data` in the container:
 
+- `vegapunk.toml`: the settings file: the limits and rules from Settings > Limits. You can edit it by hand. It holds no secrets (the agent's prompts are not in it).
 - `vegapunk.db`: the admin account, settings, captured history and findings.
 - `conversations.db`: the agent conversations (created the first time you use the chat).
 - `secret.key`: the key that encrypts the saved AI provider API key.

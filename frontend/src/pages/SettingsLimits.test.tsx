@@ -15,6 +15,7 @@ const option = (over: object) => ({
   unit: null,
   hint: 'What it does.',
   locked_by_env: false,
+  env: null,
   ...over,
 })
 
@@ -63,6 +64,7 @@ function state(over: object = {}) {
             unit: 'seconds',
             hint: 'How often.',
             locked_by_env: true,
+            env: 'VEGAPUNK_CAPTURE_INTERVAL',
           }),
         ],
       },
@@ -99,7 +101,7 @@ describe('Settings limits', () => {
     expect(screen.getByLabelText('Steps')).toHaveValue('1, 2')
     expect(screen.getByRole('switch', { name: 'Watch on' })).toBeChecked()
     expect(screen.getByLabelText('Interval (seconds)')).toBeDisabled()
-    expect(screen.getByText('Set by an environment variable.')).toBeVisible()
+    expect(screen.getByText('How often. Set by VEGAPUNK_CAPTURE_INTERVAL; change it there.')).toBeVisible()
   })
 
   it('sends only changed keys with the version, then reloads', async () => {
@@ -194,6 +196,11 @@ describe('Settings limits', () => {
     )
     expect(await screen.findByText('settings.toml: line 3 is not valid.')).toBeVisible()
     expect(screen.getByText('Unknown key z.')).toBeVisible()
+    expect(
+      screen.getByText(
+        'Vegapunk is using the values below: the last good ones, or the defaults if the file was already broken when it started. "Use these values" replaces the file with them.',
+      ),
+    ).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Use these values' }))
     await screen.findByText('Investigations')
     expect(sent('POST /options/overwrite')).toHaveLength(1)

@@ -62,6 +62,7 @@ def test_get_options_shape(api):
         "unit",
         "hint",
         "locked_by_env",
+        "env",
     }
     d = some_option(body, "duration")
     assert isinstance(d["value"], str) and d["value"][-1] in "smhd"
@@ -115,6 +116,13 @@ def test_env_locked_refused(settings, monkeypatch):
         body = client.get("/api/options").json()
         locked = [o for g in body["groups"] for o in g["options"] if o["locked_by_env"]]
         assert locked
+        assert locked[0]["env"] == "VEGAPUNK_CAPTURE_INTERVAL"
+        assert all(
+            o["env"] is None
+            for g in body["groups"]
+            for o in g["options"]
+            if not o["locked_by_env"] and o["key"] != "capture.interval"
+        )
         r = client.put(
             "/api/options", json={"changes": {locked[0]["key"]: "1h"}, "version": body["version"]}
         )

@@ -188,7 +188,8 @@ OPTIONS: tuple[Option, ...] = (
     _int("checks", "max_tokens", 4096, *TOKENS, "tokens",
         "Most tokens the provider may write in one reply in a check or investigation."),
     _int("checks", "max_findings", 5, 1, 20, "findings",
-        "Most findings one check may raise; the rest are dropped."),
+        "Most findings one check may raise; the rest are dropped. The Checks prompt asks for "
+        "at most 5; edit it on the Prompts page to match."),
     _int("checks", "min_evidence_line", 12, 1, 200, "characters",
         "Shortest log line, after its timestamp, kept as evidence. Shorter lines say too "
         "little."),
@@ -217,8 +218,8 @@ OPTIONS: tuple[Option, ...] = (
     _dur("rules", "sustain", _m(10), _m(1), _d(1),
         "How long CPU or memory must stay high before it raises a finding."),
     Option("coverage", "rules", "float", 0.8,
-        "Share of the expected samples (0.1 to 1) that must be present before high use or a"
-        " disk trend is trusted.",
+        "Share of the expected samples (0.1 to 1) that must be present before sustained high"
+        " CPU or memory use is trusted.",
         0.1, 1.0, "share"),
     _int("rules", "disk_high_percent", 90, 1, 100, "percent",
         "Storage used, in percent, that raises a finding."),

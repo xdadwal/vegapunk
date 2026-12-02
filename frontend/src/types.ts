@@ -315,6 +315,7 @@ export type LimitOption = {
   unit: string | null
   hint: string
   locked_by_env: boolean
+  env: string | null
 }
 export type LimitGroup = { key: string; title: string; options: LimitOption[] }
 export type LimitsState = {

@@ -68,7 +68,7 @@ def read(path: Path, options: tuple[Option, ...] = OPTIONS) -> Parsed:
     if len(raw) > MAX_BYTES:
         raise InvalidFile("The settings file is larger than 1 MB.")
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise InvalidFile("The settings file isn't valid UTF-8 text.") from None
     try:

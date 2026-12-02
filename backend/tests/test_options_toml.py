@@ -187,6 +187,12 @@ def test_not_utf8(tmp_path):
         read(path)
 
 
+def test_a_byte_order_mark_is_accepted(tmp_path):
+    path = tmp_path / "vegapunk.toml"
+    path.write_bytes(b"\xef\xbb\xbf[investigations]\ndaily_cap = 7\n")
+    assert read(path).values["investigations.daily_cap"] == 7
+
+
 def test_too_large(tmp_path):
     path = tmp_path / "vegapunk.toml"
     path.write_text("# " + "x" * 1_100_000)

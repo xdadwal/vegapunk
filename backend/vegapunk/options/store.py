@@ -124,6 +124,7 @@ class OptionStore:
                 st = os.stat(self.path)
             except FileNotFoundError:
                 write(self.path, {})
+                log.info("vegapunk.toml was missing; wrote one with the defaults.")
                 st = os.stat(self.path)
             seen = (st.st_mtime_ns, st.st_size, st.st_ino)
             self._mtime = st.st_mtime_ns

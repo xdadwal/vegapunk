@@ -46,7 +46,7 @@ function parse(option: LimitOption, draft: Draft): { value: OptionValue } | { er
 }
 
 function hintOf(option: LimitOption): string {
-  if (option.locked_by_env) return 'Set by an environment variable.'
+  if (option.locked_by_env) return `${option.hint} Set by ${option.env ?? 'an environment variable'}; change it there.`
   return `${option.hint} Default: ${String(toDraft(option.default))}${option.unit && option.type !== 'bool' ? ` ${option.unit}` : ''}.`
 }
 
@@ -207,7 +207,8 @@ export function LimitsSection({ ref, onDirty }: Props) {
             </Button>
           }
         >
-          The file can't be read, so the values below are the defaults.
+          Vegapunk is using the values below: the last good ones, or the defaults if the file was already broken when it
+          started. &quot;Use these values&quot; replaces the file with them.
         </Alert>
       )}
       {state.warnings.length > 0 && (

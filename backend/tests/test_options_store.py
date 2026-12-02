@@ -57,6 +57,19 @@ def test_creates_the_file_with_every_default_commented(path, clock):
     assert (cooldown["value"], cooldown["type"], cooldown["unit"]) == (21600, "duration", "seconds")
 
 
+def test_a_missing_file_is_rewritten_and_logged_once(path, clock, caplog):
+    store = make(path, clock)
+    path.unlink()
+    with caplog.at_level("INFO", logger="vegapunk.options.store"):
+        clock.now += 10
+        store.status()
+        clock.now += 10
+        store.status()
+    msgs = [r.getMessage() for r in caplog.records]
+    assert msgs.count("vegapunk.toml was missing; wrote one with the defaults.") == 1
+    assert path.exists()
+
+
 def test_reads_an_existing_file(path, clock):
     path.write_text('[investigations]\ndaily_cap = 0\ncooldown = "1h"\n')
     o = make(path, clock).current()
