@@ -259,22 +259,6 @@ def test_disk_high_percent_comes_from_the_options(conn):
     assert s.summary == "Storage at 85% used."
 
 
-def test_the_disk_trend_limits_come_from_the_options(conn):
-    t = int(NOW.timestamp())
-    # 50% to 60% over three hours: 3.3 points an hour, full in about 12 h.
-    for i in range(7):
-        conn.execute(
-            "INSERT INTO host_metrics (res, ts, disk_used, disk_total) VALUES (300, ?, ?, 600)",
-            (t - 3 * 3600 + 1800 * i, 300 + 10 * i),
-        )
-    conn.commit()
-    assert [s.key for s in evaluate(conn, NOW)] == ["disk_filling:host"]
-    assert evaluate(conn, NOW, options=opts(rules__disk_horizon=timedelta(hours=6))) == []
-    assert evaluate(conn, NOW, options=opts(rules__disk_min_slope=5.0)) == []
-    assert evaluate(conn, NOW, options=opts(rules__disk_min_history=timedelta(hours=4))) == []
-    assert evaluate(conn, NOW, options=opts(rules__disk_trend_window=timedelta(hours=1))) == []
-
-
 def test_clean_exit_codes_come_from_the_options(conn):
     container(conn, state="exited", code=1, marker="2026-01-01T11:50:00Z")
     assert [s.key for s in evaluate(conn, NOW)] == ["container_down:web"]

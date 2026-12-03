@@ -226,16 +226,6 @@ describe('Settings limits', () => {
               unit: 'share',
               hint: 'Share present.',
             }),
-            option({
-              key: 'rules.disk_min_r2',
-              name: 'disk_min_r2',
-              type: 'float',
-              value: 0.8,
-              default: 0.8,
-              min: 0,
-              max: 1,
-              unit: 'R²',
-            }),
             option({ key: 'rules.restart_count', name: 'restart_count', value: 3, default: 3 }),
           ],
         },
@@ -251,7 +241,6 @@ describe('Settings limits', () => {
     expect(coverage).toHaveAttribute('max', '1')
     expect(coverage).toHaveAttribute('step', '0.05')
     expect(coverage).toHaveAccessibleDescription('Share present. Default: 0.8 share.')
-    expect(screen.getByRole('slider', { name: 'disk_min_r2' })).toHaveAttribute('min', '0')
     expect(screen.getByRole('spinbutton', { name: 'restart_count' })).toHaveValue(3)
     fireEvent.change(high, { target: { value: '75' } })
     fireEvent.change(coverage, { target: { value: '0.95' } })

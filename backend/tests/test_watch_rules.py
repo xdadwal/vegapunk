@@ -368,51 +368,9 @@ def clear(conn):
     conn.commit()
 
 
-def test_disk_trend_crossing_in_14_hours_fires(conn):
-    trend(conn, 40.0, 3.0)  # 58% now, 42 points left at 3 a hour
-    (s,) = evaluate(conn, NOW)
-    assert s.key == "disk_filling:host"
-    assert s.summary == "Storage at 58% used, rising 3.0 points an hour; full in about 14 h."
-
-
-def test_disk_trend_horizon_both_sides(conn):
-    trend(conn, 50.0, 2.0)  # 62% now, 19 h to go
-    assert keys(conn) == {"disk_filling:host"}
-    clear(conn)
-    trend(conn, 30.0, 2.0)  # 42% now, 29 h to go
-    assert keys(conn) == set()
-
-
-def test_disk_trend_needs_two_hours_of_samples(conn):
-    trend(conn, 60.0, 10.0, hours=1.5)  # steep, but only 1.5 h of history
-    assert keys(conn) == set()
-    conn.execute("DELETE FROM host_metrics")
-    conn.commit()
-    trend(conn, 60.0, 10.0, hours=2.0)
-    assert keys(conn) == {"disk_filling:host"}
-
-
-def test_disk_slope_threshold_both_sides(conn):
-    trend(conn, 86.9, 0.49)  # 89.84% now, full in about 20.6 h, but under 0.5 an hour
-    assert keys(conn) == set()
-    clear(conn)
-    trend(conn, 86.9, 0.5)  # 89.9% now, full in about 20 h
-    assert keys(conn) == {"disk_filling:host"}
-
-
-def test_disk_noisy_flat_line_does_not_fire(conn):
-    trend(conn, 70.0, 0.0, noise=[0, 6, -6, 3, -3, 8, -8, 1])
-    assert keys(conn) == set()
-
-
-def test_disk_noisy_but_rising_line_has_low_r2(conn):
-    # slope ~0.6/h but swamped by noise: R2 under 0.8
-    trend(conn, 70.0, 0.6, noise=[0, 9, -9, 4, -4, 7, -7, 2, -2, 8, -8, 5])
-    assert keys(conn) == set()
-
-
-def test_disk_falling_line_does_not_fire(conn):
-    trend(conn, 80.0, -2.0)
+def test_a_rising_disk_below_the_threshold_raises_nothing(conn):
+    # 50% to 80% over 6 h, a steady 5 points an hour: storage warns only at its threshold.
+    trend(conn, 50.0, 5.0)
     assert keys(conn) == set()
 
 

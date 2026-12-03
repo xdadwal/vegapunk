@@ -20,7 +20,7 @@ type Draft = string | boolean
 const DURATION = /^[0-9]+[smhd]?$/
 
 /** Shares from 0 to 1, moved in steps of 0.05. */
-const RATIOS = new Set(['rules.coverage', 'rules.disk_min_r2'])
+const RATIOS = new Set(['rules.coverage'])
 
 /** How an option is shown as a slider, or null to keep it a field. */
 function sliderOf(option: LimitOption): { min: number; max: number; step: number; unit: string } | null {
