@@ -17,7 +17,7 @@ MAX_EVIDENCE_TEXT = 300
 
 _COLUMNS = (
     "id, key, subject, title, diagnosis, suggested_fix, status, trigger, "
-    "first_seen_at, last_seen_at, resolved_at, reviewed_at, agent_state"
+    "first_seen_at, last_seen_at, resolved_at, reviewed_at, agent_state, review_reason"
 )
 
 
@@ -297,14 +297,18 @@ def _unseen_args(text: str) -> tuple[str, ...]:
     return (*LOOKED, text, *LOOKED)
 
 
-def review(conn: sqlite3.Connection, finding_id: int, now: datetime) -> bool:
-    """Mark an open finding reviewed. False if there is no such open finding."""
+def review(
+    conn: sqlite3.Connection, finding_id: int, now: datetime, reason: str | None = None
+) -> bool:
+    """Mark an open finding reviewed, with the administrator's reason if given (already
+    clean). False if there is no such open finding."""
     with transaction(conn):
         conn.execute(_CLOSE_FIXES.format(where="id = ?"), (FIX_CLOSED_REVIEWED, z(now), finding_id))
         cur = conn.execute(
-            "UPDATE findings SET status = 'reviewed', reviewed_at = ?, " + _UNSEEN + " "
-            "WHERE id = ? AND status = 'open'",
-            (z(now), *_unseen_args(REVIEWED_UNSEEN), finding_id),
+            "UPDATE findings SET status = 'reviewed', reviewed_at = ?, review_reason = ?, "
+            + _UNSEEN
+            + " WHERE id = ? AND status = 'open'",
+            (z(now), reason, *_unseen_args(REVIEWED_UNSEEN), finding_id),
         )
     return cur.rowcount > 0
 

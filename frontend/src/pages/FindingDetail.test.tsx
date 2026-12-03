@@ -120,6 +120,39 @@ describe('Finding detail', () => {
     expect(sent('POST /findings/f1/review')).toHaveLength(1)
   })
 
+  it('sends the optional reason with Mark as reviewed, and the field has a hint', async () => {
+    const { sent } = page({
+      'GET /findings/f1': { body: findingDetail() },
+      'POST /findings/f1/review': { status: 204 },
+    })
+    renderApp('/findings/f1')
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Why? (optional)')
+    expect(field).toHaveAccessibleDescription(/The agent reads it in later runs about this container/)
+    await user.type(field, 'nightly backup job')
+    await user.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
+    await screen.findByText('Reviewed')
+    expect(sent('POST /findings/f1/review')).toEqual([{ reason: 'nightly backup job' }])
+  })
+
+  it('sends no body when the reason is empty', async () => {
+    const { sent } = page({
+      'GET /findings/f1': { body: findingDetail() },
+      'POST /findings/f1/review': { status: 204 },
+    })
+    renderApp('/findings/f1')
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Mark as reviewed' }))
+    await screen.findByText('Reviewed')
+    expect(sent('POST /findings/f1/review')).toEqual([undefined])
+  })
+
+  it('shows the saved reason of a reviewed finding, with no field', async () => {
+    page({ 'GET /findings/f1': { body: findingDetail({ status: 'reviewed', review_reason: 'nightly backup job' }) } })
+    renderApp('/findings/f1')
+    expect(await screen.findByText('Your reason: nightly backup job')).toBeVisible()
+    expect(screen.queryByLabelText('Why? (optional)')).not.toBeInTheDocument()
+  })
+
   it('shows an alert and keeps the button when marking fails', async () => {
     page({
       'GET /findings/f1': { body: findingDetail() },

@@ -22,6 +22,7 @@ DOCKER_TARGET = "Docker"  # the target of a `docker` fix: Docker itself, not one
 HOST_TARGET = "Host"  # the target of a `host` fix: the host itself
 
 MAX_SUMMARY = 400
+MAX_REASON = 200
 MAX_PROMPT = 4_000
 MAX_REPORT = 1_200
 MAX_TITLE = 120
@@ -34,8 +35,21 @@ _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
     "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
     "verification, verified_at, approved_by, rollback_container, new_container_id, "
-    "rollback_policy"
+    "rollback_policy, reject_reason"
 )
+
+
+def clean_reason(text: str | None) -> str | None:
+    """The administrator's reason for a decision: one printable line of at most MAX_REASON
+    characters, or None for none. Raises ValueError."""
+    reason = (text or "").strip()
+    if not reason:
+        return None
+    if len(reason) > MAX_REASON:
+        raise ValueError(f"A reason can be up to {MAX_REASON} characters.")
+    if not reason.isprintable():
+        raise ValueError("A reason must be one line, with no control characters.")
+    return reason
 
 
 @dataclass(frozen=True)
@@ -147,17 +161,19 @@ def decide(
     status: Literal["approved", "rejected"],
     now: datetime,
     approved_by: ApprovedBy | None = None,
+    reason: str | None = None,
 ) -> bool:
     """True only for the caller that moved the fix out of proposed. `approved_by` (who
-    approved it) is recorded with an approval."""
+    approved it) is recorded with an approval, `reason` (already clean) with a rejection."""
     if approved_by is not None and approved_by not in APPROVERS:
         raise ValueError(f"Unknown approver: {approved_by!r}")
     by = approved_by if status == "approved" else None
+    why = reason if status == "rejected" else None
     with transaction(conn):
         cur = conn.execute(
-            "UPDATE fixes SET status = ?, decided_at = ?, approved_by = COALESCE(?, approved_by) "
-            "WHERE id = ? AND status = 'proposed'",
-            (status, z(now), by, fix_id),
+            "UPDATE fixes SET status = ?, decided_at = ?, approved_by = COALESCE(?, approved_by), "
+            "reject_reason = ? WHERE id = ? AND status = 'proposed'",
+            (status, z(now), by, why, fix_id),
         )
         return cur.rowcount == 1
 

@@ -9,6 +9,7 @@ import { ActionApproval } from './ActionApproval'
 import { Alert } from './Alert'
 import { Button } from './Button'
 import { ConfirmDialog } from './ConfirmDialog'
+import { Input } from './Input'
 import { LogView } from './LogView'
 import type { LogLine } from './LogView'
 import { StatusBadge } from './StatusBadge'
@@ -182,6 +183,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const [failure, setFailure] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null)
   const [asking, setAsking] = useState(false)
+  const [why, setWhy] = useState('')
   const [kept, setKept] = useState<'rollback' | 'discard' | null>(null)
 
   // A fix this page saw under way that has now ended is announced, wherever the reader is.
@@ -274,6 +276,15 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           this one.
         </Alert>
       )}
+      {proposed && (
+        <Input
+          label="Why? (optional)"
+          hint="Sent with Not now. The agent reads it in later runs about this container, so it doesn't propose the same thing again."
+          value={why}
+          maxLength={200}
+          onChange={(e) => setWhy(e.target.value)}
+        />
+      )}
       <ActionApproval
         state={state}
         title={question(fix)}
@@ -289,7 +300,13 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
             : undefined
         }
         onApprove={asks ? () => void run('approve', `${base}/approve`, { method: 'POST' }) : undefined}
-        onDismiss={() => void run('reject', `${base}/reject`, { method: 'POST' })}
+        onDismiss={() =>
+          void run(
+            'reject',
+            `${base}/reject`,
+            why.trim() ? { method: 'POST', body: { reason: why.trim() } } : { method: 'POST' },
+          )
+        }
         result={fix.kind === 'container' ? <>Applied the fix to {name(fix)}.</> : <>Applied the fix to {where}.</>}
         resultDetail={
           <>
@@ -316,6 +333,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
       >
         {fix.summary}
       </ActionApproval>
+      {fix.status === 'rejected' && fix.reject_reason && <p className="page-note">Your reason: {fix.reject_reason}</p>}
       {approvedBy && !proposed && <p className="page-note">{approvedBy}</p>}
       <Verified fix={fix} />
       {fix.prompt_edited && <p className="page-note">Edited by you</p>}

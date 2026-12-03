@@ -479,4 +479,36 @@ describe('FixPanel', () => {
     show(fixFixture({ repeats: null }))
     expect(screen.queryByText(/Same as an earlier fix/)).not.toBeInTheDocument()
   })
+
+  it('has an optional Why? field with a hint, sent with Not now', async () => {
+    const { sent } = stubApi({ 'POST /fixes/7/reject': { status: 204 } })
+    const onChange = show(fixFixture())
+    const user = userEvent.setup()
+    const field = screen.getByLabelText('Why? (optional)')
+    expect(field).toHaveAccessibleDescription(/The agent reads it in later runs about this container/)
+    await user.type(field, 'nightly backup job')
+    await user.click(screen.getByRole('button', { name: 'Not now' }))
+    expect(sent('POST /fixes/7/reject')).toEqual([{ reason: 'nightly backup job' }])
+    expect(onChange).toHaveBeenCalled()
+  })
+
+  it('sends no body when Why? is left empty', async () => {
+    const { sent } = stubApi({ 'POST /fixes/7/reject': { status: 204 } })
+    show(fixFixture())
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Not now' }))
+    expect(sent('POST /fixes/7/reject')).toEqual([undefined])
+  })
+
+  it('limits the reason to 200 characters', () => {
+    stubApi({})
+    show(fixFixture())
+    expect(screen.getByLabelText('Why? (optional)')).toHaveAttribute('maxlength', '200')
+  })
+
+  it('shows a saved reason on a rejected fix', () => {
+    stubApi({})
+    show(fixFixture({ status: 'rejected', can_approve: false, reject_reason: 'nightly backup job' }))
+    expect(screen.getByText('Your reason: nightly backup job')).toBeVisible()
+    expect(screen.queryByLabelText('Why? (optional)')).not.toBeInTheDocument()
+  })
 })

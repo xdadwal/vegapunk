@@ -21,6 +21,7 @@ from vegapunk.ai.prompt import _markers, _one_line, _text, retry_evidence_sectio
 from vegapunk.ai.redact import REDACTED, redact
 from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.fixes.permissions import approvability, load_level
+from vegapunk.fixes.store import MAX_REASON
 from vegapunk.timefmt import z
 
 WINDOW = timedelta(days=30)
@@ -37,7 +38,6 @@ NOTES_CAP = 1_200
 NOTES_MIN = 100
 FINDING_CAP = 3_000
 TOOL_CAP = 8_000
-REASON_CAP = 200
 HOST_SUBJECT = "host"
 
 BAD_ENDS = ("failed", "stopped")
@@ -154,6 +154,13 @@ def _verification(value: str | None) -> str:
     }.get(value or "", "")
 
 
+def _reason(value) -> str:
+    """The administrator's reason, as `, reason: "…"`: their own words, one line, cut to
+    MAX_REASON even when stored badly by hand."""
+    text = _line(value, MAX_REASON) if value else ""
+    return f', reason: "{text}"' if text else ""
+
+
 def _facts(row, steps) -> list[str]:
     """Outcome, approver, verification, rollback and the end date of a fix, in order."""
     out = [row["status"]]
@@ -185,7 +192,7 @@ def container_section(
     exclude = -1 if exclude_finding_id is None else exclude_finding_id
     where = "subject = ? AND last_seen_at >= ? AND id != ?"
     findings = conn.execute(
-        "SELECT id, key, trigger, status, first_seen_at, resolved_at, reviewed_at "
+        "SELECT id, key, trigger, status, first_seen_at, resolved_at, reviewed_at, review_reason "
         f"FROM findings WHERE {where} ORDER BY first_seen_at DESC, id DESC LIMIT ?",
         (name, since, exclude, CONTAINER_FINDINGS),
     ).fetchall()
@@ -195,7 +202,7 @@ def container_section(
     fixes_where = "f.subject = ? AND x.created_at >= ? AND f.id != ? AND x.finding_id IS NOT NULL"
     fixes = conn.execute(
         "SELECT x.id, x.kind, x.status, x.approved_by, x.verification, x.rollback_container, "
-        "x.created_at, x.decided_at, x.finished_at FROM fixes x "
+        "x.created_at, x.decided_at, x.finished_at, x.reject_reason FROM fixes x "
         f"JOIN findings f ON f.id = x.finding_id WHERE {fixes_where} "
         "ORDER BY x.id DESC LIMIT ?",
         (name, since, exclude, CONTAINER_FIXES),
@@ -210,12 +217,15 @@ def container_section(
         text = f"- Finding: {_rule(f)}, {f['status']}, first seen {_day(f['first_seen_at'])}"
         if closed:
             text += f", {f['status']} {_day(closed)}"
+        text += _reason(f["review_reason"])
         items.append(text)
     for x in fixes:
         steps = _steps(conn, x["id"])
         action = _actions(steps)
         label = f"{x['kind']} {action}".strip() if action else x["kind"]
-        items.append(f"- Fix: {label}, " + ", ".join(_facts(x, steps)))
+        items.append(
+            f"- Fix: {label}, " + ", ".join(_facts(x, steps)) + _reason(x["reject_reason"])
+        )
     cut = (total_findings - len(findings)) + (total_fixes - len(fixes))
     return Section("Container history", CONTAINER_CAP, tuple(items), "", cut)
 
@@ -229,6 +239,8 @@ def _fix_item(conn: sqlite3.Connection, x) -> str:
         report = str(x["report"] or "")
         if report.startswith("Closed:"):
             head += f"\n  {_line(report, REPORT_CAP)}"
+        else:
+            head += _reason(x["reject_reason"])
         return head
     if not detailed:
         return head
@@ -270,7 +282,7 @@ def finding_fixes_section(
     where = "finding_id = ? AND id != ?"
     rows = conn.execute(
         "SELECT id, kind, summary, status, report, approved_by, verification, "
-        "rollback_container, created_at, decided_at, finished_at FROM fixes "
+        "rollback_container, created_at, decided_at, finished_at, reject_reason FROM fixes "
         f"WHERE {where} ORDER BY id DESC LIMIT ?",
         (finding_id, exclude, FINDING_FIXES),
     ).fetchall()
@@ -341,9 +353,11 @@ def history_json(
             "first_seen": _day(f["first_seen_at"]),
             "resolved": _day(f["resolved_at"]) if f["resolved_at"] else None,
             "reviewed": _day(f["reviewed_at"]) if f["reviewed_at"] else None,
+            "reason": clean(f["review_reason"], MAX_REASON),
         }
         for f in conn.execute(
-            "SELECT id, key, trigger, status, title, first_seen_at, resolved_at, reviewed_at "
+            "SELECT id, key, trigger, status, title, first_seen_at, resolved_at, reviewed_at, "
+            "review_reason "
             "FROM findings WHERE subject = ? AND last_seen_at >= ? "
             "ORDER BY first_seen_at DESC, id DESC LIMIT 20",
             (name, since),
@@ -352,9 +366,9 @@ def history_json(
     fixes = []
     for x in conn.execute(
         "SELECT x.id, x.kind, x.summary, x.status, x.report, x.approved_by, x.verification, "
-        "x.rollback_container, x.created_at, x.decided_at, x.finished_at FROM fixes x "
-        "JOIN findings f ON f.id = x.finding_id WHERE f.subject = ? AND x.created_at >= ? "
-        "ORDER BY x.id DESC LIMIT 20",
+        "x.rollback_container, x.created_at, x.decided_at, x.finished_at, x.reject_reason "
+        "FROM fixes x JOIN findings f ON f.id = x.finding_id "
+        "WHERE f.subject = ? AND x.created_at >= ? ORDER BY x.id DESC LIMIT 20",
         (name, since),
     ):
         steps = _steps(conn, x["id"])
@@ -368,6 +382,7 @@ def history_json(
                 "rolled_back": _rolled_back(steps),
                 "date": _day(x["finished_at"] or x["decided_at"] or x["created_at"]),
                 "report": clean(x["report"], REPORT_CAP),
+                "reason": clean(x["reject_reason"], MAX_REASON),
             }
         )
     out: dict = {"container": name, "findings": findings, "fixes": fixes, "cut": 0}

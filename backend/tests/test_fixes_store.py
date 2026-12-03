@@ -428,3 +428,23 @@ def test_a_cleanup_is_compared_by_what_it_cleaned(conn):
         ),
     )
     assert store.repeats(conn, again)["fix_id"] == first
+
+
+def test_decide_records_a_reason_only_for_a_rejection(conn):
+    a = propose(conn, finding(conn, key="a"))
+    assert store.decide(conn, a, "rejected", NOW, reason="backup job")
+    assert store.get(conn, a)["reject_reason"] == "backup job"
+    b = propose(conn, finding(conn, key="b"))
+    assert store.decide(conn, b, "approved", NOW, reason="ignored")
+    assert store.get(conn, b)["reject_reason"] is None
+
+
+@pytest.mark.parametrize("text", ["x" * 201, "a\nb", "a\x07b"])
+def test_clean_reason_refuses(text):
+    with pytest.raises(ValueError):
+        store.clean_reason(text)
+
+
+def test_clean_reason_trims_and_empty_is_none():
+    assert store.clean_reason("  why  ") == "why"
+    assert store.clean_reason("   ") is None and store.clean_reason(None) is None

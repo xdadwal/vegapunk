@@ -7,6 +7,7 @@ import { useAuth } from '../auth/auth-context'
 import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
+import { Input } from '../components/Input'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { FixPanel } from '../components/FixPanel'
@@ -50,13 +51,17 @@ export default function FindingDetail() {
   }, [proposing])
   const [reviewed, setReviewed] = useState<string | null>(null)
   const [marking, setMarking] = useState(false)
+  const [why, setWhy] = useState('')
   const [failure, setFailure] = useState<string | null>(null)
 
   async function markReviewed() {
     setMarking(true)
     setFailure(null)
     try {
-      await request(`/findings/${encodeURIComponent(id)}/review`, { method: 'POST' })
+      await request(
+        `/findings/${encodeURIComponent(id)}/review`,
+        why.trim() ? { method: 'POST', body: { reason: why.trim() } } : { method: 'POST' },
+      )
       setReviewed(id)
     } catch (e) {
       setFailure(e instanceof ApiError ? e.detail : "Couldn't reach the server.")
@@ -177,8 +182,18 @@ export default function FindingDetail() {
       {status === 'resolved' && data.resolved_at && (
         <p className="page-note">This stopped on its own at {formatClockSafe(data.resolved_at)}.</p>
       )}
+      {status === 'reviewed' && data.review_reason && <p className="page-note">Your reason: {data.review_reason}</p>}
       {failure && <Alert tone="danger" title={failure} />}
       {data.conversation_id && <p className="page-note">You&apos;ve already asked the agent about this finding.</p>}
+      {status === 'open' && (
+        <Input
+          label="Why? (optional)"
+          hint="Sent with Mark as reviewed. The agent reads it in later runs about this container, so it doesn't raise the same thing again."
+          value={why}
+          maxLength={200}
+          onChange={(e) => setWhy(e.target.value)}
+        />
+      )}
       <div className="finding-actions">
         {data.conversation_id ? (
           <Link className="vp-btn vp-btn-secondary" to={`/agent?c=${encodeURIComponent(data.conversation_id)}`}>

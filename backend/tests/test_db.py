@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 24
+LATEST = 25
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -336,3 +336,15 @@ def test_migration_24_rejects_host_fixes_proposed_before_they_could_run(tmp_path
     assert rows[host]["decided_at"].endswith("Z")
     assert rows[container]["status"] == "proposed"
     assert (rows[old]["report"], rows[old]["decided_at"]) == ("r", "d")
+
+
+def test_migration_25_adds_the_two_reasons_and_keeps_existing_rows(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 24)
+    finding = _finding(conn)
+    fix = _fix(conn, finding, "rejected", "d")
+    assert migrate(conn) == LATEST
+    assert (
+        conn.execute("SELECT reject_reason FROM fixes WHERE id = ?", (fix,)).fetchone()[0] is None
+    )
+    assert conn.execute("SELECT review_reason FROM findings").fetchone()[0] is None
