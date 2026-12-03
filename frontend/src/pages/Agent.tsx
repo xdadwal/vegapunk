@@ -1,4 +1,4 @@
-import { Bot, History, MessageSquarePlus, Send, Square } from 'lucide-react'
+import { Bot, History, Plus, RefreshCw, Send, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
@@ -19,6 +19,7 @@ import type { Msg } from '../chatState'
 import { formatClock } from '../format'
 import type {
   AgentRun,
+  AgentSettings,
   AiSettings,
   ChatEvent,
   ContainerDetail,
@@ -26,10 +27,13 @@ import type {
   FindingDetail,
   Host,
 } from '../types'
+import { levelLabel } from '../permissions'
 import { usePolling } from '../usePolling'
 import './agent.css'
 import './overview.css'
 
+/** Questions offered while a conversation is empty, as the prototype does. */
+const STARTERS = ['Is anything wrong right now?', 'Which containers restarted today?', 'Anything new in the last hour?']
 const MAX_MESSAGE = 4_000
 // The server gives the agent the finding itself, so the question need not repeat it.
 const STARTER = "What's going on here, and what should I check first?"
@@ -109,6 +113,8 @@ export default function Agent() {
   const containerParam = params.get('container')
   const hostParam = params.get('host')
   const settings = usePolling<AiSettings>('/settings/ai', { intervalMs: 30_000 })
+  const agentSettings = usePolling<AgentSettings>('/settings/agent', { intervalMs: 60_000 })
+  const level = agentSettings.data?.permission_level
 
   const [messages, setMessages] = useState<Msg[]>([])
   const [draft, setDraft] = useState('')
@@ -573,7 +579,13 @@ export default function Agent() {
   const header = (
     <PageHeader
       title="Agent"
-      description="Reads this host's containers, logs and metrics and answers questions · times in UTC"
+      description={[
+        "Reads this host's containers, logs and metrics and answers questions",
+        level && `fixes only within the agent permission level, ${levelLabel(level)}`,
+        'the agent gives times in UTC',
+      ]
+        .filter(Boolean)
+        .join(' · ')}
       actions={
         <div className="agent-actions">
           <Link className="vp-btn vp-btn-quiet" to="/agent/history">
@@ -581,7 +593,7 @@ export default function Agent() {
             History
           </Link>
           <Button onClick={newConversation}>
-            <Icon icon={MessageSquarePlus} />
+            <Icon icon={Plus} />
             New conversation
           </Button>
         </div>
@@ -619,39 +631,54 @@ export default function Agent() {
     )
   }
 
+  // General questions only for a general conversation: not about a finding, container or host,
+  // which brings its own question and is still being looked up while its parameter is set.
+  const general = about === null && !aboutParam && !containerParam && !hostParam
+  const starters = general && messages.length === 0 && !loadingHistory && !streaming && !blocked
   const composer = (
-    <div className="vp-composer">
-      <Textarea
-        label="Message the agent"
-        labelHidden
-        rows={1}
-        submitOnEnter
-        value={draft}
-        disabled={blocked}
-        hint="Enter sends. Shift+Enter adds a line."
-        error={draftError ?? undefined}
-        onChange={(e) => {
-          setDraft(e.target.value)
-          setDraftError(null)
-        }}
-        onSubmit={(text) => void send(text)}
-      />
-      {streaming ? (
-        <Button onClick={() => stop()}>
-          <Icon icon={Square} />
-          Stop
-        </Button>
-      ) : (
-        <Button variant="primary" disabled={blocked} onClick={() => void send(draft)}>
-          <Icon icon={Send} />
-          Send
-        </Button>
+    <div className="agent-composer">
+      {starters && (
+        <div className="agent-starters" role="group" aria-label="Questions to start with">
+          {STARTERS.map((q) => (
+            <Button key={q} size="sm" variant="ghost" onClick={() => void send(q)}>
+              {q}
+            </Button>
+          ))}
+        </div>
       )}
+      <div className="vp-composer">
+        <Textarea
+          label="Message the agent"
+          labelHidden
+          rows={1}
+          submitOnEnter
+          value={draft}
+          disabled={blocked}
+          hint="Enter sends. Shift+Enter adds a line."
+          error={draftError ?? undefined}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            setDraftError(null)
+          }}
+          onSubmit={(text) => void send(text)}
+        />
+        {streaming ? (
+          <Button onClick={() => stop()}>
+            <Icon icon={Square} />
+            Stop
+          </Button>
+        ) : (
+          <Button variant="primary" disabled={blocked} onClick={() => void send(draft)}>
+            <Icon icon={Send} />
+            Send
+          </Button>
+        )}
+      </div>
     </div>
   )
 
   return (
-    <div className="page-stack">
+    <div className="page-stack agent-page">
       {header}
       <p className="page-note">The agent only reads. It can't start, stop or change anything.</p>
       {rejected && (
@@ -669,7 +696,12 @@ export default function Agent() {
         <EmptyState
           kind="error"
           title="Couldn't load this conversation"
-          action={<Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}
+          action={
+            <Button onClick={() => setAttempt((n) => n + 1)}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {here.detail} The conversation is still saved.
         </EmptyState>
@@ -714,7 +746,7 @@ export default function Agent() {
             <Skeleton variant="text" lines={4} label="Loading the conversation" />
           ) : messages.length === 0 ? (
             <EmptyState title="Ask about this host" icon={Bot} compact>
-              For example: “Is anything wrong right now?” or “Why is a container restarting?”
+              Its containers, their logs and metrics, and what the agent has found.
             </EmptyState>
           ) : (
             messages.map((m, i) => (

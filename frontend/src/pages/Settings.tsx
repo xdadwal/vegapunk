@@ -1,13 +1,16 @@
+import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { Icon } from '../components/Icon'
 import { AiProviderForm } from '../components/AiProviderForm'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
+import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import type { SectionHandle } from '../components/section'
 import { Select } from '../components/Select'
@@ -17,6 +20,7 @@ import { Tabs } from '../components/Tabs'
 import { UsageSummary } from '../components/UsageSummary'
 import { useDisplay } from '../display-context'
 import { formatClock, halfHours, zoneLabel, errorText } from '../format'
+import { LEVELS, levelLabel } from '../permissions'
 import type { AgentSettings, AiSettings, CheckSettings, PermissionLevel } from '../types'
 import { usePolling } from '../usePolling'
 import './overview.css'
@@ -138,37 +142,19 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
         label="Investigation"
         checked={watch}
         onChange={setWatch}
-        hint="When a restart loop, a memory kill, sustained high CPU or memory, or filling storage is noticed, the agent investigates it and reports a finding. At most 20 requests to your AI provider a day, and one every 6 hours for the same container or the host."
+        hint="When a container crashes, stops being healthy, keeps restarting or is killed for memory, or CPU, memory or storage stays high, the agent investigates and fills in the finding. By default at most 20 investigations a day, and one every 6 hours for the same container or the host (Limits tab). Off, findings are still raised, without a diagnosis."
       />
       <Select
         label="Agent permission level"
         options={LEVELS.map((l) => ({ value: l.value, label: l.label }))}
         value={level}
         onChange={(e) => setLevel(e.target.value as PermissionLevel)}
-        hint={LEVELS.find((l) => l.value === level)?.hint}
+        hint={`${levelLabel(level)}: ${LEVELS.find((l) => l.value === level)?.hint ?? ''}`}
       />
       {failure && <Alert tone="danger" title={failure} />}
     </div>
   )
 }
-
-const LEVELS: { value: PermissionLevel; label: string; hint: string }[] = [
-  {
-    value: 'observe_only',
-    label: 'Observe only',
-    hint: 'The agent reads and reports. It can propose fixes, but none can be approved.',
-  },
-  {
-    value: 'ask_first',
-    label: 'Ask first',
-    hint: 'The agent proposes fixes and nothing changes until you approve each one.',
-  },
-  {
-    value: 'auto_fix',
-    label: 'Auto-fix',
-    hint: 'A fix that only starts or restarts a container runs on its own, and its tool refuses anything else. Stopping, updating and cleaning up always ask.',
-  },
-]
 
 /** Every IANA zone the browser knows, with UTC first. */
 function knownZones(): string[] {
@@ -182,6 +168,7 @@ function GeneralSection({ ref, onDirty }: SectionProps) {
   const saved = settings?.timezone ?? ''
   const [choice, setChoice] = useState<string | null>(null) // null until something is picked
   const [failure, setFailure] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
   const chosen = choice ?? saved
   const host = settings?.host_timezone ?? null
 
@@ -201,17 +188,31 @@ function GeneralSection({ ref, onDirty }: SectionProps) {
   }
   function reset() {
     setChoice(null)
+    setSearch('')
     setFailure(null)
   }
   useImperativeHandle(ref, () => ({ save, reset }))
 
-  const zones = knownZones()
+  // About 400 zones: the search narrows the list, which always keeps the host's and the chosen one.
+  const needle = search.trim().toLowerCase().replace(/\s+/g, '_')
+  const all = knownZones()
+  const zones = all.filter((z) => !needle || z.toLowerCase().includes(needle))
   const options = [
     { value: '', label: host ? `The host's time zone (${host})` : "The host's time zone (not known, so UTC)" },
     ...[...new Set(chosen ? [chosen, ...zones] : zones)].map((z) => ({ value: z, label: z })),
   ]
   return (
     <div className="profile-form">
+      <Input
+        label="Find a time zone"
+        type="search"
+        autoComplete="off"
+        spellCheck={false}
+        value={search}
+        disabled={!settings}
+        onChange={(e) => setSearch(e.target.value)}
+        hint={`Type part of a city or region, such as Kolkata or New York, to shorten the list below: ${zones.length} of ${all.length} shown.`}
+      />
       <Select
         label="Time zone"
         options={options}
@@ -253,7 +254,12 @@ export default function Settings() {
         <EmptyState
           kind="error"
           title="Couldn't load settings"
-          action={<Button onClick={() => void reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(error?.detail, 'Your saved settings are not affected.')}
         </EmptyState>

@@ -18,10 +18,12 @@
   gap: var(--space-2);
 }
 
-/* Above the row's stretched title link, so it can be clicked and focused on its own. */
-.finding-row-chat {
-  position: relative;
-  z-index: 1;
+/* A finding's status, with where the agent is under it. */
+.finding-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
 }
 
 .fix-panel {
@@ -31,7 +33,7 @@
   margin-top: var(--space-3);
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius-md);
 }
 
 .fix-top,

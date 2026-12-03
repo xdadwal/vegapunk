@@ -265,7 +265,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         state={state}
         title={question(fix)}
         reason={fix.approval_reason ?? 'Vegapunk asks before every fix.'}
-        actionLabel="Apply fix"
+        actionLabel={`Apply fix to ${where}`}
         runningLabel="Applying…"
         approveDisabled={busy !== null || !fix.can_approve || unsaved}
         dismissDisabled={busy !== null}
@@ -349,7 +349,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           <ConfirmDialog
             open={asking}
             title={`Stop the fix on ${where}?`}
-            confirmLabel="Stop the fix"
+            confirmLabel={`Stop the fix on ${where}`}
             tone="danger"
             busy={busy !== null}
             onCancel={() => setAsking(false)}
@@ -408,7 +408,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           <ConfirmDialog
             open={kept === 'discard'}
             title={`Remove the kept copy of ${fix.target_name}?`}
-            confirmLabel="Remove the kept copy"
+            confirmLabel={`Remove the kept copy of ${fix.target_name}`}
             tone="danger"
             busy={busy !== null}
             onCancel={() => setKept(null)}

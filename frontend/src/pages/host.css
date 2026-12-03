@@ -38,19 +38,6 @@
 
 .host-bar {
   height: var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--line);
-  overflow: hidden;
-}
-
-.host-bar-fill {
-  height: 100%;
-  border-radius: var(--radius-sm);
-  background: var(--chart-1);
-}
-
-.host-bar-high .host-bar-fill {
-  background: var(--danger);
 }
 
 .host-table-wrap {

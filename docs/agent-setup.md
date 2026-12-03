@@ -1,0 +1,63 @@
+# Setting up Vegapunk with a coding agent
+
+This page is written for a coding agent (Claude Code, Codex, Cursor and others) asked to install Vegapunk for someone. A person can follow it too. For working on Vegapunk's code instead, see [development.md](development.md).
+
+## The prompt
+
+Paste this into your coding agent, in an empty folder or in a clone of this repository:
+
+```text
+Set up Vegapunk (https://github.com/xdadwal/vegapunk) on this machine. If this folder is not
+already a clone of it, clone it here first. Then follow docs/agent-setup.md in the repository
+exactly: run its checks, start Vegapunk with scripts/setup.sh, and tell me the address and the
+setup token it prints. Ask me before changing compose.yaml, and don't ask me for an AI API key:
+I'll enter that in the browser.
+```
+
+## For the agent: the steps
+
+Work from the repository's root folder. Run the commands yourself; ask the person only where this page says to.
+
+1. **Check the machine.**
+   - `docker compose version` must work, and `docker info` must succeed. If Docker is missing or not running, stop and tell the person: installing Docker is theirs to do (Docker Engine on Linux, Docker Desktop on macOS or Windows).
+   - `uname -s` tells you the platform. On macOS or Windows (Docker Desktop), Vegapunk sees Docker's Linux VM, not the computer itself. Say so once, in your summary.
+2. **Choose the port.** Vegapunk listens on 8000 by default. If something else is already on it, use another with `VEGAPUNK_PORT=<port>`, for example 8080.
+3. **Start it.**
+
+   ```sh
+   sh scripts/setup.sh                      # or: VEGAPUNK_PORT=8080 sh scripts/setup.sh
+   ```
+
+   The script checks Docker, saves `DOCKER_GID` in `.env` on Linux, builds the image (a few minutes the first time), starts the container `vegapunk`, waits until it is healthy, and prints the address, the version, and the **setup token** if no admin account exists yet. It is safe to run again: that rebuilds from this folder and keeps the data.
+4. **Hand over.** Tell the person:
+   - the address (`http://localhost:<port>`, or the machine's name or IP from another computer);
+   - the setup token, exactly as printed; it is needed once, to create the admin account, and changes if Vegapunk restarts before then;
+   - that they create the admin account (password of at least 10 characters) and then add an AI provider in the browser. Any OpenAI-compatible server works (OpenAI, OpenRouter, Ollama at `http://host.docker.internal:11434/v1`, Docker Model Runner at `http://model-runner.docker.internal/engines/v1`), or they can skip it: monitoring works without one.
+
+## Rules for the agent
+
+- **Don't handle the API key or the password.** Never ask for them, put them in a file, a command or an environment variable. The person enters both in the browser, where the key is stored encrypted.
+- **Don't change the security settings on your own.** `compose.yaml` runs Vegapunk as root, privileged, with `pid: host`, so an approved host fix can run commands on the host, and it mounts the Docker socket and the host's `/proc`, `/sys` and `/` read-only. Explain this in one or two sentences, with a link to [host-fixes.md](host-fixes.md) and [SECURITY.md](../SECURITY.md). If the person wants less access, the documented options are:
+  - no host fixes: remove `privileged: true` and `pid: host` ([host-fixes.md](host-fixes.md#turning-it-off));
+  - no host detail: remove the three `/host` mounts and `VEGAPUNK_HOST_ROOT` ([install.md](install.md#how-vegapunk-reads-your-host));
+  - no Docker changes at all: the [socket proxy](socket-proxy.md).
+
+  Make such a change only when they ask, then run `sh scripts/setup.sh` again.
+- **Don't touch another Vegapunk.** If a container named `vegapunk` is already running from another folder, stop and ask: Compose would replace it.
+- **Don't delete data.** Never run `docker compose down -v` or remove the `vegapunk-data` volume unless the person asks for exactly that; it holds the account, settings and history.
+- **Don't commit or push** anything to the repository.
+
+## If something goes wrong
+
+Read `docker compose logs --tail 60 vegapunk` first; most problems say what is wrong there.
+
+| What you see | What to do |
+|---|---|
+| `port is already allocated` | Run again with another port: `VEGAPUNK_PORT=8080 sh scripts/setup.sh`. |
+| The page says "Vegapunk can't read the Docker socket" | On Linux, check `.env` has `DOCKER_GID` equal to `stat -c %g /var/run/docker.sock`, then run the script again. |
+| "Can't use the data directory" in the logs | The `vegapunk-data` volume isn't writable; see [install.md](install.md#cant-use-the-data-directory). |
+| Not healthy after 3 minutes | The script prints the last log lines; look for the first error. A failed build usually means no network for Python or npm packages, or GitHub (the agent library is fetched from GitHub). |
+| Setup token not shown | `docker logs vegapunk 2>&1 \| grep "Setup token"`. If the account already exists, there is no token: sign in. |
+| Forgot the password | `docker exec -it vegapunk python -m vegapunk reset-password` (interactive: the person types it). |
+
+The full [install guide](install.md) covers configuration, backups, upgrading and uninstalling.

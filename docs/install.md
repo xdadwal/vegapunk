@@ -36,7 +36,13 @@ git clone https://github.com/xdadwal/vegapunk.git
 cd vegapunk
 ```
 
-Then build and start it. The command differs between Linux and Docker Desktop.
+Then build and start it. The easiest way is the setup script, which does the steps below for you (including `DOCKER_GID` on Linux), waits until Vegapunk is healthy, and prints the address and the setup token:
+
+```sh
+sh scripts/setup.sh
+```
+
+A coding agent can do this for you: see [agent-setup.md](agent-setup.md). To run the steps by hand instead, the command differs between Linux and Docker Desktop.
 
 **On Linux,** the container reaches the Docker socket through the group that owns it (usually `docker`), and that group's id differs from machine to machine. Pass it in with `DOCKER_GID`:
 
@@ -97,7 +103,7 @@ Some base URLs:
 ## How Vegapunk reads your host
 
 - **Docker access.** Vegapunk reads container state and usage through the Docker socket. The socket gives this container control of Docker, whatever the mount flags say, so treat Vegapunk as having that power. Vegapunk reads from it in one small module (`backend/vegapunk/host/docker.py`) that only has read operations; the only changes are the start, stop or restart of a container that you approve in a fix (`backend/vegapunk/host/actions.py`). To take that power away from Vegapunk's container, put the optional [read-only socket proxy](socket-proxy.md) in front of Docker; fixes then fail.
-- **`DOCKER_GID`.** The container runs as a non-root user and reaches the socket through the group that owns it. If the page says "Vegapunk can't read the Docker socket", set `DOCKER_GID` as shown in [Install](#install).
+- **`DOCKER_GID`.** With the shipped `compose.yaml` the container runs as root (for [host fixes](host-fixes.md)) and can use the socket whatever its group. Without `user: "0"` it runs as the image's own non-root user and reaches the socket through the group that owns it; if the page then says "Vegapunk can't read the Docker socket", set `DOCKER_GID` as shown in [Install](#install).
 - **What is measured.** CPU, memory and uptime come from the container's own `/proc`, which on Linux already reports the whole host. The Host screen's detail (load, each CPU core, swap, every filesystem, disk and network rates, temperatures) comes from three read-only mounts of the host in `compose.yaml`: `/proc`, `/sys` and `/`. Remove them and `VEGAPUNK_HOST_ROOT` to do without it; [SECURITY.md](../SECURITY.md#the-host-mounts) says what they expose. A filesystem mounted on the host after Vegapunk started is seen after Vegapunk restarts. Storage is the disk Docker keeps its data on; to measure another disk, mount a folder on it read-only and set `VEGAPUNK_DISK_PATH` to that path. On Docker Desktop these numbers describe Docker's VM, not your computer (see [Troubleshooting](#docker-desktop-shows-the-wrong-memory-storage-or-host-name)).
 - **How often.** Every 15 seconds; set `VEGAPUNK_CAPTURE_INTERVAL` (seconds) to change it. Detail is kept for a day and 5-minute averages for 30 days.
 - **Logs are not collected.** Vegapunk does not capture or keep container logs. The agent reads them live from Docker when it needs them. A finding keeps the redacted lines it cites as evidence. A chat keeps the redacted lines the agent read, as part of the conversation, until you delete it.

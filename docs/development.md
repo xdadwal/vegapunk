@@ -65,6 +65,7 @@ frontend/             TypeScript, React, Vite (npm, oxlint, Vitest)
     auth/             the signed-in admin and sign-in state
     styles/           tokens.css (design tokens), components.css, base.css
 docs/                 install guide, known issues, socket proxy, releasing, plans
+scripts/setup.sh      installs or updates the Compose install and waits until it is healthy
 scripts/smoke.sh      builds the image and checks it starts healthy
 ```
 
@@ -122,13 +123,13 @@ The root `Makefile` is a set of shortcuts for the commands on this page; it runs
 | `make build` | `npm run build` (type-check and build into `frontend/dist`) |
 | `make check` | exactly the commands of CI's backend and frontend jobs, in order |
 | `make smoke` | `sh scripts/smoke.sh` (needs Docker) |
-| `make up` | `docker compose up -d --build`: the whole app on port 8000 |
+| `make up` | `sh scripts/setup.sh`: the whole app on port 8000 (or `VEGAPUNK_PORT`), waits until healthy, prints the setup token |
 | `make down` | `docker compose down`: stops and removes the container; the data volume is kept |
 | `make clean` | removes `frontend/dist`, coverage reports and tool caches; not the data directory or installed dependencies |
 
 `make check` takes a few minutes, mostly the backend tests. It does not run the Docker job; run `make smoke` for that. `make up` and `make down` use the same Compose project as an install from this folder, so they act on that install: `down` stops it (without deleting its data).
 
-`make up`, `make down` and `make smoke` have not been run through the Makefile (not verified); they call `docker compose` and `scripts/smoke.sh` directly, and the smoke script itself has been run.
+`make up`, `make down` and `make smoke` have not been run through the Makefile (not verified); they call `scripts/setup.sh`, `docker compose` and `scripts/smoke.sh` directly. `scripts/setup.sh` has been run on Docker Desktop for macOS against an install whose account existed (2026-12-03); its Linux `DOCKER_GID` step and the first-run setup token path are not verified.
 
 ## Tests, lint and build
 

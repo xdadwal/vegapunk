@@ -76,6 +76,8 @@ describe('App shell', () => {
     await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveFocus()
     await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('link', { name: 'Prompts' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('button', { name: 'Sign out' })).toHaveFocus()
     await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('link', { name: 'Profile' })).toHaveFocus() // wraps round
@@ -103,12 +105,43 @@ describe('App shell', () => {
     expect(menu).toHaveFocus()
   })
 
-  it('has Settings in the account menu, between Profile and Sign out', async () => {
+  it('collapses the sidebar to icons, keeping the names for screen readers, and remembers it', async () => {
+    window.localStorage.removeItem('vegapunk.sidebar')
+    signedIn()
+    const first = renderApp('/')
+    const user = userEvent.setup()
+    const toggle = await screen.findByRole('button', { name: 'Collapse sidebar' })
+    expect(toggle).not.toHaveAttribute('aria-pressed')
+    expect(screen.getByRole('link', { name: 'Containers' })).not.toHaveAttribute('title')
+    await user.click(toggle)
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    expect(document.querySelector('.vp-shell')).toHaveClass('shell-collapsed')
+    expect(screen.getByRole('link', { name: 'Containers' })).toHaveAttribute('title', 'Containers')
+    expect(window.localStorage.getItem('vegapunk.sidebar')).toBe('collapsed')
+    first.unmount()
+
+    signedIn()
+    renderApp('/')
+    const again = await screen.findByRole('button', { name: 'Expand sidebar' })
+    expect(document.querySelector('.vp-shell')).toHaveClass('shell-collapsed')
+    await userEvent.click(again)
+    expect(document.querySelector('.vp-shell')).not.toHaveClass('shell-collapsed')
+    expect(window.localStorage.getItem('vegapunk.sidebar')).toBe('expanded')
+  })
+
+  it('shows the version beside the account menu', async () => {
+    signedIn()
+    renderApp('/')
+    const nav = await screen.findByRole('navigation', { name: 'Main' })
+    expect(within(nav).getByText(/^v\d+\.\d+\.\d+$/)).toHaveClass('vp-mono')
+  })
+
+  it('has Settings and Prompts in the account menu, between Profile and Sign out', async () => {
     signedIn()
     renderApp('/')
     await userEvent.click(await screen.findByRole('button', { name: /admin/ }))
     const items = within(screen.getByRole('list', { name: 'Account' })).getAllByRole('listitem')
-    expect(items.map((i) => i.textContent)).toEqual(['Profile', 'Settings', 'Sign out'])
+    expect(items.map((i) => i.textContent)).toEqual(['Profile', 'Settings', 'Prompts', 'Sign out'])
   })
 
   it('opens the account menu by default on Settings and marks it', async () => {

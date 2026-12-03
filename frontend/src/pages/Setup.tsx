@@ -6,6 +6,7 @@ import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
+import { SetupSteps } from './setupSteps'
 import './auth.css'
 
 const USERNAME = /^[a-z0-9_-]{1,32}$/
@@ -58,6 +59,7 @@ export default function Setup() {
             Create the admin account for this server. You can change these details later in Profile.
           </p>
         </div>
+        <SetupSteps at={0} />
         <form className="vp-card auth-form" onSubmit={submit} noValidate>
           {failure && (
             <Alert
