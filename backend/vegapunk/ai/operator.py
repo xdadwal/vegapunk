@@ -101,12 +101,14 @@ def build_agent(
     session_ttl: timedelta | None,
     tool_timeout: float | None = None,
     title: bool = False,
+    context: Any | None = None,
 ) -> Agent:
     """An agent for the saved provider, with tracing off and every limit stated.
 
     Shared by chat and by checks, so both reach the provider the same way. `session_ttl`
     None leaves it out (a check keeps no session). `tool_timeout` None leaves logpose's own
-    limit in place.
+    limit in place. `context` (the options' `context` group) sets how much input logpose
+    keeps; None leaves logpose's own defaults (a title, one short request).
     """
     kwargs: dict[str, Any] = {
         "model": config.model,
@@ -126,6 +128,14 @@ def build_agent(
         kwargs["session_ttl"] = session_ttl
     if tool_timeout is not None:
         kwargs["tool_timeout"] = tool_timeout
+    if context is not None:
+        kwargs |= {
+            "context_window": context.window,
+            "context_budget": context.budget,
+            "compaction_threshold": context.compact_at,
+            "compaction_target": context.compact_to,
+            "pointer_min_chars": context.pointer_min_chars,
+        }
     # Thinking and effort: only the shapes measured for this server and model.
     fields = getattr(config, "title_fields" if title else "fields", None)
     if fields:
@@ -713,6 +723,7 @@ class Operator:
                         run_timeout=opts.chat.time_limit.total_seconds(),
                         db_path=self._settings.conversations_path,
                         session_ttl=SESSION_TTL,
+                        context=opts.context,
                     )
                     labels: dict[str, str] = {}
                     max_lines = opts.tools.max_log_lines

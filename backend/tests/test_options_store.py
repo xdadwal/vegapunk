@@ -467,3 +467,39 @@ def test_an_edit_that_keeps_the_mtime_is_still_stale(path, clock):
     assert path.stat().st_mtime_ns == st.st_mtime_ns
     with pytest.raises(StaleFile):
         store.save({"chat.max_steps": 4}, opened)
+
+
+def test_compact_to_must_be_below_compact_at(path, clock):
+    store = make(path, clock)
+    with pytest.raises(InvalidOptions) as e:
+        store.save({"context.compact_to": 0.9}, store.status()["version"])
+    assert set(e.value.errors) == {"context.compact_at", "context.compact_to"}
+    assert store.current() == Options.defaults()
+
+
+def test_window_must_leave_room_for_max_tokens(path, clock):
+    store = make(path, clock)
+    with pytest.raises(InvalidOptions) as e:
+        store.save({"context.window": 16384}, store.status()["version"])
+    assert set(e.value.errors) == {"context.window"}
+    # Lowering max_tokens in the same save makes room.
+    store.save(
+        {
+            "context.window": 16384,
+            "chat.max_tokens": 4096,
+            "checks.max_tokens": 4096,
+            "fixes.max_tokens": 4096,
+        },
+        store.status()["version"],
+    )
+    assert store.current().context.window == 16384
+
+
+def test_a_file_breaking_the_context_rule_keeps_the_last_good_values(path, clock):
+    store = make(path, clock)
+    store.current()
+    hand_edit(path, "[context]\ncompact_at = 0.5\ncompact_to = 0.6\n")
+    clock.now += 3
+    assert store.current() == Options.defaults()
+    error = store.status()["error"]
+    assert "Line 3: context.compact_to" in error and "Summarize to must be below" in error

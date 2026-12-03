@@ -92,6 +92,46 @@ def test_build_agent_sends_the_fields_only_when_there_are_some():
     assert calls[2]["extra_body"] == {"x": 1}
 
 
+CONTEXT_KW = (
+    "context_window",
+    "context_budget",
+    "compaction_threshold",
+    "compaction_target",
+    "pointer_min_chars",
+)
+
+
+def test_build_agent_passes_the_context_options():
+    from vegapunk.options import Options
+
+    calls = []
+
+    def make(**kwargs):
+        calls.append(kwargs)
+
+    common = dict(
+        config=AiConfig(URL, "m", "", None),
+        system="s",
+        tools=[],
+        on_tool_call=lambda call: None,
+        max_iterations=1,
+        max_tokens=10,
+        run_timeout=1,
+        db_path="x.db",
+        session_ttl=None,
+    )
+    build_agent(make, context=Options.defaults().context, **common)
+    build_agent(make, **common)
+    assert {k: calls[0][k] for k in CONTEXT_KW} == {
+        "context_window": 128000,
+        "context_budget": 64000,
+        "compaction_threshold": 0.85,
+        "compaction_target": 0.6,
+        "pointer_min_chars": 1000,
+    }
+    assert not set(CONTEXT_KW) & set(calls[1])
+
+
 def test_fields_do_not_change_config_equality():
     assert AiConfig(URL, "m", "", "k", fields={"a": 1}) == AiConfig(URL, "m", "", "k")
 

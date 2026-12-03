@@ -178,6 +178,7 @@ class InvestigationAgentFactory:
             run_timeout=checks.time_limit.total_seconds(),
             db_path=db_path,
             session_ttl=None,
+            context=self.options.context,
         )
 
 

@@ -56,6 +56,60 @@ def test_durations_have_no_unit():
     assert [o.name for o in OPTIONS if o.type == "duration" and o.unit is not None] == []
 
 
+CONTEXT = {
+    "context.window": 128000,
+    "context.budget": 64000,
+    "context.compact_at": 0.85,
+    "context.compact_to": 0.6,
+    "context.pointer_min_chars": 1000,
+}
+
+
+def test_the_context_options_have_their_defaults():
+    assert {o.name: o.default for o in OPTIONS if o.group == "context"} == CONTEXT
+    assert GROUPS.index("context") == GROUPS.index("tools") + 1
+    assert len(OPTIONS) == 37
+
+
+def test_logpose_options_are_marked():
+    marked = {}
+    for g in ("chat", "checks", "fixes"):
+        marked |= {
+            f"{g}.max_steps": "max_iterations",
+            f"{g}.max_tokens": "max_tokens",
+            f"{g}.time_limit": "run_timeout",
+        }
+    marked |= {
+        "fixes.tool_time_limit": "tool_timeout",
+        "context.window": "context_window",
+        "context.budget": "context_budget",
+        "context.compact_at": "compaction_threshold",
+        "context.compact_to": "compaction_target",
+        "context.pointer_min_chars": "pointer_min_chars",
+    }
+    assert {o.name: o.logpose for o in OPTIONS if o.logpose} == marked
+
+
+def test_check_together():
+    from vegapunk.options.schema import check_together
+
+    ok = Options.defaults().as_dict()
+    assert check_together(ok) == {}
+    bad = ok | {"context.compact_to": 0.85}
+    message = "Summarize to must be below summarize at."
+    assert check_together(bad) == {"context.compact_at": message, "context.compact_to": message}
+    tight = ok | {"context.window": 16384 + 2047}
+    assert check_together(tight) == {
+        "context.window": "Must be at least 2048 tokens above the largest max_tokens (16384)."
+    }
+    assert (
+        check_together(
+            tight | {"chat.max_tokens": 4096, "checks.max_tokens": 4096, "fixes.max_tokens": 4096}
+        )
+        == {}
+    )
+
+
 def test_the_capture_interval_default_matches_the_environment_default():
     # Every limit is read from the options now, and EXPECTED pins its default; only the
     # environment variable's own default (checked at startup) is kept apart.

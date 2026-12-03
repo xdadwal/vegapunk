@@ -64,6 +64,7 @@ def _payload(store: OptionStore) -> dict:
                 "hint": o["hint"],
                 "locked_by_env": o["locked"],
                 "env": o["env"],
+                "logpose": o["logpose"],
             }
         )
     return {

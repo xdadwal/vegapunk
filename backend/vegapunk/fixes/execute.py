@@ -581,6 +581,7 @@ class Executor:
             db_path=db_path,
             session_ttl=None,
             tool_timeout=tool_timeout,
+            context=opts.context,
         )
 
     def _before_update(self, fix_id: int, kept: str, policy: dict | None) -> None:

@@ -56,6 +56,8 @@ class Option:
     max: Any = None
     unit: str | None = None
     env: str | None = None
+    # The logpose Agent argument this option is passed as, or None (Vegapunk reads it itself).
+    logpose: str | None = None
 
     @property
     def name(self) -> str:
@@ -188,39 +190,42 @@ OPTIONS: tuple[Option, ...] = (
     # Chat: one answer in Agent chat.
     _int("chat", "max_steps", 30, 1, 50, "steps",
         "Model turns the agent may take for one chat answer. More lets it dig deeper; each "
-        "turn is a request to the provider."),
+        "turn is a request to the provider.", logpose="max_iterations"),
     _int("chat", "max_lookups", 50, 1, 100, "lookups",
         "Tool calls (container status, logs, metrics, GitHub) the agent may make for one "
         "chat answer."),
     _dur("chat", "time_limit", _m(5), _s(10), _h(1),
-        "How long one chat answer may run before it is stopped."),
+        "How long one chat answer may run before it is stopped.", logpose="run_timeout"),
     _int("chat", "max_tokens", 16384, *TOKENS, "tokens",
-        "Most tokens the provider may write in one reply in chat."),
+        "Most tokens the provider may write in one reply in chat.", logpose="max_tokens"),
     # Checks: the daily check and each investigation.
     _int("checks", "max_steps", 30, 1, 50, "steps",
         "Model turns a check or investigation may take in each of its two phases (looking, "
-        "then answering)."),
+        "then answering).", logpose="max_iterations"),
     _int("checks", "max_lookups", 50, 1, 100, "lookups",
         "Tool calls a check or investigation may make."),
     _dur("checks", "time_limit", _m(15), _s(10), _h(1),
-        "How long a check or investigation may run, both phases together."),
+        "How long a check or investigation may run, both phases together.",
+        logpose="run_timeout"),
     _int("checks", "max_tokens", 16384, *TOKENS, "tokens",
-        "Most tokens the provider may write in one reply in a check or investigation."),
+        "Most tokens the provider may write in one reply in a check or investigation.",
+        logpose="max_tokens"),
     # Fixes: the executor of an approved fix.
     _int("fixes", "max_steps", 50, 1, 100, "steps",
-        "Model turns the agent may take to carry out one approved fix."),
+        "Model turns the agent may take to carry out one approved fix.", logpose="max_iterations"),
     _int("fixes", "max_actions", 15, 1, 50, "actions",
         "Most start, stop or restart actions in one fix."),
     _int("fixes", "max_reads", 50, 1, 100, "lookups",
         "Tool calls that only read (status, logs, metrics) in one fix."),
     _dur("fixes", "time_limit", _m(20), _s(30), _h(1),
-        "How long one fix may run before it is stopped."),
+        "How long one fix may run before it is stopped.", logpose="run_timeout"),
     _dur("fixes", "tool_time_limit", _s(90), _s(10), _m(10),
         "How long one tool call in a fix may take. It must be more than twice the Docker "
         "stop timeout plus 20 seconds, so a slow stop or restart can finish; a lower value "
-        "is raised to that."),
+        "is raised to that.", logpose="tool_timeout"),
     _int("fixes", "max_tokens", 16384, *TOKENS, "tokens",
-        "Most tokens the provider may write in one reply while carrying out a fix."),
+        "Most tokens the provider may write in one reply while carrying out a fix.",
+        logpose="max_tokens"),
     # Tools: what one tool call may return to the agent.
     _int("tools", "max_chars", 16000, 1000, 100_000, "characters",
         "Most characters one tool call returns to the agent. More shows it more, and costs "
@@ -230,6 +235,22 @@ OPTIONS: tuple[Option, ...] = (
     _int("tools", "max_log_bytes", 2_000_000, 10_000, 50_000_000, "bytes",
         "Most bytes of a container's output read from Docker in one log call, before the "
         "lines are picked."),
+    # Model context: how much input logpose keeps for the model, for chat, checks and fixes.
+    _int("context", "window", 128000, 4096, 2_000_000, "tokens",
+        "The model's whole context window: a request that would not fit beside max_tokens is "
+        "refused before it is sent. Set it to your model's real window.",
+        logpose="context_window"),
+    _int("context", "budget", 64000, 2048, 2_000_000, "tokens",
+        "Most input in one request.", logpose="context_budget"),
+    Option("compact_at", "context", "float", 0.85,
+        "Share of the budget at which older turns are summarized.", 0.1, 1.0,
+        logpose="compaction_threshold"),
+    Option("compact_to", "context", "float", 0.6,
+        "Share of the budget the summary brings it down to.", 0.05, 0.95,
+        logpose="compaction_target"),
+    _int("context", "pointer_min_chars", 1000, 100, 100_000, "characters",
+        "A tool result from an earlier question longer than this is sent as a pointer the "
+        "agent can follow.", logpose="pointer_min_chars"),
     # Titles: naming a new conversation.
     Option("enabled", "titles", "bool", True,
         "Ask the provider for a short title after the first answer of a new conversation. "
@@ -257,6 +278,31 @@ OPTIONS: tuple[Option, ...] = (
         "How long a sign-in lasts before you must sign in again."),
 )
 # fmt: on
+
+
+# logpose refuses to build an agent when these break, so every run would fail.
+MAX_TOKENS_KEYS = ("chat.max_tokens", "checks.max_tokens", "fixes.max_tokens")
+WINDOW_ROOM = 2048
+
+
+def check_together(values: Mapping[str, Any]) -> dict[str, str]:
+    """Errors by option name for values that are each valid but do not fit together.
+
+    `values` holds every option's value by name; a missing name is not checked.
+    """
+    errors: dict[str, str] = {}
+    at, to = values.get("context.compact_at"), values.get("context.compact_to")
+    if at is not None and to is not None and to >= at:
+        message = "Summarize to must be below summarize at."
+        errors["context.compact_at"] = errors["context.compact_to"] = message
+    window = values.get("context.window")
+    largest = max((values[k] for k in MAX_TOKENS_KEYS if k in values), default=None)
+    if window is not None and largest is not None and window < largest + WINDOW_ROOM:
+        errors["context.window"] = (
+            f"Must be at least {WINDOW_ROOM} tokens above the largest max_tokens ({largest})."
+        )
+    return errors
+
 
 GROUPS: tuple[str, ...] = tuple(dict.fromkeys(o.group for o in OPTIONS))
 

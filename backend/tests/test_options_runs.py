@@ -109,6 +109,7 @@ def test_chat_limits_take_effect_on_the_next_answer(world, options):
     assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (30, 16384, 300)
     assert (second["max_iterations"], second["max_tokens"], second["run_timeout"]) == (3, 1000, 42)
     assert gate_allows(second["on_tool_call"], "host_overview", 3) == [None, None, BUDGET_USED]
+    assert first["context_budget"] == 64000
 
 
 def test_the_log_label_follows_the_line_cap(world, options):
@@ -151,6 +152,7 @@ def test_a_title_has_fixed_limits(world, options):
     asyncio.run(go())
     (naming,) = [c for c in calls if c["system"] == TITLE_RULES]
     assert (naming["max_tokens"], naming["run_timeout"]) == (256, 30)
+    assert "context_budget" not in naming  # a title is one short request: logpose's defaults
 
 
 def test_the_test_switch_still_turns_titles_off(world, options):
@@ -185,6 +187,7 @@ def test_the_check_factory_takes_the_check_limits(world, tmp_path, options):
     kw = calls[0]
     assert (kw["max_iterations"], kw["max_tokens"], kw["run_timeout"]) == (4, 2000, 60)
     assert gate_allows(kw["on_tool_call"], "host_overview", 2) == [None, BUDGET_USED]
+    assert kw["context_budget"] == 64000
 
 
 def logs_call(name, id):
@@ -333,6 +336,7 @@ def test_fix_limits_take_effect_on_the_next_fix(settings, db_path, options):
     assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (50, 16384, 1200)
     assert first["tool_timeout"] == 90  # the default, above 2 x 30 s + 20 s: no clamp
     assert (second["max_iterations"], second["max_tokens"], second["run_timeout"]) == (5, 1500, 120)
+    assert first["context_budget"] == 64000
     gate = second["on_tool_call"]
     # The run used its one action already: another is refused.
     assert gate_allows(gate, "container_action", 1) == [BUDGET_USED]

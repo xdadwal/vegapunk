@@ -63,7 +63,12 @@ def test_get_options_shape(api):
         "hint",
         "locked_by_env",
         "env",
+        "logpose",
     }
+    by_key = {o["key"]: o for g in body["groups"] for o in g["options"]}
+    assert by_key["chat.max_steps"]["logpose"] == "max_iterations"
+    assert by_key["chat.max_lookups"]["logpose"] is None
+    assert [g["title"] for g in body["groups"]][6] == "Model context (logpose)"
     d = some_option(body, "duration")
     assert isinstance(d["value"], str) and d["value"][-1] in "smhd"
     assert isinstance(d["min"], str)
