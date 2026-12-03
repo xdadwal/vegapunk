@@ -35,10 +35,14 @@ async def propose_fix(
     *,
     secret: str | None = _NOT_GIVEN,
     recorder: RunRecorder | None = None,
+    history: str = "",
+    fixes: str = "",
+    approvable: str = "",
 ) -> FixDraft | None:
     """The fix the agent proposes for `finding`, or None when it proposes none (or one the
     drop rules refuse). Raises InvestigationError when the run fails. `recorder`, when given,
-    records the run (its caller ends it)."""
+    records the run (its caller ends it). `history`, `fixes` and `approvable` are the rendered
+    sections for the prompt (`ai/history.py`), empty when there is nothing."""
     secret = _secret_for(agent_factory, secret)
     prompts = prompts_for(agent_factory)
     output = await run_structured(
@@ -49,6 +53,9 @@ async def propose_fix(
         secret=secret,
         recorder=recorder,
         finding=finding,
+        history=history,
+        fixes=fixes,
+        approvable=approvable,
     )
     if not isinstance(output, Proposal):
         return None

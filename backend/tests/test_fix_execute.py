@@ -15,7 +15,7 @@ from logpose import (
 )
 
 from tests.agent_helpers import FakeDocker, FakeProvider, Turn, agent_factory
-from tests.helpers import told
+from tests.helpers import seed_history, told
 from vegapunk.ai.prompt import build_fix_prompt
 from vegapunk.ai.store import AiConfig
 from vegapunk.app import create_app
@@ -959,3 +959,49 @@ def test_an_auto_fix_fix_gets_a_tool_that_refuses_stop(settings, db_path):
     assert actions.calls == [("c1", "restart")]
     steps = read_fix(db_path, fid)["steps"]
     assert steps[0]["output"].startswith("This fix was approved by Auto-fix")
+
+
+def test_the_executor_is_shown_the_evidence_earlier_fixes_and_the_container_history(
+    settings, db_path
+):
+    fid = make_fix(db_path)
+    conn = connect(db_path)
+    finding_id = store.get(conn, fid)["finding_id"]
+    conn.execute(
+        "INSERT INTO finding_evidence (finding_id, position, source, text, at) "
+        "VALUES (?, 1, 'log', 'database is locked', '2026-12-01T08:00:00Z')",
+        (finding_id,),
+    )
+    conn.commit()
+    # one live fix per finding: the earlier fix is written while this one is set aside
+    conn.execute("UPDATE fixes SET status = 'rejected' WHERE id = ?", (fid,))
+    conn.commit()
+    seed_history(conn, finding_id, NOW)
+    conn.execute("UPDATE fixes SET status = 'approved' WHERE id = ?", (fid,))
+    conn.commit()
+    conn.close()
+    calls: list[dict] = []
+    provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
+    asyncio.run(run_to_end(executor(settings, provider, calls=calls), fid))
+    system = calls[0]["system"]
+    assert "database is locked" in system and "It did not come back." in system
+    assert "Finding: oom_kill, resolved" in system
+    # the running fix itself is not listed among the earlier ones
+    assert system.count("container fix: Restart web.") == 1
+    assert "Approved by Auto-fix" not in system
+
+
+def test_an_auto_fix_approval_is_told_to_the_executor(settings, db_path):
+    fid = make_fix(db_path)
+    conn = connect(db_path)
+    store.set_approved_by(conn, fid, "auto-fix")
+    conn.close()
+    calls: list[dict] = []
+    provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
+    asyncio.run(run_to_end(executor(settings, provider, calls=calls), fid))
+    assert "Approved by Auto-fix: only start and restart will run." in calls[0]["system"]
+
+
+def test_a_fix_with_no_history_gets_no_history_sections():
+    prompt = build_fix_prompt(None, told(), {"title": "T", "evidence": []}, {"prompt": "p"})
+    assert "Container history" not in prompt and "Fix history" not in prompt

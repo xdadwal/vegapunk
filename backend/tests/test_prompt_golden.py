@@ -9,6 +9,10 @@ Regenerated on purpose on 2026-12-02 for the seven cases built from the `check`,
 when those defaults gained the update action and `docker` clean-up fixes, and again on
 2026-12-03 for the same seven, when they gained host fixes (`host_command`). Every other case
 is as it was.
+
+Regenerated on purpose on 2026-12-04 for `propose` and `fix` alone, in their current form (rules
+first), because a proposal and the executor now show the finding's evidence; the bare cases have
+none and are as before.
 """
 
 import dataclasses
@@ -113,7 +117,7 @@ def _render(monkeypatch=None) -> dict[str, str]:
 
 
 # Cases whose rules (the default prompt's last paragraph) moved from the end to the front.
-MOVED = {"propose": "propose", "propose_bare": "propose", "fix": "fix", "fix_bare": "fix"}
+MOVED = {"propose_bare": "propose", "fix_bare": "fix"}
 
 
 def _rules_first(before: str, key: str) -> str:

@@ -56,3 +56,28 @@ def start_restart_only(fix: dict) -> bool:
         return False
     text = f"{fix.get('summary') or ''}\n{fix.get('prompt') or ''}"
     return bool(_STARTS.search(text)) and not _ASKS_MORE.search(text)
+
+
+_REPOSITORY = "Repository fixes can't be approved yet."
+_APPROVABILITY: dict[Level, str] = {
+    "observe_only": (
+        "Agent permission level: Observe only. Nothing can be approved, so a fix you propose "
+        "is only shown to the administrator. " + _REPOSITORY
+    ),
+    "ask_first": (
+        "Agent permission level: Ask first. Every fix waits for the administrator's approval. "
+        + _REPOSITORY
+    ),
+    "auto_fix": (
+        "Agent permission level: Auto-fix. A container fix that only starts or restarts "
+        "approves itself; stopping, updating, cleaning up and host fixes always wait for the "
+        "administrator. " + _REPOSITORY
+    ),
+}
+AUTO_APPROVED = "Approved by Auto-fix: only start and restart will run."
+
+
+def approvability(level: Level) -> str:
+    """One fixed line for the agent: what the permission level lets be approved, so it
+    proposes only what can be."""
+    return _APPROVABILITY.get(level, _APPROVABILITY[DEFAULT])

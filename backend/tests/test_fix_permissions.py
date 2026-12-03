@@ -1,6 +1,6 @@
 import pytest
 
-from vegapunk.fixes.permissions import load_level, save_level, start_restart_only
+from vegapunk.fixes.permissions import approvability, load_level, save_level, start_restart_only
 
 
 def test_default_is_ask_first(conn):
@@ -56,3 +56,23 @@ def test_anything_more_or_less_asks(prompt):
 def test_only_container_fixes_are_auto_fixable():
     fix = {"kind": "docker", "summary": "", "prompt": "Restart the clean-up."}
     assert not start_restart_only(fix)
+
+
+@pytest.mark.parametrize(
+    ("level", "words"),
+    [
+        ("observe_only", "Observe only"),
+        ("ask_first", "Ask first"),
+        ("auto_fix", "Auto-fix"),
+    ],
+)
+def test_approvability_says_what_the_level_allows(level, words):
+    text = approvability(level)
+    assert words in text and "\n" not in text
+    assert text.endswith("Repository fixes can't be approved yet.")
+
+
+def test_approvability_differs_by_level():
+    texts = {approvability(lv) for lv in ("observe_only", "ask_first", "auto_fix")}
+    assert len(texts) == 3
+    assert "starts or restarts" in approvability("auto_fix")

@@ -17,9 +17,10 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from vegapunk.ai.prompt import _markers, _one_line, _text
+from vegapunk.ai.prompt import _markers, _one_line, _text, retry_evidence_section
 from vegapunk.ai.redact import REDACTED, redact
 from vegapunk.capture.hosts import LOCAL_HOST_ID
+from vegapunk.fixes.permissions import approvability, load_level
 from vegapunk.timefmt import z
 
 WINDOW = timedelta(days=30)
@@ -375,3 +376,59 @@ def history_json(
         out[side].pop()
         out["cut"] += 1
     return out
+
+
+def is_container(subject) -> bool:
+    return isinstance(subject, str) and bool(subject) and subject != HOST_SUBJECT
+
+
+def container_text(
+    conn: sqlite3.Connection,
+    subject,
+    *,
+    now: datetime,
+    secret: str | None,
+    exclude_finding_id: int | None = None,
+) -> str:
+    """The container history, rendered; "" for the host or when there is none."""
+    if not is_container(subject):
+        return ""
+    section = container_section(conn, subject, now=now, exclude_finding_id=exclude_finding_id)
+    return render_section(section, secret=secret)
+
+
+def fixes_text(
+    conn: sqlite3.Connection,
+    finding_id: int | None,
+    subject,
+    *,
+    secret: str | None,
+    exclude_fix_id: int | None = None,
+) -> str:
+    """A finding's earlier fixes and newest notes, rendered; "" for the host, a finding
+    that is gone, or when there is nothing to say."""
+    if finding_id is None or not is_container(subject):
+        return ""
+    section = finding_fixes_section(conn, finding_id, exclude_fix_id=exclude_fix_id)
+    return render_section(section, secret=secret)
+
+
+def approvable_text(conn: sqlite3.Connection, subject) -> str:
+    """The permission level's one line, for a container subject only."""
+    return approvability(load_level(conn)) if is_container(subject) else ""
+
+
+def retry_text(conn: sqlite3.Connection, finding: dict, *, secret: str | None) -> str:
+    """What a retried investigation is shown of the failed one: the log lines the finding
+    kept, and the failed run's notes (and any earlier fixes)."""
+    if not is_container(finding.get("subject")):
+        return ""
+    parts = [
+        scrub_evidence(retry_evidence_section(finding), secret),
+        fixes_text(conn, finding.get("id"), finding.get("subject"), secret=secret),
+    ]
+    return "\n\n".join(p for p in parts if p)
+
+
+def scrub_evidence(text: str, secret: str | None) -> str:
+    return _scrub(text, secret) if text else ""

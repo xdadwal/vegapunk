@@ -32,6 +32,7 @@ from logpose import (
     TurnEnd,
 )
 
+from vegapunk.ai import history
 from vegapunk.ai import store as ai_store
 from vegapunk.ai.gate import make_split_gate
 from vegapunk.ai.operator import RECALL_TOOL, Operator, build_agent, default_make_agent
@@ -44,7 +45,7 @@ from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.fixes import store, verify
-from vegapunk.fixes.permissions import AUTO_ACTIONS
+from vegapunk.fixes.permissions import AUTO_ACTIONS, AUTO_APPROVED
 from vegapunk.fixes.tools import (
     ACTION_TIME_LIMIT,
     ACTION_TOOL_NAMES,
@@ -378,19 +379,37 @@ class Executor:
         except Exception as exc:
             log.error("Could not record the end of a fix: %s", type(exc).__name__)
 
-    def _context(self, conn, fix_id: int) -> tuple[dict | None, dict | None, dict, Prompts]:
+    def _context(
+        self, conn, fix_id: int, secret: str | None = None
+    ) -> tuple[dict | None, dict | None, dict, Prompts, dict[str, str]]:
         prompts = load_prompts(conn)
         fix = store.get(conn, fix_id)
         if fix is None:
-            return None, None, {}, prompts
+            return None, None, {}, prompts, {}
         finding = get_finding(conn, fix["finding_id"]) if fix["finding_id"] else None
+        sections: dict[str, str] = {}
         if finding is None:  # pruned: the fix keeps the finding's title
             finding = {"title": fix["finding_title"], "subject": fix["target_name"]}
-        return fix, Operator._host_facts(conn), finding, prompts
+        elif fix["kind"] == "container":
+            now = datetime.now(UTC)
+            subject = finding.get("subject")
+            sections = {
+                "fixes": history.fixes_text(
+                    conn, finding["id"], subject, secret=secret, exclude_fix_id=fix_id
+                ),
+                "history": history.container_text(
+                    conn, subject, now=now, secret=secret, exclude_finding_id=finding["id"]
+                ),
+            }
+        if fix.get("approved_by") == "auto-fix":
+            sections["approvable"] = AUTO_APPROVED
+        return fix, Operator._host_facts(conn), finding, prompts, sections
 
     async def _execute(self, fix_id: int, config: AiConfig) -> tuple[str, str]:
         # The prompts are read once, with the fix: the whole run uses them.
-        fix, host, finding, prompts = await self._db(lambda c: self._context(c, fix_id))
+        fix, host, finding, prompts, sections = await self._db(
+            lambda c: self._context(c, fix_id, config.api_key)
+        )
         if fix is None or not tool_names(fix["kind"]):
             return "failed", NOT_SUPPORTED
         own_id = None
@@ -417,7 +436,7 @@ class Executor:
         try:
             async with recorder:
                 status, report = await self._agent_run(
-                    fix_id, config, host, finding, fix, prompts, recorder, own_id
+                    fix_id, config, host, finding, fix, prompts, recorder, own_id, sections
                 )
                 outcome = "timeout" if report.startswith(TIMEOUT) else status
                 recorder.set_outcome(outcome, None if status == "done" else report)
@@ -435,6 +454,7 @@ class Executor:
         prompts: Prompts,
         recorder: RunRecorder,
         own_id: str | None = None,
+        sections: dict[str, str] | None = None,
     ) -> tuple[str, str]:
         text = ""
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
@@ -450,6 +470,7 @@ class Executor:
                     opts,
                     prompts,
                     own_id,
+                    sections,
                 )
                 pending = self._pending
                 own_tools = tool_names(fix["kind"])  # a call to any other is refused, not a step
@@ -518,6 +539,7 @@ class Executor:
         opts: Options,
         prompts: Prompts,
         own_id: str | None = None,
+        sections: dict[str, str] | None = None,
     ) -> Agent:
         limits = opts.fixes
         stop_timeout = DOCKER_STOP_TIMEOUT
@@ -567,7 +589,7 @@ class Executor:
         return build_agent(
             self._make_agent,
             config=config,
-            system=build_fix_prompt(host, prompts, finding, fix),
+            system=build_fix_prompt(host, prompts, finding, fix, **(sections or {})),
             tools=[*reads, *acts],
             on_tool_call=make_split_gate(
                 (*TOOL_NAMES, RECALL_TOOL),

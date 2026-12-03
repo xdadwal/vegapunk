@@ -18,9 +18,17 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.agent_helpers import CRYPTO_KEY, FakeDocker, FixedOptions, save_config
+from tests.agent_helpers import (
+    CRYPTO_KEY,
+    FakeDocker,
+    FakeProvider,
+    FixedOptions,
+    Turn,
+    agent_factory,
+    save_config,
+)
 from tests.fake_openai import FakeOpenAI, create_app, serve
-from tests.helpers import listing, obs
+from tests.helpers import listing, obs, seed_history
 from vegapunk.ai import store
 from vegapunk.app import create_app as create_vegapunk
 from vegapunk.config import Settings
@@ -1951,3 +1959,88 @@ def test_each_stored_fix_is_passed_to_on_proposed(world, signals):
 
     run(ask())
     assert told == [first["id"], fix_rows(world)[-1]["id"]]
+
+
+# ---- what a rule investigation is shown of the past
+NOTHING = [Turn.text("I found nothing."), Turn.text(json.dumps({"findings": []}))]
+
+
+def real_runner(settings, provider, calls, clock) -> Runner:
+    return Runner(
+        settings,
+        FakeDocker(),
+        CRYPTO_KEY,
+        T0,
+        make_agent=agent_factory(provider, calls),
+        clock=clock,
+        start=False,
+        options=FixedOptions({"investigations.daily_cap": 20}),
+    )
+
+
+def old_web_history(settings):
+    """A resolved finding on web, with a failed fix and the agent's notes."""
+
+    def seed(c):
+        old = findings_module.upsert_finding(
+            c, draft(), key="dns:web", trigger="watch", now=T0 - timedelta(days=5)
+        )
+        findings_module.resolve(c, "dns:web", T0 - timedelta(days=4))
+        seed_history(c, old, T0 - timedelta(days=4))
+
+    db(settings, seed)
+
+
+def test_a_first_investigation_gets_the_container_history_and_what_can_be_approved(world, signals):
+    old_web_history(world)
+    signals.now = [RESTART]
+    calls: list[dict] = []
+    clock = Clock()
+    run(real_runner(world, FakeProvider(NOTHING), calls, clock).tick())
+    system = calls[0]["system"]
+    assert "Finding: dns, resolved" in system and "Finding: oom_kill, resolved" in system
+    assert "Fix: container restart, failed" in system
+    assert "Finding: restart_loop" not in system  # its own finding is excluded
+    assert "Agent permission level: Ask first" in system
+    # first run: nothing of a failed investigation, and no model text from the past
+    assert "NOTES-X" not in system and "Old title" not in system and "Evidence" not in system
+
+
+def test_an_investigation_retried_after_a_failure_gets_its_evidence_and_notes(world, signals):
+    signals.now = [RESTART]
+    clock = Clock()
+    run(runner(world, Investigator(InvestigationError("error", "boom")), clock).tick())
+    (finding,) = open_findings(world)
+    assert finding["agent_state"] == "failed"
+
+    def keep(c):
+        c.execute(
+            "INSERT INTO finding_evidence (finding_id, position, source, text, at) "
+            "VALUES (?, 9, 'log', 'database is locked', '2026-11-27T09:59:00Z')",
+            (finding["id"],),
+        )
+        c.execute(
+            "INSERT INTO agent_runs (kind, finding_id, model, started_at) "
+            "VALUES ('investigation', ?, 'm', '2026-11-27T10:00:00Z')",
+            (finding["id"],),
+        )
+        c.execute(
+            "INSERT INTO agent_run_events (run_id, position, at, kind, text) "
+            "VALUES (1, 1, '2026-11-27T10:00:01Z', 'notes', 'NOTES-X the logs show a lock')"
+        )
+        c.commit()
+
+    db(world, keep)
+    clock.advance(hours=7)
+    calls: list[dict] = []
+    run(real_runner(world, FakeProvider(NOTHING), calls, clock).tick())
+    system = calls[0]["system"]
+    assert "database is locked" in system and "NOTES-X the logs show a lock" in system
+
+
+def test_a_host_investigation_gets_none_of_the_new_sections(world, signals):
+    signals.now = [Signal("disk_filling:host", "disk_filling", "host", "Disk 95% full.")]
+    calls: list[dict] = []
+    run(real_runner(world, FakeProvider(NOTHING), calls, Clock()).tick())
+    system = calls[0]["system"]
+    assert "Agent permission level" not in system and "Container history" not in system
