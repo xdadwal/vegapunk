@@ -2,17 +2,20 @@
 
 import asyncio
 import json
+import re
 from datetime import UTC, datetime
 
 import pytest
 
 from tests.agent_helpers import FakeProvider, Turn, collect, make_operator, save_config
 from tests.fake_openai import FakeOpenAI
-from tests.helpers import listing, now, obs
+from tests.helpers import listing, now, obs, seed_history
 from tests.test_agent_e2e import KEY, stack
 from vegapunk.ai.operator import UnknownFinding
 from vegapunk.ai.store import add_conversation, list_conversations
 from vegapunk.db import connect
+from vegapunk.fixes import store as fixes_store
+from vegapunk.fixes.store import FixDraft
 from vegapunk.watch import findings
 
 T = datetime(2026, 11, 27, 15, 12, tzinfo=UTC)
@@ -313,3 +316,57 @@ def test_conversations_from_before_the_link_still_list(db_path):
     db(db_path, lambda c: add_conversation(c, "o" * 32, "Old", T))
     (item,) = db(db_path, list_conversations)
     assert (item["finding_id"], item["finding_title"]) == (None, None)
+
+
+def test_a_chat_about_a_finding_shows_its_fixes_reasons_and_notes(settings):
+    fake = FakeOpenAI(script=[{"text": ["One."]}, {"text": ["Plain."]}])
+    with stack(settings, fake) as (client, _):
+        fid = add_finding(settings.db_path)
+
+        def seed(c):
+            seed_history(c, fid, T)
+            again = fixes_store.propose(
+                c,
+                fid,
+                FixDraft("container", "Update web.", "update it"),
+                target_id="c1",
+                target_name="web",
+                now=T,
+            )
+            return again
+
+        again = db(settings.db_path, seed)
+        ask(client, "Did the fix work?", finding_id=fid)
+        db(settings.db_path, lambda c: fixes_store.decide(c, again, "rejected", T, reason="no"))
+        ask(client, "Plain question")
+    about, plain = (system_of(r) for r in fake.requests)
+    assert "It did not come back." in about and "timeout talking to docker" in about
+    assert "NOTES-X the logs show a lock" in about
+    assert "Update web." in about  # the current (proposed) fix is included
+    assert "It did not come back." not in plain and "NOTES-X" not in plain
+
+
+def test_the_finding_section_keeps_its_cap_with_a_long_history():
+    from tests.helpers import told
+    from vegapunk.ai.prompt import FINDING_CAP, build_system_prompt
+
+    finding = {
+        "id": 1,
+        "key": "k",
+        "subject": "web",
+        "title": "T",
+        "diagnosis": "d" * 9_000,
+        "suggested_fix": "f",
+        "status": "open",
+        "trigger": "watch",
+        "evidence": [],
+    }
+    plain = build_system_prompt(None, told(), finding)
+    more = build_system_prompt(None, told(), finding, fixes="FIXES " * 400, history="HIST " * 100)
+    nonce = re.compile(r"[0-9a-f]{16}")
+    assert nonce.sub("N", more).startswith(
+        nonce.sub("N", plain)
+    )  # the finding section is as before; the history comes after
+    section = plain[plain.index("This conversation is about one finding") :]
+    assert len(section) <= FINDING_CAP + 600
+    assert "FIXES" in more and "HIST" in more

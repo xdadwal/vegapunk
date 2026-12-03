@@ -43,12 +43,16 @@ def build_system_prompt(
     finding: dict | None = None,
     container: dict | None = None,
     about_host: bool = False,
+    fixes: str = "",
+    history: str = "",
 ) -> str:
     """The `chat` prompt, the host's name and OS when known, and the administrator's own
     instructions about this host (`about_host`) when there are any. With `finding` (from
     `watch.findings.get_finding`, with its evidence) the conversation is about that finding,
     and a section describing it is added at the end. With `container` (name, image, state,
     health, restart_count, started_at, removed) the conversation is about that container.
+    `fixes` (the finding's fixes and notes) and `history` (the container's) are the rendered
+    sections from `ai/history.py`, empty for a plain or host conversation.
 
     The administrator's API key is deliberately not an input: it cannot end up here.
     """
@@ -59,6 +63,7 @@ def build_system_prompt(
         parts.append(_container_section(container))
     if about_host:
         parts.append(_ABOUT_HOST)
+    parts += [fixes, history]
     return "\n\n".join(p for p in parts if p)
 
 

@@ -7,11 +7,12 @@ import pytest
 
 from tests.agent_helpers import FakeProvider, Turn, collect, make_operator, save_config
 from tests.fake_openai import FakeOpenAI
-from tests.helpers import listing, now, obs, told
+from tests.helpers import listing, now, obs, seed_history, told
 from tests.test_agent_e2e import stack
 from vegapunk.ai.operator import UnknownContainer
 from vegapunk.ai.prompt import build_system_prompt
 from vegapunk.db import connect
+from vegapunk.watch import findings
 
 SECTION = "This conversation is about one container on this host."
 
@@ -249,3 +250,33 @@ def test_the_agents_own_container_tool_does_not_see_the_conversation_link(settin
     finally:
         conn.close()
     assert "conversation_id" not in payload
+
+
+def seed_container_history(db_path):
+    """An older resolved finding on web with a failed fix, as the container's history."""
+    conn = connect(db_path)
+    try:
+        at = now()
+        old = findings.upsert_finding(
+            conn,
+            findings.FindingDraft("web", "Old title", "Old diagnosis", "f", ()),
+            key="dns:web",
+            trigger="watch",
+            now=at,
+        )
+        findings.resolve(conn, "dns:web", at)
+        seed_history(conn, old, at)
+    finally:
+        conn.close()
+
+
+def test_a_chat_about_a_container_shows_its_history_and_a_plain_chat_shows_none(settings):
+    fake = FakeOpenAI(script=[{"text": ["About web."]}, {"text": ["Plain."]}])
+    with stack(settings, fake) as (client, _):
+        seed_container_history(settings.db_path)
+        ask(client, "What happened to it?", container="web")
+        ask(client, "Anything wrong anywhere?")
+    about, plain = (system_of(r) for r in fake.requests)
+    assert "Finding: oom_kill, resolved" in about and "Fix: container restart, failed" in about
+    assert "Old title" not in about and "It did not come back." not in about  # no model text
+    assert "Finding: oom_kill" not in plain and "What Vegapunk already knows" not in plain

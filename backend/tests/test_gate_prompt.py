@@ -75,13 +75,16 @@ def test_prompt_includes_host_and_administrator_instructions_only_when_present()
 
 def test_prompt_never_contains_secrets_by_construction():
     # The only inputs are the host's facts and the administrator's prompts: there is no
-    # parameter through which an API key could get in.
+    # parameter through which an API key could get in (`fixes` and `history` are sections
+    # already scrubbed of it by `ai/history.py`).
     assert set(inspect.signature(build_system_prompt).parameters) == {
         "host",
         "prompts",
         "container",
         "about_host",
         "finding",
+        "fixes",
+        "history",
     }
 
 
