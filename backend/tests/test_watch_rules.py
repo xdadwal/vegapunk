@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from vegapunk.capture.ingest import ingest
 from vegapunk.capture.records import ContainerList, ContainerObservation
+from vegapunk.options import Options
 from vegapunk.timefmt import z
 from vegapunk.watch.findings import record_investigation
 from vegapunk.watch.rules import RULE_TITLES, Signal, active_oom_keys, evaluate, rule_title
@@ -96,6 +97,17 @@ def keys(conn, **kw):
 
 
 # restart loop (fixtures go through the real ingest)
+# Three restarts in 15 minutes: wider than the default (2 in 5 minutes), for the older cases.
+WIDE = Options.defaults().replace(
+    {"rules.restarts": 3, "rules.restart_window": timedelta(minutes=15)}
+)
+
+
+def test_two_restarts_in_five_minutes_fire_by_default(conn):
+    for ago, count in [(6, 0), (4, 1), (1, 2)]:
+        see(conn, ago, count)
+    (s,) = evaluate(conn, NOW)
+    assert s == Signal("restart_loop:web", "restart_loop", "web", "Restarted 2 times in 4 min.")
 
 
 def see(conn, ago_min, count, cid="c1", name="web", state="running"):
@@ -108,7 +120,7 @@ def see(conn, ago_min, count, cid="c1", name="web", state="running"):
 def test_three_single_restarts_in_the_window_fire(conn):
     for ago, count in [(14, 0), (11, 1), (7, 2), (3, 3)]:
         see(conn, ago, count)
-    (s,) = evaluate(conn, NOW)
+    (s,) = evaluate(conn, NOW, options=WIDE)
     assert s == Signal("restart_loop:web", "restart_loop", "web", "Restarted 3 times in 11 min.")
 
 
@@ -134,9 +146,9 @@ def test_a_count_going_down_contributes_nothing(conn):
     see(conn, 12, 10)
     see(conn, 8, 2)  # recreated with a lower count
     see(conn, 4, 4)  # +2
-    assert keys(conn) == set()
+    assert keys(conn, options=WIDE) == set()
     see(conn, 2, 5)  # +1 makes three
-    assert keys(conn) == {"restart_loop:web"}
+    assert keys(conn, options=WIDE) == {"restart_loop:web"}
 
 
 def test_removed_container_restart_loop_is_ignored(conn):

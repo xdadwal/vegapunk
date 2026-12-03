@@ -138,11 +138,11 @@ def test_a_fix_runs_and_records_its_steps(settings, db_path):
     assert json.loads(step["input"]) == {"action": "restart"}
     assert step["output"] == "Restarted." and step["ok"] is True
     kw = calls[0]
-    assert kw["run_timeout"] == 600 and kw["max_iterations"] == 30
+    assert kw["run_timeout"] == 1200 and kw["max_iterations"] == 50
     assert "container_action" in [t.name for t in kw["tools"]]
     assert "container_details" in [t.name for t in kw["tools"]]
     assert "Restart `web` and check it is up." in kw["system"]
-    assert kw["tool_timeout"] == 80  # fixes.tool_time_limit, above 2 x the Docker stop + 20 s
+    assert kw["tool_timeout"] == 90  # fixes.tool_time_limit, above 2 x the Docker stop + 20 s
 
 
 def test_the_executor_does_not_ask_for_structured_output(settings, db_path):
@@ -628,7 +628,7 @@ def test_a_restart_fix_keeps_the_configured_tool_timeout(settings, db_path):
     calls: list[dict] = []
     provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
     asyncio.run(run_to_end(executor(settings, provider, calls=calls), fid))
-    assert calls[0]["tool_timeout"] == 80
+    assert calls[0]["tool_timeout"] == 90
 
 
 class BlockingUpdate(BlockingActions):

@@ -48,7 +48,7 @@ def test_bad_interval_names_the_variable(value):
 
 def test_existing_settings_construction_still_works():
     s = Settings(data_dir=Path("d"), static_dir=None, secure_cookies=False)
-    assert (s.capture, s.capture_interval) == (False, 15)
+    assert (s.capture, s.capture_interval) == (False, 30)
 
 
 def test_conversations_live_beside_the_database():

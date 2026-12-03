@@ -65,7 +65,7 @@ def test_only_values_that_differ_are_uncommented(tmp_path):
             "rules.high_percent": 100,
             "chat.time_limit": timedelta(seconds=10),
             "titles.enabled": False,
-            "chat.max_steps": 8,  # the default: commented
+            "chat.max_steps": 30,  # the default: commented
         },
     )
     text = path.read_text()
@@ -73,7 +73,7 @@ def test_only_values_that_differ_are_uncommented(tmp_path):
     assert "\nhigh_percent = 100\n" in text
     assert '\ntime_limit = "10s"\n' in text
     assert "\nenabled = false\n" in text
-    assert "\n# max_steps = 8\n" in text
+    assert "\n# max_steps = 30\n" in text
     assert read(path).values == {
         "investigations.daily_cap": 0,
         "rules.high_percent": 100,

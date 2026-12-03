@@ -108,7 +108,7 @@ def test_detail_by_name_with_metrics(signed_in, conn):
     body = signed_in.get("/api/containers/web").json()
     assert body["name"] == "web" and body["removed"] is False and body["cpu_pct"] == 3.0
     metrics = body["metrics"]
-    assert (metrics["range"], metrics["resolution_seconds"]) == ("1h", 15)
+    assert (metrics["range"], metrics["resolution_seconds"]) == ("1h", 30)
     assert [(p["cpu_pct"], p["mem_used"]) for p in metrics["points"]] == [(1.0, 10), (3.0, 30)]
 
 

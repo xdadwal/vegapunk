@@ -64,7 +64,10 @@ function parse(option: LimitOption, draft: Draft): { value: OptionValue } | { er
 
 function hintOf(option: LimitOption): string {
   if (option.locked_by_env) return `${option.hint} Set by ${option.env ?? 'an environment variable'}; change it there.`
-  return `${option.hint} Default: ${String(toDraft(option.default))}${option.unit && option.type !== 'bool' ? ` ${option.unit}` : ''}.`
+  const unit = option.unit && option.type !== 'bool' ? ` ${option.unit}` : ''
+  // A duration box takes a number with its unit: 30s, 15m, 6h or 2d.
+  const units = option.type === 'duration' ? ' Takes s, m, h or d.' : ''
+  return `${option.hint} Default: ${String(toDraft(option.default))}${unit}.${units}`
 }
 
 /** The Limits tab: the numbers in the settings file, saved by the page's Save. */

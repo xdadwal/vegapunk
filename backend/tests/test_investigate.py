@@ -526,7 +526,7 @@ def test_the_agent_gets_the_investigation_limits_and_a_throwaway_database(world,
     )
     factory(tmp_path / "scratch.db", focus_summary="Restarted 4 times.", open_subjects=["db"])
     kw = calls[0]
-    assert (kw["max_iterations"], kw["max_tokens"], kw["run_timeout"]) == (10, 4096, 300)
+    assert (kw["max_iterations"], kw["max_tokens"], kw["run_timeout"]) == (30, 16384, 900)
     assert kw["tracing"] is None and kw["db_path"] == str(tmp_path / "scratch.db")
     assert kw.get("session_ttl") is None and kw["api_key"] == ""
     assert sorted(t.name for t in kw["tools"]) == sorted(TOOL_NAMES)
@@ -539,8 +539,8 @@ def test_the_agent_gets_the_investigation_limits_and_a_throwaway_database(world,
 
     assert gate(Call(RECALL_TOOL)) is None
     assert gate(Call("restart_container")) is not None
-    assert [gate(Call("host_overview")) for _ in range(19)] == [None] * 19
-    assert gate(Call("host_overview")) is not None  # the 21st lookup
+    assert [gate(Call("host_overview")) for _ in range(49)] == [None] * 49
+    assert gate(Call("host_overview")) is not None  # the 51st lookup
 
 
 def test_the_scratch_directory_is_gone_afterwards(world):

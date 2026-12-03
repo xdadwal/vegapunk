@@ -159,45 +159,17 @@ def _int(group, key, default, lo, hi, unit, hint, **kw) -> Option:
 
 
 def _dur(group, key, default, lo, hi, hint, **kw) -> Option:
-    return Option(key, group, "duration", default, hint, lo, hi, "seconds", **kw)
+    return Option(key, group, "duration", default, hint, lo, hi, None, **kw)
 
 
 TOKENS = 256, 65_536
 
 # fmt: off
 OPTIONS: tuple[Option, ...] = (
-    # Chat: one answer in Agent chat.
-    _int("chat", "max_steps", 8, 1, 50, "steps",
-        "Model turns the agent may take for one chat answer. More lets it dig deeper; each "
-        "turn is a request to the provider."),
-    _int("chat", "max_lookups", 12, 1, 100, "lookups",
-        "Tool calls (container status, logs, metrics, GitHub) the agent may make for one "
-        "chat answer."),
-    _dur("chat", "time_limit", _m(3), _s(10), _h(1),
-        "How long one chat answer may run before it is stopped."),
-    _int("chat", "max_tokens", 4096, *TOKENS, "tokens",
-        "Most tokens the provider may write in one reply in chat."),
-    # Checks: the daily check and each investigation.
-    _int("checks", "max_steps", 10, 1, 50, "steps",
-        "Model turns a check or investigation may take in each of its two phases (looking, "
-        "then answering)."),
-    _int("checks", "max_lookups", 20, 1, 100, "lookups",
-        "Tool calls a check or investigation may make."),
-    _dur("checks", "time_limit", _m(5), _s(10), _h(1),
-        "How long a check or investigation may run, both phases together."),
-    _int("checks", "max_tokens", 4096, *TOKENS, "tokens",
-        "Most tokens the provider may write in one reply in a check or investigation."),
-    # Investigations: checks started by a signal.
-    _dur("investigations", "cooldown", _h(6), _m(1), _d(30),
-        "After an investigation of a container or the host, how long before the same one is"
-        " investigated again."),
-    _int("investigations", "daily_cap", 20, 0, 500, "investigations",
-        "Most investigations in any 24 hours, across everything. 0 means none: signals "
-        "still raise findings, but the agent does not look into them."),
     # Rules: the cheap checks that decide when to investigate.
-    _int("rules", "restarts", 3, 1, 100, "restarts",
+    _int("rules", "restarts", 2, 1, 100, "restarts",
         "Restarts within the restart window that count as a restart loop."),
-    _dur("rules", "restart_window", _m(15), _m(1), _d(1),
+    _dur("rules", "restart_window", _m(5), _m(1), _d(1),
         "The window in which restarts are counted for a restart loop."),
     _int("rules", "high_percent", 90, 1, 100, "percent",
         "CPU or memory use, in percent, that counts as high when it lasts for the sustain "
@@ -206,50 +178,78 @@ OPTIONS: tuple[Option, ...] = (
         "How long CPU or memory must stay high before it raises a finding."),
     _int("rules", "disk_high_percent", 90, 1, 100, "percent",
         "Storage used, in percent, that raises a finding."),
+    # Investigations: checks started by a signal.
+    _dur("investigations", "cooldown", _h(6), _m(1), _d(30),
+        "After an investigation of a container or the host, how long before the same one is"
+        " investigated again."),
+    _int("investigations", "daily_cap", 100, 0, 500, "investigations",
+        "Most investigations in any 24 hours, across everything. 0 means none: signals "
+        "still raise findings, but the agent does not look into them."),
+    # Chat: one answer in Agent chat.
+    _int("chat", "max_steps", 30, 1, 50, "steps",
+        "Model turns the agent may take for one chat answer. More lets it dig deeper; each "
+        "turn is a request to the provider."),
+    _int("chat", "max_lookups", 50, 1, 100, "lookups",
+        "Tool calls (container status, logs, metrics, GitHub) the agent may make for one "
+        "chat answer."),
+    _dur("chat", "time_limit", _m(5), _s(10), _h(1),
+        "How long one chat answer may run before it is stopped."),
+    _int("chat", "max_tokens", 16384, *TOKENS, "tokens",
+        "Most tokens the provider may write in one reply in chat."),
+    # Checks: the daily check and each investigation.
+    _int("checks", "max_steps", 30, 1, 50, "steps",
+        "Model turns a check or investigation may take in each of its two phases (looking, "
+        "then answering)."),
+    _int("checks", "max_lookups", 50, 1, 100, "lookups",
+        "Tool calls a check or investigation may make."),
+    _dur("checks", "time_limit", _m(15), _s(10), _h(1),
+        "How long a check or investigation may run, both phases together."),
+    _int("checks", "max_tokens", 16384, *TOKENS, "tokens",
+        "Most tokens the provider may write in one reply in a check or investigation."),
     # Fixes: the executor of an approved fix.
-    _int("fixes", "max_steps", 30, 1, 100, "steps",
+    _int("fixes", "max_steps", 50, 1, 100, "steps",
         "Model turns the agent may take to carry out one approved fix."),
     _int("fixes", "max_actions", 15, 1, 50, "actions",
         "Most start, stop or restart actions in one fix."),
-    _int("fixes", "max_reads", 20, 1, 100, "lookups",
+    _int("fixes", "max_reads", 50, 1, 100, "lookups",
         "Tool calls that only read (status, logs, metrics) in one fix."),
-    _dur("fixes", "time_limit", _m(10), _s(30), _h(1),
+    _dur("fixes", "time_limit", _m(20), _s(30), _h(1),
         "How long one fix may run before it is stopped."),
-    _dur("fixes", "tool_time_limit", _s(80), _s(10), _m(10),
+    _dur("fixes", "tool_time_limit", _s(90), _s(10), _m(10),
         "How long one tool call in a fix may take. It must be more than twice the Docker "
         "stop timeout plus 20 seconds, so a slow stop or restart can finish; a lower value "
         "is raised to that."),
-    _int("fixes", "max_tokens", 4096, *TOKENS, "tokens",
+    _int("fixes", "max_tokens", 16384, *TOKENS, "tokens",
         "Most tokens the provider may write in one reply while carrying out a fix."),
+    # Tools: what one tool call may return to the agent.
+    _int("tools", "max_chars", 16000, 1000, 100_000, "characters",
+        "Most characters one tool call returns to the agent. More shows it more, and costs "
+        "more tokens."),
+    _int("tools", "max_log_lines", 500, 10, 5000, "lines",
+        "Most log lines the agent may read from a container in one call."),
+    _int("tools", "max_log_bytes", 2_000_000, 10_000, 50_000_000, "bytes",
+        "Most bytes of a container's output read from Docker in one log call, before the "
+        "lines are picked."),
     # Titles: naming a new conversation.
     Option("enabled", "titles", "bool", True,
         "Ask the provider for a short title after the first answer of a new conversation. "
         "Off, a conversation keeps its first question as its title."),
-    # Tools: what one tool call may return to the agent.
-    _int("tools", "max_chars", 8000, 1000, 100_000, "characters",
-        "Most characters one tool call returns to the agent. More shows it more, and costs "
-        "more tokens."),
-    _int("tools", "max_log_lines", 300, 10, 5000, "lines",
-        "Most log lines the agent may read from a container in one call."),
-    _int("tools", "max_log_bytes", 1_000_000, 10_000, 50_000_000, "bytes",
-        "Most bytes of a container's output read from Docker in one log call, before the "
-        "lines are picked."),
     # Capture: how often the host is read, and how long data is kept.
-    _dur("capture", "interval", _s(15), _s(1), _h(1),
+    _dur("capture", "interval", _s(30), _s(1), _h(1),
         "How often the host and its containers are read. Applied at the next capture cycle."
         " VEGAPUNK_CAPTURE_INTERVAL, when set, wins over this.",
         env="VEGAPUNK_CAPTURE_INTERVAL"),
     _dur("capture", "rollup_keep", _d(30), _d(1), _d(365),
         "How long 5-minute averages, and removed containers, are kept."),
-    _dur("capture", "finding_keep", _d(90), _d(1), _d(3650),
+    _dur("capture", "finding_keep", _d(30), _d(1), _d(3650),
         "How long a resolved or reviewed finding is kept."),
-    _dur("capture", "fix_keep", _d(90), _d(1), _d(3650),
+    _dur("capture", "fix_keep", _d(30), _d(1), _d(3650),
         "How long a fix is kept after it ends."),
-    _dur("capture", "run_keep", _d(14), _d(1), _d(90),
+    _dur("capture", "run_keep", _d(7), _d(1), _d(90),
         "How long the record of each agent run — its tool calls, notes and token use — "
         "is kept."),
     # GitHub: release checks of linked repositories.
-    _dur("github", "refresh_every", _h(6), _m(10), _d(7),
+    _dur("github", "refresh_every", _h(12), _m(10), _d(7),
         "How often each linked repository's latest release is checked. Each check is one "
         "request to GitHub."),
     # Sign-in.

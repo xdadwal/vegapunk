@@ -18,7 +18,7 @@ class Settings:
     setup_token: bool = False
     # Only checks VEGAPUNK_CAPTURE_INTERVAL at startup: the interval in use is
     # `capture.interval` from the settings file, where that variable, when set, wins.
-    capture_interval: int = 15
+    capture_interval: int = 30
     docker_url: str = "unix:///var/run/docker.sock"
     disk_path: Path = Path("/")
     # Where the host's /proc, /sys and / are mounted read-only (as proc, sys and root under

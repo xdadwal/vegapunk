@@ -3,48 +3,57 @@ from datetime import timedelta
 import pytest
 
 from vegapunk.options import OPTIONS, Options
-from vegapunk.options.schema import Option, format_duration, parse_duration
+from vegapunk.options.schema import GROUPS, Option, format_duration, parse_duration
 
-# Today's constants in the code. Tasks 2 and 3 make the code read the options; until then
-# these must match what the modules hold.
+# Every option and its default (docs/plans/2026-12-03-limits-redesign.md, "Final list").
 EXPECTED = {
-    "chat.max_steps": 8,
-    "chat.max_lookups": 12,
-    "chat.time_limit": timedelta(seconds=180),
-    "chat.max_tokens": 4096,
-    "checks.max_steps": 10,
-    "checks.max_lookups": 20,
-    "checks.time_limit": timedelta(seconds=300),
-    "checks.max_tokens": 4096,
-    "investigations.cooldown": timedelta(hours=6),
-    "investigations.daily_cap": 20,
-    "rules.restarts": 3,
-    "rules.restart_window": timedelta(minutes=15),
+    "rules.restarts": 2,
+    "rules.restart_window": timedelta(minutes=5),
     "rules.high_percent": 90,
     "rules.sustain": timedelta(minutes=10),
     "rules.disk_high_percent": 90,
-    "fixes.max_steps": 30,
+    "investigations.cooldown": timedelta(hours=6),
+    "investigations.daily_cap": 100,
+    "chat.max_steps": 30,
+    "chat.max_lookups": 50,
+    "chat.time_limit": timedelta(minutes=5),
+    "chat.max_tokens": 16384,
+    "checks.max_steps": 30,
+    "checks.max_lookups": 50,
+    "checks.time_limit": timedelta(minutes=15),
+    "checks.max_tokens": 16384,
+    "fixes.max_steps": 50,
+    "fixes.max_reads": 50,
     "fixes.max_actions": 15,
-    "fixes.max_reads": 20,
-    "fixes.time_limit": timedelta(seconds=600),
-    "fixes.tool_time_limit": timedelta(seconds=80),
-    "fixes.max_tokens": 4096,
+    "fixes.time_limit": timedelta(minutes=20),
+    "fixes.tool_time_limit": timedelta(seconds=90),
+    "fixes.max_tokens": 16384,
+    "tools.max_chars": 16000,
+    "tools.max_log_lines": 500,
+    "tools.max_log_bytes": 2_000_000,
     "titles.enabled": True,
-    "tools.max_chars": 8000,
-    "tools.max_log_lines": 300,
-    "tools.max_log_bytes": 1_000_000,
-    "capture.interval": timedelta(seconds=15),
+    "capture.interval": timedelta(seconds=30),
     "capture.rollup_keep": timedelta(days=30),
-    "capture.finding_keep": timedelta(days=90),
-    "capture.fix_keep": timedelta(days=90),
-    "capture.run_keep": timedelta(days=14),
-    "github.refresh_every": timedelta(hours=6),
+    "capture.finding_keep": timedelta(days=30),
+    "capture.fix_keep": timedelta(days=30),
+    "capture.run_keep": timedelta(days=7),
+    "github.refresh_every": timedelta(hours=12),
     "sign_in.session_lifetime": timedelta(days=30),
 }
 
 
 def test_every_option_has_the_expected_default():
-    assert {o.name: o.default for o in OPTIONS} == EXPECTED
+    assert {o.name: o.default for o in OPTIONS if o.group != "context"} == EXPECTED
+
+
+def test_the_groups_are_in_the_page_order():
+    assert GROUPS[:6] == ("rules", "investigations", "chat", "checks", "fixes", "tools")
+    assert GROUPS[-4:] == ("titles", "capture", "github", "sign_in")
+
+
+def test_durations_have_no_unit():
+    # The box takes 30s, 15m, 6h or 2d: no field says "seconds".
+    assert [o.name for o in OPTIONS if o.type == "duration" and o.unit is not None] == []
 
 
 def test_the_capture_interval_default_matches_the_environment_default():
@@ -81,8 +90,8 @@ def test_no_option_holds_a_prompt_or_a_secret():
 
 def test_options_are_immutable_and_read_by_group():
     o = Options.defaults()
-    assert o.investigations.daily_cap == 20
-    assert o["investigations.daily_cap"] == 20
+    assert o.investigations.daily_cap == 100
+    assert o["investigations.daily_cap"] == 100
     with pytest.raises(AttributeError):
         o.chat = None
     with pytest.raises(AttributeError):
@@ -97,7 +106,7 @@ def test_options_are_immutable_and_read_by_group():
         o._values["chat.max_steps"] = 1
     assert o == Options.defaults()
     assert o.replace({"chat.max_steps": 9}).chat.max_steps == 9
-    assert o.chat.max_steps == 8
+    assert o.chat.max_steps == 30
     assert "Options" in repr(o) and "chat" in repr(o.chat)
 
 

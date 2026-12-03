@@ -77,15 +77,15 @@ def test_a_signal_still_firing_from_before_waits_for_the_rule_lookback(conn):
     fid = done_fix(conn, key="restart_loop:web")
     verify.begin(conn, fid, NOW)
     v = Verifier()
-    loop = signal("restart_loop:web", "web restarted 3 times in 15 minutes.")
+    loop = signal("restart_loop:web", "web restarted 2 times in 5 minutes.")
     tick(v, conn, 1, loop)
-    tick(v, conn, 15, loop)  # window 5 + restart_window 15: not yet
+    tick(v, conn, 9, loop)  # window 5 + restart_window 5: not yet
     assert store.get(conn, fid)["verification"] == "pending"
-    tick(v, conn, 20, loop)
+    tick(v, conn, 10, loop)
     fix = store.get(conn, fid)
     assert fix["verification"] == "not_verified"
     assert fix["steps"][-1]["output"].startswith(
-        "Not verified: the signal was still firing 20 minutes after the fix."
+        "Not verified: the signal was still firing 10 minutes after the fix."
     )
 
 

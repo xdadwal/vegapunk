@@ -106,7 +106,7 @@ def test_chat_limits_take_effect_on_the_next_answer(world, options):
     )
     asyncio.run(collect(op, "second"))
     first, second = calls
-    assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (8, 4096, 180)
+    assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (30, 16384, 300)
     assert (second["max_iterations"], second["max_tokens"], second["run_timeout"]) == (3, 1000, 42)
     assert gate_allows(second["on_tool_call"], "host_overview", 3) == [None, None, BUDGET_USED]
 
@@ -330,8 +330,8 @@ def test_fix_limits_take_effect_on_the_next_fix(settings, db_path, options):
     )
     run_fix(settings, options, FakeProvider([act, Turn.text("Done.")]), actions, calls)
     first, second = calls
-    assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (30, 4096, 600)
-    assert first["tool_timeout"] == 80  # the default, above 2 x 30 s + 20 s: no clamp
+    assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (50, 16384, 1200)
+    assert first["tool_timeout"] == 90  # the default, above 2 x 30 s + 20 s: no clamp
     assert (second["max_iterations"], second["max_tokens"], second["run_timeout"]) == (5, 1500, 120)
     gate = second["on_tool_call"]
     # The run used its one action already: another is refused.

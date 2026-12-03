@@ -59,9 +59,11 @@ function state(over: object = {}) {
           option({
             key: 'capture.interval',
             name: 'Interval',
-            value: 15,
-            default: 15,
-            unit: 'seconds',
+            type: 'duration',
+            value: '15s',
+            default: '30s',
+            min: '1s',
+            max: '1h',
             hint: 'How often.',
             locked_by_env: true,
             env: 'VEGAPUNK_CAPTURE_INTERVAL',
@@ -101,8 +103,15 @@ describe('Settings limits', () => {
     expect(screen.getByLabelText('Cooldown')).toHaveValue('6h')
     expect(screen.getByLabelText('Steps')).toHaveValue('1, 2')
     expect(screen.getByRole('switch', { name: 'Watch on' })).toBeChecked()
-    expect(screen.getByLabelText('Interval (seconds)')).toBeDisabled()
+    expect(screen.getByLabelText('Interval')).toBeDisabled()
     expect(screen.getByText('How often. Set by VEGAPUNK_CAPTURE_INTERVAL; change it there.')).toBeVisible()
+  })
+
+  it('labels a duration with no unit and says which units it takes', async () => {
+    await limitsPage(state())
+    expect(await screen.findByLabelText('Cooldown')).toHaveAccessibleDescription(
+      'Between runs. Default: 6h. Takes s, m, h or d.',
+    )
   })
 
   it('sends only changed keys with the version, then reloads', async () => {

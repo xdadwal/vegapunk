@@ -16,16 +16,17 @@ router = APIRouter(prefix="/api/options")
 Admin_ = Annotated[Admin, Depends(require_admin)]
 
 GROUP_TITLES = {
-    "capture": "Capture",
-    "chat": "Chat",
-    "checks": "Checks",
-    "fixes": "Fixes",
-    "github": "GitHub",
+    "rules": "Problems",
     "investigations": "Investigations",
-    "rules": "Rules",
+    "chat": "Chat",
+    "checks": "Checks and investigations",
+    "fixes": "Fixes",
+    "tools": "Agent tools",
+    "context": "Model context (logpose)",
+    "titles": "Conversation titles",
+    "capture": "Data kept",
+    "github": "GitHub",
     "sign_in": "Sign-in",
-    "titles": "Titles",
-    "tools": "Tools",
 }
 
 

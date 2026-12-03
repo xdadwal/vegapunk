@@ -142,11 +142,16 @@ def test_the_runner_waits_one_capture_interval_between_ticks(world, signals, mon
 def test_the_restart_count_comes_from_the_options(conn):
     for ago, count in [(14, 0), (8, 1), (3, 2)]:
         see(conn, ago, count)
-    assert evaluate(conn, NOW) == []
-    (s,) = evaluate(conn, NOW, options=opts(rules__restarts=2))
+    assert evaluate(conn, NOW) == []  # 2 restarts, but only one in the last 5 minutes
+    wide = opts(rules__restart_window=timedelta(minutes=15))
+    (s,) = evaluate(conn, NOW, options=wide)
     assert s.key == "restart_loop:web"
-    short = opts(rules__restarts=2, rules__restart_window=timedelta(minutes=5))
-    assert evaluate(conn, NOW, options=short) == []
+    assert (
+        evaluate(
+            conn, NOW, options=opts(rules__restarts=3, rules__restart_window=timedelta(minutes=15))
+        )
+        == []
+    )
 
 
 def test_high_use_limits_come_from_the_options(conn):
@@ -255,8 +260,8 @@ def test_the_scheduler_prunes_with_the_current_options(db_path):
 
 # ---- the capture interval
 def test_capture_interval_is_whole_seconds():
-    assert capture_interval(Options.defaults()) == 15
-    assert capture_interval(opts(capture__interval=timedelta(seconds=30))) == 30
+    assert capture_interval(Options.defaults()) == 30
+    assert capture_interval(opts(capture__interval=timedelta(seconds=15))) == 15
 
 
 def test_the_scheduler_waits_the_interval_read_at_each_cycle(db_path):
@@ -280,6 +285,7 @@ def test_the_scheduler_waits_the_interval_read_at_each_cycle(db_path):
 
 def test_the_api_uses_the_current_capture_interval(signed_in, conn):
     set_status(conn, "host", utc_now() - timedelta(seconds=60))
+    signed_in.app.state.options = FixedOptions({"capture.interval": timedelta(seconds=15)})
     body = signed_in.get("/api/host").json()["capture"]
     assert body["interval_seconds"] == 15 and body["sources"]["host"]["stale"] is True
     signed_in.app.state.options = FixedOptions({"capture.interval": timedelta(seconds=30)})
