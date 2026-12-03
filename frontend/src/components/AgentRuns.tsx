@@ -1,0 +1,254 @@
+import { ChevronRight, RefreshCw } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
+
+import { ApiError } from '../api'
+import { useAuth } from '../auth/auth-context'
+import { formatDayTime, zoneLabel } from '../format'
+import type { AgentRun, AgentRunDetail, AgentRunEvent, Status } from '../types'
+import { Alert } from './Alert'
+import { Button } from './Button'
+import { EmptyState } from './EmptyState'
+import { Icon } from './Icon'
+import { Pagination } from './Pagination'
+import { LogView } from './LogView'
+import type { LogLine } from './LogView'
+import { Skeleton } from './Skeleton'
+import { StatusBadge } from './StatusBadge'
+import { formatCount, formatCost, kindWord, outputWords, thinkingWords } from './runFormat'
+import './agent-runs.css'
+
+const OUTCOMES: Record<string, { status: Status; label: string }> = {
+  done: { status: 'online', label: 'Done' },
+  failed: { status: 'offline', label: 'Failed' },
+  timeout: { status: 'offline', label: 'Timed out' },
+  cancelled: { status: 'degraded', label: 'Cancelled' },
+  interrupted: { status: 'degraded', label: 'Interrupted' },
+}
+
+function eventLine(event: AgentRunEvent): LogLine {
+  const time = event.at
+  switch (event.kind) {
+    case 'tool_call':
+      return { time, text: `→ ${event.name ?? 'tool'}(${event.text})` }
+    case 'tool_result':
+      return { time, text: `← ${event.name ?? 'tool'}: ${event.text}` }
+    case 'error':
+      return { time, level: 'error', text: event.text }
+    default:
+      return { time, text: event.text }
+  }
+}
+
+/** How often a run that is still going is read again. */
+const LIVE_MS = 2000
+
+/** Every run's time limit is at most an hour, so a run still open after this failed to record its
+ * end (it is closed as interrupted at the next start): stop reading it again. */
+const LIVE_FOR_MS = 90 * 60 * 1000
+
+function live(run: AgentRun): boolean {
+  return run.outcome === null && Date.now() - Date.parse(run.started_at) < LIVE_FOR_MS
+}
+
+function RunEvents({ run }: { run: AgentRun }) {
+  const { request } = useAuth()
+  const [detail, setDetail] = useState<AgentRunDetail | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [tick, setTick] = useState(0)
+
+  useEffect(() => {
+    let ignore = false
+    request<AgentRunDetail>(`/agent-runs/${run.id}`).then(
+      (loaded) => {
+        if (!ignore) setDetail(loaded)
+      },
+      (error: unknown) => {
+        if (!ignore) setFailed(error instanceof ApiError ? error.detail : "Couldn't reach the server.")
+      },
+    )
+    return () => {
+      ignore = true
+    }
+    // The list's copy of the run changing (it ended) reads it again for its last events.
+  }, [request, run.id, run.outcome, attempt, tick])
+
+  // A run still going is read again every LIVE_MS, so its steps show as it takes them.
+  const running = detail !== null && live(detail)
+  useEffect(() => {
+    if (!running) return
+    const timer = window.setTimeout(() => setTick((n) => n + 1), LIVE_MS)
+    return () => window.clearTimeout(timer)
+  }, [running, detail])
+
+  if (failed)
+    return (
+      <Alert
+        tone="warning"
+        title="Couldn't load this run"
+        action={
+          <Button
+            size="sm"
+            onClick={() => {
+              setFailed(null)
+              setAttempt((n) => n + 1)
+            }}
+          >
+            <Icon icon={RefreshCw} />
+            Try again
+          </Button>
+        }
+      >
+        {failed}
+      </Alert>
+    )
+  if (!detail) return <Skeleton variant="text" lines={3} label="Loading the run" />
+  return (
+    <>
+      {run.error && <Alert tone="danger" title={run.error} />}
+      <LogView
+        title={`${kindWord(run.kind)} · times in ${zoneLabel(new Date(run.started_at))}`}
+        lines={detail.events.map(eventLine)}
+        follow={running}
+        height={320}
+        emptyText="No events were recorded for this run."
+      />
+    </>
+  )
+}
+
+function RunRow({ run }: { run: AgentRun }) {
+  // A run that is still going starts open, to be watched.
+  const [open, setOpen] = useState(live(run))
+  const panel = useId()
+  const outcome = run.outcome ? (OUTCOMES[run.outcome] ?? { status: 'unknown' as Status, label: run.outcome }) : null
+  const when = `${formatDayTime(run.started_at)} ${zoneLabel(new Date(run.started_at))}`
+  const calls = run.tool_calls
+  return (
+    <li className="run-item">
+      <button
+        type="button"
+        className="run-head"
+        aria-expanded={open}
+        aria-controls={panel}
+        aria-label={`${kindWord(run.kind)}, ${when}`}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Icon icon={ChevronRight} className={open ? 'run-chevron run-chevron-open' : 'run-chevron'} />
+        <span className="run-kind">{kindWord(run.kind)}</span>
+        <span className="run-time">{when}</span>
+        <span className="run-outcome">
+          {outcome ? (
+            <StatusBadge status={outcome.status} label={outcome.label} />
+          ) : (
+            <StatusBadge status="unknown" label="Running" />
+          )}
+        </span>
+        {run.kind === 'check' && (
+          <span className="run-figure">
+            <span className="run-label">Findings reported</span> {formatCount(run.findings_raised)}
+          </span>
+        )}
+        {run.kind !== 'check' && (
+          <span className="run-figure">
+            {calls.toLocaleString('en-US')} {calls === 1 ? 'tool call' : 'tool calls'}
+          </span>
+        )}
+        {thinkingWords(run.thinking, run.effort) && (
+          <span className="run-figure run-thinking">{thinkingWords(run.thinking, run.effort)}</span>
+        )}
+        <span className="run-figure run-tokens">
+          {formatCount(run.input_tokens)} in · {outputWords(run.output_tokens, run.reasoning_tokens)}
+        </span>
+        {run.cost !== null && <span className="run-figure run-cost">{formatCost(run.cost)}</span>}
+      </button>
+      {open && (
+        <div id={panel} className="run-body">
+          <RunEvents run={run} />
+        </div>
+      )}
+    </li>
+  )
+}
+
+type Props = {
+  /** The query after `/agent-runs?`, such as `finding_id=3`. */
+  query: string
+  label: string
+  emptyTitle: string
+  /** Changing this reloads the list (a fix that moved on, say). */
+  refreshKey?: string | number
+}
+
+const RUNS_PAGE = 10
+
+/** Agent runs as expandable rows, ten to a page; expanding one reads its events. */
+export function AgentRunList({ query, label, emptyTitle, refreshKey }: Props) {
+  const { request } = useAuth()
+  const [runs, setRuns] = useState<AgentRun[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [page, setPage] = useState(0)
+  const [tick, setTick] = useState(0)
+
+  useEffect(() => {
+    let ignore = false
+    request<{ runs: AgentRun[] }>(`/agent-runs?${query}`).then(
+      (loaded) => {
+        if (ignore) return
+        setRuns(loaded.runs)
+        setFailed(false)
+      },
+      () => {
+        if (!ignore) setFailed(true)
+      },
+    )
+    return () => {
+      ignore = true
+    }
+  }, [request, query, refreshKey, attempt, tick])
+
+  // While a run is going, the list is read again every LIVE_MS for its figures and its end.
+  const running = runs?.some(live) ?? false
+  useEffect(() => {
+    if (!running) return
+    const timer = window.setTimeout(() => setTick((n) => n + 1), LIVE_MS)
+    return () => window.clearTimeout(timer)
+  }, [running, runs])
+
+  if (runs === null && !failed) return <Skeleton variant="service" count={2} label={`Loading ${label}`} />
+  if (runs === null)
+    return (
+      <Alert
+        tone="warning"
+        title={`Couldn't load ${label}`}
+        action={
+          <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+            <Icon icon={RefreshCw} />
+            Try again
+          </Button>
+        }
+      />
+    )
+  if (runs.length === 0) return <EmptyState compact headingLevel={3} title={emptyTitle} />
+  // A reload or a delete can leave the page past the end: show the last one.
+  const current = Math.min(page, Math.max(0, Math.ceil(runs.length / RUNS_PAGE) - 1))
+  return (
+    <>
+      <ul className="run-list" aria-label={label}>
+        {runs.slice(current * RUNS_PAGE, (current + 1) * RUNS_PAGE).map((run) => (
+          <RunRow key={run.id} run={run} />
+        ))}
+      </ul>
+      <Pagination
+        className="table-pages"
+        total={runs.length}
+        pageSize={RUNS_PAGE}
+        page={current}
+        onPageChange={setPage}
+        label={`Pages of ${label}`}
+        itemLabel={label}
+      />
+    </>
+  )
+}

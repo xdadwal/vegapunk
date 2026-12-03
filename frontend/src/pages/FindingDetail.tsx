@@ -1,19 +1,21 @@
-import { CircleAlert } from 'lucide-react'
+import { Bot, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
-import { EvidenceLog } from '../components/EvidenceLog'
+import { Icon } from '../components/Icon'
 import { FixPanel } from '../components/FixPanel'
+import { LogView } from '../components/LogView'
 import { PageHeader } from '../components/PageHeader'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
-import { formatClockSafe, zoneLabel } from '../format'
+import { formatClockSafe, zoneLabel, errorText } from '../format'
 import type { FindingDetail as Detail, FindingStatus, Status } from '../types'
 import { usePolling } from '../usePolling'
 import './findings.css'
@@ -83,12 +85,16 @@ export default function FindingDetail() {
       <div className="page-stack">
         <PageHeader title="Finding" breadcrumbs={[{ label: 'Findings', to: '/findings' }, { label: 'Finding' }]} />
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load this finding"
-          action={<Button onClick={() => void reload()}>Retry</Button>}
+          action={
+            <Button onClick={() => void reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
-          {error.detail}
+          {errorText(error.detail, 'The finding and its fix are not affected.')}
         </EmptyState>
       </div>
     )
@@ -98,9 +104,7 @@ export default function FindingDetail() {
     return (
       <div className="page-stack">
         <PageHeader title="Finding" breadcrumbs={[{ label: 'Findings', to: '/findings' }, { label: 'Finding' }]} />
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="text" lines={6} label="Loading the finding" />
       </div>
     )
   }
@@ -119,7 +123,11 @@ export default function FindingDetail() {
         meta={<StatusBadge status={badge.status} label={badge.label} />}
         description={`on ${data.subject} · since ${formatClockSafe(data.first_seen_at)} · Found by ${trigger}`}
       />
-      {error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
+      {error && (
+        <Alert tone="warning" title="Couldn't reach the server">
+          Showing the last data we had.
+        </Alert>
+      )}
       <article className="finding-article">
         <section className="page-section" aria-labelledby="diagnosis-h">
           <h2 id="diagnosis-h">Diagnosis</h2>
@@ -128,9 +136,18 @@ export default function FindingDetail() {
         </section>
         <section className="page-section" aria-labelledby="evidence-h">
           <h2 id="evidence-h">Evidence</h2>
-          <EvidenceLog
-            lines={data.evidence}
-            title={hasLog ? `docker logs ${data.subject} · times in ${zoneLabel()}` : undefined}
+          <LogView
+            lines={data.evidence.map((line) => ({
+              time: line.at ?? undefined,
+              text: line.source === 'metric' ? `Measured: ${line.text}` : line.text,
+            }))}
+            title={
+              hasLog
+                ? `docker logs ${data.subject} · times in ${zoneLabel()}`
+                : `Measured by Vegapunk · times in ${zoneLabel()}`
+            }
+            follow={false}
+            emptyText="No evidence lines were kept."
           />
         </section>
         <section className="page-section" aria-labelledby="fix-h">
@@ -147,6 +164,15 @@ export default function FindingDetail() {
             onProposed={() => setProposing(true)}
           />
         </section>
+        <section className="page-section" aria-labelledby="runs-h">
+          <h2 id="runs-h">Agent runs</h2>
+          <AgentRunList
+            query={`finding_id=${encodeURIComponent(data.id)}`}
+            label="agent runs"
+            emptyTitle="No agent runs recorded for this finding yet."
+            refreshKey={`${fix?.id ?? ''}:${fix?.status ?? ''}`}
+          />
+        </section>
       </article>
       {status === 'resolved' && data.resolved_at && (
         <p className="page-note">This stopped on its own at {formatClockSafe(data.resolved_at)}.</p>
@@ -156,10 +182,12 @@ export default function FindingDetail() {
       <div className="finding-actions">
         {data.conversation_id ? (
           <Link className="vp-btn vp-btn-secondary" to={`/agent?c=${encodeURIComponent(data.conversation_id)}`}>
+            <Icon icon={Bot} />
             Continue with the agent
           </Link>
         ) : (
           <Link className="vp-btn vp-btn-secondary" to={`/agent?about=${encodeURIComponent(data.id)}`}>
+            <Icon icon={Bot} />
             Ask agent about this finding
           </Link>
         )}

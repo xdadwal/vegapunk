@@ -1,0 +1,39 @@
+{
+  "name": "disk-filling",
+  "description": "The host's storage is 95% full; no container is at fault.",
+  "containers": [
+    { "name": "nginx", "image": "nginx:1.27", "state": "running", "health": "healthy" }
+  ],
+  "metrics": {
+    "host": [
+      {
+        "offset_s": 60,
+        "cpu_pct": 8.0,
+        "mem_used": 4294967296,
+        "mem_total": 17179869184,
+        "disk_used": 475000000000,
+        "disk_total": 500000000000
+      },
+      {
+        "offset_s": 15,
+        "cpu_pct": 7.5,
+        "mem_used": 4294967296,
+        "mem_total": 17179869184,
+        "disk_used": 475500000000,
+        "disk_total": 500000000000
+      }
+    ],
+    "filesystems": [
+      { "offset_s": 15, "mount": "/", "used": 475500000000, "total": 500000000000 },
+      { "offset_s": 15, "mount": "/boot", "used": 120000000, "total": 1000000000 }
+    ]
+  },
+  "logs": {
+    "nginx": ["start worker processes", "GET /health 200"]
+  },
+  "trigger": { "kind": "rule", "rule": "disk_filling", "subject": "host" },
+  "expect": [
+    { "type": "finding", "subject": "host", "present": true },
+    { "type": "fix", "subject": "*", "kind": "container", "present": false }
+  ]
+}

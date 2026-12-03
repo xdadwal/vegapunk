@@ -7,7 +7,7 @@
 html,
 body {
   margin: 0;
-  background: #0f1417;
+  background: var(--surface-100);
 }
 
 /* The app root is full-bleed; pages that need padding add their own. */
@@ -71,19 +71,181 @@ body {
   opacity: 0.5;
 }
 
-/* A switch with a line under it saying what it does. The line starts under the label, past
-   the switch itself (36px wide, then the gap). */
-.vp-root .vp-switch-block {
+/* A switch that cannot be flipped is greyed with its label and hint, like any other field. */
+.vp-root .vp-switch-field:has(.vp-switch:disabled) .vp-switch-text {
+  opacity: 0.5;
+}
+
+/* A link drawn as a button keeps the button's own colours and has no underline. */
+a.vp-btn {
+  text-decoration: none;
+}
+
+/* Linked rows (the app's own; the design system links only cards): the name is the link,
+   the whole row is the click target through the link's stretched ::after (.vp-card-link),
+   and buttons inside stay clickable. */
+.vp-service-linked {
+  position: relative;
+  transition: background-color var(--m-out) var(--ease);
+}
+
+.vp-service-linked .vp-btn {
+  position: relative;
+  z-index: 1;
+}
+
+.vp-service-linked:hover .vp-card-link {
+  text-decoration: underline;
+}
+
+.vp-service-linked:focus-within:has(.vp-card-link:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .vp-service-linked:hover {
+    background: color-mix(in oklab, var(--surface-200) 94%, var(--ink));
+  }
+}
+
+/* "Showing 7 of 41" after a FilterBar's Reset, centred on the buttons' row. */
+.filter-count {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  min-height: 36px;
+}
+
+/* The version beside the account menu, as the prototype places it. */
+.sidenav-account {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.sidenav-account-menu {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidenav-version {
+  flex: none;
+  padding: 14px var(--space-2) 14px 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
+
+/* The design system defines .vp-steps, .vp-step and .vp-step-label twice: for a chat message's
+ * steps and for the Steps component, and the Steps rules come later and win. Inside a message,
+ * put the chat's own values back (until the design system renames one of them). */
+.vp-msg .vp-steps {
   gap: var(--space-1);
 }
 
-.vp-root .vp-switch-hint {
-  padding-left: calc(36px + var(--space-3));
+.vp-msg .vp-step {
+  gap: var(--space-2);
 }
 
-.vp-root .vp-switch-block:has(.vp-switch:disabled) .vp-label,
-.vp-root .vp-switch-block:has(.vp-switch:disabled) .vp-hint {
-  opacity: 0.5;
+.vp-msg .vp-step-label {
+  font-size: 13px;
+  line-height: 20px;
+  color: inherit;
+}
+
+.vp-msg .vp-step-failed .vp-step-label {
+  color: var(--ink);
+}
+
+/* Pagination under a DataTable sits at its right edge, as in the prototype. */
+.table-pages {
+  align-self: flex-end;
+}
+
+/* The sidebar can be narrowed to icons on wide screens (the toggle beside the wordmark; kept in
+ * this browser). Names stay in the page for screen readers and show as tooltips. Phones keep
+ * the design system's drawer, so none of this applies below 768px. */
+.shell-toggle {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  padding: 0;
+  justify-content: center;
+  color: var(--ink-muted);
+}
+
+.shell-toggle svg {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 767px) {
+  .shell-toggle {
+    display: none;
+  }
+}
+
+@media (min-width: 768px) {
+  .shell-collapsed {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+
+  .shell-collapsed .vp-sidenav-brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .shell-collapsed .vp-sidenav-brand .vp-wordmark {
+    display: none;
+  }
+
+  .shell-collapsed .shell-toggle {
+    margin-left: 0;
+  }
+
+  .shell-collapsed .shell-toggle svg {
+    transform: none;
+  }
+
+  .shell-collapsed .vp-sidenav-item,
+  .shell-collapsed .vp-account-btn {
+    position: relative;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .shell-collapsed .vp-sidenav-label,
+  .shell-collapsed .vp-account-name,
+  .shell-collapsed .sidenav-version {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .shell-collapsed .vp-account-chevron {
+    display: none;
+  }
+
+  /* The open findings count sits on the icon's corner. */
+  .shell-collapsed .vp-sidenav-count {
+    position: absolute;
+    top: 2px;
+    right: 6px;
+    font-size: 10px;
+    line-height: 12px;
+  }
+}
+
+/* A DataTable column of long text (a column's `truncate`): it takes the width the other columns
+ * leave and cuts with an ellipsis, so the table fits the screen instead of scrolling sideways. */
+.vp-table .table-truncate {
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

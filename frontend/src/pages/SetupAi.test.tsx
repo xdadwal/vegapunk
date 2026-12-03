@@ -18,6 +18,14 @@ function setupAi(initial = aiSettings()) {
 }
 
 describe('Setup step 2', () => {
+  it('shows the account step done and the provider as the current step', async () => {
+    setupAi()
+    renderApp('/setup/ai')
+    const steps = await screen.findByRole('list', { name: 'Setup steps' })
+    expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent('Connect an AI provider')
+    expect(steps).toHaveTextContent('Done: Create the admin account')
+  })
+
   it('explains what goes to the provider', async () => {
     setupAi()
     renderApp('/setup/ai')
@@ -55,7 +63,7 @@ describe('Setup step 2', () => {
   it('skips without saving anything', async () => {
     const { sent } = setupAi()
     renderApp('/setup/ai')
-    await userEvent.click(await screen.findByRole('link', { name: 'Skip, use Vegapunk without AI' }))
+    await userEvent.click(await screen.findByRole('link', { name: 'Skip, use Vegapunk without the agent' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
     expect(sent('PUT /settings/ai')).toHaveLength(0)
   })
@@ -72,7 +80,7 @@ describe('Setup step 2', () => {
     })
     renderApp('/setup/ai')
     expect(await screen.findByText("Couldn't load settings")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByLabelText('Base URL')).toBeVisible()
   })
 })

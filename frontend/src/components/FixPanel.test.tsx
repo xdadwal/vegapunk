@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 
 import { api } from '../api'
 import { AuthContext } from '../auth/auth-context'
@@ -8,45 +9,127 @@ import { fixFixture } from '../test-fixtures'
 import { stubApi } from '../test-utils'
 import type { Fix } from '../types'
 import { FixPanel } from './FixPanel'
+import { ToastProvider } from './Toast'
 
 const auth = { request: api } as unknown as Auth
 
+function frame(children: ReactNode) {
+  return (
+    <AuthContext.Provider value={auth}>
+      <ToastProvider>{children}</ToastProvider>
+    </AuthContext.Provider>
+  )
+}
+
 function show(fix: Fix | null, { findingOpen = true, onChange = vi.fn(), proposing = false } = {}) {
   render(
-    <AuthContext.Provider value={auth}>
-      <FixPanel findingId="f1" findingOpen={findingOpen} fix={fix} onChange={onChange} proposing={proposing} />
-    </AuthContext.Provider>,
+    frame(<FixPanel findingId="f1" findingOpen={findingOpen} fix={fix} onChange={onChange} proposing={proposing} />),
   )
   return onChange
 }
 
+const RESTART = {
+  position: 1,
+  at: '2026-11-26T15:01:02Z',
+  tool: 'container_action',
+  input: '{"action":"restart"}',
+  output: 'Restarted.',
+  ok: true,
+}
+
 describe('FixPanel', () => {
-  it('shows the summary and keeps the prompt collapsed', () => {
+  it('asks a question naming the action and container, with the summary and why it asks', () => {
     stubApi({})
     show(fixFixture())
     expect(screen.getByRole('heading', { name: 'Fix' })).toBeVisible()
-    expect(screen.getByText('Container: web')).toBeVisible()
     expect(screen.getByText('Waiting for you')).toBeVisible()
-    expect(screen.getByText('Restart web with a larger memory limit.')).toBeVisible()
+    const card = screen.getByRole('group', { name: 'Apply this fix to web?' })
+    expect(card).toHaveClass('vp-approval-pending')
+    expect(within(card).getByText('web')).toHaveClass('vp-mono')
+    expect(within(card).getByText('Restart web with a larger memory limit.')).toBeVisible()
+    expect(within(card).getByText('Vegapunk asks before every fix.')).toBeVisible()
+    expect(within(card).getByRole('button', { name: 'Apply fix to web' })).toHaveClass('vp-btn-primary')
+    expect(within(card).getByRole('button', { name: 'Not now' })).toBeVisible()
     const details = screen.getByText('What the agent will be told').closest('details')
     expect(details).not.toHaveAttribute('open')
   })
 
-  it('approves and reloads', async () => {
+  it.each([
+    ['host', 'Run this fix on the host?'],
+    ['repository', "Change web's repository?"],
+  ] as const)('names a %s fix in its question', (kind, title) => {
+    stubApi({})
+    show(fixFixture({ kind, can_approve: false, cannot_approve: 'Repository fixes come in a later version.' }))
+    expect(screen.getByRole('group', { name: title })).toBeVisible()
+  })
+
+  it('says what a host fix will do, and why it cannot run here', () => {
+    stubApi({})
+    const host = {
+      kind: 'host' as const,
+      target_id: null,
+      target_name: 'Host',
+      command_limit_seconds: 60,
+      max_actions: 15,
+      approval_reason: 'Host fixes run commands as root on the host. They always ask, at every agent permission level.',
+    }
+    show(fixFixture(host))
+    const apply = screen.getByRole('button', { name: /^Apply fix to / })
+    expect(apply).toHaveAccessibleDescription(
+      "The agent will run shell commands as root on the host (on Docker Desktop, in Docker's Linux VM), one at a time: at most 15, each stopped after 60 seconds. There is no rollback.",
+    )
+    expect(screen.getByText(/Host fixes run commands as root on the host/)).toBeVisible()
+  })
+
+  it('holds a host fix the host cannot run, with the reason', () => {
+    stubApi({})
+    const reason = "Vegapunk isn't running as root. See docs/host-fixes.md."
+    show(fixFixture({ kind: 'host', target_name: 'Host', can_approve: false, cannot_approve: reason }))
+    const apply = screen.getByRole('button', { name: /^Apply fix to / })
+    expect(apply).toBeDisabled()
+    expect(apply).toHaveAccessibleDescription(reason)
+  })
+
+  it("lists a host fix's commands with their exit codes, a failed one as an error", () => {
+    stubApi({})
+    const step = (position: number, command: string, output: string, ok: boolean) => ({
+      position,
+      at: '2026-11-26T15:01:02Z',
+      tool: 'host_command',
+      input: JSON.stringify({ command }),
+      output,
+      ok,
+    })
+    show(
+      fixFixture({
+        kind: 'host',
+        target_name: 'Host',
+        status: 'failed',
+        report: 'No command exited successfully.',
+        steps: [step(1, 'df -h /', 'Exit code 0.\n/dev/sda1 91%', true), step(2, 'rm /x', 'Exit code 1.', false)],
+      }),
+    )
+    expect(screen.getByText('The fix on the host failed.')).toBeVisible()
+    expect(screen.getByText(/\$ df -h \/ → Exit code 0\./)).toBeVisible()
+    expect(screen.getByText(/\$ rm \/x → Exit code 1\./)).toBeVisible()
+  })
+
+  it('applies and reloads', async () => {
     const { sent } = stubApi({ 'POST /fixes/7/approve': { status: 202, body: { started: true } } })
     const onChange = show(fixFixture())
-    expect(screen.getByText('The agent will carry this out now, using only this container.')).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    const apply = screen.getByRole('button', { name: /^Apply fix to / })
+    expect(apply).toHaveAccessibleDescription('The agent will carry this out now, using only this container.')
+    await userEvent.click(apply)
     await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
     expect(sent('POST /fixes/7/approve')).toHaveLength(1)
   })
 
-  it('shows why it cannot be approved', () => {
+  it('shows why it cannot be applied', () => {
     stubApi({})
     show(fixFixture({ can_approve: false, cannot_approve: 'Another fix is running.' }))
-    const approve = screen.getByRole('button', { name: 'Approve' })
-    expect(approve).toBeDisabled()
-    expect(approve).toHaveAccessibleDescription('Another fix is running.')
+    const apply = screen.getByRole('button', { name: /^Apply fix to / })
+    expect(apply).toBeDisabled()
+    expect(apply).toHaveAccessibleDescription('Another fix is running.')
     expect(screen.getByText('Another fix is running.')).toBeVisible()
   })
 
@@ -74,58 +157,83 @@ describe('FixPanel', () => {
     expect(screen.getByText('Edited by you')).toBeVisible()
   })
 
-  it('rejects', async () => {
+  it('rejects with Not now', async () => {
     const { sent } = stubApi({ 'POST /fixes/7/reject': { status: 204 } })
     const onChange = show(fixFixture())
-    await userEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
     await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
     expect(sent('POST /fixes/7/reject')).toHaveLength(1)
   })
 
-  it('shows steps and Stop while running', async () => {
-    const { sent } = stubApi({ 'POST /fixes/7/stop': { status: 204 } })
-    const onChange = show(
-      fixFixture({
-        status: 'running',
-        steps: [
-          { position: 1, at: '2026-11-26T15:01:02Z', tool: 'restart_container', input: 'web', output: 'ok', ok: true },
-        ],
-      }),
-    )
+  it('shows a running fix as under way, with its steps in a log', () => {
+    stubApi({})
+    show(fixFixture({ status: 'running', steps: [RESTART] }))
     expect(screen.getByText('Running')).toBeVisible()
-    expect(screen.getByText('restart_container')).toBeVisible()
-    expect(screen.getByText('3:01:02 PM')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
-    const stop = screen.getByRole('button', { name: 'Stop' })
-    expect(stop).toHaveAccessibleDescription('Stops the agent. An action already sent to Docker may still finish.')
-    await userEvent.click(stop)
-    await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
-    expect(sent('POST /fixes/7/stop')).toHaveLength(1)
+    const card = screen.getByRole('group', { name: 'Apply this fix to web?' })
+    expect(within(card).getByRole('button', { name: 'Applying…' })).toBeDisabled()
+    expect(within(card).getByRole('button', { name: 'Not now' })).toBeDisabled()
+    const log = screen.getByRole('log', { name: 'container_action on web · times in UTC' })
+    expect(within(log).getByText('3:01:02 PM')).toBeVisible()
+    expect(within(log).getByText('restart → Restarted.')).toBeVisible()
   })
 
-  it('shows the report and steps when done', () => {
+  it('marks a failed step as an error line', () => {
     stubApi({})
-    show(
-      fixFixture({
-        status: 'done',
-        report: 'Restarted web; it is healthy.',
-        steps: [
-          {
-            position: 1,
-            at: '2026-11-26T15:01:02Z',
-            tool: 'restart_container',
-            input: 'web',
-            output: 'boom',
-            ok: false,
-          },
-        ],
-      }),
-    )
+    show(fixFixture({ status: 'running', steps: [{ ...RESTART, output: 'No such container.', ok: false }] }))
+    const line = screen.getByText('restart → No such container.').closest('.vp-log-line')
+    expect(line).toHaveClass('vp-log-error')
+    expect(line).toHaveTextContent('ERROR')
+  })
+
+  it('asks before stopping a running fix, and stops on confirm', async () => {
+    const { sent } = stubApi({ 'POST /fixes/7/stop': { status: 204 } })
+    const onChange = show(fixFixture({ status: 'running' }))
+    expect(screen.queryByRole('button', { name: /^Apply fix to / })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Stop the fix on web?' })
+    expect(dialog).toHaveTextContent('The agent stops. An action already sent to Docker may still finish.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stop the fix on web' }))
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
+    expect(sent('POST /fixes/7/stop')).toHaveLength(1)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('sends nothing when stopping is cancelled', async () => {
+    const { sent } = stubApi({})
+    show(fixFixture({ status: 'approved' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(sent('POST /fixes/7/stop')).toHaveLength(0)
+  })
+
+  it('names what was done as the result, with the report and the steps as the evidence', () => {
+    stubApi({})
+    show(fixFixture({ status: 'done', report: 'Restarted web; it is healthy.', steps: [RESTART] }))
     expect(screen.getByText('Done')).toBeVisible()
-    expect(screen.getByText('Restarted web; it is healthy.')).toBeVisible()
-    expect(screen.getByText('boom')).toBeVisible()
-    expect(screen.getByText('Failed')).toBeVisible()
+    const card = screen.getByRole('group', { name: 'Applied the fix to web.' })
+    expect(card).toHaveClass('vp-approval-result')
+    expect(within(card).getByText('Restarted web; it is healthy.')).toBeVisible()
+    expect(within(card).getByRole('log')).toHaveTextContent('restart → Restarted.')
+    expect(screen.getAllByRole('log')).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument()
+  })
+
+  it('shows a failed fix with the report and the steps', () => {
+    stubApi({})
+    show(fixFixture({ status: 'failed', report: 'No action was carried out. Docker refused.', steps: [] }))
+    expect(screen.getByText('Failed')).toBeVisible()
+    const card = screen.getByRole('group', { name: 'The fix on web failed.' })
+    expect(within(card).getByText('No action was carried out. Docker refused.')).toBeVisible()
+    expect(within(card).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+  })
+
+  it('says a stopped fix was stopped by you', () => {
+    stubApi({})
+    show(fixFixture({ status: 'stopped', report: 'The agent was stopped.', steps: [RESTART] }))
+    const card = screen.getByRole('group', { name: 'Stopped by you.' })
+    expect(within(card).getByText('The agent was stopped.')).toBeVisible()
+    expect(within(card).getByRole('log')).toHaveTextContent('restart → Restarted.')
   })
 
   it('offers Propose a fix when there is none and the finding is open', async () => {
@@ -140,18 +248,10 @@ describe('FixPanel', () => {
 
   it('says the agent is working while the page waits, and offers the button when it stops', () => {
     stubApi({})
-    const { rerender } = render(
-      <AuthContext.Provider value={auth}>
-        <FixPanel findingId="f1" findingOpen fix={null} onChange={vi.fn()} proposing />
-      </AuthContext.Provider>,
-    )
+    const { rerender } = render(frame(<FixPanel findingId="f1" findingOpen fix={null} onChange={vi.fn()} proposing />))
     expect(screen.getByText('The agent is working on a fix.')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Propose a fix' })).not.toBeInTheDocument()
-    rerender(
-      <AuthContext.Provider value={auth}>
-        <FixPanel findingId="f1" findingOpen fix={null} onChange={vi.fn()} proposing={false} />
-      </AuthContext.Provider>,
-    )
+    rerender(frame(<FixPanel findingId="f1" findingOpen fix={null} onChange={vi.fn()} proposing={false} />))
     expect(screen.getByRole('button', { name: 'Propose a fix' })).toBeEnabled()
   })
 
@@ -166,17 +266,18 @@ describe('FixPanel', () => {
       'POST /fixes/7/reject': { status: 204 },
     })
     show(fixFixture())
-    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
-    expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: /^Apply fix to / }))
+    expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled()
     release()
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled())
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Not now' })).toBeEnabled())
     expect(sent('POST /fixes/7/reject')).toHaveLength(0)
   })
 
-  it('offers another fix below a rejected one while the finding is open', async () => {
+  it('shows a rejected fix as one line, and offers another while the finding is open', async () => {
     const { sent } = stubApi({ 'POST /findings/f1/fix': { status: 202, body: { started: true } } })
     const onChange = show(fixFixture({ status: 'rejected', can_approve: false }))
     expect(screen.getByText('Rejected')).toBeVisible()
+    expect(screen.getByRole('group', { name: 'Not applied. Nothing ran.' })).toHaveClass('vp-approval-dismissed')
     expect(screen.getByText('Restart web with a larger memory limit.')).toBeVisible()
     const propose = screen.getByRole('button', { name: 'Propose a fix' })
     expect(propose).toHaveAccessibleDescription('Asks the agent for a fix you can review before anything runs.')
@@ -210,19 +311,19 @@ describe('FixPanel', () => {
     expect(screen.queryByRole('button', { name: 'Propose a fix' })).not.toBeInTheDocument()
   })
 
-  it('holds Approve until an edited prompt is saved', async () => {
+  it('holds Apply fix until an edited prompt is saved', async () => {
     stubApi({})
     show(fixFixture())
-    const approve = screen.getByRole('button', { name: 'Approve' })
-    expect(approve).toBeEnabled()
+    const apply = screen.getByRole('button', { name: /^Apply fix to / })
+    expect(apply).toBeEnabled()
     await userEvent.click(screen.getByText('What the agent will be told'))
     const box = screen.getByRole('textbox', { name: 'Prompt' })
     await userEvent.type(box, ' Gently.')
-    expect(approve).toBeDisabled()
-    expect(approve).toHaveAccessibleDescription('Save the prompt first, so the agent follows what you see.')
+    expect(apply).toBeDisabled()
+    expect(apply).toHaveAccessibleDescription('Save the prompt first, so the agent follows what you see.')
     await userEvent.type(box, '{Backspace}'.repeat(' Gently.'.length))
-    expect(approve).toBeEnabled()
-    expect(approve).toHaveAccessibleDescription('The agent will carry this out now, using only this container.')
+    expect(apply).toBeEnabled()
+    expect(apply).toHaveAccessibleDescription('The agent will carry this out now, using only this container.')
   })
 
   it('offers nothing when there is no fix and the finding is closed', () => {
@@ -234,8 +335,128 @@ describe('FixPanel', () => {
   it("shows the server's message on 409", async () => {
     stubApi({ 'POST /fixes/7/approve': { status: 409, body: { detail: 'Already decided.' } } })
     const onChange = show(fixFixture())
-    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Apply fix to / }))
     expect(await screen.findByText('Already decided.')).toBeVisible()
     expect(onChange).toHaveBeenCalled()
+  })
+
+  it.each([
+    ['done', 'Fix on web finished'],
+    ['failed', 'Fix on web failed'],
+  ] as const)('raises a toast when a running fix ends %s', async (status, title) => {
+    stubApi({})
+    const props = { findingId: 'f1', findingOpen: true, onChange: vi.fn() }
+    const { rerender } = render(frame(<FixPanel {...props} fix={fixFixture({ status: 'running' })} />))
+    expect(screen.queryByText(title)).not.toBeInTheDocument()
+    rerender(frame(<FixPanel {...props} fix={fixFixture({ status, report: 'Over.', steps: [RESTART] })} />))
+    const region = screen.getByRole('region', { name: 'Notifications' })
+    expect(await within(region).findByText(title)).toBeVisible()
+  })
+
+  it('raises no toast for a fix that had already ended when the page opened', () => {
+    stubApi({})
+    show(fixFixture({ status: 'done', report: 'Over.', steps: [RESTART] }))
+    expect(screen.queryByText('Fix on web finished')).not.toBeInTheDocument()
+  })
+
+  it('gives the reason line the API sends', () => {
+    stubApi({})
+    show(fixFixture({ approval_reason: 'Agent permission level is Auto-fix.' }))
+    const card = screen.getByRole('group', { name: 'Apply this fix to web?' })
+    expect(within(card).getByText('Agent permission level is Auto-fix.')).toBeVisible()
+  })
+
+  it('says an update may recreate the container and keeps a copy', () => {
+    stubApi({})
+    show(fixFixture({ prompt: 'Update web to the newest image.' }))
+    expect(screen.getByRole('button', { name: /^Apply fix to / })).toHaveAccessibleDescription(
+      'web may be recreated from the newest image of its tag, so it is down for a moment; a stopped copy is kept so you can roll back.',
+    )
+  })
+
+  it('asks about Docker itself for a clean-up', () => {
+    stubApi({})
+    show(fixFixture({ kind: 'docker', target_name: 'Docker', target_id: null, prompt: 'Remove the build cache.' }))
+    expect(screen.getByRole('group', { name: "Clean up Docker's disk space?" })).toBeVisible()
+    expect(screen.getByRole('button', { name: /^Apply fix to / })).toHaveAccessibleDescription(
+      'The agent will free Docker disk space now. Running containers, their images and volumes are not touched.',
+    )
+  })
+
+  it.each([
+    ['pending', 'Checking', "Vegapunk is watching the finding's signal for 10 minutes after it clears."],
+    ['verified', 'Verified', "The finding's signal stayed clear for 10 minutes."],
+    ['not_verified', 'Not verified', "The finding's signal came back."],
+    [
+      'not_applicable',
+      'Check it yourself',
+      'This finding came from the daily check, so Vegapunk has no signal to watch.',
+    ],
+  ] as const)('shows a done fix as %s', (verification, label, text) => {
+    stubApi({})
+    show(fixFixture({ status: 'done', verification, verify_minutes: 10, approved_by: 'you' }))
+    expect(screen.getByText(label)).toBeVisible()
+    expect(screen.getByText(text)).toBeVisible()
+    expect(screen.getByText('Approved by you')).toBeVisible()
+  })
+
+  it('says when Auto-fix approved it', () => {
+    stubApi({})
+    show(fixFixture({ status: 'running', approved_by: 'auto-fix' }))
+    expect(screen.getByText('Approved by Auto-fix')).toBeVisible()
+  })
+
+  it('rolls an update back after confirming', async () => {
+    const { sent } = stubApi({ 'POST /fixes/7/rollback': { body: { ok: true, message: 'Rolled back.' } } })
+    const onChange = show(
+      fixFixture({
+        status: 'done',
+        verification: 'not_verified',
+        rollback_container: 'web.vegapunk-rollback-7',
+        can_rollback: true,
+        can_discard_rollback: true,
+      }),
+    )
+    expect(screen.getByText("The finding's signal came back. You can roll the update back.")).toBeVisible()
+    expect(screen.getByText('web.vegapunk-rollback-7')).toHaveClass('vp-mono')
+    await userEvent.click(screen.getByRole('button', { name: 'Roll back' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Roll web back?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Roll back web' }))
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
+    expect(sent('POST /fixes/7/rollback')).toHaveLength(1)
+  })
+
+  it('discards the kept copy after confirming, and says when it would go anyway', async () => {
+    const { sent } = stubApi({ 'POST /fixes/7/discard-rollback': { body: { ok: true, message: 'Discarded.' } } })
+    show(
+      fixFixture({
+        status: 'done',
+        verification: 'verified',
+        rollback_container: 'web.vegapunk-rollback-7',
+        can_rollback: true,
+        can_discard_rollback: true,
+        rollback_keep_hours: 24,
+      }),
+    )
+    const discard = screen.getByRole('button', { name: 'Discard rollback' })
+    expect(discard).toHaveAccessibleDescription('Removes the copy now. Otherwise it goes 24 hours after the fix.')
+    await userEvent.click(discard)
+    const dialog = screen.getByRole('alertdialog', { name: 'Remove the kept copy of web?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove the kept copy of web' }))
+    await vi.waitFor(() => expect(sent('POST /fixes/7/discard-rollback')).toHaveLength(1))
+  })
+
+  it('cannot roll back while the API says no', () => {
+    stubApi({})
+    show(
+      fixFixture({
+        status: 'done',
+        rollback_container: 'web.vegapunk-rollback-7',
+        can_rollback: false,
+        can_discard_rollback: false,
+      }),
+    )
+    expect(screen.getByRole('button', { name: 'Roll back' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Discard rollback' })).toBeDisabled()
   })
 })

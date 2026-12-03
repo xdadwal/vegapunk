@@ -1,0 +1,80 @@
+#!/bin/sh
+# Install or update Vegapunk on this machine with Docker Compose, wait until it is healthy,
+# and say what to do next: the address, the version, and the setup token if no admin account
+# exists yet. Safe to run again: it rebuilds from this folder and keeps the data volume.
+#
+#   sh scripts/setup.sh              # port 8000, or VEGAPUNK_PORT from the environment or .env
+#   VEGAPUNK_PORT=8080 sh scripts/setup.sh
+#
+# It changes nothing outside Docker and this folder's .env (which it only writes when it has
+# to remember DOCKER_GID on Linux). It never prints anything but the setup token.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'setup: %s\n' "$*" >&2; exit 1; }
+
+command -v docker >/dev/null 2>&1 || fail "Docker is not installed. Install Docker Engine (Linux) or Docker Desktop (macOS, Windows) first."
+docker info >/dev/null 2>&1 || fail "Docker is installed but not running, or this user can't reach it. Start Docker (or Docker Desktop) and try again."
+docker compose version >/dev/null 2>&1 || fail "The Docker Compose plugin is missing ('docker compose'). Install it and try again."
+
+# A value set in .env, if any (Compose reads .env itself; this is only to report it).
+env_value() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n 1 || true; }
+
+port="${VEGAPUNK_PORT:-$(env_value VEGAPUNK_PORT)}"
+port="${port:-8000}"
+
+# On Linux the Docker socket belongs to the docker group, whose id differs per machine.
+if [ "$(uname -s)" = Linux ] && [ -S /var/run/docker.sock ] && [ -z "${DOCKER_GID:-}" ] && [ -z "$(env_value DOCKER_GID)" ]; then
+	gid=$(stat -c %g /var/run/docker.sock)
+	printf 'DOCKER_GID=%s\n' "$gid" >>.env
+	say "Saved DOCKER_GID=$gid (the Docker socket's group) in .env."
+fi
+
+# A port taken by something other than Vegapunk stops the start with a clear message.
+running=$(docker ps --filter name='^vegapunk$' --format '{{.Names}}' 2>/dev/null || true)
+if [ -z "$running" ] && command -v nc >/dev/null 2>&1 && nc -z 127.0.0.1 "$port" 2>/dev/null; then
+	fail "Port $port is already in use. Choose another: VEGAPUNK_PORT=8080 sh scripts/setup.sh"
+fi
+
+say "Building and starting Vegapunk on port $port (the first build takes a few minutes)..."
+VEGAPUNK_PORT="$port" docker compose up -d --build
+
+say "Waiting for it to become healthy..."
+status=""
+i=0
+while [ $i -lt 90 ]; do
+	status=$(docker inspect -f '{{.State.Health.Status}}' vegapunk 2>/dev/null || true)
+	[ "$status" = healthy ] && break
+	i=$((i + 1))
+	sleep 2
+done
+if [ "$status" != healthy ]; then
+	docker compose logs --tail 40 vegapunk >&2 || true
+	fail "Vegapunk did not become healthy within 3 minutes (status: ${status:-unknown}). The last log lines are above; see docs/install.md#troubleshooting."
+fi
+
+version=$(docker exec vegapunk python -m vegapunk version 2>/dev/null || echo Vegapunk)
+say ""
+say "$version is running: http://localhost:$port"
+
+setup=$(docker exec vegapunk python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/api/setup/status', timeout=3).read().decode())" 2>/dev/null || true)
+case "$setup" in
+*'"admin_created":true'*)
+	say "The admin account already exists: sign in with it."
+	;;
+*)
+	token=$(docker logs vegapunk 2>&1 | sed -n 's/^Setup token: //p' | tail -n 1)
+	if [ -n "$token" ]; then
+		say "Open it, create the admin account, and enter this setup token when asked:"
+		say ""
+		say "  Setup token: $token"
+		say ""
+		say "The token changes every time Vegapunk restarts until the account exists."
+	else
+		say "Open it and create the admin account. The setup token is in: docker logs vegapunk"
+	fi
+	;;
+esac
+say "Then add an AI provider (or skip it and add one later in Settings). See docs/install.md."

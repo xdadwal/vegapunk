@@ -17,29 +17,29 @@ export function Switch({ label, checked, onChange, hint, className, id, ...rest 
   const switchId = id ?? generated
   const hintId = `${switchId}-hint`
   return (
-    <div className={cx('vp-switch-block', className)}>
-      <div className="vp-switch-field">
-        <button
-          aria-describedby={hint ? hintId : undefined}
-          {...rest}
-          id={switchId}
-          type="button"
-          role="switch"
-          aria-checked={checked}
-          className="vp-switch"
-          onClick={() => onChange(!checked)}
-        >
-          <span className="vp-switch-thumb" aria-hidden="true" />
-        </button>
+    <div className={cx('vp-switch-field', className)}>
+      <button
+        aria-describedby={hint ? hintId : undefined}
+        {...rest}
+        id={switchId}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        className={cx('vp-switch', checked && 'vp-switch-on')}
+        onClick={() => onChange(!checked)}
+      >
+        <span className="vp-switch-thumb" aria-hidden="true" />
+      </button>
+      <div className="vp-switch-text">
         <label className="vp-label" htmlFor={switchId}>
           {label}
         </label>
+        {hint && (
+          <div id={hintId} className="vp-hint">
+            {hint}
+          </div>
+        )}
       </div>
-      {hint && (
-        <div id={hintId} className="vp-hint vp-switch-hint">
-          {hint}
-        </div>
-      )}
     </div>
   )
 }

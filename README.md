@@ -20,9 +20,8 @@ Vegapunk is a single server that runs on your homelab host. It periodically capt
 
 **What it isn't (yet):**
 
-- It changes nothing by itself. Vegapunk reads and reports. The one exception is a fix: a finding can carry one, and only after you approve it does the agent start, stop or restart that container (host and repository fixes are not available yet). The agent can't run commands.
-- It watches one host, the one it runs on. Multiple hosts are out of scope.
-- It manages Docker containers only, with one admin account and no other users.
+- It changes nothing by itself. The one exception is a fix you approve: the agent then starts, stops, restarts or updates that container, frees Docker's disk space, or runs shell commands as root on the host. For that, Vegapunk's container runs as root by default; [docs/host-fixes.md](docs/host-fixes.md) says what that means and how to turn it off.
+- It watches one host, the one it runs on, and Docker containers only, with one admin account.
 
 ## Screenshots
 
@@ -48,20 +47,30 @@ You need Docker with Compose.
 ```sh
 git clone https://github.com/xdadwal/vegapunk.git
 cd vegapunk
-docker compose up -d --build
+sh scripts/setup.sh
 ```
 
-On Linux, start it this way instead, so it can read the Docker socket:
+The script builds and starts Vegapunk, waits until it is healthy, and prints the address and a **setup token**. Open http://localhost:8000, create the admin account with that token, and add an AI provider (or skip it for now). If port 8000 is taken, run `VEGAPUNK_PORT=8080 sh scripts/setup.sh`.
 
-```sh
-DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose up -d --build
+### With a coding agent
+
+Paste this into Claude Code, Codex or another coding agent, in an empty folder:
+
+```text
+Set up Vegapunk (https://github.com/xdadwal/vegapunk) on this machine. If this folder is not
+already a clone of it, clone it here first. Then follow docs/agent-setup.md in the repository
+exactly: run its checks, start Vegapunk with scripts/setup.sh, and tell me the address and the
+setup token it prints. Ask me before changing compose.yaml, and don't ask me for an AI API key:
+I'll enter that in the browser.
 ```
 
-Then open http://localhost:8000 and create the admin account. It asks for a setup token, which Vegapunk printed when it started: `docker logs vegapunk` shows it. If port 8000 is taken, set `VEGAPUNK_PORT` (for example `VEGAPUNK_PORT=8080`).
+[docs/agent-setup.md](docs/agent-setup.md) is what the agent follows: the checks, the rules it keeps (it never handles your API key or password, and doesn't change the security settings unless you ask), and what to do when something fails.
+
+### More
 
 - [Install guide](docs/install.md): configuration, backups, upgrading, uninstalling and troubleshooting.
-- [Read-only Docker socket proxy](docs/socket-proxy.md) (optional).
-- [Security](SECURITY.md): what Vegapunk protects and how to report a problem.
+- [Security](SECURITY.md): what Vegapunk can reach, what it protects, and how to report a problem.
+- [Host fixes](docs/host-fixes.md), the optional [read-only socket proxy](docs/socket-proxy.md), and [agent runs and evals](docs/evals.md).
 
 ## The agent
 
@@ -75,10 +84,7 @@ It runs on your own AI provider. After you create the admin account, Vegapunk as
 - **What is sent to the provider.** Your questions, what the agent reads to answer them (container names, images, state, CPU and memory; the host's load, filesystems with their mount points and devices, disk and network rates and temperatures), and log lines with secrets such as passwords, tokens, keys, private keys and credentials in URLs replaced by `[redacted]`. Redaction is best effort: it catches common shapes of secret, not every possible one, so don't point the agent at a provider you don't trust with your logs. Docker's container details include each container's environment variables. Vegapunk reads them in memory with the rest, but never stores, shows or sends them. Your edits to the agent's prompts (the Prompts page) go to the provider too.
 - **Where the API key is kept.** Encrypted in Vegapunk's database, with the encryption key in `secret.key` beside it in the data volume. That keeps the key out of a copied database or backup. It does not protect against someone who can read the whole data volume, because the key and the data sit side by side. A saved key is only ever sent to the base URL it was saved for.
 - **GitHub (optional).** Link repositories in Settings, under GitHub, to see each container's repository and its latest release, and to let the agent read that repository's releases, issues and code when it answers or investigates. What it reads goes to your AI provider. Vegapunk only reads from `api.github.com`; a token is needed only for private repositories. [SECURITY.md](SECURITY.md#github) has the details.
-- **Limits.** One answer at a time; by default at most 8 model turns and 12 lookups per answer; messages up to 4,000 characters. Settings, under Limits, changes these and the other limits (investigations, how long data is kept, sign-in); they live in `vegapunk.toml` in the data folder, which you can also edit by hand, and the Prompts page edits what the agent is told for each task.
-- **Conversation titles.** After the first answer in a new conversation, Vegapunk makes one more short request to the provider to name it, sending the start of your question and of the answer. Until that arrives, and if it fails, the title is your question cut short.
-- **Leaving the page does not stop an answer.** It keeps going on the server and shows when you come back; use Stop to cancel it.
-- **If the key stops working,** Vegapunk says so on the Agent page and in Settings and pauses the chat until you save a working one. Monitoring is not affected.
+- **Good to know.** Limits (turns, lookups, message length, how long data is kept) are under Settings > Limits, and what the agent is told for each task is on the Prompts page. After the first answer in a new conversation, Vegapunk asks the provider for a short title, sending the start of the question and answer. An answer keeps going if you leave the page; Stop cancels it. If the key stops working, the chat pauses and says so; monitoring goes on.
 
 ## Findings
 
@@ -88,23 +94,11 @@ Each finding has a diagnosis, the evidence it cites and a suggested fix in words
 
 ## Development
 
-[docs/development.md](docs/development.md) covers the code layout, tests, the Docker build and how to add to Vegapunk. In short, you need [uv](https://docs.astral.sh/uv/) and Node.js 24.
-
-```sh
-# Backend (http://localhost:8000)
-cd backend
-uv sync
-uv run uvicorn vegapunk.main:app --reload
-
-# Frontend (in a second terminal)
-cd frontend
-npm install
-npm run dev
-```
+You need [uv](https://docs.astral.sh/uv/) and Node.js 24. `make setup` installs everything, `make backend` and `make frontend` run the two dev servers, and `make check` runs what CI runs. [docs/development.md](docs/development.md) covers the code layout, tests and how to add to Vegapunk; coding agents also read [AGENTS.md](AGENTS.md).
 
 ## Contributing
 
-Contributions, ideas, and bug reports are welcome — feel free to open an issue or pull request. Vegapunk is young and has one maintainer, so help of any size counts: running it on Linux and reporting back, trying it with your AI provider, fixing docs, adding tests.
+Contributions, ideas and bug reports are welcome. Vegapunk has one maintainer, so help of any size counts: running it on Linux and reporting back, trying it with your AI provider, fixing docs, adding tests.
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to help, the first-version scope, and what a pull request needs.
 - [docs/development.md](docs/development.md): setting up, running the tests and finding your way around the code.
@@ -115,7 +109,7 @@ Contributions, ideas, and bug reports are welcome — feel free to open an issue
 
 ## Project status and roadmap
 
-Vegapunk 0.1.0 is the first version: observer by default, on one Docker host. The [roadmap](docs/plans/roadmap.md) shows how it was built and what is planned after it (host and repository fixes, permission levels, a published image); what changed in each version is in the [changelog](CHANGELOG.md), and what is known to be wrong or unverified (including Linux) is in [known issues](docs/known-issues.md).
+Vegapunk 0.1.0 is the first version, on one Docker host. The [roadmap](docs/plans/roadmap.md) shows how it was built and what comes next (repository fixes, a published image). What changed is in the [changelog](CHANGELOG.md), and what is known to be wrong or unverified (including Linux) is in [known issues](docs/known-issues.md).
 
 ## License
 

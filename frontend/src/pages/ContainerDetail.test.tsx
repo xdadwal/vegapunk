@@ -152,7 +152,7 @@ describe('Container detail', () => {
       },
     })
     renderApp('/containers/web')
-    expect(await screen.findByText('Online')).toBeVisible()
+    expect(await screen.findByText('Running')).toBeVisible()
     expect(screen.getByRole('heading', { level: 1, name: 'web' })).toBeVisible()
     const facts = within(screen.getByLabelText('Container facts'))
     expect(facts.getByText('Image').nextSibling).toHaveTextContent('nginx:1')
@@ -297,7 +297,7 @@ describe('Container detail', () => {
     })
     renderApp('/containers/web')
     expect(await screen.findByText("Couldn't load this container")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'web' })).toBeVisible()
   })
 

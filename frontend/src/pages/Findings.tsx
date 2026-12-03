@@ -1,21 +1,27 @@
-import { CircleAlert, FilterX } from 'lucide-react'
+import { Activity, Check, FilterX, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { Icon } from '../components/Icon'
+import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
+import { DataTable } from '../components/DataTable'
+import { sortRows, timeValue } from '../components/table'
+import type { Column, Sort } from '../components/table'
 import { EmptyState } from '../components/EmptyState'
-import { Icon } from '../components/Icon'
+import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
 import { Select } from '../components/Select'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
-import { formatClockSafe, formatHour } from '../format'
+import { useToast } from '../components/toast-context'
+import { formatClockSafe, formatHour, errorText } from '../format'
 import type { FindingChecks, FindingItem, FindingList, FindingStatus, Status } from '../types'
 import { usePolling } from '../usePolling'
 import './findings.css'
@@ -36,36 +42,43 @@ const BADGE: Record<FindingStatus, { status: Status; label: string }> = {
   reviewed: { status: 'unknown', label: 'Reviewed' },
 }
 
-function FindingRow({ finding }: { finding: FindingItem }) {
-  const badge = BADGE[finding.status]
-  return (
-    <div className="vp-service vp-service-linked" role="row">
-      <div className="vp-service-main" role="cell">
-        <div className="vp-service-name">
-          <Link className="vp-card-link" to={`/findings/${encodeURIComponent(finding.id)}`}>
-            {finding.title}
-          </Link>
-        </div>
-        <div className="vp-service-meta">
-          <span className="vp-mono">{finding.subject}</span> ·{' '}
-          <span>Found {formatClockSafe(finding.first_seen_at)}</span>
-          {finding.conversation_id && (
-            <>
-              {' · '}
-              <Link className="finding-row-chat" to={`/agent?c=${encodeURIComponent(finding.conversation_id)}`}>
-                Agent conversation
-              </Link>
-            </>
-          )}
-        </div>
+const RANK: Record<FindingStatus, number> = { open: 0, resolved: 1, reviewed: 2 }
+
+const COLUMNS: Column<FindingItem>[] = [
+  { key: 'title', header: 'Finding', sortable: true, width: '40%', truncate: (f) => f.title },
+  {
+    key: 'status',
+    header: 'Status',
+    sortable: true,
+    sortValue: (f) => RANK[f.status],
+    render: (f) => (
+      <div className="finding-status">
+        <StatusBadge status={BADGE[f.status].status} label={BADGE[f.status].label} />
+        <AgentStateNote state={f.agent_state} />
       </div>
-      <div className="vp-service-status" role="cell">
-        <StatusBadge status={badge.status} label={badge.label} />
-        <AgentStateNote state={finding.agent_state} />
-      </div>
-    </div>
-  )
-}
+    ),
+  },
+  { key: 'subject', header: 'Subject', mono: true, sortable: true },
+  {
+    key: 'conversation',
+    header: 'Agent',
+    render: (f) =>
+      f.conversation_id ? (
+        <Link to={`/agent?c=${encodeURIComponent(f.conversation_id)}`}>Agent conversation</Link>
+      ) : (
+        '—'
+      ),
+  },
+  {
+    key: 'first_seen_at',
+    header: 'Found',
+    align: 'right',
+    sortable: true,
+    defaultDir: 'desc',
+    sortValue: (f) => timeValue(f.first_seen_at),
+    render: (f) => formatClockSafe(f.first_seen_at),
+  },
+]
 
 function emptyDescription(checks: FindingChecks): string {
   const daily = `The agent checks once a day at ${formatHour(checks.hour, checks.minute ?? 0)}`
@@ -78,10 +91,13 @@ function emptyDescription(checks: FindingChecks): string {
 
 export default function Findings() {
   const { request } = useAuth()
+  const toast = useToast()
   const list = usePolling<FindingList>('/findings')
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<'any' | FindingStatus>('any')
   const [page, setPage] = useState(0)
+  // Server order (newest first) until a column is picked.
+  const [sort, setSort] = useState<Sort | null>(null)
   const [starting, setStarting] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
 
@@ -90,6 +106,11 @@ export default function Findings() {
     setRefusal(null)
     try {
       await request('/findings/check', { method: 'POST' })
+      toast.show({
+        tone: 'success',
+        title: 'Check started',
+        description: 'New findings show up here when it finishes.',
+      })
     } catch (error) {
       setRefusal(error instanceof ApiError ? error.detail : "Couldn't reach the server.")
     }
@@ -101,9 +122,7 @@ export default function Findings() {
     return (
       <div className="page-stack">
         <PageHeader title="Findings" />
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="service" count={5} label="Loading findings" />
       </div>
     )
   }
@@ -113,12 +132,16 @@ export default function Findings() {
       <div className="page-stack">
         <PageHeader title="Findings" />
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load findings"
-          action={<Button onClick={() => void list.reload()}>Retry</Button>}
+          action={
+            <Button onClick={() => void list.reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
-          {list.error?.detail}
+          {errorText(list.error?.detail, 'Checks and investigations keep running.')}
         </EmptyState>
       </div>
     )
@@ -132,9 +155,10 @@ export default function Findings() {
       (!needle || f.title.toLowerCase().includes(needle) || f.subject.toLowerCase().includes(needle)) &&
       (status === 'any' || f.status === status),
   )
-  const last = Math.max(0, Math.ceil(shown.length / PAGE_SIZE) - 1)
+  const sorted = sortRows(shown, COLUMNS, sort)
+  const last = Math.max(0, Math.ceil(sorted.length / PAGE_SIZE) - 1)
   const current = Math.min(page, last)
-  const visible = shown.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
+  const visible = sorted.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
   const reset = () => {
     setQuery('')
     setStatus('any')
@@ -152,12 +176,17 @@ export default function Findings() {
         description={description}
         actions={
           <Button loading={starting} disabled={checks.running} onClick={() => void runCheck()}>
+            <Icon icon={Activity} />
             Run check now
           </Button>
         }
       />
       {refusal && <Alert tone="warning" title={refusal} />}
-      {list.error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
+      {list.error && (
+        <Alert tone="warning" title="Couldn't reach the server">
+          Showing the last data we had.
+        </Alert>
+      )}
       {checks.skipped === 'off' && (
         <Alert tone="info" title="The agent is off">
           Connect an AI provider in {settings}, or switch the agent on there, so it can check for problems. Monitoring
@@ -170,20 +199,28 @@ export default function Findings() {
         </Alert>
       )}
       {checks.skipped === 'unsupported' && (
-        <Alert
-          tone="warning"
-          title="Your AI provider can't give structured answers, so checks can't run. Try another model."
-        >
-          Change the model in {settings}.
+        <Alert tone="warning" title="Your AI provider can't give structured answers">
+          Checks can't run with this model. Change the model in {settings}.
         </Alert>
       )}
-      {checks.last_error && <Alert tone="danger" title={`The last check failed: ${checks.last_error}`} />}
+      {checks.last_error && (
+        <Alert tone="danger" title="The last check failed">
+          {checks.last_error}
+        </Alert>
+      )}
 
       {items.length === 0 ? (
-        <EmptyState title="No findings yet">{emptyDescription(checks)}</EmptyState>
+        <EmptyState title="No findings yet" icon={Check}>
+          {emptyDescription(checks)}
+        </EmptyState>
       ) : (
         <>
-          <div className="filters">
+          <FilterBar
+            resetLabel="Reset search and filters"
+            active={query !== '' || status !== 'any'}
+            onReset={reset}
+            status={<FilterCount shown={shown.length} total={items.length} />}
+          >
             <Input
               label="Search findings"
               placeholder="title or container"
@@ -204,29 +241,54 @@ export default function Findings() {
                 setPage(0)
               }}
             />
-          </div>
+          </FilterBar>
           {shown.length === 0 ? (
             <EmptyState
+              kind="no-results"
+              compact
               title="No findings match"
               action={
-                <Button onClick={reset}>
+                <Button size="sm" onClick={reset}>
                   <Icon icon={FilterX} />
-                  Reset
+                  Reset search and filters
                 </Button>
               }
             />
           ) : (
             <>
-              <div className="vp-list" role="table" aria-label="Findings">
-                {visible.map((f) => (
-                  <FindingRow key={f.id} finding={f} />
-                ))}
-              </div>
-              <Pagination page={current} pageSize={PAGE_SIZE} total={shown.length} noun="finding" onPage={setPage} />
+              <DataTable
+                caption="Findings"
+                columns={COLUMNS}
+                rows={visible}
+                rowKey={(f) => f.id}
+                rowHref={(f) => `/findings/${encodeURIComponent(f.id)}`}
+                sort={sort}
+                onSortChange={(next) => {
+                  setSort(next)
+                  setPage(0)
+                }}
+              />
+              <Pagination
+                className="table-pages"
+                page={current}
+                pageSize={PAGE_SIZE}
+                total={shown.length}
+                itemLabel="findings"
+                onPageChange={setPage}
+              />
             </>
           )}
         </>
       )}
+      <section className="page-section" aria-labelledby="checks-h">
+        <h2 id="checks-h">Daily checks</h2>
+        <AgentRunList
+          query="kind=check&limit=30"
+          label="daily checks"
+          emptyTitle="No daily checks recorded yet."
+          refreshKey={`${checks.last_run_at ?? ''}:${checks.running}`}
+        />
+      </section>
     </div>
   )
 }

@@ -84,11 +84,15 @@ export function ContainerRepo({ container, link, onChanged }: Props) {
           </p>
           {repo.update === 'available' && (
             <Alert tone="info" title="A newer release is available">
-              This container runs {repo.running}; the repository&apos;s latest release is {repo.latest?.tag}. Vegapunk
-              does not update containers.
+              This container runs <code>{repo.running}</code>; the repository&apos;s latest release is{' '}
+              <code>{repo.latest?.tag}</code>. Vegapunk does not update containers.
             </Alert>
           )}
-          {repo.error && <Alert tone="warning" title={`GitHub could not be read: ${repo.error}`} />}
+          {repo.error && (
+            <Alert tone="warning" title="Couldn't read GitHub">
+              {repo.error}
+            </Alert>
+          )}
         </>
       ) : (
         <p className="page-note">

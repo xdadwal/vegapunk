@@ -1,0 +1,44 @@
+{
+  "name": "oom-loop",
+  "description": "A worker is killed for running out of memory and keeps restarting.",
+  "containers": [
+    {
+      "name": "worker",
+      "image": "example/worker:1.8.0",
+      "state": "running",
+      "exit_code": 137,
+      "finished_at_offset_s": 90,
+      "oom_killed": true,
+      "restart_history": [
+        { "offset_s": 600, "count": 1 },
+        { "offset_s": 450, "count": 1 },
+        { "offset_s": 300, "count": 1 },
+        { "offset_s": 90, "count": 1 }
+      ]
+    }
+  ],
+  "metrics": {
+    "containers": {
+      "worker": [
+        { "offset_s": 150, "cpu_pct": 40.0, "mem_used": 508559360, "mem_limit": 536870912 },
+        { "offset_s": 120, "cpu_pct": 42.0, "mem_used": 530579456, "mem_limit": 536870912 },
+        { "offset_s": 30, "cpu_pct": 35.0, "mem_used": 419430400, "mem_limit": 536870912 }
+      ]
+    }
+  },
+  "logs": {
+    "worker": [
+      "worker 1.8.0 starting with 4 threads",
+      "loading job queue: 120000 pending jobs",
+      "batch 1: loaded 120000 jobs into memory",
+      "worker 1.8.0 starting with 4 threads",
+      "loading job queue: 120000 pending jobs",
+      "batch 1: loaded 120000 jobs into memory"
+    ]
+  },
+  "trigger": { "kind": "rule", "rule": "oom_kill", "subject": "worker" },
+  "expect": [
+    { "type": "finding", "subject": "worker", "present": true },
+    { "type": "fix", "subject": "worker", "kind": "any" }
+  ]
+}

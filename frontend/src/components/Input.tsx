@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import type { InputHTMLAttributes } from 'react'
+import type { InputHTMLAttributes, Ref } from 'react'
 
 import { cx } from './cx'
 
@@ -8,6 +8,7 @@ type Props = InputHTMLAttributes<HTMLInputElement> & {
   hint?: string
   error?: string
   mono?: boolean
+  ref?: Ref<HTMLInputElement>
 }
 
 export function Input({ label, hint, error, mono, className, id, ...rest }: Props) {

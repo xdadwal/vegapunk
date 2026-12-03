@@ -1,15 +1,16 @@
-import { CircleAlert, Container, Cpu, HardDrive, MemoryStick } from 'lucide-react'
+import { Container, Cpu, HardDrive, MemoryStick, RefreshCw } from 'lucide-react'
 
 import { Link } from 'react-router'
 
+import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { Stat } from '../components/Stat'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
-import { formatAgo, formatBytes, formatUptime, percentValue as percent } from '../format'
+import { formatAgo, formatBytes, formatUptime, percentValue as percent, errorText } from '../format'
 import type { FindingList, Host, HostMetrics } from '../types'
 import { usePolling } from '../usePolling'
 import { CaptureAlerts } from './CaptureAlerts'
@@ -61,9 +62,7 @@ export default function Overview() {
     return (
       <div className="page-stack">
         <PageHeader title="Overview" />
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="block" count={2} label="Loading the overview" />
       </div>
     )
   }
@@ -73,12 +72,16 @@ export default function Overview() {
       <div className="page-stack">
         <PageHeader title="Overview" />
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load the overview"
-          action={<Button onClick={() => void host.reload()}>Retry</Button>}
+          action={
+            <Button onClick={() => void host.reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
-          {host.error?.detail}
+          {errorText(host.error?.detail, 'Capture keeps running, and your containers are not affected.')}
         </EmptyState>
       </div>
     )
@@ -106,12 +109,16 @@ export default function Overview() {
         title="Overview"
         description={description || undefined}
         actions={
-          <Link className="vp-btn vp-btn-secondary" to="/hosts/local">
+          <Link className="vp-btn vp-btn-quiet" to="/hosts/local">
             Host details
           </Link>
         }
       />
-      {host.error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
+      {host.error && (
+        <Alert tone="warning" title="Couldn't reach the server">
+          Showing the last data we had.
+        </Alert>
+      )}
       <CaptureAlerts capture={h.capture} />
       <NeedsAttention list={findings.data} />
 
@@ -186,8 +193,12 @@ export default function Overview() {
                   ]}
                 />
               </div>
+            ) : metrics.error ? (
+              <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
+                The numbers above still update. It tries again on its own.
+              </EmptyState>
             ) : (
-              <p className="page-note">{metrics.error ? "Couldn't load the chart." : 'Loading…'}</p>
+              <Skeleton variant="block" height={200} label="Loading the chart" />
             )}
           </section>
         </>

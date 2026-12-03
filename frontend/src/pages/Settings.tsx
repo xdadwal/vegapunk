@@ -1,23 +1,27 @@
-import { CircleAlert } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { Icon } from '../components/Icon'
 import { AiProviderForm } from '../components/AiProviderForm'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
+import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import type { SectionHandle } from '../components/section'
 import { Select } from '../components/Select'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { Switch } from '../components/Switch'
 import { Tabs } from '../components/Tabs'
+import { UsageSummary } from '../components/UsageSummary'
 import { useDisplay } from '../display-context'
-import { formatClock, halfHours, zoneLabel } from '../format'
-import type { AiSettings, CheckSettings } from '../types'
+import { formatClock, halfHours, zoneLabel, errorText } from '../format'
+import { LEVELS, levelLabel } from '../permissions'
+import type { AgentSettings, AiSettings, CheckSettings, PermissionLevel } from '../types'
 import { usePolling } from '../usePolling'
 import './overview.css'
 import './profile.css'
@@ -32,19 +36,23 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
   const [enabled, setEnabled] = useState(true)
   const [time, setTime] = useState('0:0') // "hour:minute" in UTC
   const [watch, setWatch] = useState(true)
+  const [savedLevel, setSavedLevel] = useState<PermissionLevel | null>(null)
+  const [level, setLevel] = useState<PermissionLevel>('ask_first')
   const [loadFailed, setLoadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [failure, setFailure] = useState<string | null>(null)
 
   useEffect(() => {
     let current = true
-    request<CheckSettings>('/settings/checks').then(
-      (loaded) => {
+    Promise.all([request<CheckSettings>('/settings/checks'), request<AgentSettings>('/settings/agent')]).then(
+      ([loaded, agent]) => {
         if (!current) return
         setSaved(loaded)
         setEnabled(loaded.enabled)
         setTime(`${loaded.hour}:${loaded.minute ?? 0}`)
         setWatch(loaded.watch_enabled)
+        setSavedLevel(agent.permission_level)
+        setLevel(agent.permission_level)
         setLoadFailed(false)
       },
       () => current && setLoadFailed(true),
@@ -54,21 +62,32 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
     }
   }, [request, attempt])
 
-  const dirty =
+  const checksDirty =
     saved !== null &&
     (enabled !== saved.enabled || watch !== saved.watch_enabled || time !== `${saved.hour}:${saved.minute ?? 0}`)
+  const levelDirty = savedLevel !== null && level !== savedLevel
+  const dirty = checksDirty || levelDirty
   useEffect(() => onDirty(dirty), [dirty, onDirty])
 
   async function save(): Promise<boolean> {
     setFailure(null)
     const [hour, minute] = time.split(':').map(Number)
     try {
-      setSaved(
-        await request<CheckSettings>('/settings/checks', {
+      if (checksDirty) {
+        setSaved(
+          await request<CheckSettings>('/settings/checks', {
+            method: 'PUT',
+            body: { enabled, hour, minute, watch_enabled: watch },
+          }),
+        )
+      }
+      if (levelDirty) {
+        const agent = await request<AgentSettings>('/settings/agent', {
           method: 'PUT',
-          body: { enabled, hour, minute, watch_enabled: watch },
-        }),
-      )
+          body: { permission_level: level },
+        })
+        setSavedLevel(agent.permission_level)
+      }
       return true
     } catch (error) {
       setFailure(error instanceof ApiError ? error.detail : "Couldn't save the check settings.")
@@ -80,6 +99,7 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
     setEnabled(saved.enabled)
     setTime(`${saved.hour}:${saved.minute ?? 0}`)
     setWatch(saved.watch_enabled)
+    if (savedLevel) setLevel(savedLevel)
     setFailure(null)
   }
   useImperativeHandle(ref, () => ({ save, reset }))
@@ -87,13 +107,18 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
   if (!saved) {
     return loadFailed ? (
       <div className="profile-form">
-        <Alert tone="warning" title="Couldn't load the check settings." />
-        <Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
+        <Alert
+          tone="warning"
+          title="Couldn't load the check settings"
+          action={
+            <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </Button>
+          }
+        />
       </div>
     ) : (
-      <div role="status" className="page-note">
-        <Spinner /> Loading…
-      </div>
+      <Skeleton variant="text" lines={3} label="Loading the check settings" />
     )
   }
 
@@ -117,7 +142,14 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
         label="Investigation"
         checked={watch}
         onChange={setWatch}
-        hint="When a restart loop, a memory kill, sustained high CPU or memory, or filling storage is noticed, the agent investigates it and reports a finding. At most 20 requests to your AI provider a day, and one every 6 hours for the same container or the host."
+        hint="When a container crashes, stops being healthy, keeps restarting or is killed for memory, or CPU, memory or storage stays high, the agent investigates and fills in the finding. By default at most 20 investigations a day, and one every 6 hours for the same container or the host (Limits tab). Off, findings are still raised, without a diagnosis."
+      />
+      <Select
+        label="Agent permission level"
+        options={LEVELS.map((l) => ({ value: l.value, label: l.label }))}
+        value={level}
+        onChange={(e) => setLevel(e.target.value as PermissionLevel)}
+        hint={`${levelLabel(level)}: ${LEVELS.find((l) => l.value === level)?.hint ?? ''}`}
       />
       {failure && <Alert tone="danger" title={failure} />}
     </div>
@@ -136,6 +168,7 @@ function GeneralSection({ ref, onDirty }: SectionProps) {
   const saved = settings?.timezone ?? ''
   const [choice, setChoice] = useState<string | null>(null) // null until something is picked
   const [failure, setFailure] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
   const chosen = choice ?? saved
   const host = settings?.host_timezone ?? null
 
@@ -155,17 +188,31 @@ function GeneralSection({ ref, onDirty }: SectionProps) {
   }
   function reset() {
     setChoice(null)
+    setSearch('')
     setFailure(null)
   }
   useImperativeHandle(ref, () => ({ save, reset }))
 
-  const zones = knownZones()
+  // About 400 zones: the search narrows the list, which always keeps the host's and the chosen one.
+  const needle = search.trim().toLowerCase().replace(/\s+/g, '_')
+  const all = knownZones()
+  const zones = all.filter((z) => !needle || z.toLowerCase().includes(needle))
   const options = [
     { value: '', label: host ? `The host's time zone (${host})` : "The host's time zone (not known, so UTC)" },
     ...[...new Set(chosen ? [chosen, ...zones] : zones)].map((z) => ({ value: z, label: z })),
   ]
   return (
     <div className="profile-form">
+      <Input
+        label="Find a time zone"
+        type="search"
+        autoComplete="off"
+        spellCheck={false}
+        value={search}
+        disabled={!settings}
+        onChange={(e) => setSearch(e.target.value)}
+        hint={`Type part of a city or region, such as Kolkata or New York, to shorten the list below: ${zones.length} of ${all.length} shown.`}
+      />
       <Select
         label="Time zone"
         options={options}
@@ -200,19 +247,21 @@ export default function Settings() {
     <div className="page-stack">
       <PageHeader title="Settings" description="Server settings for this Vegapunk install" />
       {loading ? (
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="text" lines={6} label="Loading settings" />
       ) : data ? (
         <SettingsBody data={data} reload={() => void reload()} />
       ) : (
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load settings"
-          action={<Button onClick={() => void reload()}>Retry</Button>}
+          action={
+            <Button onClick={() => void reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
-          {error?.detail}
+          {errorText(error?.detail, 'Your saved settings are not affected.')}
         </EmptyState>
       )}
     </div>
@@ -289,7 +338,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   return (
     <>
       {!data.configured && (
-        <Alert tone="info" title="AI is off">
+        <Alert tone="info" title="No AI provider connected">
           The agent chat is paused until you connect a provider.
         </Alert>
       )}
@@ -305,7 +354,11 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
           working key to resume.
         </Alert>
       )}
-      {data.key_unreadable && <Alert tone="warning" title="The saved API key can't be read. Enter it again." />}
+      {data.key_unreadable && (
+        <Alert tone="warning" title="The saved API key can't be read">
+          Enter it again.
+        </Alert>
+      )}
 
       <Tabs
         label="Settings"
@@ -331,6 +384,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
           initial={data}
           onSaved={reload}
         />
+        {data.configured && <UsageSummary refreshKey={`${data.price_in ?? ''}:${data.price_out ?? ''}`} />}
       </section>
       <section
         role="tabpanel"

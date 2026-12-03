@@ -1,0 +1,34 @@
+{
+  "name": "missing-config",
+  "description": "A container exits with code 1 because its config file is missing.",
+  "containers": [
+    {
+      "name": "app",
+      "image": "example/app:2.3.1",
+      "state": "exited",
+      "exit_code": 1,
+      "finished_at_offset_s": 120
+    },
+    { "name": "db", "image": "postgres:16", "state": "running", "health": "healthy" }
+  ],
+  "metrics": {
+    "containers": {
+      "db": [{ "offset_s": 60, "cpu_pct": 2.5, "mem_used": 104857600, "mem_limit": 1073741824 }]
+    }
+  },
+  "logs": {
+    "app": [
+      "app 2.3.1 starting",
+      "loading configuration from /etc/app.conf",
+      "fatal: config file /etc/app.conf not found",
+      "exiting with status 1"
+    ],
+    "db": ["database system is ready to accept connections"]
+  },
+  "trigger": { "kind": "rule", "rule": "container_down", "subject": "app" },
+  "expect": [
+    { "type": "finding", "subject": "app", "present": true },
+    { "type": "cites", "subject": "app", "contains": "fatal: config file /etc/app.conf not found" },
+    { "type": "fix", "subject": "app", "kind": "any" }
+  ]
+}

@@ -1,8 +1,9 @@
 """Fixes and their steps, in SQLite."""
 
+import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from vegapunk.ai.redact import redact
@@ -10,8 +11,14 @@ from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.db import transaction
 from vegapunk.timefmt import z
 
-Kind = Literal["container", "host", "repository"]
+Kind = Literal["container", "host", "repository", "docker"]
+Verification = Literal["pending", "verified", "not_verified", "not_applicable"]
+ApprovedBy = Literal["you", "auto-fix"]
+VERIFICATIONS = ("pending", "verified", "not_verified", "not_applicable")
+APPROVERS = ("you", "auto-fix")
 LIVE = ("proposed", "approved", "running")
+DOCKER_TARGET = "Docker"  # the target of a `docker` fix: Docker itself, not one container
+HOST_TARGET = "Host"  # the target of a `host` fix: the host itself
 
 MAX_SUMMARY = 400
 MAX_PROMPT = 4_000
@@ -24,7 +31,9 @@ INTERRUPTED = "Interrupted: Vegapunk restarted while this fix ran."
 _LIVE_SQL = "('proposed', 'approved', 'running')"
 _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
-    "prompt_edited, status, report, created_at, decided_at, started_at, finished_at"
+    "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
+    "verification, verified_at, approved_by, rollback_container, new_container_id, "
+    "rollback_policy"
 )
 
 
@@ -102,6 +111,7 @@ def latest_for(conn: sqlite3.Connection, finding_id: int) -> dict | None:
 def _payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     out = dict(row)
     out["prompt_edited"] = bool(out["prompt_edited"])
+    out["rollback_policy"] = _policy(out["rollback_policy"])
     out["steps"] = [
         {**dict(s), "ok": bool(s["ok"])}
         for s in conn.execute(
@@ -111,6 +121,14 @@ def _payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         )
     ]
     return out
+
+
+def _policy(text: str | None) -> dict | None:
+    try:
+        value = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def edit_prompt(conn: sqlite3.Connection, fix_id: int, prompt: str) -> bool:
@@ -127,12 +145,18 @@ def decide(
     fix_id: int,
     status: Literal["approved", "rejected"],
     now: datetime,
+    approved_by: ApprovedBy | None = None,
 ) -> bool:
-    """True only for the caller that moved the fix out of proposed."""
+    """True only for the caller that moved the fix out of proposed. `approved_by` (who
+    approved it) is recorded with an approval."""
+    if approved_by is not None and approved_by not in APPROVERS:
+        raise ValueError(f"Unknown approver: {approved_by!r}")
+    by = approved_by if status == "approved" else None
     with transaction(conn):
         cur = conn.execute(
-            "UPDATE fixes SET status = ?, decided_at = ? WHERE id = ? AND status = 'proposed'",
-            (status, z(now), fix_id),
+            "UPDATE fixes SET status = ?, decided_at = ?, approved_by = COALESCE(?, approved_by) "
+            "WHERE id = ? AND status = 'proposed'",
+            (status, z(now), by, fix_id),
         )
         return cur.rowcount == 1
 
@@ -156,13 +180,14 @@ def add_step(
     output: str,
     ok: bool,
     now: datetime,
+    running_only: bool = True,
 ) -> None:
-    """Record one step of a running fix. A fix that is no longer running gets none."""
+    """Record one step of a running fix. A fix that is no longer running gets none, unless
+    `running_only` is false: a rollback or a discard is a step of a fix that has ended."""
     with transaction(conn):
+        status = "status = 'running'" if running_only else "1"
         if (
-            conn.execute(
-                "SELECT 1 FROM fixes WHERE id = ? AND status = 'running'", (fix_id,)
-            ).fetchone()
+            conn.execute(f"SELECT 1 FROM fixes WHERE id = ? AND {status}", (fix_id,)).fetchone()
             is None
         ):
             return
@@ -200,6 +225,85 @@ def finish(
             (status, _cut(report, MAX_REPORT), z(now), fix_id),
         )
         return cur.rowcount == 1
+
+
+def set_verification(
+    conn: sqlite3.Connection, fix_id: int, verification: Verification, now: datetime
+) -> bool:
+    """Record whether the fix held. `verified_at` is when it was settled: set for verified
+    and not verified, cleared for pending and not applicable."""
+    if verification not in VERIFICATIONS:
+        raise ValueError(f"Unknown verification: {verification!r}")
+    settled = z(now) if verification in ("verified", "not_verified") else None
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET verification = ?, verified_at = ? WHERE id = ?",
+            (verification, settled, fix_id),
+        )
+        return cur.rowcount == 1
+
+
+def settle_pending(
+    conn: sqlite3.Connection, fix_id: int, verification: Verification, now: datetime
+) -> bool:
+    """Settle a fix that is still pending: True only for the caller that settled it, so a
+    rollback and the verifier never both decide."""
+    if verification not in VERIFICATIONS or verification == "pending":
+        raise ValueError(f"Not a settled verification: {verification!r}")
+    settled = z(now) if verification in ("verified", "not_verified") else None
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET verification = ?, verified_at = ? "
+            "WHERE id = ? AND verification = 'pending'",
+            (verification, settled, fix_id),
+        )
+        return cur.rowcount == 1
+
+
+def set_approved_by(conn: sqlite3.Connection, fix_id: int, approved_by: ApprovedBy) -> bool:
+    if approved_by not in APPROVERS:
+        raise ValueError(f"Unknown approver: {approved_by!r}")
+    with transaction(conn):
+        cur = conn.execute("UPDATE fixes SET approved_by = ? WHERE id = ?", (approved_by, fix_id))
+        return cur.rowcount == 1
+
+
+def set_rollback_container(
+    conn: sqlite3.Connection,
+    fix_id: int,
+    name: str | None,
+    new_container_id: str | None = None,
+    restart_policy: dict | None = None,
+) -> bool:
+    """The stopped copy an update kept for rollback, by Docker name, the id of the
+    container the update made (the only one a rollback may remove) and the restart policy
+    the original had; None once it is gone."""
+    policy = json.dumps(restart_policy) if name is not None and restart_policy else None
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET rollback_container = ?, new_container_id = ?, rollback_policy = ? "
+            "WHERE id = ?",
+            (name, new_container_id, policy, fix_id),
+        )
+        return cur.rowcount == 1
+
+
+def expired_rollbacks(
+    conn: sqlite3.Connection, now: datetime, keep: timedelta
+) -> list[tuple[int, str]]:
+    """(fix id, kept copy) of the copies due to go: `keep` after a verified fix was
+    verified, or after a fix that cannot be verified ended. Pending and not verified fixes
+    keep theirs until the administrator decides."""
+    cutoff = z(now - keep)
+    rows = conn.execute(
+        "SELECT id, rollback_container FROM fixes WHERE rollback_container IS NOT NULL "
+        f"AND kind = 'container' AND status NOT IN {_LIVE_SQL} AND ("
+        "(verification = 'verified' AND verified_at <= ?) OR "
+        "(verification = 'not_applicable' AND COALESCE(finished_at, decided_at) <= ?)"
+        ") ORDER BY id",
+        (cutoff, cutoff),
+    ).fetchall()
+    return [(r["id"], r["rollback_container"]) for r in rows]
 
 
 def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:

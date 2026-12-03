@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useImperativeHandle, useState } from 'react'
 import type { FormEvent, Ref } from 'react'
 import { Link } from 'react-router'
@@ -6,10 +7,11 @@ import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
+import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { Select } from '../components/Select'
 import type { SectionHandle } from '../components/section'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { formatDay, formatDayTime, zoneLabel } from '../format'
 import type { GitHubState } from '../types'
 
@@ -108,13 +110,19 @@ export function GitHubSection({ ref, onDirty }: Props) {
   if (!state) {
     return loadFailed ? (
       <div className="profile-form">
-        <Alert tone="warning" title="Couldn't load the GitHub settings." />
-        <Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
+        <Alert
+          tone="warning"
+          title="Couldn't load the GitHub settings"
+          action={
+            <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
+        />
       </div>
     ) : (
-      <div role="status" className="page-note">
-        <Spinner /> Loading…
-      </div>
+      <Skeleton variant="text" lines={4} label="Loading the GitHub settings" />
     )
   }
 
@@ -168,9 +176,14 @@ export function GitHubSection({ ref, onDirty }: Props) {
                 </div>
                 {repo.description && <div className="vp-service-meta">{repo.description}</div>}
                 <div className="vp-service-meta">
-                  {repo.latest
-                    ? `Latest release ${repo.latest.tag}${repo.latest.published_at ? `, ${formatDay(repo.latest.published_at)}` : ''}`
-                    : 'No release published'}
+                  {repo.latest ? (
+                    <>
+                      Latest release <span className="vp-mono">{repo.latest.tag}</span>
+                      {repo.latest.published_at && `, ${formatDay(repo.latest.published_at)}`}
+                    </>
+                  ) : (
+                    'No release published'
+                  )}
                   {' · '}
                   {repo.containers.length > 0 ? (
                     <>
@@ -178,7 +191,9 @@ export function GitHubSection({ ref, onDirty }: Props) {
                       {repo.containers.map((name, i) => (
                         <span key={name}>
                           {i > 0 && ', '}
-                          <Link to={`/containers/${encodeURIComponent(name)}`}>{name}</Link>
+                          <Link className="vp-mono" to={`/containers/${encodeURIComponent(name)}`}>
+                            {name}
+                          </Link>
                         </span>
                       ))}
                     </>
@@ -192,6 +207,7 @@ export function GitHubSection({ ref, onDirty }: Props) {
               </div>
               <Button
                 size="sm"
+                variant="ghost"
                 disabled={busy !== null}
                 loading={busy === `check-${repo.id}`}
                 aria-label={`Check ${repo.owner}/${repo.name} now`}
@@ -205,6 +221,7 @@ export function GitHubSection({ ref, onDirty }: Props) {
               </Button>
               <Button
                 size="sm"
+                variant="ghost"
                 disabled={busy !== null}
                 loading={busy === `remove-${repo.id}`}
                 aria-label={`Remove ${repo.owner}/${repo.name}`}
@@ -250,6 +267,7 @@ export function GitHubSection({ ref, onDirty }: Props) {
               aria-label="Refresh the repository list"
               onClick={() => void act('list', () => request<GitHubState>('/github/available', { method: 'POST' }))}
             >
+              <Icon icon={RefreshCw} />
               {listed === null ? 'List my repositories' : 'Refresh'}
             </Button>
           </div>

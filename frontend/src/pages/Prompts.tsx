@@ -1,14 +1,15 @@
-import { CircleAlert } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { Tabs } from '../components/Tabs'
 import { Textarea } from '../components/Textarea'
 import type { PromptItem, PromptPreview } from '../types'
@@ -18,7 +19,7 @@ import './prompts.css'
 type Task = 'chat' | 'check' | 'propose' | 'fix' | 'title'
 
 const TABS: { id: string; label: string; keys: string[]; task: Task | null }[] = [
-  { id: 'about_host', label: 'About this host', keys: ['about_host'], task: null },
+  { id: 'about_host', label: 'This host', keys: ['about_host'], task: null },
   { id: 'chat', label: 'Chat', keys: ['chat'], task: 'chat' },
   {
     id: 'check',
@@ -26,7 +27,7 @@ const TABS: { id: string; label: string; keys: string[]; task: Task | null }[] =
     keys: ['check', 'check_request_daily', 'check_request_focus', 'check_answer'],
     task: 'check',
   },
-  { id: 'propose', label: 'Propose a fix', keys: ['propose', 'propose_request', 'propose_answer'], task: 'propose' },
+  { id: 'propose', label: 'Fix proposals', keys: ['propose', 'propose_request', 'propose_answer'], task: 'propose' },
   { id: 'fix', label: 'Fix executor', keys: ['fix', 'fix_request'], task: 'fix' },
   { id: 'title', label: 'Titles', keys: ['title'], task: 'title' },
 ]
@@ -68,16 +69,16 @@ export default function Prompts() {
         title="Prompts"
         description="What the agent is told for each job. Every field starts with Vegapunk's default; your changes are kept in the database."
       />
+      <p className="vp-hint">
+        To measure a prompt change, run the evals: see <span className="vp-mono">docs/evals.md</span>.
+      </p>
       {loading ? (
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="block" height={240} label="Loading the prompts" />
       ) : data ? (
         <PromptsBody initial={data.items} />
       ) : (
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load the prompts"
           action={
             <Button
@@ -86,11 +87,12 @@ export default function Prompts() {
                 setAttempt((n) => n + 1)
               }}
             >
-              Retry
+              <Icon icon={RefreshCw} />
+              Try again
             </Button>
           }
         >
-          {error}
+          {error} The agent keeps using the saved prompts.
         </EmptyState>
       )}
     </div>

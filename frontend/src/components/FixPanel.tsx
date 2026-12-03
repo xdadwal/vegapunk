@@ -1,14 +1,19 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
-import { formatSeconds } from '../format'
-import type { Fix, FixStatus, Status } from '../types'
+import { zoneLabel } from '../format'
+import type { Fix, FixStatus, FixStep, Status, Verification } from '../types'
+import { ActionApproval } from './ActionApproval'
 import { Alert } from './Alert'
 import { Button } from './Button'
+import { ConfirmDialog } from './ConfirmDialog'
+import { LogView } from './LogView'
+import type { LogLine } from './LogView'
 import { StatusBadge } from './StatusBadge'
 import { Textarea } from './Textarea'
+import { useToast } from './toast-context'
 
 const BADGE: Record<FixStatus, { status: Status; label: string }> = {
   proposed: { status: 'unknown', label: 'Waiting for you' },
@@ -20,17 +25,110 @@ const BADGE: Record<FixStatus, { status: Status; label: string }> = {
   stopped: { status: 'unknown', label: 'Stopped' },
 }
 
-const LIVE: FixStatus[] = ['proposed', 'approved', 'running']
+const APPROVAL = {
+  proposed: 'pending',
+  approved: 'running',
+  running: 'running',
+  done: 'done',
+  failed: 'failed',
+  stopped: 'failed',
+  rejected: 'dismissed',
+} as const
 
-const KIND: Record<Fix['kind'], string> = {
-  container: 'Container',
-  host: 'Host',
-  repository: 'Repository of',
+const VERIFIED: Record<Verification, { status: Status; label: string }> = {
+  pending: { status: 'degraded', label: 'Checking' },
+  verified: { status: 'online', label: 'Verified' },
+  not_verified: { status: 'offline', label: 'Not verified' },
+  not_applicable: { status: 'unknown', label: 'Check it yourself' },
 }
 
+const UPDATES = /\b(updat|upgrad|pull|recreat)/i
+
+const LIVE: FixStatus[] = ['proposed', 'approved', 'running']
+const UNDER_WAY: FixStatus[] = ['approved', 'running']
+
+const name = (fix: Fix) => <span className="vp-mono">{fix.target_name}</span>
+
+/** Where a fix acts, in words. */
 function target(fix: Fix): string {
-  if (fix.kind === 'host') return 'Host'
-  return fix.kind === 'container' ? `Container: ${fix.target_name}` : `${KIND.repository} ${fix.target_name}`
+  if (fix.kind === 'host') return 'the host'
+  if (fix.kind === 'docker') return 'Docker'
+  return fix.target_name
+}
+
+function question(fix: Fix): ReactNode {
+  if (fix.kind === 'host') return 'Run this fix on the host?'
+  if (fix.kind === 'docker') return "Clean up Docker's disk space?"
+  if (fix.kind === 'repository') return <>Change {name(fix)}&apos;s repository?</>
+  // The executor chooses the action, so the question names the fix, not a guessed verb.
+  return <>Apply this fix to {name(fix)}?</>
+}
+
+/** "restart → Restarted." (or "$ df -h / → Exit code 0. …") from the step's JSON arguments
+ * and what the tool said. */
+function stepText(step: FixStep): string {
+  let args = step.input
+  try {
+    const parsed: unknown = JSON.parse(step.input)
+    if (parsed && typeof parsed === 'object' && 'action' in parsed && typeof parsed.action === 'string') {
+      args = parsed.action
+    }
+    if (parsed && typeof parsed === 'object' && 'command' in parsed && typeof parsed.command === 'string') {
+      args = `$ ${parsed.command}`
+    }
+  } catch {
+    // Not JSON: shown as stored.
+  }
+  return `${args} → ${step.output}`
+}
+
+function Steps({ fix }: { fix: Fix }) {
+  if (fix.steps.length === 0) return null
+  const tools = [...new Set(fix.steps.map((s) => s.tool))].join(', ')
+  const where = target(fix)
+  const lines: LogLine[] = fix.steps.map((s) => ({
+    time: s.at,
+    level: s.ok ? 'info' : 'error',
+    text: stepText(s),
+  }))
+  return <LogView title={`${tools} on ${where} · times in ${zoneLabel()}`} lines={lines} height={200} />
+}
+
+/** What approving will do, under the Apply button. */
+function approveHint(fix: Fix): string {
+  if (fix.kind === 'host') {
+    const most = fix.max_actions ?? 15
+    const seconds = fix.command_limit_seconds ?? 60
+    return `The agent will run shell commands as root on the host (on Docker Desktop, in Docker's Linux VM), one at a time: at most ${most}, each stopped after ${seconds} seconds. There is no rollback.`
+  }
+  if (fix.kind === 'docker') {
+    return 'The agent will free Docker disk space now. Running containers, their images and volumes are not touched.'
+  }
+  if (UPDATES.test(`${fix.summary}\n${fix.prompt}`)) {
+    return `${fix.target_name} may be recreated from the newest image of its tag, so it is down for a moment; a stopped copy is kept so you can roll back.`
+  }
+  return 'The agent will carry this out now, using only this container.'
+}
+
+/** Whether the fix held, once it is done. */
+function Verified({ fix }: { fix: Fix }) {
+  if (fix.status !== 'done' || !fix.verification) return null
+  const badge = VERIFIED[fix.verification]
+  const minutes = fix.verify_minutes ?? 10
+  const text = {
+    pending: `Vegapunk is watching the finding's signal for ${minutes} minutes after it clears.`,
+    verified: `The finding's signal stayed clear for ${minutes} minutes.`,
+    not_verified: fix.rollback_container
+      ? "The finding's signal came back. You can roll the update back."
+      : "The finding's signal came back.",
+    not_applicable: 'This finding came from the daily check, so Vegapunk has no signal to watch.',
+  }[fix.verification]
+  return (
+    <div className="fix-verified">
+      <StatusBadge status={badge.status} label={badge.label} />
+      <span className="vp-hint">{text}</span>
+    </div>
+  )
 }
 
 /** A button with its hint under it, linked the way a field's hint is. */
@@ -40,19 +138,17 @@ function Action({
   onClick,
   disabled,
   loading,
-  variant,
 }: {
   hint: string
   children: ReactNode
   onClick: () => void
   disabled?: boolean
   loading?: boolean
-  variant?: 'primary' | 'secondary'
 }) {
   const hintId = useId()
   return (
     <div className="fix-action">
-      <Button variant={variant} disabled={disabled} loading={loading} onClick={onClick} aria-describedby={hintId}>
+      <Button disabled={disabled} loading={loading} onClick={onClick} aria-describedby={hintId}>
         {children}
       </Button>
       <div id={hintId} className="vp-hint">
@@ -74,12 +170,29 @@ type Props = {
 
 export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, proposing = false }: Props) {
   const { request } = useAuth()
+  const toast = useToast()
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [kept, setKept] = useState<'rollback' | 'discard' | null>(null)
 
-  async function run(name: string, path: string, options: { method: string; body?: unknown }, after?: () => void) {
-    setBusy(name)
+  // A fix this page saw under way that has now ended is announced, wherever the reader is.
+  const seen = useRef<{ id: number; status: FixStatus } | null>(null)
+  const fixId = fix?.id
+  const fixStatus = fix?.status
+  const fixTarget = fix?.target_name
+  useEffect(() => {
+    const before = seen.current
+    seen.current = fixId === undefined || fixStatus === undefined ? null : { id: fixId, status: fixStatus }
+    if (!before || before.id !== fixId || !UNDER_WAY.includes(before.status)) return
+    if (fixStatus === 'done') toast.show({ tone: 'success', title: `Fix on ${fixTarget} finished` })
+    else if (fixStatus === 'failed') toast.show({ tone: 'danger', title: `Fix on ${fixTarget} failed` })
+    else if (fixStatus === 'stopped') toast.show({ tone: 'info', title: `Fix on ${fixTarget} stopped` })
+  }, [fixId, fixStatus, fixTarget, toast])
+
+  async function run(key: string, path: string, options: { method: string; body?: unknown }, after?: () => void) {
+    setBusy(key)
     setFailure(null)
     try {
       await request(path, options)
@@ -129,20 +242,69 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
 
   const badge = BADGE[fix.status]
   const proposed = fix.status === 'proposed'
-  const live = fix.status === 'approved' || fix.status === 'running'
+  const live = UNDER_WAY.includes(fix.status)
+  const state = busy === 'approve' ? 'running' : APPROVAL[fix.status]
+  const asks = state === 'pending' || state === 'running'
   const text = draft && draft.id === fix.id ? draft.text : fix.prompt
   // Approve runs the saved prompt: an unsaved edit would not be what the agent follows.
   const unsaved = text !== fix.prompt
   const base = `/fixes/${fix.id}`
+  const where = target(fix)
+  const approvedBy =
+    fix.approved_by === 'auto-fix' ? 'Approved by Auto-fix' : fix.approved_by === 'you' ? 'Approved by you' : null
+  const report = fix.report && <p className="vp-alert-text">{fix.report}</p>
 
   return (
     <div className="fix-panel">
       <div className="fix-top">
         <h3 className="fix-heading">Fix</h3>
         <StatusBadge status={badge.status} label={badge.label} />
-        <span className="page-note">{target(fix)}</span>
       </div>
-      <p className="finding-text">{fix.summary}</p>
+      {!asks && <p className="finding-text">{fix.summary}</p>}
+      <ActionApproval
+        state={state}
+        title={question(fix)}
+        reason={fix.approval_reason ?? 'Vegapunk asks before every fix.'}
+        actionLabel={`Apply fix to ${where}`}
+        runningLabel="Applying…"
+        approveDisabled={busy !== null || !fix.can_approve || unsaved}
+        dismissDisabled={busy !== null}
+        hint={
+          proposed
+            ? (fix.cannot_approve ??
+              (unsaved ? 'Save the prompt first, so the agent follows what you see.' : approveHint(fix)))
+            : undefined
+        }
+        onApprove={asks ? () => void run('approve', `${base}/approve`, { method: 'POST' }) : undefined}
+        onDismiss={() => void run('reject', `${base}/reject`, { method: 'POST' })}
+        result={fix.kind === 'container' ? <>Applied the fix to {name(fix)}.</> : <>Applied the fix to {where}.</>}
+        resultDetail={
+          <>
+            {report}
+            <Steps fix={fix} />
+          </>
+        }
+        error={
+          fix.status === 'stopped' ? (
+            'Stopped by you.'
+          ) : fix.kind === 'container' ? (
+            <>The fix on {name(fix)} failed.</>
+          ) : (
+            <>The fix on {where} failed.</>
+          )
+        }
+        errorDetail={
+          <>
+            {report}
+            <Steps fix={fix} />
+          </>
+        }
+        dismissedText="Not applied. Nothing ran."
+      >
+        {fix.summary}
+      </ActionApproval>
+      {approvedBy && !proposed && <p className="page-note">{approvedBy}</p>}
+      <Verified fix={fix} />
       {fix.prompt_edited && <p className="page-note">Edited by you</p>}
       <details className="fix-prompt">
         <summary>What the agent will be told</summary>
@@ -169,57 +331,95 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         )}
       </details>
       {error}
-      {proposed && (
-        <div className="fix-actions">
-          <Action
-            variant="primary"
-            hint={
-              fix.cannot_approve ??
-              (unsaved
-                ? 'Save the prompt first, so the agent follows what you see.'
-                : 'The agent will carry this out now, using only this container.')
-            }
-            disabled={busy !== null || !fix.can_approve || unsaved}
-            loading={busy === 'approve'}
-            onClick={() => void run('approve', `${base}/approve`, { method: 'POST' })}
-          >
-            Approve
-          </Action>
-          <Action
-            hint="Throws this proposal away. Nothing runs."
-            disabled={busy !== null}
-            loading={busy === 'reject'}
-            onClick={() => void run('reject', `${base}/reject`, { method: 'POST' })}
-          >
-            Reject
-          </Action>
-        </div>
-      )}
       {live && (
-        <Action
-          hint="Stops the agent. An action already sent to Docker may still finish."
-          disabled={busy !== null}
-          loading={busy === 'stop'}
-          onClick={() => void run('stop', `${base}/stop`, { method: 'POST' })}
-        >
-          Stop
-        </Action>
+        <>
+          <Steps fix={fix} />
+          <Action
+            hint={
+              fix.kind === 'host'
+                ? 'Stops the agent and kills the running command, with everything it started.'
+                : 'Stops the agent. An action already sent to Docker may still finish.'
+            }
+            disabled={busy !== null}
+            loading={busy === 'stop'}
+            onClick={() => setAsking(true)}
+          >
+            Stop
+          </Action>
+          <ConfirmDialog
+            open={asking}
+            title={`Stop the fix on ${where}?`}
+            confirmLabel={`Stop the fix on ${where}`}
+            tone="danger"
+            busy={busy !== null}
+            onCancel={() => setAsking(false)}
+            onConfirm={() => {
+              setAsking(false)
+              void run('stop', `${base}/stop`, { method: 'POST' })
+            }}
+          >
+            The agent stops. An action already sent to Docker may still finish.
+          </ConfirmDialog>
+        </>
       )}
-      {fix.report && <p className="finding-text">{fix.report}</p>}
-      {fix.steps.length > 0 && (
-        <ol className="fix-steps" aria-label="Steps">
-          {fix.steps.map((step) => (
-            <li key={step.position} className="fix-step">
-              <div className="fix-step-head">
-                <span className="fix-step-time">{formatSeconds(step.at)}</span>
-                <span className="fix-step-tool">{step.tool}</span>
-                <span>{step.ok ? 'OK' : 'Failed'}</span>
-              </div>
-              <pre className="fix-step-text">{step.input}</pre>
-              <pre className="fix-step-text">{step.output}</pre>
-            </li>
-          ))}
-        </ol>
+      {fix.rollback_container && !live && (
+        <div className="fix-kept">
+          <p className="finding-text">
+            A stopped copy of {name(fix)} from before the update is kept as{' '}
+            <span className="vp-mono">{fix.rollback_container}</span>.
+          </p>
+          <div className="fix-actions">
+            <Action
+              hint="Puts the copy from before the update back in place of the updated container. Volumes are not touched."
+              disabled={busy !== null || !fix.can_rollback}
+              loading={busy === 'rollback'}
+              onClick={() => setKept('rollback')}
+            >
+              Roll back
+            </Action>
+            <Action
+              hint={
+                fix.verification === 'verified' || fix.verification === 'not_applicable'
+                  ? `Removes the copy now. Otherwise it goes ${fix.rollback_keep_hours ?? 24} hours after the fix.`
+                  : 'Removes the copy. You can no longer roll back after this.'
+              }
+              disabled={busy !== null || !fix.can_discard_rollback}
+              loading={busy === 'discard'}
+              onClick={() => setKept('discard')}
+            >
+              Discard rollback
+            </Action>
+          </div>
+          <ConfirmDialog
+            open={kept === 'rollback'}
+            title={`Roll ${fix.target_name} back?`}
+            confirmLabel={`Roll back ${fix.target_name}`}
+            tone="danger"
+            busy={busy !== null}
+            onCancel={() => setKept(null)}
+            onConfirm={() => {
+              setKept(null)
+              void run('rollback', `${base}/rollback`, { method: 'POST' })
+            }}
+          >
+            The updated container is stopped and removed, and the copy from before the update is started under its name.
+            Its volumes are not touched. This can&apos;t be undone.
+          </ConfirmDialog>
+          <ConfirmDialog
+            open={kept === 'discard'}
+            title={`Remove the kept copy of ${fix.target_name}?`}
+            confirmLabel={`Remove the kept copy of ${fix.target_name}`}
+            tone="danger"
+            busy={busy !== null}
+            onCancel={() => setKept(null)}
+            onConfirm={() => {
+              setKept(null)
+              void run('discard', `${base}/discard-rollback`, { method: 'POST' })
+            }}
+          >
+            The stopped copy and its own files are removed, so you can no longer roll back. Volumes are kept.
+          </ConfirmDialog>
+        </div>
       )}
       {another}
     </div>

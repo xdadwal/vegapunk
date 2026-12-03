@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS
 from vegapunk.fixes.store import FixDraft
+from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.investigate import (
     _NOT_GIVEN,
     AgentFactory,
@@ -29,10 +30,15 @@ class Proposal(BaseModel):
 
 
 async def propose_fix(
-    agent_factory: AgentFactory, finding: dict, *, secret: str | None = _NOT_GIVEN
+    agent_factory: AgentFactory,
+    finding: dict,
+    *,
+    secret: str | None = _NOT_GIVEN,
+    recorder: RunRecorder | None = None,
 ) -> FixDraft | None:
     """The fix the agent proposes for `finding`, or None when it proposes none (or one the
-    drop rules refuse). Raises InvestigationError when the run fails."""
+    drop rules refuse). Raises InvestigationError when the run fails. `recorder`, when given,
+    records the run (its caller ends it)."""
     secret = _secret_for(agent_factory, secret)
     prompts = prompts_for(agent_factory)
     output = await run_structured(
@@ -41,6 +47,7 @@ async def propose_fix(
         Proposal,
         answer_request=prompts.propose_answer,
         secret=secret,
+        recorder=recorder,
         finding=finding,
     )
     if not isinstance(output, Proposal):

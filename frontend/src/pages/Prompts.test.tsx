@@ -47,10 +47,10 @@ function promptsPage(body = items(), extra: Parameters<typeof stubApi>[0] = {}, 
 const saveButton = () => screen.getByRole('button', { name: 'Save' })
 
 describe('Prompts', () => {
-  it('is in the side navigation', async () => {
+  it('is in the account menu', async () => {
     promptsPage(items(), {}, '/')
-    const nav = await screen.findByRole('navigation', { name: 'Main' })
-    await userEvent.click(within(nav).getByRole('link', { name: 'Prompts' }))
+    await userEvent.click(await screen.findByRole('button', { name: /admin/ }))
+    await userEvent.click(within(screen.getByRole('list', { name: 'Account' })).getByRole('link', { name: 'Prompts' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Prompts' })).toBeVisible()
   })
 
@@ -58,10 +58,10 @@ describe('Prompts', () => {
     promptsPage()
     expect(await screen.findByRole('heading', { level: 1, name: 'Prompts' })).toBeVisible()
     expect((await screen.findAllByRole('tab')).map((t) => t.textContent)).toEqual([
-      'About this host',
+      'This host',
       'Chat',
       'Checks',
-      'Propose a fix',
+      'Fix proposals',
       'Fix executor',
       'Titles',
     ])
@@ -143,7 +143,7 @@ describe('Prompts', () => {
     })
     await screen.findByLabelText('About this host', { selector: 'textarea' })
     expect(screen.queryByRole('button', { name: 'Preview' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('tab', { name: 'Propose a fix' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Fix proposals' }))
     await userEvent.type(screen.getByLabelText('Request'), '!')
     await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('SYSTEM TEXT')).toBeVisible()

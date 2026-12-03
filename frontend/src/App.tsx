@@ -4,6 +4,7 @@ import { AuthProvider } from './auth/AuthProvider'
 import { useAuth } from './auth/auth-context'
 import { AppLayout } from './components/AppLayout'
 import { Spinner } from './components/Spinner'
+import { ToastProvider } from './components/Toast'
 import ContainerDetail from './pages/ContainerDetail'
 import Agent from './pages/Agent'
 import Containers from './pages/Containers'
@@ -75,7 +76,10 @@ function AppRoutes() {
 export default function App() {
   return (
     <AuthProvider>
-      <AppRoutes />
+      {/* Once, outside the shell, so any page can raise a toast and the stack floats over it. */}
+      <ToastProvider>
+        <AppRoutes />
+      </ToastProvider>
     </AuthProvider>
   )
 }

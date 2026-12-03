@@ -1,12 +1,15 @@
-import { CircleAlert } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 
+import { Icon } from '../components/Icon'
 import { AiProviderForm } from '../components/AiProviderForm'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
+import { errorText } from '../format'
 import type { AiSettings } from '../types'
 import { usePolling } from '../usePolling'
+import { SetupSteps } from './setupSteps'
 import './auth.css'
 
 /** Setup step 2, shown once after the account is created. The same form lives in Settings. */
@@ -25,18 +28,21 @@ export default function SetupAi() {
             metrics the agent reads, with secrets redacted.
           </p>
         </div>
+        <SetupSteps at={1} />
         {loading ? (
-          <div role="status" className="page-note">
-            <Spinner /> Loading…
-          </div>
+          <Skeleton variant="text" lines={4} label="Loading settings" />
         ) : !data ? (
           <EmptyState
-            error
-            icon={CircleAlert}
+            kind="error"
             title="Couldn't load settings"
-            action={<Button onClick={() => void reload()}>Retry</Button>}
+            action={
+              <Button onClick={() => void reload()}>
+                <Icon icon={RefreshCw} />
+                Try again
+              </Button>
+            }
           >
-            {error?.detail}
+            {errorText(error?.detail, 'Your saved settings are not affected.')}
           </EmptyState>
         ) : (
           <div className="vp-card auth-form">
@@ -46,7 +52,7 @@ export default function SetupAi() {
               onSaved={() => navigate('/')}
               secondaryAction={
                 <Link className="vp-btn vp-btn-ghost" to="/">
-                  Skip, use Vegapunk without AI
+                  Skip, use Vegapunk without the agent
                 </Link>
               }
             />

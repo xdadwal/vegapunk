@@ -1,13 +1,16 @@
+import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useImperativeHandle, useState } from 'react'
 import type { Ref } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
 import type { SectionHandle } from '../components/section'
-import { Spinner } from '../components/Spinner'
+import { Slider } from '../components/Slider'
+import { Skeleton } from '../components/Skeleton'
 import { Switch } from '../components/Switch'
 import type { LimitOption, LimitsState, OptionValue } from '../types'
 
@@ -15,6 +18,20 @@ type Props = { ref: Ref<SectionHandle>; onDirty: (dirty: boolean) => void }
 type Draft = string | boolean
 
 const DURATION = /^[0-9]+[smhd]?$/
+
+/** Shares from 0 to 1, moved in steps of 0.05. */
+const RATIOS = new Set(['rules.coverage', 'rules.disk_min_r2'])
+
+/** How an option is shown as a slider, or null to keep it a field. */
+function sliderOf(option: LimitOption): { min: number; max: number; step: number; unit: string } | null {
+  if (option.type === 'int' && (option.unit === 'percent' || option.unit === '%')) {
+    return { min: option.min ?? 0, max: option.max ?? 100, step: 1, unit: '%' }
+  }
+  if (option.type === 'float' && RATIOS.has(option.key)) {
+    return { min: option.min ?? 0, max: option.max ?? 1, step: 0.05, unit: '' }
+  }
+  return null
+}
 
 function toDraft(value: OptionValue): Draft {
   if (Array.isArray(value)) return value.join(', ')
@@ -134,13 +151,19 @@ export function LimitsSection({ ref, onDirty }: Props) {
   if (!state) {
     return loadFailed ? (
       <div className="profile-form">
-        <Alert tone="warning" title="Couldn't load the limits." />
-        <Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
+        <Alert
+          tone="warning"
+          title="Couldn't load the limits"
+          action={
+            <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
+        />
       </div>
     ) : (
-      <div role="status" className="page-note">
-        <Spinner /> Loading…
-      </div>
+      <Skeleton variant="text" lines={6} label="Loading the limits" />
     )
   }
 
@@ -148,39 +171,53 @@ export function LimitsSection({ ref, onDirty }: Props) {
     const edited = !o.locked_by_env && draft[o.key] !== toDraft(o.value)
     const isDefault = draft[o.key] === toDraft(o.default)
     const label = o.unit && o.type !== 'bool' ? `${o.name} (${o.unit})` : o.name
-    const control =
-      o.type === 'bool' ? (
-        <Switch
-          label={o.name}
-          checked={draft[o.key] === true}
-          disabled={o.locked_by_env}
-          onChange={(v) => setDraft((d) => ({ ...d, [o.key]: v }))}
-          hint={hintOf(o)}
-        />
-      ) : (
-        <Input
-          label={label}
-          type={o.type === 'int' || o.type === 'float' ? 'number' : 'text'}
-          step={o.type === 'float' ? 'any' : undefined}
-          min={o.min ?? undefined}
-          max={o.max ?? undefined}
-          placeholder={o.type === 'duration' ? '6h' : undefined}
-          value={String(draft[o.key] ?? '')}
-          disabled={o.locked_by_env}
-          error={errors[o.key]}
-          onChange={(e) => setDraft((d) => ({ ...d, [o.key]: e.target.value }))}
-          hint={hintOf(o)}
-        />
-      )
+    const slider = sliderOf(o)
+    const control = slider ? (
+      <Slider
+        label={o.name}
+        min={slider.min}
+        max={slider.max}
+        step={slider.step}
+        unit={slider.unit}
+        value={Number(draft[o.key])}
+        disabled={o.locked_by_env}
+        // Rounded so a step of 0.05 is sent as 0.85, not 0.8500000000000001.
+        onChange={(v) => setDraft((d) => ({ ...d, [o.key]: String(Math.round(v * 100) / 100) }))}
+        hint={hintOf(o)}
+      />
+    ) : o.type === 'bool' ? (
+      <Switch
+        label={o.name}
+        checked={draft[o.key] === true}
+        disabled={o.locked_by_env}
+        onChange={(v) => setDraft((d) => ({ ...d, [o.key]: v }))}
+        hint={hintOf(o)}
+      />
+    ) : (
+      <Input
+        label={label}
+        type={o.type === 'int' || o.type === 'float' ? 'number' : 'text'}
+        step={o.type === 'float' ? 'any' : undefined}
+        min={o.min ?? undefined}
+        max={o.max ?? undefined}
+        placeholder={o.type === 'duration' ? '6h' : undefined}
+        value={String(draft[o.key] ?? '')}
+        disabled={o.locked_by_env}
+        error={errors[o.key]}
+        onChange={(e) => setDraft((d) => ({ ...d, [o.key]: e.target.value }))}
+        hint={hintOf(o)}
+      />
+    )
     return (
       <div key={o.key}>
         {control}
-        {errors[o.key] && o.type === 'bool' && <div className="vp-hint vp-hint-error">{errors[o.key]}</div>}
+        {errors[o.key] && (o.type === 'bool' || slider) && <div className="vp-hint vp-hint-error">{errors[o.key]}</div>}
         {!o.locked_by_env && !isDefault && (
           <div className="vp-hint">
             {edited && <span>edited · </span>}
             <Button
               variant="ghost"
+              size="sm"
               aria-label={`Reset ${o.name} to its default`}
               onClick={() => setDraft((d) => ({ ...d, [o.key]: toDraft(o.default) }))}
             >
@@ -195,7 +232,8 @@ export function LimitsSection({ ref, onDirty }: Props) {
   return (
     <div className="profile-form">
       <p className="page-note">
-        Saved in {state.path}. You can also edit this file by hand; changes are picked up within a few seconds.
+        Saved in <span className="vp-mono">{state.path}</span>. You can also edit this file by hand; changes are picked
+        up within a few seconds.
       </p>
       {state.error && (
         <Alert

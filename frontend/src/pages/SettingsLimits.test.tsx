@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { CONFIGURED, SOURCE_NEVER, hostPayload, metricsPayload } from '../test-fixtures'
@@ -94,7 +94,8 @@ describe('Settings limits', () => {
   it('shows groups, fields, hints, defaults and the file path', async () => {
     await limitsPage(state())
     expect(await screen.findByText('Investigations')).toBeVisible()
-    expect(screen.getByText(/Saved in \/data\/settings.toml/)).toBeVisible()
+    expect(screen.getByText('/data/settings.toml')).toHaveClass('vp-mono')
+    expect(screen.getByText('/data/settings.toml').parentElement).toHaveTextContent(/^Saved in \/data\/settings.toml\./)
     expect(screen.getByLabelText('Investigations a day')).toHaveValue(20)
     expect(screen.getByText('The cap. Default: 20.')).toBeVisible()
     expect(screen.getByLabelText('Cooldown')).toHaveValue('6h')
@@ -204,5 +205,61 @@ describe('Settings limits', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Use these values' }))
     await screen.findByText('Investigations')
     expect(sent('POST /options/overwrite')).toHaveLength(1)
+  })
+
+  it('uses sliders for percentages and ratios, and sends numbers', async () => {
+    const rules = state({
+      groups: [
+        {
+          key: 'rules',
+          title: 'Rules',
+          options: [
+            option({ key: 'rules.high_percent', name: 'high_percent', value: 90, default: 90, unit: 'percent' }),
+            option({
+              key: 'rules.coverage',
+              name: 'coverage',
+              type: 'float',
+              value: 0.8,
+              default: 0.8,
+              min: 0.1,
+              max: 1,
+              unit: 'share',
+              hint: 'Share present.',
+            }),
+            option({
+              key: 'rules.disk_min_r2',
+              name: 'disk_min_r2',
+              type: 'float',
+              value: 0.8,
+              default: 0.8,
+              min: 0,
+              max: 1,
+              unit: 'R²',
+            }),
+            option({ key: 'rules.restart_count', name: 'restart_count', value: 3, default: 3 }),
+          ],
+        },
+      ],
+    })
+    const { sent } = await limitsPage(rules, { 'PUT /options': { body: rules } })
+    const high = await screen.findByRole('slider', { name: 'high_percent' })
+    expect(high).toHaveAttribute('min', '1')
+    expect(high).toHaveAttribute('max', '100')
+    expect(high).toHaveAttribute('aria-valuetext', '90%')
+    const coverage = screen.getByRole('slider', { name: 'coverage' })
+    expect(coverage).toHaveAttribute('min', '0.1')
+    expect(coverage).toHaveAttribute('max', '1')
+    expect(coverage).toHaveAttribute('step', '0.05')
+    expect(coverage).toHaveAccessibleDescription('Share present. Default: 0.8 share.')
+    expect(screen.getByRole('slider', { name: 'disk_min_r2' })).toHaveAttribute('min', '0')
+    expect(screen.getByRole('spinbutton', { name: 'restart_count' })).toHaveValue(3)
+    fireEvent.change(high, { target: { value: '75' } })
+    fireEvent.change(coverage, { target: { value: '0.95' } })
+    expect(screen.getByRole('tab', { name: /Limits.*edited/ })).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Saved.')
+    expect(sent('PUT /options')).toEqual([
+      { changes: { 'rules.high_percent': 75, 'rules.coverage': 0.95 }, version: 'v1' },
+    ])
   })
 })

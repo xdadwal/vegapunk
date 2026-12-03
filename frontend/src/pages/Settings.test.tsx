@@ -31,7 +31,7 @@ describe('Settings', () => {
   it('says AI is off when nothing is saved', async () => {
     settingsPage(aiSettings())
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
-    expect(await screen.findByText('AI is off')).toBeVisible()
+    expect(await screen.findByText('No AI provider connected')).toBeVisible()
     expect(screen.getByText('The agent chat is paused until you connect a provider.')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Turn off AI' })).not.toBeInTheDocument()
   })
@@ -40,7 +40,7 @@ describe('Settings', () => {
     settingsPage(CONFIGURED)
     expect(await screen.findByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByLabelText('Base URL')).toHaveValue('https://api.example.com/v1')
-    expect(screen.queryByText('AI is off')).not.toBeInTheDocument()
+    expect(screen.queryByText('No AI provider connected')).not.toBeInTheDocument()
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
       'AI provider',
       'Checks',
@@ -91,7 +91,7 @@ describe('Settings', () => {
   })
 
   it('shows the rejected-key banner with the time', async () => {
-    settingsPage({ ...CONFIGURED, key_rejected_at: '2026-01-01T15:12:00Z' })
+    settingsPage({ ...CONFIGURED, key_rejected_at: '2026-11-26T15:12:00Z' })
     const alert = await screen.findByText('Your AI provider rejected the API key')
     expect(alert).toBeVisible()
     expect(
@@ -102,7 +102,7 @@ describe('Settings', () => {
   })
 
   it('clears the banner after saving a working key', async () => {
-    let state: object = { ...CONFIGURED, key_rejected_at: '2026-01-01T15:12:00Z' }
+    let state: object = { ...CONFIGURED, key_rejected_at: '2026-11-26T15:12:00Z' }
     const { sent } = settingsPage(() => state, {
       'PUT /settings/ai': () => {
         state = CONFIGURED
@@ -135,14 +135,14 @@ describe('Settings', () => {
     })
     await userEvent.click(await screen.findByRole('button', { name: 'Test connection' }))
     expect(await screen.findByText('Connected. 1 model available.')).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Remove key' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove API key' }))
     await vi.waitFor(() => expect(sent('PUT /settings/ai')).toHaveLength(1))
     expect(sent('PUT /settings/ai')[0]).toMatchObject({ remove_key: true })
   })
 
   it('warns when the saved key cannot be read', async () => {
     settingsPage({ ...CONFIGURED, key_unreadable: true })
-    expect(await screen.findByText("The saved API key can't be read. Enter it again.")).toBeVisible()
+    expect(await screen.findByText("The saved API key can't be read")).toBeVisible()
   })
 
   it('has an "Enabled" switch in place of a Turn off button, on while the agent is on', async () => {
@@ -154,6 +154,47 @@ describe('Settings', () => {
     )
     expect(screen.queryByRole('button', { name: /Turn off AI/ })).not.toBeInTheDocument()
     expect(screen.queryByText('The agent is switched off')).not.toBeInTheDocument()
+  })
+
+  it('saves optional prices per million tokens, with hints, and shows what the agent used', async () => {
+    const { sent } = settingsPage(CONFIGURED, {
+      'PUT /settings/ai': ({ body }) => ({ body: { ...CONFIGURED, ...(body as object) } }),
+      'GET /agent-runs/usage': {
+        body: {
+          days_in: 'UTC',
+          today: { runs: 3, input_tokens: 12000, output_tokens: 800, cost: 0.0456 },
+          week: { runs: 20, input_tokens: 90000, output_tokens: 5000, cost: null },
+          by_kind: {},
+        },
+      },
+    })
+    const input = await screen.findByLabelText('Price per million input tokens')
+    const output = screen.getByLabelText('Price per million output tokens')
+    const hint =
+      'Optional. With both set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page. Cached tokens are counted as input, so the cost may be a little high.'
+    expect(input).toHaveAccessibleDescription(hint)
+    expect(output).toHaveAccessibleDescription(hint)
+    const today = await screen.findByRole('region', { name: 'Today (UTC)' })
+    expect(within(today).getByText('12,000')).toBeVisible()
+    expect(within(today).getByText('$0.0456')).toBeVisible()
+    const week = screen.getByRole('region', { name: 'Last 7 days (UTC)' })
+    expect(within(week).getByText('90,000')).toBeVisible()
+    expect(within(week).getByText('Set both prices to see it.')).toBeVisible()
+
+    await userEvent.type(input, '2.5')
+    await userEvent.type(output, '10')
+    await userEvent.click(saveButton())
+    await screen.findByText('Saved.')
+    expect(sent('PUT /settings/ai')[0]).toMatchObject({ price_in: 2.5, price_out: 10 })
+  })
+
+  it('refuses a negative price without sending anything', async () => {
+    const { sent } = settingsPage(CONFIGURED)
+    await userEvent.type(await screen.findByLabelText('Price per million input tokens'), '-1')
+    expect(screen.getByText('Enter a price from 0 to 1,000.')).toBeVisible()
+    await userEvent.click(saveButton())
+    expect(await screen.findByText("Couldn't save AI provider.")).toBeVisible()
+    expect(sent('PUT /settings/ai')).toHaveLength(0)
   })
 
   it('switches the agent off with Save, keeping its settings, and on again the same way', async () => {
@@ -209,7 +250,7 @@ describe('Settings', () => {
       screen.getByLabelText('Model'),
       screen.getByRole('button', { name: 'Refresh the model list' }),
       screen.getByRole('button', { name: 'Test connection' }),
-      screen.getByRole('button', { name: 'Remove key' }),
+      screen.getByRole('button', { name: 'Remove API key' }),
     ]
     for (const field of fields()) expect(field).toBeEnabled()
     await userEvent.click(toggle)
@@ -246,7 +287,7 @@ describe('Settings', () => {
       },
     })
     expect(await screen.findByText("Couldn't load settings")).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByLabelText('Base URL')).toBeVisible()
   })
 
@@ -401,7 +442,7 @@ describe('Settings checks', () => {
   it('offers every half hour, without the time zone in each choice', async () => {
     checks()
     const box = await section()
-    const options = within(box).getAllByRole<HTMLOptionElement>('option')
+    const options = within(within(box).getByLabelText('Time of day')).getAllByRole<HTMLOptionElement>('option')
     expect(options).toHaveLength(48)
     expect(options.slice(0, 4).map((o) => o.textContent)).toEqual(['12:00 AM', '12:30 AM', '1:00 AM', '1:30 AM'])
     expect(options.at(-1)?.textContent).toBe('11:30 PM')
@@ -469,7 +510,7 @@ describe('Settings checks', () => {
       'Once a day the agent reviews every container and the host, and reports what it finds. One request to your AI provider a day.',
     )
     expect(within(box).getByRole('switch', { name: 'Investigation' })).toHaveAccessibleDescription(
-      /^When a restart loop, a memory kill, sustained high CPU or memory, or filling storage is noticed, the agent investigates it and reports a finding\. At most 20 requests to your AI provider a day, and one every 6 hours for the same container or the host\.$/,
+      /^When a container crashes, .* by default at most 20 investigations a day, .*\(Limits tab\)\. Off, findings are still raised, without a diagnosis\.$/i,
     )
     expect(within(box).queryByText(/background watch/i)).not.toBeInTheDocument()
   })
@@ -483,7 +524,7 @@ describe('Settings checks', () => {
           : { body: { enabled: true, hour: 2, watch_enabled: true } },
     })
     const box = await openTab('Checks')
-    await userEvent.click(await within(box).findByRole('button', { name: 'Retry' }))
+    await userEvent.click(await within(box).findByRole('button', { name: 'Try again' }))
     expect(await within(box).findByRole('switch', { name: 'Run a check every day' })).toBeChecked()
     expect(calls).toBe(2)
   })
@@ -495,7 +536,7 @@ describe('Settings time zone', () => {
     host_timezone,
     effective: timezone ?? host_timezone ?? 'UTC',
   })
-  const REJECTED = { ...CONFIGURED, key_rejected_at: '2026-01-10T09:42:00Z' }
+  const REJECTED = { ...CONFIGURED, key_rejected_at: '2026-11-26T09:42:00Z' }
 
   it("uses the host's time zone until one is chosen", async () => {
     settingsPage(CONFIGURED, { 'GET /settings/display': { body: display(null, 'Europe/Berlin') } })
@@ -506,6 +547,19 @@ describe('Settings time zone', () => {
     expect(within(box).getByRole('option', { name: 'Europe/Paris' })).toBeInTheDocument()
     expect(within(box).getByRole('option', { name: 'UTC' })).toBeInTheDocument()
     expect(select).toHaveAccessibleDescription(/shown in this time zone, now (GMT\+[12]|CES?T)\./)
+  })
+
+  it('narrows the time zone list as you type, keeping the chosen zone', async () => {
+    settingsPage(CONFIGURED, { 'GET /settings/display': { body: display('UTC', null) } })
+    const box = await openTab('General')
+    const search = within(box).getByLabelText('Find a time zone')
+    await userEvent.type(search, 'new york')
+    const names = within(within(box).getByLabelText('Time zone'))
+      .getAllByRole('option')
+      .map((o) => o.textContent)
+    expect(names).toEqual(["The host's time zone (not known, so UTC)", 'UTC', 'America/New_York'])
+    expect(search).toHaveAccessibleDescription(/: 1 of \d+ shown\.$/)
+    expect(within(box).getByLabelText('Time zone')).toHaveValue('UTC')
   })
 
   it('says so when the host does not report a time zone', async () => {
@@ -665,7 +719,8 @@ describe('Settings GitHub', () => {
     })
     const box = await openTab('GitHub')
     await userEvent.click(await within(box).findByRole('button', { name: 'Check Acme/Web now' }))
-    expect(await within(box).findByText(/Latest release v3\.0\.0/)).toBeVisible()
+    expect(await within(box).findByText('v3.0.0')).toHaveClass('vp-mono')
+    expect(within(box).getByText('v3.0.0').parentElement).toHaveTextContent(/Latest release v3\.0\.0/)
     await userEvent.click(within(box).getByRole('button', { name: 'Remove Acme/Web' }))
     expect(await within(box).findByText('No repositories are linked yet.')).toBeVisible()
     expect(sent('DELETE /github/repos/1')).toHaveLength(1)
@@ -836,7 +891,28 @@ describe('Settings GitHub', () => {
       'GET /github': () => (++calls === 1 ? { status: 500, body: { detail: 'nope' } } : { body: gitHubState() }),
     })
     const box = await openTab('GitHub')
-    await userEvent.click(await within(box).findByRole('button', { name: 'Retry' }))
+    await userEvent.click(await within(box).findByRole('button', { name: 'Try again' }))
     expect(await within(box).findByRole('link', { name: 'Acme/Web' })).toBeVisible()
+  })
+})
+
+describe('Settings agent permission level', () => {
+  it('shows the level with its hint, and saves a change with the page', async () => {
+    const api = settingsPage(CONFIGURED, {
+      'PUT /settings/agent': { body: { permission_level: 'auto_fix' } },
+    })
+    const checks = await openTab('Checks')
+    const level = await within(checks).findByLabelText('Agent permission level')
+    expect(level).toHaveValue('ask_first')
+    expect(level).toHaveAccessibleDescription(
+      'Ask first: the agent proposes fixes and nothing changes until you approve each one.',
+    )
+    await userEvent.selectOptions(level, 'auto_fix')
+    expect(level).toHaveAccessibleDescription(
+      'Auto-fix: a fix that only starts or restarts a container runs on its own, and its tool refuses anything else. Stopping, updating and cleaning up always ask.',
+    )
+    await userEvent.click(saveButton())
+    await vi.waitFor(() => expect(api.sent('PUT /settings/agent')).toEqual([{ permission_level: 'auto_fix' }]))
+    expect(api.sent('PUT /settings/checks')).toHaveLength(0)
   })
 })

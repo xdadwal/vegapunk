@@ -8,9 +8,22 @@ import { ShellContext } from './shell-context'
 
 type Props = { nav: ReactNode; children: ReactNode }
 
-/** Sidebar on wide screens; below 768px a top bar with a drawer. Only <main> scrolls. */
+const COLLAPSED_KEY = 'vegapunk.sidebar'
+
+// The choice is kept in this browser only; storage that can't be read means expanded.
+function storedCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(COLLAPSED_KEY) === 'collapsed'
+  } catch {
+    return false
+  }
+}
+
+/** Sidebar on wide screens, which can be narrowed to icons; below 768px a top bar with a drawer.
+ * Only <main> scrolls. */
 export function AppShell({ nav, children }: Props) {
   const [open, setOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(storedCollapsed)
   const navId = useId()
   const menuRef = useRef<HTMLButtonElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
@@ -32,14 +45,29 @@ export function AppShell({ nav, children }: Props) {
     }
   }, [open])
 
-  const shell = useMemo(() => ({ close: () => setOpen(false) }), [])
+  const shell = useMemo(
+    () => ({
+      close: () => setOpen(false),
+      collapsed,
+      toggleCollapsed: () =>
+        setCollapsed((was) => {
+          try {
+            window.localStorage.setItem(COLLAPSED_KEY, was ? 'expanded' : 'collapsed')
+          } catch {
+            // Not remembered; it still changes for this visit.
+          }
+          return !was
+        }),
+    }),
+    [collapsed],
+  )
 
   return (
     <ShellContext.Provider value={shell}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <div className={cx('vp-shell', open && 'vp-shell-open')}>
+      <div className={cx('vp-shell', open && 'vp-shell-open', collapsed && 'shell-collapsed')}>
         <header className="vp-shell-bar">
           <button
             type="button"

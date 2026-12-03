@@ -1,4 +1,4 @@
-import { CircleAlert, Cpu, History, MemoryStick, RotateCw, Timer } from 'lucide-react'
+import { Bot, Clock, Cpu, MemoryStick, RefreshCw, RotateCw } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 
@@ -7,15 +7,18 @@ import { Button } from '../components/Button'
 import { ContainerRepo } from '../components/ContainerRepo'
 import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
+import { Icon } from '../components/Icon'
+import { OpenFindings } from '../components/OpenFindings'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { Stat } from '../components/Stat'
 import { StatusBadge } from '../components/StatusBadge'
+import { containerLabel } from '../containerStatus'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
 import { RANGES } from '../ranges'
 import type { RangeId } from '../ranges'
-import { formatAgo, formatBytes, formatDayTime, formatUptime, percentValue, zoneLabel } from '../format'
+import { formatAgo, formatBytes, formatDayTime, formatUptime, percentValue, zoneLabel, errorText } from '../format'
 import type { ContainerDetail as Detail } from '../types'
 import { usePolling } from '../usePolling'
 import './overview.css'
@@ -52,12 +55,16 @@ export default function ContainerDetail() {
       <div className="page-stack">
         <PageHeader title={name} mono breadcrumbs={crumbs} />
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load this container"
-          action={<Button onClick={() => void reload()}>Retry</Button>}
+          action={
+            <Button onClick={() => void reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
-          {error.detail}
+          {errorText(error.detail, 'The container itself is not affected.')}
         </EmptyState>
       </div>
     )
@@ -74,6 +81,7 @@ export default function ContainerDetail() {
           : `/agent?container=${encodeURIComponent(name)}`
       }
     >
+      <Icon icon={Bot} />
       {data.conversation_id ? 'Continue with the agent' : 'Ask agent about this container'}
     </Link>
   )
@@ -105,17 +113,16 @@ export default function ContainerDetail() {
         title={name}
         mono
         breadcrumbs={crumbs}
-        meta={data && <StatusBadge status={data.status} />}
+        meta={data && <StatusBadge status={data.status} label={containerLabel(data)} />}
         actions={askAgent}
       />
       <RangeTabs value={range} onChange={setRange} />
 
       {loading || !data || !now ? (
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="block" height={200} label="Loading the container" />
       ) : (
         <>
+          <OpenFindings subject={name} />
           {data.removed && <Alert tone="info" title="This container was removed from the host." />}
           {!data.removed && !running && (
             <Alert
@@ -123,7 +130,11 @@ export default function ContainerDetail() {
               title="This container isn't running."
             />
           )}
-          {error && <Alert tone="warning" title="Showing the last data we had. Couldn't reach the server." />}
+          {error && (
+            <Alert tone="warning" title="Couldn't reach the server">
+              Showing the last data we had.
+            </Alert>
+          )}
 
           <div className="overview-stats">
             <div className="vp-card">
@@ -149,7 +160,7 @@ export default function ContainerDetail() {
             <div className="vp-card">
               <Stat
                 label="Uptime"
-                icon={running ? Timer : History}
+                icon={Clock}
                 value={running && data.started_at ? formatUptime(data.started_at, now) : null}
               />
             </div>

@@ -10,6 +10,7 @@ import {
   formatPercent,
   formatRate,
   formatTime,
+  zoneLabel,
 } from '../format'
 import { Button } from './Button'
 
@@ -34,6 +35,9 @@ type Props = {
   height?: number
   /** Label the time axis with dates instead of times (for ranges of days). */
   dateAxis?: boolean
+  /** One line above the chart; by default it names the time zone of the axis, as the design
+   * system asks ("Times in UTC"). */
+  description?: string
 }
 
 const TOP = 10
@@ -64,7 +68,7 @@ function useWidth() {
 }
 
 /** Lines over time. Readable by keyboard (arrow keys) and as a table. */
-export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateAxis = false }: Props) {
+export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateAxis = false, description }: Props) {
   const [wrapRef, width] = useWidth()
   const [selected, setIndex] = useState<number | null>(null)
   const [asTable, setAsTable] = useState(false)
@@ -174,6 +178,9 @@ export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateA
 
   const header = (
     <div className="vp-chart-head">
+      <div className="vp-chart-titles">
+        <div className="vp-chart-desc">{description ?? `Times in ${zoneLabel(new Date(times[n - 1]))}`}</div>
+      </div>
       <div className="vp-chart-tools">
         {multi && (
           <ul className="vp-legend" aria-label="Legend">
@@ -201,7 +208,7 @@ export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateA
             <caption className="vp-sr-only">{label}</caption>
             <thead>
               <tr>
-                <th scope="col">Time</th>
+                <th scope="col">Time ({zoneLabel(new Date(times[0]))})</th>
                 {series.map((s) => (
                   <th key={s.name} scope="col" className="vp-td-right">
                     {s.name}
@@ -292,7 +299,7 @@ export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateA
             <text
               x={Math.min(xOf(latestAt), LEFT + plotWidth)}
               y={Math.max(TOP + 10, yOf(only.points[latestAt].value as number) - 8)}
-              className="vp-chart-end"
+              className="vp-chart-endlabel"
               textAnchor="end"
               aria-hidden="true"
             >

@@ -90,6 +90,7 @@ describe('TimeSeriesChart', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Table' }))
     const table = screen.getByRole('table')
     expect(within(table).getAllByRole('row')).toHaveLength(5) // header + 4 times
+    expect(within(table).getByRole('columnheader', { name: 'Time (UTC)' })).toBeVisible() // the zone, once
     expect(within(table).getByText('12:00 PM')).toBeVisible()
     expect(within(table).getByText('40%')).toBeVisible()
     expect(within(table).getAllByText('—')).toHaveLength(1) // the missing CPU value
@@ -255,10 +256,10 @@ describe('TimeSeriesChart width', () => {
     const one = [SERIES[0]]
     const { container, rerender } = render(<TimeSeriesChart series={one} unit="%" label="CPU" />)
     expect(container.querySelector('svg path[fill-opacity="0.1"]')).not.toBeNull()
-    expect(container.querySelector('.vp-chart-end')?.textContent).toBe('40%') // the last value that exists
+    expect(container.querySelector('.vp-chart-endlabel')?.textContent).toBe('40%') // the last value that exists
     rerender(<TimeSeriesChart series={SERIES} unit="%" label="CPU and memory" />)
     expect(container.querySelector('svg path[fill-opacity="0.1"]')).toBeNull()
-    expect(container.querySelector('.vp-chart-end')).toBeNull()
+    expect(container.querySelector('.vp-chart-endlabel')).toBeNull()
   })
 
   it('draws the area one run at a time, so a gap stays a gap', () => {

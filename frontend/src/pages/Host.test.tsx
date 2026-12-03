@@ -45,6 +45,31 @@ function statCard(label: string): HTMLElement {
 }
 
 describe('Host page', () => {
+  it.each([
+    [{ ok: true, stale: false }, 'Online'],
+    [{ ok: true, stale: true }, 'Stale'],
+    [{ ok: false, stale: true }, 'Not reporting'],
+    [{ ok: false, stale: false, error: 'permission denied' }, 'Not reporting'],
+    [{ ok: false, stale: false, error: null, last_success_at: null }, 'Starting'],
+  ])('says in the header whether the host is being read (%o: %s)', async (state, word) => {
+    const host = hostPayload()
+    host.capture.sources.host = { ...host.capture.sources.host, ...state }
+    hostPage({ 'GET /hosts/local': { body: host } })
+    expect((await screen.findByText(word)).closest('.vp-pagehead')).not.toBeNull()
+  })
+
+  it('shows placeholder blocks before the host arrives', async () => {
+    hostPage({ 'GET /hosts/local': () => new Promise<never>(() => {}) })
+    expect(await screen.findByText('Loading the host')).toHaveClass('vp-sr-only')
+    expect(document.querySelector('[aria-busy="true"] .vp-bone-block')).not.toBeNull()
+  })
+
+  it('shows a placeholder for a chart until its series arrives', async () => {
+    hostPage({ 'GET /hosts/local/series?metric=load1&range=1h': () => new Promise<never>(() => {}) })
+    expect(await screen.findByText(/^Loading Load, 1 min/)).toHaveClass('vp-sr-only')
+    expect(document.querySelector('[aria-busy="true"] .vp-bone-block')).not.toBeNull()
+  })
+
   it('is in the side navigation and linked from the overview', async () => {
     hostPage(
       {
@@ -89,9 +114,9 @@ describe('Host page', () => {
     expect(tank).toHaveTextContent('tank')
     expect(tank).toHaveTextContent('zfs')
     expect(tank).toHaveTextContent('95%, 950.0 GiB of 1000.0 GiB')
-    expect(within(tank).getByRole('meter', { name: '/mnt/tank used' }).className).toContain('host-bar-high')
+    expect(within(tank).getByRole('meter', { name: '/mnt/tank used' }).firstElementChild).toHaveClass('vp-meter-danger')
     const root = within(table).getByRole('rowheader', { name: '/' }).closest('tr') as HTMLElement
-    expect(within(root).getByRole('meter', { name: '/ used' }).className).not.toContain('host-bar-high')
+    expect(within(root).getByRole('meter', { name: '/ used' }).firstElementChild).not.toHaveClass('vp-meter-danger')
   })
 
   it('shows disk and network rates, and temperatures', async () => {
@@ -180,7 +205,7 @@ describe('Host page', () => {
 
   it('says a chart could not be loaded without losing the rest', async () => {
     hostPage({ 'GET /hosts/local/series?metric=temp&range=1h': { status: 500, body: { detail: 'boom' } } })
-    expect(await screen.findByText("Couldn't load the chart.")).toBeVisible()
+    expect(await screen.findByRole('heading', { name: "Couldn't load the chart" })).toBeVisible()
     expect(screen.getByRole('rowheader', { name: 'eth0' })).toBeVisible()
   })
 
@@ -196,9 +221,9 @@ describe('Host page', () => {
       'GET /hosts/local': () => (fail ? { status: 500, body: { detail: 'It broke.' } } : { body: hostPayload() }),
     })
     expect(await screen.findByText("Couldn't load the host")).toBeVisible()
-    expect(screen.getByText('It broke.')).toBeVisible()
+    expect(screen.getByText(/^It broke\. Capture keeps running/)).toBeVisible()
     fail = false
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'nas-01' })).toBeVisible()
   })
 

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { findingDetail, fixFixture } from '../test-fixtures'
+import { agentRun, findingDetail, fixFixture } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 
 function page(routes: Parameters<typeof stubApi>[0]) {
@@ -13,6 +13,13 @@ function page(routes: Parameters<typeof stubApi>[0]) {
 }
 
 describe('Finding detail', () => {
+  it('shows placeholder text before the finding arrives', async () => {
+    page({ 'GET /findings/f1': () => new Promise<never>(() => {}) })
+    renderApp('/findings/f1')
+    expect(await screen.findByText('Loading the finding')).toHaveClass('vp-sr-only')
+    expect(document.querySelector('[aria-busy="true"] .vp-skel-text')).not.toBeNull()
+  })
+
   it('shows the header, the three sections and the stored text', async () => {
     page({ 'GET /findings/f1': { body: findingDetail() } })
     renderApp('/findings/f1')
@@ -218,7 +225,7 @@ describe('Finding detail', () => {
     renderApp('/findings/f1')
     const user = userEvent.setup()
     expect(await screen.findByText("Couldn't load this finding")).toBeVisible()
-    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })).toBeVisible()
   })
 
@@ -256,5 +263,22 @@ describe('Finding detail', () => {
     current = fixFixture({ id: 8 })
     await waitFor(() => expect(screen.getByText('Waiting for you')).toBeVisible(), { timeout: 4_000 })
     expect(screen.queryByText('The agent is working on a fix.')).not.toBeInTheDocument()
+  })
+
+  it('lists the agent runs for the finding under the fix, and says so when there are none', async () => {
+    page({
+      'GET /findings/f1': { body: findingDetail() },
+      'GET /agent-runs?finding_id=f1': { body: { runs: [agentRun()] } },
+    })
+    renderApp('/findings/f1')
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Agent runs' })
+    const section = heading.closest('section') as HTMLElement
+    expect(await within(section).findByRole('button', { name: 'Investigation, Nov 26, 3:01 PM UTC' })).toBeVisible()
+  })
+
+  it('shows an empty note when no run was recorded', async () => {
+    page({ 'GET /findings/f1': { body: findingDetail() } })
+    renderApp('/findings/f1')
+    expect(await screen.findByText('No agent runs recorded for this finding yet.')).toBeVisible()
   })
 })

@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -64,6 +65,31 @@ def prepare_data_dir(settings: Settings) -> None:
             f"Can't use the data directory {path}: {exc.strerror}. "
             "Check that the folder exists and the user running Vegapunk can write to it."
         ) from exc
+
+
+def keep_data_owned(path: Path) -> int:
+    """Running as root (for host fixes), give everything in the data folder back to the
+    folder's own owner (the image's `vegapunk` user), so Vegapunk still works if it later
+    runs without root. Called at startup and at shutdown. Returns how many entries changed;
+    0 when not running as root."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return 0
+    try:
+        owner = path.stat()
+    except OSError:
+        return 0
+    if owner.st_uid == 0:
+        return 0  # a folder root owns: nothing to give back
+    changed = 0
+    for entry in [path, *path.rglob("*")]:
+        try:
+            st = entry.lstat()
+            if (st.st_uid, st.st_gid) != (owner.st_uid, owner.st_gid):
+                os.lchown(entry, owner.st_uid, owner.st_gid)
+                changed += 1
+        except OSError:
+            continue
+    return changed
 
 
 @contextmanager

@@ -75,6 +75,12 @@ def test_unconfigured_defaults(api):
         "key_unreadable": False,
         "models": None,
         "models_fetched_at": None,
+        "price_in": None,
+        "price_out": None,
+        "thinking": None,
+        "effort": None,
+        "thinking_refused_at": None,
+        "capabilities": None,
     }
 
 

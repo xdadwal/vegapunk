@@ -139,7 +139,10 @@ account on a fresh install and then approve root commands.
 ## Known disagreements, deferred by the owner
 
 Recorded so they are fixed later, not forgotten. The owner chose the simple version for now
-because this runs on a development box.
+because this runs on a development box. **Decided 2026-12-03, building host fixes: all four
+kept as they are** (Vegapunk itself root, on by default, the prompt approved once, no password
+again). They are stated as accepted risks in `docs/host-fixes.md` and `SECURITY.md`; plan
+`docs/plans/2026-12-03-host-fixes.md`.
 
 1. **The web server runs as root on the host.** Any bug in the server, or in code that parses
    container data, is root on the host, all the time and not only during a fix. Better: keep the

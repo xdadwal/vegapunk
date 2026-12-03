@@ -18,10 +18,12 @@
   gap: var(--space-2);
 }
 
-/* Above the row's stretched title link, so it can be clicked and focused on its own. */
-.finding-row-chat {
-  position: relative;
-  z-index: 1;
+/* A finding's status, with where the agent is under it. */
+.finding-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
 }
 
 .fix-panel {
@@ -31,7 +33,7 @@
   margin-top: var(--space-3);
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius-md);
 }
 
 .fix-top,
@@ -44,6 +46,19 @@
 
 .fix-actions {
   align-items: flex-start;
+}
+
+.fix-verified {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fix-kept {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 .fix-heading {
@@ -64,40 +79,11 @@
   cursor: pointer;
 }
 
-.fix-prompt-text,
-.fix-step-text {
+.fix-prompt-text {
   margin: 0;
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 20px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.fix-steps {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.fix-step {
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 8px);
-  background: var(--surface-200);
-}
-
-.fix-step-head {
-  display: flex;
-  gap: var(--space-3);
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--ink-muted);
-}
-
-.fix-step-tool {
-  font-family: var(--font-mono);
 }

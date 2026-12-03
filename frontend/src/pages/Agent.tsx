@@ -1,4 +1,4 @@
-import { CircleAlert, History, MessageSquarePlus, Send, Square } from 'lucide-react'
+import { Bot, History, Plus, RefreshCw, Send, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
@@ -12,16 +12,28 @@ import { ChatThread } from '../components/ChatThread'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
-import { Spinner } from '../components/Spinner'
+import { Skeleton } from '../components/Skeleton'
 import { Textarea } from '../components/Textarea'
 import { applyEvent, finish, fromStored } from '../chatState'
 import type { Msg } from '../chatState'
 import { formatClock } from '../format'
-import type { AiSettings, ChatEvent, ContainerDetail, ConversationDetail, FindingDetail, Host } from '../types'
+import type {
+  AgentRun,
+  AgentSettings,
+  AiSettings,
+  ChatEvent,
+  ContainerDetail,
+  ConversationDetail,
+  FindingDetail,
+  Host,
+} from '../types'
+import { levelLabel } from '../permissions'
 import { usePolling } from '../usePolling'
 import './agent.css'
 import './overview.css'
 
+/** Questions offered while a conversation is empty, as the prototype does. */
+const STARTERS = ['Is anything wrong right now?', 'Which containers restarted today?', 'Anything new in the last hour?']
 const MAX_MESSAGE = 4_000
 // The server gives the agent the finding itself, so the question need not repeat it.
 const STARTER = "What's going on here, and what should I check first?"
@@ -101,6 +113,8 @@ export default function Agent() {
   const containerParam = params.get('container')
   const hostParam = params.get('host')
   const settings = usePolling<AiSettings>('/settings/ai', { intervalMs: 30_000 })
+  const agentSettings = usePolling<AgentSettings>('/settings/agent', { intervalMs: 60_000 })
+  const level = agentSettings.data?.permission_level
 
   const [messages, setMessages] = useState<Msg[]>([])
   const [draft, setDraft] = useState('')
@@ -128,6 +142,37 @@ export default function Agent() {
   useEffect(() => {
     shownId.current = ownId ?? cParam
   })
+
+  // Token use of each answer, from the conversation's recorded chat runs.
+  const [chatRuns, setChatRuns] = useState<{ id: string; runs: AgentRun[] } | null>(null)
+  const runsFor = ownId ?? cParam
+  useEffect(() => {
+    if (!runsFor || streaming) return
+    let ignore = false
+    requestRef
+      .current<{ runs: AgentRun[] }>(`/agent-runs?kind=chat&conversation_id=${encodeURIComponent(runsFor)}&limit=100`)
+      .then(
+        (loadedRuns) => {
+          if (!ignore) setChatRuns({ id: runsFor, runs: loadedRuns.runs })
+        },
+        () => {}, // the captions are a courtesy: without them the conversation reads as before
+      )
+    return () => {
+      ignore = true
+    }
+  }, [runsFor, streaming, loaded])
+  const finishedRuns = (chatRuns && chatRuns.id === runsFor ? chatRuns.runs : []).filter((r) => r.finished_at !== null)
+  const costs = finishedRuns.map((r) => r.cost)
+  const totalCost =
+    finishedRuns.length > 0 && costs.every((c) => c !== null) ? costs.reduce((a, c) => a + (c ?? 0), 0) : null
+  const totalLine =
+    finishedRuns.length > 0
+      ? `This conversation (recent answers): ${finishedRuns.length.toLocaleString('en-US')} ${finishedRuns.length === 1 ? 'answer' : 'answers'} · ${finishedRuns
+          .reduce((a, r) => a + (r.input_tokens ?? 0), 0)
+          .toLocaleString('en-US')} in · ${finishedRuns
+          .reduce((a, r) => a + (r.output_tokens ?? 0), 0)
+          .toLocaleString('en-US')} out tokens${totalCost !== null ? ` · $${totalCost.toFixed(4)}` : ''}`
+      : null
 
   // Load a stored conversation named in the URL, unless this page just created it. If the agent
   // is still answering in it, follow the answer.
@@ -324,7 +369,8 @@ export default function Agent() {
       setRejectedNow(true)
       void settings.reload()
     }
-    setMessages((current) => applyEvent(current, event))
+    const at = Date.now()
+    setMessages((current) => applyEvent(current, event, at))
   }
 
   /** A read has ended, however it ended. One that Stop ended says Stopped. */
@@ -533,7 +579,13 @@ export default function Agent() {
   const header = (
     <PageHeader
       title="Agent"
-      description="Reads this host's containers, logs and metrics and answers questions · times in UTC"
+      description={[
+        "Reads this host's containers, logs and metrics and answers questions",
+        level && `fixes only within the agent permission level, ${levelLabel(level)}`,
+        'the agent gives times in UTC',
+      ]
+        .filter(Boolean)
+        .join(' · ')}
       actions={
         <div className="agent-actions">
           <Link className="vp-btn vp-btn-quiet" to="/agent/history">
@@ -541,7 +593,7 @@ export default function Agent() {
             History
           </Link>
           <Button onClick={newConversation}>
-            <Icon icon={MessageSquarePlus} />
+            <Icon icon={Plus} />
             New conversation
           </Button>
         </div>
@@ -553,9 +605,7 @@ export default function Agent() {
     return (
       <div className="page-stack">
         {header}
-        <div role="status" className="page-note">
-          <Spinner /> Loading…
-        </div>
+        <Skeleton variant="block" height={240} label="Loading the agent" />
       </div>
     )
   }
@@ -565,8 +615,8 @@ export default function Agent() {
       <div className="page-stack">
         {header}
         <EmptyState
-          icon={CircleAlert}
-          title={switchedOff ? 'The agent is switched off' : 'AI is off'}
+          icon={Bot}
+          title={switchedOff ? 'The agent is switched off' : 'No AI provider connected'}
           action={
             <Link className="vp-btn vp-btn-primary" to="/settings">
               Open Settings
@@ -581,39 +631,54 @@ export default function Agent() {
     )
   }
 
+  // General questions only for a general conversation: not about a finding, container or host,
+  // which brings its own question and is still being looked up while its parameter is set.
+  const general = about === null && !aboutParam && !containerParam && !hostParam
+  const starters = general && messages.length === 0 && !loadingHistory && !streaming && !blocked
   const composer = (
-    <div className="vp-composer">
-      <Textarea
-        label="Message the agent"
-        labelHidden
-        rows={1}
-        submitOnEnter
-        value={draft}
-        disabled={blocked}
-        hint="Enter sends. Shift+Enter adds a line."
-        error={draftError ?? undefined}
-        onChange={(e) => {
-          setDraft(e.target.value)
-          setDraftError(null)
-        }}
-        onSubmit={(text) => void send(text)}
-      />
-      {streaming ? (
-        <Button onClick={() => stop()}>
-          <Icon icon={Square} />
-          Stop
-        </Button>
-      ) : (
-        <Button variant="primary" disabled={blocked} onClick={() => void send(draft)}>
-          <Icon icon={Send} />
-          Send
-        </Button>
+    <div className="agent-composer">
+      {starters && (
+        <div className="agent-starters" role="group" aria-label="Questions to start with">
+          {STARTERS.map((q) => (
+            <Button key={q} size="sm" variant="ghost" onClick={() => void send(q)}>
+              {q}
+            </Button>
+          ))}
+        </div>
       )}
+      <div className="vp-composer">
+        <Textarea
+          label="Message the agent"
+          labelHidden
+          rows={1}
+          submitOnEnter
+          value={draft}
+          disabled={blocked}
+          hint="Enter sends. Shift+Enter adds a line."
+          error={draftError ?? undefined}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            setDraftError(null)
+          }}
+          onSubmit={(text) => void send(text)}
+        />
+        {streaming ? (
+          <Button onClick={() => stop()}>
+            <Icon icon={Square} />
+            Stop
+          </Button>
+        ) : (
+          <Button variant="primary" disabled={blocked} onClick={() => void send(draft)}>
+            <Icon icon={Send} />
+            Send
+          </Button>
+        )}
+      </div>
     </div>
   )
 
   return (
-    <div className="page-stack">
+    <div className="page-stack agent-page">
       {header}
       <p className="page-note">The agent only reads. It can't start, stop or change anything.</p>
       {rejected && (
@@ -629,19 +694,29 @@ export default function Agent() {
       )}
       {here?.kind === 'error' && (
         <EmptyState
-          error
-          icon={CircleAlert}
+          kind="error"
           title="Couldn't load this conversation"
-          action={<Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>}
+          action={
+            <Button onClick={() => setAttempt((n) => n + 1)}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
-          {here.detail}
+          {here.detail} The conversation is still saved.
         </EmptyState>
       )}
 
       {about?.kind === 'host' && (
         <div className="agent-finding" data-testid="agent-host">
           <span className="agent-finding-text">
-            {about.name ? `This conversation is about the host: ${about.name}` : 'This conversation is about the host.'}
+            {about.name ? (
+              <>
+                This conversation is about the host: <span className="vp-mono">{about.name}</span>
+              </>
+            ) : (
+              'This conversation is about the host.'
+            )}
           </span>{' '}
           <Link to={`/hosts/${encodeURIComponent(about.key)}`}>View host</Link>
         </div>
@@ -668,17 +743,23 @@ export default function Agent() {
       <div className="agent-thread">
         <ChatThread composer={composer}>
           {loadingHistory ? (
-            <div role="status" className="page-note">
-              <Spinner /> Loading…
-            </div>
+            <Skeleton variant="text" lines={4} label="Loading the conversation" />
           ) : messages.length === 0 ? (
-            <EmptyState title="Ask about this host">
-              For example: “Is anything wrong right now?” or “Why is a container restarting?”
+            <EmptyState title="Ask about this host" icon={Bot} compact>
+              Its containers, their logs and metrics, and what the agent has found.
             </EmptyState>
           ) : (
             messages.map((m, i) => (
               <div key={i}>
-                <ChatMessage role={m.role} text={m.text} steps={m.steps} status={m.status} />
+                <ChatMessage
+                  role={m.role}
+                  text={m.text}
+                  steps={m.steps}
+                  status={m.status}
+                  thinking={m.thinking}
+                  thinkingSince={m.thinkingSince}
+                  thoughtSeconds={m.thoughtSeconds}
+                />
                 {m.error && <Alert tone="danger" title={m.error} />}
                 {m.stopped && <p className="page-note agent-stopped">Stopped.</p>}
               </div>
@@ -686,6 +767,7 @@ export default function Agent() {
           )}
         </ChatThread>
       </div>
+      {totalLine && <p className="page-note">{totalLine}</p>}
     </div>
   )
 }

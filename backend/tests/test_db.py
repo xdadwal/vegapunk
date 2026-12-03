@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 19
+LATEST = 24
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -29,6 +29,7 @@ def test_migrate_creates_tables_and_is_repeatable(tmp_path):
         "ai_settings",
         "conversations",
         "ai_models",
+        "ai_capabilities",
     } <= names
 
 
@@ -186,3 +187,152 @@ def test_migration_19_without_ai_settings(tmp_path):
     _at(conn, 18)
     assert migrate(conn) == LATEST
     assert conn.execute("SELECT count(*) FROM agent_prompts").fetchone()[0] == 0
+
+
+def test_migration_20_adds_agent_runs_and_prices_to_an_old_database(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 19)
+    _ai_settings(conn, "")
+    assert migrate(conn) == LATEST
+    names = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"agent_runs", "agent_run_events"} <= names
+    row = conn.execute("SELECT model, price_in, price_out FROM ai_settings").fetchone()
+    assert (row["model"], row["price_in"], row["price_out"]) == ("m", None, None)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO agent_runs (kind, model, started_at) VALUES ('other', 'm', 'x')")
+    indexes = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert {
+        "agent_runs_finding",
+        "agent_runs_kind",
+        "agent_runs_fix",
+        "agent_runs_conversation",
+    } <= indexes
+
+
+def _fix(conn, finding_id, status, decided_at=None):
+    return conn.execute(
+        "INSERT INTO fixes (finding_id, finding_title, kind, target_id, target_name, summary, "
+        "prompt, prompt_edited, status, report, created_at, decided_at) "
+        "VALUES (?, 't', 'container', 'cid', 'web', 's', 'p', 1, ?, 'r', 'c', ?)",
+        (finding_id, status, decided_at),
+    ).lastrowid
+
+
+def test_migration_21_rebuilds_fixes_keeping_fixes_steps_and_run_links(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 20)
+    finding = _finding(conn)
+    done = _fix(conn, finding, "done", "d")
+    rejected = _fix(conn, finding, "rejected", "d")
+    second = _finding(conn, "k2")
+    proposed = _fix(conn, second, "proposed")
+    for position in (1, 2):
+        conn.execute(
+            "INSERT INTO fix_steps (fix_id, position, at, tool, input, output, ok) "
+            "VALUES (?, ?, 'a', 'container_action', 'restart', 'Restarted.', 1)",
+            (done, position),
+        )
+    run = conn.execute(
+        "INSERT INTO agent_runs (kind, fix_id, model, started_at) VALUES ('fix', ?, 'm', 's')",
+        (done,),
+    ).lastrowid
+    conn.commit()
+    before = [dict(r) for r in conn.execute("SELECT * FROM fixes ORDER BY id")]
+
+    assert migrate(conn) == LATEST
+
+    after = [dict(r) for r in conn.execute("SELECT * FROM fixes ORDER BY id")]
+    assert [{k: r[k] for k in before[0]} for r in after] == before
+    assert {r["id"]: r["approved_by"] for r in after} == {
+        done: "you",
+        rejected: None,
+        proposed: None,
+    }
+    assert {r["verification"] for r in after} == {"not_applicable"}
+    assert {(r["verified_at"], r["rollback_container"], r["new_container_id"]) for r in after} == {
+        (None, None, None)
+    }
+    steps = conn.execute("SELECT fix_id, position FROM fix_steps ORDER BY position").fetchall()
+    assert [tuple(s) for s in steps] == [(done, 1), (done, 2)]
+    assert conn.execute("SELECT fix_id FROM agent_runs WHERE id = ?", (run,)).fetchone()[0] == done
+    temp = conn.execute("SELECT name FROM sqlite_temp_master WHERE type='table'").fetchall()
+    assert temp == []
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+    # The rebuilt table keeps its rules: one live fix per finding, the steps cascade.
+    with pytest.raises(sqlite3.IntegrityError):
+        _fix(conn, second, "approved")
+    conn.execute("UPDATE fixes SET kind = 'docker' WHERE id = ?", (rejected,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE fixes SET kind = 'other' WHERE id = ?", (rejected,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE fixes SET verification = 'maybe' WHERE id = ?", (rejected,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE fixes SET approved_by = 'someone' WHERE id = ?", (rejected,))
+    conn.execute("DELETE FROM fixes WHERE id = ?", (done,))
+    assert conn.execute("SELECT count(*) FROM fix_steps").fetchone()[0] == 0
+    assert conn.execute("SELECT fix_id FROM agent_runs").fetchone()[0] is None
+
+
+def test_migration_21_adds_the_permission_level(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    assert migrate(conn) == LATEST
+    rows = [dict(r) for r in conn.execute("SELECT * FROM agent_settings")]
+    assert rows == [{"id": 1, "permission_level": "ask_first"}]
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE agent_settings SET permission_level = 'anything'")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO agent_settings (id) VALUES (2)")
+
+
+def test_keep_data_owned_does_nothing_unless_root(tmp_path, monkeypatch):
+    from vegapunk import db as db_module
+
+    (tmp_path / "f").write_text("x")
+    monkeypatch.setattr(db_module.os, "geteuid", lambda: 1000)
+    assert db_module.keep_data_owned(tmp_path) == 0
+
+
+def test_keep_data_owned_gives_files_back_to_the_folders_owner(tmp_path, monkeypatch):
+    from vegapunk import db as db_module
+
+    owner = tmp_path.stat()
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "f").write_text("x")
+    (tmp_path / "g").write_text("x")
+    real = db_module.os.lstat
+    changed: list = []
+
+    class Fake:
+        def __init__(self, st, uid):
+            self.st_uid, self.st_gid = uid, st.st_gid
+
+    def lstat(path, *a, **k):  # pretend "g" and "sub/f" were made by root
+        st = real(path)
+        return Fake(st, 0) if str(path).endswith(("g", "f")) else st
+
+    monkeypatch.setattr(db_module.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(db_module.Path, "lstat", lambda self: lstat(self))
+    monkeypatch.setattr(db_module.os, "lchown", lambda p, u, g: changed.append((str(p), u, g)))
+    assert db_module.keep_data_owned(tmp_path) == 2
+    assert {(u, g) for _, u, g in changed} == {(owner.st_uid, owner.st_gid)}
+    monkeypatch.setattr(db_module.Path, "stat", lambda self: Fake(real(self), 0))
+    assert db_module.keep_data_owned(tmp_path) == 0  # a root-owned folder: left alone
+
+
+def test_migration_24_rejects_host_fixes_proposed_before_they_could_run(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 23)
+    finding = _finding(conn)
+    host = _fix(conn, finding, "proposed")
+    container = _fix(conn, _finding(conn, "k2"), "proposed")
+    old = _fix(conn, _finding(conn, "k3"), "rejected", "d")
+    conn.execute("UPDATE fixes SET kind = 'host' WHERE id IN (?, ?)", (host, old))
+    conn.commit()
+    assert migrate(conn) == LATEST
+    rows = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM fixes")}
+    assert rows[host]["status"] == "rejected"
+    assert rows[host]["report"] == "Proposed before host fixes could run. Propose a fix again."
+    assert rows[host]["decided_at"].endswith("Z")
+    assert rows[container]["status"] == "proposed"
+    assert (rows[old]["report"], rows[old]["decided_at"]) == ("r", "d")

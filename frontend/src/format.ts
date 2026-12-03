@@ -48,9 +48,13 @@ export function zoneLabel(at: Date = new Date()): string {
   return part ? plain(part.value) : zone
 }
 
-/** "3:12 PM UTC": 12-hour clock with the zone named. */
-export function formatClock(iso: string): string {
-  return plain(formatter('clock').format(new Date(iso)))
+/** "3:12 PM UTC": 12-hour clock with the zone named; "Nov 26, 3:12 PM UTC" for a time that
+ * is not today in the zone in use, so an old time never reads as today's. */
+export function formatClock(iso: string, now: Date = new Date()): string {
+  const at = new Date(iso)
+  const clock = plain(formatter('clock').format(at))
+  const day = formatter('dayOnly')
+  return day.format(at) === day.format(now) ? clock : `${plain(day.format(at))}, ${clock}`
 }
 
 /** "1:48:02 PM", or a dash for a time that cannot be read. */
@@ -143,7 +147,9 @@ function todayAtUtc(hour: number, minute: number): Date {
 
 /** "2:00 AM UTC": a time of day kept in UTC, as it falls today in the zone in use. */
 export function formatHour(hour: number, minute = 0): string {
-  return formatClock(todayAtUtc(hour, minute).toISOString())
+  // A time that recurs every day: the clock only, never a date, whichever day it falls on in
+  // the zone in use.
+  return plain(formatter('clock').format(todayAtUtc(hour, minute)))
 }
 
 /** The half hours of the day, to pick a daily time from. Each is kept in UTC (`hour`, `minute`)
@@ -163,4 +169,10 @@ export function halfHours(): { hour: number; minute: number; label: string }[] {
 /** Like formatClock, but an unparsable string is shown as it came instead of throwing. */
 export function formatClockSafe(iso: string): string {
   return Number.isNaN(new Date(iso).getTime()) ? iso : formatClock(iso)
+}
+
+/** An error's detail, then a sentence saying what is not affected: no leading space, one full stop between. */
+export function errorText(detail: string | undefined, rest: string): string {
+  const d = detail?.trim()
+  return d ? `${/[.!?…]$/.test(d) ? d : `${d}.`} ${rest}` : rest
 }
