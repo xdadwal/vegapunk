@@ -142,7 +142,7 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
         label="Investigation"
         checked={watch}
         onChange={setWatch}
-        hint="When a container crashes, stops being healthy, keeps restarting or is killed for memory, or CPU, memory or storage stays high, the agent investigates and fills in the finding. By default at most 20 investigations a day, and one every 6 hours for the same container or the host (Limits tab). Off, findings are still raised, without a diagnosis."
+        hint="When a container crashes, stops being healthy, keeps restarting or is killed for memory, or CPU, memory or storage stays high, the agent investigates and fills in the finding. By default at most 100 investigations a day, and one every 6 hours for the same container or the host (Limits tab). Off, findings are still raised, without a diagnosis."
       />
       <Select
         label="Agent permission level"
