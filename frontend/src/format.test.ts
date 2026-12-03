@@ -126,6 +126,10 @@ describe('time zone', () => {
     expect(formatHour(2)).toBe('2:00 AM UTC')
     setTimeZone('Asia/Kolkata')
     expect(formatHour(2)).toBe('7:30 AM GMT+5:30')
+    // Falls on the next or the previous day in the zone: still a clock, never a date.
+    expect(formatHour(20)).toBe('1:30 AM GMT+5:30')
+    setTimeZone('America/New_York')
+    expect(formatHour(2)).toMatch(/^(9|10):00 PM (EST|EDT)$/)
     expect(formatSeconds('not a time')).toBe('—')
   })
 })

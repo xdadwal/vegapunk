@@ -18,6 +18,14 @@ function setupAi(initial = aiSettings()) {
 }
 
 describe('Setup step 2', () => {
+  it('shows the account step done and the provider as the current step', async () => {
+    setupAi()
+    renderApp('/setup/ai')
+    const steps = await screen.findByRole('list', { name: 'Setup steps' })
+    expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent('Connect an AI provider')
+    expect(steps).toHaveTextContent('Done: Create the admin account')
+  })
+
   it('explains what goes to the provider', async () => {
     setupAi()
     renderApp('/setup/ai')

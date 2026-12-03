@@ -115,3 +115,137 @@ a.vp-btn {
   align-items: center;
   min-height: 36px;
 }
+
+/* The version beside the account menu, as the prototype places it. */
+.sidenav-account {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.sidenav-account-menu {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidenav-version {
+  flex: none;
+  padding: 14px var(--space-2) 14px 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
+
+/* The design system defines .vp-steps, .vp-step and .vp-step-label twice: for a chat message's
+ * steps and for the Steps component, and the Steps rules come later and win. Inside a message,
+ * put the chat's own values back (until the design system renames one of them). */
+.vp-msg .vp-steps {
+  gap: var(--space-1);
+}
+
+.vp-msg .vp-step {
+  gap: var(--space-2);
+}
+
+.vp-msg .vp-step-label {
+  font-size: 13px;
+  line-height: 20px;
+  color: inherit;
+}
+
+.vp-msg .vp-step-failed .vp-step-label {
+  color: var(--ink);
+}
+
+/* Pagination under a DataTable sits at its right edge, as in the prototype. */
+.table-pages {
+  align-self: flex-end;
+}
+
+/* The sidebar can be narrowed to icons on wide screens (the toggle beside the wordmark; kept in
+ * this browser). Names stay in the page for screen readers and show as tooltips. Phones keep
+ * the design system's drawer, so none of this applies below 768px. */
+.shell-toggle {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  padding: 0;
+  justify-content: center;
+  color: var(--ink-muted);
+}
+
+.shell-toggle svg {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 767px) {
+  .shell-toggle {
+    display: none;
+  }
+}
+
+@media (min-width: 768px) {
+  .shell-collapsed {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+
+  .shell-collapsed .vp-sidenav-brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .shell-collapsed .vp-sidenav-brand .vp-wordmark {
+    display: none;
+  }
+
+  .shell-collapsed .shell-toggle {
+    margin-left: 0;
+  }
+
+  .shell-collapsed .shell-toggle svg {
+    transform: none;
+  }
+
+  .shell-collapsed .vp-sidenav-item,
+  .shell-collapsed .vp-account-btn {
+    position: relative;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .shell-collapsed .vp-sidenav-label,
+  .shell-collapsed .vp-account-name,
+  .shell-collapsed .sidenav-version {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .shell-collapsed .vp-account-chevron {
+    display: none;
+  }
+
+  /* The open findings count sits on the icon's corner. */
+  .shell-collapsed .vp-sidenav-count {
+    position: absolute;
+    top: 2px;
+    right: 6px;
+    font-size: 10px;
+    line-height: 12px;
+  }
+}
+
+/* A DataTable column of long text (a column's `truncate`): it takes the width the other columns
+ * leave and cuts with an ellipsis, so the table fits the screen instead of scrolling sideways. */
+.vp-table .table-truncate {
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

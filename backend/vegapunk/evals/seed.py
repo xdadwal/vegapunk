@@ -55,18 +55,16 @@ def _read_only(db: Path) -> sqlite3.Connection:
     """A read-only connection to the real database. It never writes the database or its
     write-ahead log; like any reader in WAL mode it shares SQLite's lock and index file
     (`-shm`), which holds no data. With no write-ahead log on disk (Vegapunk is stopped, or
-    the database is not in WAL mode) a read-only open of a WAL database fails, as SQLite
-    cannot create the log; there is then nothing outside the file, so it is opened as
-    immutable, without locks or an index file."""
+    the database is not in WAL mode) there is nothing outside the file, so it is opened as
+    immutable, without locks, a log or an index file."""
     uri = db.resolve().as_uri()
-    try:
-        conn = sqlite3.connect(f"{uri}?mode=ro", uri=True, timeout=10)
-        conn.execute("SELECT count(*) FROM sqlite_schema").fetchone()
-        return conn
-    except sqlite3.OperationalError:
-        if db.with_name(f"{db.name}-wal").exists():
-            raise
-    return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+    # Decided before opening: on some systems (Linux) a read-only open of a WAL database with
+    # no log creates an empty log and index file in the data folder, which is a change to it.
+    if not db.with_name(f"{db.name}-wal").exists():
+        return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+    conn = sqlite3.connect(f"{uri}?mode=ro", uri=True, timeout=10)
+    conn.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+    return conn
 
 
 def _copy_db(data_dir: Path, scratch: Path) -> Path | None:

@@ -1,4 +1,4 @@
-import { Bot, Check, X } from 'lucide-react'
+import { Bot, Check, ChevronRight, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import type { Step } from '../types'
@@ -69,6 +69,7 @@ function Thought({ text, since, seconds }: { text: string; since?: number; secon
   return (
     <details className="vp-msg-thought">
       <summary>
+        <Icon icon={ChevronRight} size={14} className="vp-msg-thought-arrow" />
         {live && <Spinner size={14} />}
         <span>{summary}</span>
       </summary>

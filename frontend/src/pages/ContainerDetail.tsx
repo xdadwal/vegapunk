@@ -8,6 +8,7 @@ import { ContainerRepo } from '../components/ContainerRepo'
 import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
+import { OpenFindings } from '../components/OpenFindings'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
 import { Skeleton } from '../components/Skeleton'
@@ -121,6 +122,7 @@ export default function ContainerDetail() {
         <Skeleton variant="block" height={200} label="Loading the container" />
       ) : (
         <>
+          <OpenFindings subject={name} />
           {data.removed && <Alert tone="info" title="This container was removed from the host." />}
           {!data.removed && !running && (
             <Alert
