@@ -109,14 +109,25 @@ describe('Containers', () => {
     expect(within(rowOf('web')).queryByRole('link', { name: 'Ask agent' })).not.toBeInTheDocument()
   })
 
-  it('pages through more than 20 containers', async () => {
+  it('shows the pager even when everything fits on one page', async () => {
+    list()
+    renderApp('/containers')
+    await screen.findByRole('table', { name: 'Containers' })
+    expect(screen.getByText('1–3 of 3')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+  })
+
+  it('pages through containers ten at a time', async () => {
     const many = Array.from({ length: 25 }, (_, i) =>
       containerItem({ id: `c${i}`, name: `app${String(i).padStart(2, '0')}` }),
     )
     list(many)
     renderApp('/containers')
     await screen.findByRole('table', { name: 'Containers' })
-    expect(names()).toHaveLength(20)
+    expect(names()).toHaveLength(10)
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(names()).toHaveLength(10)
     await userEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(names()).toHaveLength(5)
   })

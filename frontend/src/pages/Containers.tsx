@@ -6,7 +6,7 @@ import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { DataTable } from '../components/DataTable'
-import { sortRows } from '../components/table'
+import { sortRows, timeValue } from '../components/table'
 import type { Column, Sort } from '../components/table'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
@@ -31,7 +31,7 @@ const STATUS_OPTIONS = [
   { value: 'unknown', label: 'No status' },
 ]
 
-const PAGE = 20
+const PAGE = 10
 
 // Worst first: what needs attention sorts to the top.
 const SEVERITY: Record<Status, number> = { offline: 0, degraded: 1, unknown: 2, online: 3 }
@@ -46,7 +46,7 @@ function columns(now: Date | null): Column<ContainerItem>[] {
       sortValue: (c) => SEVERITY[c.status],
       render: (c) => <StatusBadge status={c.status} label={containerLabel(c)} />,
     },
-    { key: 'image', header: 'Image', mono: true, sortable: true },
+    { key: 'image', header: 'Image', mono: true, sortable: true, width: '25%', truncate: (c) => c.image },
     {
       key: 'cpu_pct',
       header: 'CPU',
@@ -70,7 +70,10 @@ function columns(now: Date | null): Column<ContainerItem>[] {
       align: 'right',
       sortable: true,
       // Longest running last: a container that just restarted comes first.
-      sortValue: (c) => (c.status === 'online' && c.started_at ? -Date.parse(c.started_at) : null),
+      sortValue: (c) => {
+        const at = c.status === 'online' ? timeValue(c.started_at) : null
+        return at === null ? null : -at
+      },
       render: (c) => (c.status === 'online' && c.started_at && now ? formatUptime(c.started_at, now) : '—'),
     },
     {
@@ -156,6 +159,8 @@ export default function Containers() {
   }
   const cols = columns(host.data ? new Date(host.data.now) : null)
   const sorted = sortRows(shown, cols, sort)
+  // A reload or a delete can leave the page past the end: show the last one.
+  const current = Math.min(page, Math.max(0, Math.ceil(sorted.length / PAGE) - 1))
 
   return (
     <div className="page-stack">
@@ -228,7 +233,7 @@ export default function Containers() {
               <DataTable
                 caption="Containers"
                 columns={cols}
-                rows={sorted.slice(page * PAGE, (page + 1) * PAGE)}
+                rows={sorted.slice(current * PAGE, (current + 1) * PAGE)}
                 rowKey={(c) => c.id}
                 rowHref={(c) => `/containers/${encodeURIComponent(c.name)}`}
                 sort={sort}
@@ -237,17 +242,15 @@ export default function Containers() {
                   setPage(0)
                 }}
               />
-              {sorted.length > PAGE && (
-                <Pagination
-                  className="table-pages"
-                  total={sorted.length}
-                  pageSize={PAGE}
-                  page={page}
-                  onPageChange={setPage}
-                  label="Container pages"
-                  itemLabel="containers"
-                />
-              )}
+              <Pagination
+                className="table-pages"
+                total={sorted.length}
+                pageSize={PAGE}
+                page={current}
+                onPageChange={setPage}
+                label="Container pages"
+                itemLabel="containers"
+              />
             </>
           )}
         </>

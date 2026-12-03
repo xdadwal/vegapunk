@@ -105,6 +105,30 @@ describe('App shell', () => {
     expect(menu).toHaveFocus()
   })
 
+  it('collapses the sidebar to icons, keeping the names for screen readers, and remembers it', async () => {
+    window.localStorage.removeItem('vegapunk.sidebar')
+    signedIn()
+    const first = renderApp('/')
+    const user = userEvent.setup()
+    const toggle = await screen.findByRole('button', { name: 'Collapse sidebar' })
+    expect(toggle).not.toHaveAttribute('aria-pressed')
+    expect(screen.getByRole('link', { name: 'Containers' })).not.toHaveAttribute('title')
+    await user.click(toggle)
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    expect(document.querySelector('.vp-shell')).toHaveClass('shell-collapsed')
+    expect(screen.getByRole('link', { name: 'Containers' })).toHaveAttribute('title', 'Containers')
+    expect(window.localStorage.getItem('vegapunk.sidebar')).toBe('collapsed')
+    first.unmount()
+
+    signedIn()
+    renderApp('/')
+    const again = await screen.findByRole('button', { name: 'Expand sidebar' })
+    expect(document.querySelector('.vp-shell')).toHaveClass('shell-collapsed')
+    await userEvent.click(again)
+    expect(document.querySelector('.vp-shell')).not.toHaveClass('shell-collapsed')
+    expect(window.localStorage.getItem('vegapunk.sidebar')).toBe('expanded')
+  })
+
   it('shows the version beside the account menu', async () => {
     signedIn()
     renderApp('/')

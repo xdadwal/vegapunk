@@ -135,13 +135,18 @@ export function DataTable<Row>({
                           </Link>
                         )
                       }
-                      const classes = cx(c.mono && 'vp-mono vp-td-mono', c.align === 'right' && 'vp-td-right')
+                      const classes = cx(
+                        c.mono && 'vp-mono vp-td-mono',
+                        c.align === 'right' && 'vp-td-right',
+                        c.truncate && 'table-truncate',
+                      )
+                      const tip = c.truncate?.(row)
                       return i === 0 ? (
-                        <th key={c.key} scope="row" className={cx(classes, 'vp-th-row')}>
+                        <th key={c.key} scope="row" className={cx(classes, 'vp-th-row')} title={tip}>
                           {content}
                         </th>
                       ) : (
-                        <td key={c.key} className={classes || undefined}>
+                        <td key={c.key} className={classes || undefined} title={tip}>
                           {content}
                         </td>
                       )

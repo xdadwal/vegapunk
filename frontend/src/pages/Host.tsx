@@ -133,6 +133,9 @@ function Bar({ value, label }: { value: number; label: string }) {
 /** Whether the host is being read: Online while capture succeeds, Stale when it has gone quiet,
  * Offline when the last read failed. */
 function HostStatus({ source }: { source: Source }) {
+  // No capture yet, no error, and not overdue: Vegapunk has just started.
+  if (!source.ok && source.error === null && source.last_success_at === null && !source.stale)
+    return <StatusBadge status="unknown" label="Starting" />
   if (!source.ok) return <StatusBadge status="offline" label="Not reporting" />
   if (source.stale) return <StatusBadge status="degraded" label="Stale" />
   return <StatusBadge status="online" />
@@ -333,7 +336,6 @@ export default function HostPage() {
           computer&apos;s. What each container uses is real. Rename the host to show your computer&apos;s name.
         </Alert>
       )}
-      <RangeTabs value={range} onChange={setRange} />
       {latest && <p className="page-note">Last capture {formatAgo(latest.observed_at, now)}</p>}
 
       <div className="overview-stats">
@@ -380,6 +382,8 @@ export default function HostPage() {
         <DescriptionList label="Host facts" items={facts} />
       </div>
 
+      {/* The time range applies to the charts below, so it sits where they start. */}
+      <RangeTabs value={range} onChange={setRange} />
       <section className="page-section" aria-labelledby="host-cpu-h">
         <h2 id="host-cpu-h">CPU and memory, {phrase}</h2>
         {points ? (

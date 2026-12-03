@@ -9,7 +9,7 @@ import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { DataTable } from '../components/DataTable'
-import { sortRows } from '../components/table'
+import { sortRows, timeValue } from '../components/table'
 import type { Column, Sort } from '../components/table'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
@@ -45,7 +45,7 @@ const BADGE: Record<FindingStatus, { status: Status; label: string }> = {
 const RANK: Record<FindingStatus, number> = { open: 0, resolved: 1, reviewed: 2 }
 
 const COLUMNS: Column<FindingItem>[] = [
-  { key: 'title', header: 'Finding', sortable: true },
+  { key: 'title', header: 'Finding', sortable: true, width: '40%', truncate: (f) => f.title },
   {
     key: 'status',
     header: 'Status',
@@ -75,10 +75,7 @@ const COLUMNS: Column<FindingItem>[] = [
     align: 'right',
     sortable: true,
     defaultDir: 'desc',
-    sortValue: (f) => {
-      const at = Date.parse(f.first_seen_at)
-      return Number.isNaN(at) ? null : at
-    },
+    sortValue: (f) => timeValue(f.first_seen_at),
     render: (f) => formatClockSafe(f.first_seen_at),
   },
 ]
@@ -289,7 +286,7 @@ export default function Findings() {
           query="kind=check&limit=30"
           label="daily checks"
           emptyTitle="No daily checks recorded yet."
-          refreshKey={checks.last_run_at ?? ''}
+          refreshKey={`${checks.last_run_at ?? ''}:${checks.running}`}
         />
       </section>
     </div>

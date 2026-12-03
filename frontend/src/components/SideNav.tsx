@@ -1,4 +1,4 @@
-import { Bot, Boxes, CircleAlert, Gauge, Server } from 'lucide-react'
+import { Bot, Boxes, ChevronRight, CircleAlert, Gauge, Server } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router'
 
@@ -9,10 +9,24 @@ import { useShell } from './shell-context'
 /** The wordmark, the main areas, and the account menu pinned to the bottom. */
 export function SideNav({ account, openFindings = 0 }: { account: ReactNode; openFindings?: number }) {
   const shell = useShell()
+  const collapsed = shell?.collapsed ?? false
+  // Collapsed, the names are hidden but still read by screen readers; a tooltip shows them.
+  const tip = (label: string) => (collapsed ? label : undefined)
   return (
     <nav className="vp-sidenav" aria-label="Main">
       <div className="vp-sidenav-brand">
         <span className="vp-wordmark">Vegapunk</span>
+        {shell && (
+          <button
+            type="button"
+            className="vp-btn vp-btn-ghost shell-toggle"
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            onClick={shell.toggleCollapsed}
+          >
+            <Icon icon={ChevronRight} />
+          </button>
+        )}
       </div>
       <div className="vp-sidenav-body">
         <div className="vp-sidenav-section">
@@ -21,6 +35,7 @@ export function SideNav({ account, openFindings = 0 }: { account: ReactNode; ope
               <NavLink
                 to="/"
                 end
+                title={tip('Overview')}
                 className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
                 onClick={() => shell?.close()}
               >
@@ -31,6 +46,7 @@ export function SideNav({ account, openFindings = 0 }: { account: ReactNode; ope
             <li>
               <NavLink
                 to="/agent"
+                title={tip('Agent')}
                 className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
                 onClick={() => shell?.close()}
               >
@@ -41,6 +57,7 @@ export function SideNav({ account, openFindings = 0 }: { account: ReactNode; ope
             <li>
               <NavLink
                 to="/hosts/local"
+                title={tip('Host')}
                 className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
                 onClick={() => shell?.close()}
               >
@@ -51,6 +68,7 @@ export function SideNav({ account, openFindings = 0 }: { account: ReactNode; ope
             <li>
               <NavLink
                 to="/containers"
+                title={tip('Containers')}
                 className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
                 onClick={() => shell?.close()}
               >
@@ -61,6 +79,7 @@ export function SideNav({ account, openFindings = 0 }: { account: ReactNode; ope
             <li>
               <NavLink
                 to="/findings"
+                title={tip('Findings')}
                 className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
                 onClick={() => shell?.close()}
               >

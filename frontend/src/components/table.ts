@@ -15,6 +15,9 @@ export type Column<Row> = {
   align?: 'left' | 'right'
   mono?: boolean
   width?: string
+  /** Long text: the cell takes the width the others leave and cuts with an ellipsis, so the
+   * table fits the screen; this gives the full text for its tooltip. */
+  truncate?: (row: Row) => string
 }
 
 export type Sort = { key: string; dir: 'asc' | 'desc' }
@@ -43,4 +46,11 @@ export function sortRows<Row>(rows: Row[], columns: Column<Row>[], sort: Sort | 
     const d = compare(va, vb)
     return sort.dir === 'desc' ? -d : d
   })
+}
+
+/** A time as a sort value: its milliseconds, or null (sorted last) when it cannot be read. */
+export function timeValue(iso: string | null | undefined): number | null {
+  if (!iso) return null
+  const at = Date.parse(iso)
+  return Number.isNaN(at) ? null : at
 }
