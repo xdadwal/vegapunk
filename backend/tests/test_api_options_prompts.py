@@ -203,3 +203,15 @@ def test_malformed_duration_is_422(api):
     d = some_option(body, "duration")
     r = api.put("/api/options", json={"changes": {d["key"]: "6x"}, "version": body["version"]})
     assert r.status_code == 422
+
+
+def test_preview_shows_the_history_sections_with_example_data(api):
+    propose = api.post("/api/prompts/preview", json={"task": "propose"}).json()["system"]
+    fix = api.post("/api/prompts/preview", json={"task": "fix"}).json()["system"]
+    for system in (propose, fix):
+        assert "Evidence:" in system and "worker exited" in system
+        assert "The earlier fixes for this finding" in system
+        assert "What Vegapunk already knows about this container" in system
+    assert "Agent permission level:" in propose
+    chat = api.post("/api/prompts/preview", json={"task": "chat"}).json()["system"]
+    assert "The earlier fixes for this finding" in chat
