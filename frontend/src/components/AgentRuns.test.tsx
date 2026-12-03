@@ -35,6 +35,41 @@ const EVENTS = [
 ]
 
 describe('AgentRunList', () => {
+  it('opens a run that is still going and shows its steps as they come, until it ends', async () => {
+    let step = 0
+    const events = [
+      { position: 0, at: '2026-11-26T15:01:02Z', kind: 'request', name: null, text: 'Check the host' },
+      { position: 1, at: '2026-11-26T15:01:03Z', kind: 'tool_call', name: 'list_containers', text: '{}' },
+    ]
+    const live = () => (step >= 2 ? { outcome: 'done', ended_at: '2026-11-26T15:01:09Z' } : { outcome: null })
+    show(
+      {
+        'GET /agent-runs?kind=check': () => ({ body: { runs: [agentRun({ id: 4, kind: 'check', ...live() })] } }),
+        'GET /agent-runs/4': () => {
+          step += 1
+          return { body: { ...agentRun({ id: 4, kind: 'check', ...live() }), events: events.slice(0, step) } }
+        },
+      },
+      'kind=check',
+    )
+    expect(await screen.findByText('Check the host')).toBeVisible()
+    expect(screen.getByText('Running')).toBeVisible()
+    expect(await screen.findByText('→ list_containers({})', {}, { timeout: 4000 })).toBeVisible()
+    expect(await screen.findByText('Done', {}, { timeout: 5000 })).toBeVisible()
+  }, 15_000)
+
+  it('shows ten runs a page', async () => {
+    show({
+      'GET /agent-runs?finding_id=1': {
+        body: { runs: Array.from({ length: 13 }, (_, i) => agentRun({ id: i + 1 })) },
+      },
+    })
+    const list = await screen.findByRole('list', { name: 'agent runs' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(10)
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(within(screen.getByRole('list', { name: 'agent runs' })).getAllByRole('listitem')).toHaveLength(3)
+  })
+
   it("shows what a run asked of the model's thinking, and its thinking tokens", async () => {
     show({
       'GET /agent-runs?finding_id=1': {

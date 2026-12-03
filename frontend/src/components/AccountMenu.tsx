@@ -13,6 +13,7 @@ type Props = { name: string; onSignOut: () => void }
 /** The signed-in admin at the bottom of the sidebar: Profile, Settings, Prompts and Sign out. */
 export function AccountMenu({ name, onSignOut }: Props) {
   const shell = useShell()
+  const tip = (label: string) => (shell?.collapsed ? label : undefined)
   const onProfile = useMatch('/profile') !== null
   const onSettings = useMatch('/settings') !== null
   const onPrompts = useMatch('/prompts') !== null
@@ -44,6 +45,7 @@ export function AccountMenu({ name, onSignOut }: Props) {
         className="vp-account-btn"
         aria-expanded={open}
         aria-controls={menuId}
+        title={tip(name)}
         onClick={() => setOpen(!open)}
       >
         <Avatar name={name} />
@@ -55,6 +57,7 @@ export function AccountMenu({ name, onSignOut }: Props) {
           <li>
             <NavLink
               to="/profile"
+              title={tip('Profile')}
               className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
               onClick={() => shell?.close()}
             >
@@ -65,6 +68,7 @@ export function AccountMenu({ name, onSignOut }: Props) {
           <li>
             <NavLink
               to="/settings"
+              title={tip('Settings')}
               className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
               onClick={() => shell?.close()}
             >
@@ -75,6 +79,7 @@ export function AccountMenu({ name, onSignOut }: Props) {
           <li>
             <NavLink
               to="/prompts"
+              title={tip('Prompts')}
               className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
               onClick={() => shell?.close()}
             >
@@ -86,6 +91,7 @@ export function AccountMenu({ name, onSignOut }: Props) {
             <button
               type="button"
               className="vp-sidenav-item"
+              title={tip('Sign out')}
               onClick={() => {
                 shell?.close()
                 onSignOut()

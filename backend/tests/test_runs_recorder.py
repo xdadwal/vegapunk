@@ -384,6 +384,37 @@ def test_both_phases_are_recorded_with_their_usage_summed(world):
     assert run["cached_tokens"] == 40 and run["outcome"] == "done"
 
 
+def test_a_check_saves_its_events_while_it_runs(world):
+    """The page shows a running check's steps: they are in the database before it ends."""
+    seen: list[list[str]] = []
+
+    class Peeking(FakeProvider):
+        async def stream(self, req):
+            # Before each request after the first: what a reader would see now.
+            if self.requests:
+                seen.append(kinds(only_run(world.db_path)))
+            async for event in super().stream(req):
+                yield event
+
+    provider = Peeking(
+        [Turn.tool("container_logs", {"name": "web"}), Turn.text("Notes."), report()]
+    )
+
+    async def go():
+        async with RunRecorder(world.db_path, "check", model="gpt-test") as rec:
+            await investigate(
+                factory(world, provider),
+                focus=None,
+                open_findings=[],
+                subjects=["web"],
+                recorder=rec,
+            )
+
+    asyncio.run(go())
+    assert seen[0] == ["request", "tool_call", "tool_result"]
+    assert only_run(world.db_path)["outcome"] == "done"
+
+
 def test_an_investigation_error_is_recorded_as_an_event(world):
     provider = FakeProvider([Turn.fail(AuthError("no"))])
 

@@ -31,7 +31,7 @@ const STATUS_OPTIONS = [
   { value: 'unknown', label: 'No status' },
 ]
 
-const PAGE = 20
+const PAGE = 10
 
 // Worst first: what needs attention sorts to the top.
 const SEVERITY: Record<Status, number> = { offline: 0, degraded: 1, unknown: 2, online: 3 }
@@ -46,7 +46,7 @@ function columns(now: Date | null): Column<ContainerItem>[] {
       sortValue: (c) => SEVERITY[c.status],
       render: (c) => <StatusBadge status={c.status} label={containerLabel(c)} />,
     },
-    { key: 'image', header: 'Image', mono: true, sortable: true },
+    { key: 'image', header: 'Image', mono: true, sortable: true, width: '25%', truncate: (c) => c.image },
     {
       key: 'cpu_pct',
       header: 'CPU',
@@ -237,17 +237,15 @@ export default function Containers() {
                   setPage(0)
                 }}
               />
-              {sorted.length > PAGE && (
-                <Pagination
-                  className="table-pages"
-                  total={sorted.length}
-                  pageSize={PAGE}
-                  page={page}
-                  onPageChange={setPage}
-                  label="Container pages"
-                  itemLabel="containers"
-                />
-              )}
+              <Pagination
+                className="table-pages"
+                total={sorted.length}
+                pageSize={PAGE}
+                page={page}
+                onPageChange={setPage}
+                label="Container pages"
+                itemLabel="containers"
+              />
             </>
           )}
         </>

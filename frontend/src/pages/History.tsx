@@ -16,6 +16,7 @@ import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
+import { Select } from '../components/Select'
 import { Skeleton } from '../components/Skeleton'
 import { formatDayTime, zoneLabel, errorText } from '../format'
 import type { Conversation } from '../types'
@@ -23,7 +24,7 @@ import { usePolling } from '../usePolling'
 import './history.css'
 import './overview.css'
 
-const PAGE = 20
+const PAGE = 10
 
 /** What a conversation is about: a finding, a container or the host, if anything. */
 function about(c: Conversation) {
@@ -45,10 +46,19 @@ function about(c: Conversation) {
   return '—'
 }
 
+/** The same, as plain text for the cell's tooltip. */
+function aboutText(c: Conversation): string {
+  if (c.finding_id !== null) return c.finding_title ? `Finding: ${c.finding_title}` : 'A finding'
+  if (c.container_name) return `Container ${c.container_name}`
+  if (c.host_key) return c.host_name ? `Host ${c.host_name}` : 'The host'
+  return ''
+}
+
 export default function History() {
   const { request } = useAuth()
   const list = usePolling<{ items: Conversation[] }>('/agent/conversations', { intervalMs: 30_000 })
   const [query, setQuery] = useState('')
+  const [container, setContainer] = useState('')
   const [confirming, setConfirming] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [deleted, setDeleted] = useState<Set<string>>(new Set())
@@ -121,10 +131,23 @@ export default function History() {
   const all = list.data.items.filter((c) => !deleted.has(c.id))
   const asking = confirming === null ? undefined : all.find((c) => c.id === confirming)
   const text = query.trim()
-  const shown = text ? all.filter((c) => c.title.toLowerCase().includes(text.toLowerCase())) : all
+  // The containers conversations were started from, to filter by; a pick no longer in the list
+  // (its conversations deleted) stays offered so the filter can be seen and cleared.
+  const containers = [...new Set([...all.flatMap((c) => (c.container_name ? [c.container_name] : [])), container])]
+    .filter(Boolean)
+    .sort()
+  const shown = all.filter(
+    (c) =>
+      (!text || c.title.toLowerCase().includes(text.toLowerCase())) && (!container || c.container_name === container),
+  )
+  const reset = () => {
+    setQuery('')
+    setContainer('')
+    setPage(0)
+  }
   const columns: Column<Conversation>[] = [
-    { key: 'title', header: 'Conversation', sortable: true },
-    { key: 'about', header: 'About', render: about },
+    { key: 'title', header: 'Conversation', sortable: true, width: '45%', truncate: (c) => c.title },
+    { key: 'about', header: 'About', render: about, width: '30%', truncate: aboutText },
     {
       key: 'updated_at',
       header: 'Last message',
@@ -179,12 +202,9 @@ export default function History() {
       ) : (
         <>
           <FilterBar
-            resetLabel="Reset search"
-            active={query !== ''}
-            onReset={() => {
-              setQuery('')
-              setPage(0)
-            }}
+            resetLabel="Reset search and filters"
+            active={query !== '' || container !== ''}
+            onReset={reset}
             status={<FilterCount shown={shown.length} total={all.length} />}
           >
             <Input
@@ -198,16 +218,27 @@ export default function History() {
                 setPage(0)
               }}
             />
+            {containers.length > 0 && (
+              <Select
+                label="Container"
+                options={[{ value: '', label: 'Any container' }, ...containers.map((n) => ({ value: n, label: n }))]}
+                value={container}
+                onChange={(e) => {
+                  setContainer(e.target.value)
+                  setPage(0)
+                }}
+              />
+            )}
           </FilterBar>
           {shown.length === 0 ? (
             <EmptyState
               kind="no-results"
               compact
-              title={`No conversations match “${text}”`}
+              title={text ? `No conversations match “${text}”` : 'No conversations match'}
               action={
-                <Button size="sm" onClick={() => setQuery('')}>
+                <Button size="sm" onClick={reset}>
                   <Icon icon={FilterX} />
-                  Reset search
+                  Reset search and filters
                 </Button>
               }
             />
@@ -225,17 +256,15 @@ export default function History() {
                   setPage(0)
                 }}
               />
-              {sorted.length > PAGE && (
-                <Pagination
-                  className="table-pages"
-                  total={sorted.length}
-                  pageSize={PAGE}
-                  page={page}
-                  onPageChange={setPage}
-                  label="Conversation pages"
-                  itemLabel="conversations"
-                />
-              )}
+              <Pagination
+                className="table-pages"
+                total={sorted.length}
+                pageSize={PAGE}
+                page={page}
+                onPageChange={setPage}
+                label="Conversation pages"
+                itemLabel="conversations"
+              />
             </>
           )}
           <ConfirmDialog

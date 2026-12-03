@@ -15,6 +15,9 @@ export type Column<Row> = {
   align?: 'left' | 'right'
   mono?: boolean
   width?: string
+  /** Long text: the cell takes the width the others leave and cuts with an ellipsis, so the
+   * table fits the screen; this gives the full text for its tooltip. */
+  truncate?: (row: Row) => string
 }
 
 export type Sort = { key: string; dir: 'asc' | 'desc' }

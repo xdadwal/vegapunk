@@ -45,7 +45,7 @@ const BADGE: Record<FindingStatus, { status: Status; label: string }> = {
 const RANK: Record<FindingStatus, number> = { open: 0, resolved: 1, reviewed: 2 }
 
 const COLUMNS: Column<FindingItem>[] = [
-  { key: 'title', header: 'Finding', sortable: true },
+  { key: 'title', header: 'Finding', sortable: true, width: '40%', truncate: (f) => f.title },
   {
     key: 'status',
     header: 'Status',
@@ -289,7 +289,7 @@ export default function Findings() {
           query="kind=check&limit=30"
           label="daily checks"
           emptyTitle="No daily checks recorded yet."
-          refreshKey={checks.last_run_at ?? ''}
+          refreshKey={`${checks.last_run_at ?? ''}:${checks.running}`}
         />
       </section>
     </div>

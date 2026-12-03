@@ -94,6 +94,50 @@ describe('History', () => {
     expect(document.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
   })
 
+  it('pages through conversations ten at a time, with long titles cut to fit', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      ...ITEMS[0],
+      id: String(i).padStart(32, 'a'),
+      title: `Conversation ${String(i).padStart(2, '0')}`,
+      updated_at: `2026-11-${String(10 + i).padStart(2, '0')}T10:00:00Z`,
+    }))
+    historyPage(many)
+    await conversations()
+    expect(rows()).toHaveLength(10)
+    expect(screen.getByRole('rowheader', { name: 'Conversation 11' })).toHaveClass('table-truncate')
+    expect(screen.getByRole('rowheader', { name: 'Conversation 11' })).toHaveAttribute('title', 'Conversation 11')
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(rows()).toEqual(['Conversation 01', 'Conversation 00'])
+  })
+
+  it('filters by the container a conversation is about, and resets', async () => {
+    historyPage([
+      { ...ITEMS[0], container_name: 'web' },
+      { ...ITEMS[1], container_name: 'db' },
+      { ...ITEMS[2], container_name: 'web' },
+    ])
+    await conversations()
+    const user = userEvent.setup()
+    const select = screen.getByLabelText('Container')
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Any container', 'db', 'web'])
+    await user.selectOptions(select, 'web')
+    expect(rows()).toEqual(['Why is pihole restarting?', 'Is anything wrong right now?'])
+    expect(screen.getByText('Showing 2 of 3')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Reset search and filters' }))
+    expect(rows()).toHaveLength(3)
+    expect(select).toHaveValue('')
+  })
+
+  it('offers no container filter when no conversation is about a container', async () => {
+    historyPage()
+    await conversations()
+    expect(screen.queryByLabelText('Container')).not.toBeInTheDocument()
+  })
+
   it('sorts by title when asked', async () => {
     historyPage()
     await conversations()
@@ -140,7 +184,7 @@ describe('History', () => {
     await user.clear(screen.getByLabelText('Search conversations'))
     await user.type(screen.getByLabelText('Search conversations'), 'zzz')
     expect(screen.getByText('No conversations match “zzz”')).toBeVisible()
-    const resets = screen.getAllByRole('button', { name: 'Reset search' })
+    const resets = screen.getAllByRole('button', { name: 'Reset search and filters' })
     expect(resets).toHaveLength(2) // the FilterBar's, and the no-match state's own
     await user.click(resets[1])
     expect(rows()).toHaveLength(3)

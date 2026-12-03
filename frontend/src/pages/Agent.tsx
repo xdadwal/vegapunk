@@ -675,7 +675,7 @@ export default function Agent() {
   )
 
   return (
-    <div className="page-stack">
+    <div className="page-stack agent-page">
       {header}
       <p className="page-note">The agent only reads. It can't start, stop or change anything.</p>
       {rejected && (

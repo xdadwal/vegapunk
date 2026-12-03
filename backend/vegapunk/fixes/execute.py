@@ -29,6 +29,7 @@ from logpose import (
     RunTimeoutError,
     ToolCall,
     ToolResult,
+    TurnEnd,
 )
 
 from vegapunk.ai import store as ai_store
@@ -445,6 +446,9 @@ class Executor:
                 async with aclosing(stream) as events:
                     async for event in events:
                         recorder.observe(event, final_text="answer")
+                        # Saved as the run goes, so the page can show a fix live.
+                        if isinstance(event, (ToolResult, TurnEnd)):
+                            await recorder.flush()
                         if isinstance(event, ToolCall):
                             args = event.input if isinstance(event.input, dict) else {}
                             pending.append((event.id, event.name, args))
