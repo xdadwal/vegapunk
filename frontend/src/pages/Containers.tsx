@@ -1,6 +1,7 @@
-import { Boxes } from 'lucide-react'
+import { Boxes, FilterX, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
+import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { ContainerRow } from '../components/ContainerRow'
@@ -19,8 +20,8 @@ import './overview.css'
 const STATUS_OPTIONS = [
   { value: 'any', label: 'Any status' },
   { value: 'online', label: 'Running' },
-  { value: 'degraded', label: 'Restarting' },
-  { value: 'offline', label: 'Exited' },
+  { value: 'degraded', label: 'Restarting, paused or unhealthy' },
+  { value: 'offline', label: 'Exited or dead' },
   { value: 'unknown', label: 'No status' },
 ]
 
@@ -46,7 +47,12 @@ export default function Containers() {
         <EmptyState
           kind="error"
           title="Couldn't load containers"
-          action={<Button onClick={() => void list.reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void list.reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(list.error?.detail, 'Your containers are not affected.')}
         </EmptyState>
@@ -122,6 +128,12 @@ export default function Containers() {
               kind="no-results"
               compact
               title={text ? `No containers match “${text}”` : 'No containers match'}
+              action={
+                <Button size="sm" onClick={reset}>
+                  <Icon icon={FilterX} />
+                  Reset search and filters
+                </Button>
+              }
             />
           ) : (
             <div className="vp-list" role="table" aria-label="Containers">

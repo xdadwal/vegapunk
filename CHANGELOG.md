@@ -10,6 +10,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Changed
 
+- The screens follow the design system more closely. A time that isn't today shows its date ("Nov 26, 3:12 PM UTC"). Container badges say Docker's word (Running, Unhealthy, Restarting, Paused, Exited, Dead), matching the Status filter. The side navigation is Overview, Agent, Host, Containers, Findings; Prompts moved to the account menu. Deleting a conversation asks in a dialog that names it. A search or filter with no match offers Reset. Apply, Stop and Remove the kept copy name their container. Host usage bars turn amber at 75% and red at 90%, like the overview's.
 - **Vegapunk now runs as root, privileged, in the host's process list** (`user: "0"`, `privileged: true`, `pid: host` in `compose.yaml`), so host fixes can run. Anyone who can sign in as the admin can run root commands on the host through an approved fix. Remove `privileged` and `pid` to do without host fixes; see `docs/host-fixes.md` and `SECURITY.md`.
 
 ### Added

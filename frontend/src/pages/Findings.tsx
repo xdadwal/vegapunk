@@ -1,9 +1,10 @@
-import { Check } from 'lucide-react'
+import { Activity, Check, FilterX, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { Icon } from '../components/Icon'
 import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
@@ -121,7 +122,12 @@ export default function Findings() {
         <EmptyState
           kind="error"
           title="Couldn't load findings"
-          action={<Button onClick={() => void list.reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void list.reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(list.error?.detail, 'Checks and investigations keep running.')}
         </EmptyState>
@@ -157,6 +163,7 @@ export default function Findings() {
         description={description}
         actions={
           <Button loading={starting} disabled={checks.running} onClick={() => void runCheck()}>
+            <Icon icon={Activity} />
             Run check now
           </Button>
         }
@@ -223,7 +230,17 @@ export default function Findings() {
             />
           </FilterBar>
           {shown.length === 0 ? (
-            <EmptyState kind="no-results" compact title="No findings match" />
+            <EmptyState
+              kind="no-results"
+              compact
+              title="No findings match"
+              action={
+                <Button size="sm" onClick={reset}>
+                  <Icon icon={FilterX} />
+                  Reset search and filters
+                </Button>
+              }
+            />
           ) : (
             <>
               <div className="vp-list" role="table" aria-label="Findings">

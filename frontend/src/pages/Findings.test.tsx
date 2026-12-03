@@ -102,8 +102,9 @@ describe('Findings', () => {
     expect(titles()).toEqual(['db was killed'])
     await user.type(screen.getByLabelText('Search findings'), 'zzz')
     expect(screen.getByText('No findings match')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Reset search and filters' }))
+    const resets = screen.getAllByRole('button', { name: 'Reset search and filters' })
+    expect(resets).toHaveLength(2) // the FilterBar's, and the no-match state's own
+    await user.click(resets[1])
     expect(titles()).toHaveLength(3)
     expect(screen.getByLabelText('Status')).toHaveValue('any')
   })
@@ -160,7 +161,7 @@ describe('Findings', () => {
   })
 
   it('names the last scheduled check in the header', async () => {
-    show(findingList([OPEN], { last_run_at: '2026-11-27T02:00:00Z' }))
+    show(findingList([OPEN], { last_run_at: '2026-11-26T02:00:00Z' }))
     renderApp('/findings')
     expect(
       await screen.findByText(

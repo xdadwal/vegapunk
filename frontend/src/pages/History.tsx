@@ -1,11 +1,12 @@
-import { Bot, History as HistoryIcon, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Bot, FilterX, History as HistoryIcon, RefreshCw } from 'lucide-react'
+import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Icon } from '../components/Icon'
@@ -18,8 +19,6 @@ import { usePolling } from '../usePolling'
 import './history.css'
 import './overview.css'
 
-const CONFIRM_FOR_MS = 5_000
-
 export default function History() {
   const { request } = useAuth()
   const list = usePolling<{ items: Conversation[] }>('/agent/conversations', { intervalMs: 30_000 })
@@ -28,13 +27,6 @@ export default function History() {
   const [busy, setBusy] = useState<string | null>(null)
   const [deleted, setDeleted] = useState<Set<string>>(new Set())
   const [failure, setFailure] = useState<string | null>(null)
-
-  // A pending confirmation lapses on its own, so a stray click later deletes nothing.
-  useEffect(() => {
-    if (!confirming) return
-    const timer = setTimeout(() => setConfirming(null), CONFIRM_FOR_MS)
-    return () => clearTimeout(timer)
-  }, [confirming])
 
   async function remove(id: string) {
     setBusy(id)
@@ -85,7 +77,12 @@ export default function History() {
         <EmptyState
           kind="error"
           title="Couldn't load conversations"
-          action={<Button onClick={() => void list.reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void list.reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(list.error?.detail, 'Your conversations are not affected.')}
         </EmptyState>
@@ -94,6 +91,7 @@ export default function History() {
   }
 
   const all = list.data.items.filter((c) => !deleted.has(c.id))
+  const asking = confirming === null ? undefined : all.find((c) => c.id === confirming)
   const text = query.trim()
   const shown = text ? all.filter((c) => c.title.toLowerCase().includes(text.toLowerCase())) : all
 
@@ -132,7 +130,17 @@ export default function History() {
             />
           </FilterBar>
           {shown.length === 0 ? (
-            <EmptyState kind="no-results" compact title={`No conversations match “${text}”`} />
+            <EmptyState
+              kind="no-results"
+              compact
+              title={`No conversations match “${text}”`}
+              action={
+                <Button size="sm" onClick={() => setQuery('')}>
+                  <Icon icon={FilterX} />
+                  Reset search
+                </Button>
+              }
+            />
           ) : (
             <ul className="vp-list" aria-label="Conversations">
               {shown.map((c) => (
@@ -177,19 +185,30 @@ export default function History() {
                   <div className="history-actions">
                     <Button
                       size="sm"
-                      variant={confirming === c.id ? 'danger' : 'ghost'}
+                      variant="ghost"
                       loading={busy === c.id}
                       disabled={busy !== null}
-                      onClick={() => (confirming === c.id ? void remove(c.id) : setConfirming(c.id))}
+                      aria-label={`Delete “${c.title}”`}
+                      onClick={() => setConfirming(c.id)}
                     >
-                      <Icon icon={Trash2} />
-                      {confirming === c.id ? 'Delete this conversation' : 'Delete'}
+                      Delete
                     </Button>
                   </div>
                 </li>
               ))}
             </ul>
           )}
+          <ConfirmDialog
+            open={asking !== undefined}
+            title={`Delete “${asking?.title ?? ''}”?`}
+            confirmLabel="Delete conversation"
+            tone="danger"
+            busy={busy !== null}
+            onCancel={() => setConfirming(null)}
+            onConfirm={() => asking && void remove(asking.id)}
+          >
+            Its messages, and the log lines the agent read for it, are deleted. This can't be undone.
+          </ConfirmDialog>
         </>
       )}
     </div>

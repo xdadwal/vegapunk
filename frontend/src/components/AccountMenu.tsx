@@ -1,4 +1,4 @@
-import { ChevronDown, LogOut, Settings, User } from 'lucide-react'
+import { ChevronDown, FileText, LogOut, Settings, User } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { NavLink, useMatch } from 'react-router'
@@ -10,12 +10,13 @@ import { useShell } from './shell-context'
 
 type Props = { name: string; onSignOut: () => void }
 
-/** The signed-in admin at the bottom of the sidebar: Profile and Sign out. */
+/** The signed-in admin at the bottom of the sidebar: Profile, Settings, Prompts and Sign out. */
 export function AccountMenu({ name, onSignOut }: Props) {
   const shell = useShell()
   const onProfile = useMatch('/profile') !== null
   const onSettings = useMatch('/settings') !== null
-  const onAdminPage = onProfile || onSettings
+  const onPrompts = useMatch('/prompts') !== null
+  const onAdminPage = onProfile || onSettings || onPrompts
   const [open, setOpen] = useState(onAdminPage)
   const menuId = useId()
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -69,6 +70,16 @@ export function AccountMenu({ name, onSignOut }: Props) {
             >
               <Icon icon={Settings} />
               <span className="vp-sidenav-label">Settings</span>
+            </NavLink>
+          </li>
+          <li>
+            <NavLink
+              to="/prompts"
+              className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
+              onClick={() => shell?.close()}
+            >
+              <Icon icon={FileText} />
+              <span className="vp-sidenav-label">Prompts</span>
             </NavLink>
           </li>
           <li>

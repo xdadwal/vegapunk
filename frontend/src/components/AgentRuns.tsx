@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 
 import { ApiError } from '../api'
@@ -72,6 +72,7 @@ function RunEvents({ run }: { run: AgentRun }) {
               setAttempt((n) => n + 1)
             }}
           >
+            <Icon icon={RefreshCw} />
             Try again
           </Button>
         }
@@ -188,6 +189,7 @@ export function AgentRunList({ query, label, emptyTitle, refreshKey }: Props) {
         title={`Couldn't load ${label}`}
         action={
           <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+            <Icon icon={RefreshCw} />
             Try again
           </Button>
         }

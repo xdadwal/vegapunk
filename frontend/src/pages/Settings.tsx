@@ -1,9 +1,11 @@
+import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { Icon } from '../components/Icon'
 import { AiProviderForm } from '../components/AiProviderForm'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
@@ -138,7 +140,7 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
         label="Investigation"
         checked={watch}
         onChange={setWatch}
-        hint="When a restart loop, a memory kill, sustained high CPU or memory, or filling storage is noticed, the agent investigates it and reports a finding. At most 20 requests to your AI provider a day, and one every 6 hours for the same container or the host."
+        hint="When a container crashes, stops being healthy, keeps restarting or is killed for memory, or CPU, memory or storage stays high, the agent investigates and fills in the finding. By default at most 20 investigations a day, and one every 6 hours for the same container or the host (Limits tab). Off, findings are still raised, without a diagnosis."
       />
       <Select
         label="Agent permission level"
@@ -253,7 +255,12 @@ export default function Settings() {
         <EmptyState
           kind="error"
           title="Couldn't load settings"
-          action={<Button onClick={() => void reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(error?.detail, 'Your saved settings are not affected.')}
         </EmptyState>

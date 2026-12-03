@@ -7,7 +7,7 @@
 html,
 body {
   margin: 0;
-  background: #0f1417;
+  background: var(--surface-100);
 }
 
 /* The app root is full-bleed; pages that need padding add their own. */

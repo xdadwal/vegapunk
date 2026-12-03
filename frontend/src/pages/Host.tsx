@@ -1,4 +1,4 @@
-import { Bot, Cpu, Gauge, HardDrive, MemoryStick } from 'lucide-react'
+import { Bot, Cpu, Gauge, HardDrive, MemoryStick, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
@@ -7,7 +7,6 @@ import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
-import { cx } from '../components/cx'
 import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
@@ -43,6 +42,7 @@ import './overview.css'
 const MAX_LINES = 4
 const COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)']
 const HIGH = 90
+const RAISED = 75
 // What Docker reports as the operating system when it is Docker Desktop's own VM.
 const DOCKER_DESKTOP = 'Docker Desktop'
 
@@ -107,18 +107,21 @@ function History({ host, metric, range, title, unit, yMax }: HistoryProps) {
   )
 }
 
+/** A usage bar, as the design system's meter: brand, accent from 75%, danger from 90%. The number
+ * is always shown beside it, so the colour is never the only signal. */
 function Bar({ value, label }: { value: number; label: string }) {
   const shown = Math.max(0, Math.min(100, value))
+  const tone = shown >= HIGH ? 'danger' : shown >= RAISED ? 'accent' : 'brand'
   return (
     <div
-      className={cx('host-bar', shown >= HIGH && 'host-bar-high')}
+      className="vp-meter-track host-bar"
       role="meter"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(shown)}
     >
-      <div className="host-bar-fill" style={{ width: `${shown}%` }} />
+      <div className={`vp-meter-fill vp-meter-${tone}`} style={{ width: `${shown}%` }} />
     </div>
   )
 }
@@ -209,7 +212,7 @@ export default function HostPage() {
     return (
       <div className="page-stack">
         <PageHeader title="Host" />
-        <Skeleton variant="host" count={1} label="Loading the host" />
+        <Skeleton variant="block" count={2} label="Loading the host" />
       </div>
     )
   }
@@ -221,7 +224,12 @@ export default function HostPage() {
         <EmptyState
           kind="error"
           title="Couldn't load the host"
-          action={<Button onClick={() => void host.reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void host.reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(host.error?.detail, 'Capture keeps running, and your containers are not affected.')}
         </EmptyState>

@@ -74,14 +74,19 @@ describe('formatAgo', () => {
 
 describe('formatClock', () => {
   it('is a 12-hour clock in UTC with the zone named', () => {
-    expect(formatClock('2026-01-01T15:12:00+00:00')).toBe('3:12 PM UTC')
-    expect(formatClock('2026-01-01T00:05:00Z')).toBe('12:05 AM UTC')
+    const now = new Date('2026-01-01T18:00:00Z')
+    expect(formatClock('2026-01-01T15:12:00+00:00', now)).toBe('3:12 PM UTC')
+    expect(formatClock('2026-01-01T00:05:00Z', now)).toBe('12:05 AM UTC')
+  })
+
+  it('gives the date of a time that is not today, so an old time never reads as today', () => {
+    expect(formatClock('2025-12-30T15:12:00Z', new Date('2026-01-01T18:00:00Z'))).toBe('Dec 30, 3:12 PM UTC')
   })
 })
 
 describe('formatClockSafe', () => {
   it('matches formatClock for valid input and echoes invalid input', () => {
-    expect(formatClockSafe('2026-01-01T15:12:00Z')).toBe('3:12 PM UTC')
+    expect(formatClockSafe('2026-11-26T15:12:00Z')).toBe('3:12 PM UTC')
     expect(formatClockSafe('not a date')).toBe('not a date')
   })
 })
@@ -93,9 +98,10 @@ describe('time zone', () => {
 
   it('shows every time in the zone that was set', () => {
     const at = '2026-01-10T09:42:05Z'
-    expect(formatClock(at)).toBe('9:42 AM UTC')
+    const now = new Date('2026-01-10T12:00:00Z')
+    expect(formatClock(at, now)).toBe('9:42 AM UTC')
     expect(setTimeZone('Asia/Kolkata')).toBe('Asia/Kolkata')
-    expect(formatClock(at)).toBe('3:12 PM GMT+5:30')
+    expect(formatClock(at, now)).toBe('3:12 PM GMT+5:30')
     expect(formatTime(at)).toBe('3:12 PM')
     expect(formatSeconds(at)).toBe('3:12:05 PM')
     expect(formatDayTime('2026-01-10T20:00:00Z')).toBe('Jan 11, 1:30 AM') // the day changes too
@@ -110,7 +116,7 @@ describe('time zone', () => {
 
   it("treats the host's Etc/UTC as UTC, and falls back to UTC for a zone it does not know", () => {
     expect(setTimeZone('Etc/UTC')).toBe('Etc/UTC')
-    expect(formatClock('2026-01-10T09:42:00Z')).toBe('9:42 AM UTC')
+    expect(formatClock('2026-11-26T09:42:00Z')).toBe('9:42 AM UTC')
     setTimeZone('Asia/Kolkata')
     expect(setTimeZone('Mars/Olympus_Mons')).toBe('UTC')
     expect(zoneLabel()).toBe('UTC')

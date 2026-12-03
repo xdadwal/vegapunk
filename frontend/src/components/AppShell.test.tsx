@@ -76,6 +76,8 @@ describe('App shell', () => {
     await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveFocus()
     await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('link', { name: 'Prompts' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('button', { name: 'Sign out' })).toHaveFocus()
     await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('link', { name: 'Profile' })).toHaveFocus() // wraps round
@@ -103,12 +105,12 @@ describe('App shell', () => {
     expect(menu).toHaveFocus()
   })
 
-  it('has Settings in the account menu, between Profile and Sign out', async () => {
+  it('has Settings and Prompts in the account menu, between Profile and Sign out', async () => {
     signedIn()
     renderApp('/')
     await userEvent.click(await screen.findByRole('button', { name: /admin/ }))
     const items = within(screen.getByRole('list', { name: 'Account' })).getAllByRole('listitem')
-    expect(items.map((i) => i.textContent)).toEqual(['Profile', 'Settings', 'Sign out'])
+    expect(items.map((i) => i.textContent)).toEqual(['Profile', 'Settings', 'Prompts', 'Sign out'])
   })
 
   it('opens the account menu by default on Settings and marks it', async () => {

@@ -48,9 +48,13 @@ export function zoneLabel(at: Date = new Date()): string {
   return part ? plain(part.value) : zone
 }
 
-/** "3:12 PM UTC": 12-hour clock with the zone named. */
-export function formatClock(iso: string): string {
-  return plain(formatter('clock').format(new Date(iso)))
+/** "3:12 PM UTC": 12-hour clock with the zone named; "Nov 26, 3:12 PM UTC" for a time that
+ * is not today in the zone in use, so an old time never reads as today's. */
+export function formatClock(iso: string, now: Date = new Date()): string {
+  const at = new Date(iso)
+  const clock = plain(formatter('clock').format(at))
+  const day = formatter('dayOnly')
+  return day.format(at) === day.format(now) ? clock : `${plain(day.format(at))}, ${clock}`
 }
 
 /** "1:48:02 PM", or a dash for a time that cannot be read. */

@@ -85,9 +85,9 @@ describe('Containers', () => {
     expect(await screen.findByText('3 Docker containers · 1 running')).toBeVisible()
     const rows = screen.getAllByRole('row')
     expect(rows.map((r) => within(r).getByRole('link').textContent)).toEqual(['db', 'cache', 'web'])
-    expect(within(rows[0]).getByText('Offline')).toBeVisible()
-    expect(within(rows[1]).getByText('Degraded')).toBeVisible()
-    expect(within(rows[2]).getByText('Online')).toBeVisible()
+    expect(within(rows[0]).getByText('Exited')).toBeVisible()
+    expect(within(rows[1]).getByText('Restarting')).toBeVisible()
+    expect(within(rows[2]).getByText('Running')).toBeVisible()
   })
 
   it('uses the singular for one container', async () => {
@@ -143,7 +143,7 @@ describe('Containers', () => {
     expect(names()).toEqual(['web'])
 
     await user.clear(screen.getByLabelText('Search containers'))
-    await user.selectOptions(screen.getByLabelText('Status'), 'Exited')
+    await user.selectOptions(screen.getByLabelText('Status'), 'Exited or dead')
     expect(names()).toEqual(['db'])
 
     await user.type(screen.getByLabelText('Search containers'), 'zzz')

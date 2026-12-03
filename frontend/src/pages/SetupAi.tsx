@@ -1,5 +1,7 @@
+import { RefreshCw } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 
+import { Icon } from '../components/Icon'
 import { AiProviderForm } from '../components/AiProviderForm'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
@@ -31,7 +33,12 @@ export default function SetupAi() {
           <EmptyState
             kind="error"
             title="Couldn't load settings"
-            action={<Button onClick={() => void reload()}>Try again</Button>}
+            action={
+              <Button onClick={() => void reload()}>
+                <Icon icon={RefreshCw} />
+                Try again
+              </Button>
+            }
           >
             {errorText(error?.detail, 'Your saved settings are not affected.')}
           </EmptyState>

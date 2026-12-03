@@ -13,7 +13,12 @@ const CID = 'c'.repeat(32)
 const line = (event: ChatEvent) => JSON.stringify(event) + '\n'
 const enc = new TextEncoder()
 // Stop ignores clicks right after Send (a double-click must not stop the answer)
-const later = () => new Promise((resolve) => setTimeout(resolve, 550))
+// Past the half second in which Stop is held back. The test clock (test-setup.ts) follows real
+// time only roughly under load, so it is moved on as well.
+const later = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 550))
+  vi.setSystemTime(Date.now() + 550)
+}
 
 const ANSWER: ChatEvent[] = [
   { type: 'conversation', id: CID, title: 'Is anything wrong?', finding_id: null },
@@ -63,7 +68,9 @@ describe('Agent page', () => {
     agentPage()
     expect(await screen.findByRole('heading', { level: 1, name: 'Agent' })).toBeVisible()
     expect(
-      screen.getByText("Reads this host's containers, logs and metrics and answers questions · times in UTC"),
+      screen.getByText(
+        "Reads this host's containers, logs and metrics and answers questions · the agent gives times in UTC",
+      ),
     ).toBeVisible()
     expect(await screen.findByText("The agent only reads. It can't start, stop or change anything.")).toBeVisible()
     expect(await screen.findByText('Ask about this host')).toBeVisible()
@@ -231,7 +238,7 @@ describe('Agent page: key rejected', () => {
   it('shows the banner and disables the composer after the error event', async () => {
     let rejected = false
     agentPage({
-      settings: () => (rejected ? { ...CONFIGURED, key_rejected_at: '2026-01-01T15:12:00Z' } : CONFIGURED),
+      settings: () => (rejected ? { ...CONFIGURED, key_rejected_at: '2026-11-26T15:12:00Z' } : CONFIGURED),
       chat: () => {
         rejected = true // the provider rejects the key as the answer is asked for
         return {
@@ -254,7 +261,7 @@ describe('Agent page: key rejected', () => {
   })
 
   it('shows the banner on arrival when settings say so', async () => {
-    agentPage({ settings: { ...CONFIGURED, key_rejected_at: '2026-01-01T15:12:00Z' } })
+    agentPage({ settings: { ...CONFIGURED, key_rejected_at: '2026-11-26T15:12:00Z' } })
     expect(await screen.findByText('Your AI provider rejected the API key')).toBeVisible()
     expect(await composer()).toBeDisabled()
   })

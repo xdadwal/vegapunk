@@ -1,4 +1,4 @@
-import { Bot } from 'lucide-react'
+import { Bot, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
@@ -87,7 +87,12 @@ export default function FindingDetail() {
         <EmptyState
           kind="error"
           title="Couldn't load this finding"
-          action={<Button onClick={() => void reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(error.detail, 'The finding and its fix are not affected.')}
         </EmptyState>

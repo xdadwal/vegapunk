@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { usageText } from '../containerText'
 import type { ContainerItem } from '../types'
 import { StatusBadge } from './StatusBadge'
+import { containerLabel } from '../containerStatus'
 
 export function ContainerRow({ container }: { container: ContainerItem }) {
   return (
@@ -25,7 +26,7 @@ export function ContainerRow({ container }: { container: ContainerItem }) {
         )}
       </div>
       <div className="vp-service-status" role="cell">
-        <StatusBadge status={container.status} />
+        <StatusBadge status={container.status} label={containerLabel(container)} />
       </div>
     </div>
   )

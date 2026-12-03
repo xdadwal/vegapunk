@@ -45,10 +45,10 @@ function statCard(label: string): HTMLElement {
 }
 
 describe('Host page', () => {
-  it('shows a placeholder card before the host arrives', async () => {
+  it('shows placeholder blocks before the host arrives', async () => {
     hostPage({ 'GET /hosts/local': () => new Promise<never>(() => {}) })
     expect(await screen.findByText('Loading the host')).toHaveClass('vp-sr-only')
-    expect(document.querySelector('[aria-busy="true"] .vp-host')).not.toBeNull()
+    expect(document.querySelector('[aria-busy="true"] .vp-bone-block')).not.toBeNull()
   })
 
   it('shows a placeholder for a chart until its series arrives', async () => {
@@ -101,9 +101,9 @@ describe('Host page', () => {
     expect(tank).toHaveTextContent('tank')
     expect(tank).toHaveTextContent('zfs')
     expect(tank).toHaveTextContent('95%, 950.0 GiB of 1000.0 GiB')
-    expect(within(tank).getByRole('meter', { name: '/mnt/tank used' }).className).toContain('host-bar-high')
+    expect(within(tank).getByRole('meter', { name: '/mnt/tank used' }).firstElementChild).toHaveClass('vp-meter-danger')
     const root = within(table).getByRole('rowheader', { name: '/' }).closest('tr') as HTMLElement
-    expect(within(root).getByRole('meter', { name: '/ used' }).className).not.toContain('host-bar-high')
+    expect(within(root).getByRole('meter', { name: '/ used' }).firstElementChild).not.toHaveClass('vp-meter-danger')
   })
 
   it('shows disk and network rates, and temperatures', async () => {

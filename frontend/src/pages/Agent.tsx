@@ -1,4 +1,4 @@
-import { Bot, History, MessageSquarePlus, Send, Square } from 'lucide-react'
+import { Bot, History, Plus, RefreshCw, Send, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
@@ -573,7 +573,7 @@ export default function Agent() {
   const header = (
     <PageHeader
       title="Agent"
-      description="Reads this host's containers, logs and metrics and answers questions · times in UTC"
+      description="Reads this host's containers, logs and metrics and answers questions · the agent gives times in UTC"
       actions={
         <div className="agent-actions">
           <Link className="vp-btn vp-btn-quiet" to="/agent/history">
@@ -581,7 +581,7 @@ export default function Agent() {
             History
           </Link>
           <Button onClick={newConversation}>
-            <Icon icon={MessageSquarePlus} />
+            <Icon icon={Plus} />
             New conversation
           </Button>
         </div>
@@ -669,7 +669,12 @@ export default function Agent() {
         <EmptyState
           kind="error"
           title="Couldn't load this conversation"
-          action={<Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>}
+          action={
+            <Button onClick={() => setAttempt((n) => n + 1)}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {here.detail} The conversation is still saved.
         </EmptyState>

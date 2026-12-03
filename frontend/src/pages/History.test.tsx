@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { ADMIN, renderApp, stubApi } from '../test-utils'
@@ -140,8 +140,9 @@ describe('History', () => {
     await user.clear(screen.getByLabelText('Search conversations'))
     await user.type(screen.getByLabelText('Search conversations'), 'zzz')
     expect(screen.getByText('No conversations match “zzz”')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Reset search' }))
+    const resets = screen.getAllByRole('button', { name: 'Reset search' })
+    expect(resets).toHaveLength(2) // the FilterBar's, and the no-match state's own
+    await user.click(resets[1])
     expect(rows()).toHaveLength(3)
     expect(screen.getByLabelText('Search conversations')).toHaveValue('')
   })
@@ -171,7 +172,7 @@ describe('History', () => {
     expect(document.querySelector('b')).toBeNull()
   })
 
-  it('deletes only after the confirmation step, and removes the row', async () => {
+  it('deletes only after a dialog that names the conversation, and removes the row', async () => {
     let items = [...ITEMS]
     const { sent } = historyPage(() => items, {
       [`DELETE /agent/conversations/${id(2)}`]: () => {
@@ -180,41 +181,23 @@ describe('History', () => {
       },
     })
     const user = userEvent.setup()
-    const row = (await screen.findByRole('link', { name: 'Free up space on tank' })).closest('li')!
-    await user.click(within(row).getByRole('button', { name: 'Delete' }))
+    await screen.findByRole('link', { name: 'Free up space on tank' })
+    await user.click(screen.getByRole('button', { name: 'Delete “Free up space on tank”' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete “Free up space on tank”?' })
     expect(sent(`DELETE /agent/conversations/${id(2)}`)).toHaveLength(0)
-    await user.click(within(row).getByRole('button', { name: 'Delete this conversation' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Delete conversation' }))
     await vi.waitFor(() => expect(rows()).toEqual(['Why is pihole restarting?', 'Is anything wrong right now?']))
     expect(sent(`DELETE /agent/conversations/${id(2)}`)).toHaveLength(1)
   })
 
-  it('lets only one row be in the confirm state at a time', async () => {
-    historyPage()
+  it('deletes nothing when the dialog is cancelled', async () => {
+    const { sent } = historyPage()
     const user = userEvent.setup()
     await conversations()
-    const [first, second] = items()
-    await user.click(within(first).getByRole('button', { name: 'Delete' }))
-    await user.click(within(second).getByRole('button', { name: 'Delete' }))
-    expect(within(first).getByRole('button', { name: 'Delete' })).toBeVisible()
-    expect(within(second).getByRole('button', { name: 'Delete this conversation' })).toBeVisible()
-  })
-
-  it('cancels the confirmation after five seconds', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      historyPage()
-      const delete1 = (await screen.findAllByRole('button', { name: 'Delete' }))[0]
-      await act(async () => {
-        delete1.click()
-      })
-      expect(screen.getByRole('button', { name: 'Delete this conversation' })).toBeVisible()
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5_100)
-      })
-      expect(screen.queryByRole('button', { name: 'Delete this conversation' })).not.toBeInTheDocument()
-    } finally {
-      vi.useRealTimers()
-    }
+    await user.click(screen.getByRole('button', { name: 'Delete “Free up space on tank”' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(sent(`DELETE /agent/conversations/${id(2)}`)).toHaveLength(0)
   })
 
   it('keeps the row and says why when a delete fails', async () => {
@@ -222,8 +205,8 @@ describe('History', () => {
       [`DELETE /agent/conversations/${id(1)}`]: { status: 500, body: { detail: 'Request failed (500)' } },
     })
     const user = userEvent.setup()
-    await user.click((await screen.findAllByRole('button', { name: 'Delete' }))[0])
-    await user.click(screen.getByRole('button', { name: 'Delete this conversation' }))
+    await user.click((await screen.findAllByRole('button', { name: /^Delete “/ }))[0])
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete conversation' }))
     expect(await screen.findByText('Request failed (500)')).toBeVisible()
     expect(rows()).toHaveLength(3)
   })
@@ -236,8 +219,8 @@ describe('History', () => {
       },
     })
     const user = userEvent.setup()
-    await user.click((await screen.findAllByRole('button', { name: 'Delete' }))[0])
-    await user.click(screen.getByRole('button', { name: 'Delete this conversation' }))
+    await user.click((await screen.findAllByRole('button', { name: /^Delete “/ }))[0])
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete conversation' }))
     expect(await screen.findByText('The agent is answering. Try again when it has finished.')).toBeVisible()
     expect(rows()).toHaveLength(3)
   })
@@ -251,8 +234,8 @@ describe('History', () => {
       },
     })
     const user = userEvent.setup()
-    await user.click((await screen.findAllByRole('button', { name: 'Delete' }))[0])
-    await user.click(screen.getByRole('button', { name: 'Delete this conversation' }))
+    await user.click((await screen.findAllByRole('button', { name: /^Delete “/ }))[0])
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete conversation' }))
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
   })
 
