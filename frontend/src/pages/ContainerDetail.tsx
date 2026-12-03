@@ -1,4 +1,4 @@
-import { Bot, Clock, Cpu, MemoryStick, RotateCw } from 'lucide-react'
+import { Bot, Clock, Cpu, MemoryStick, RefreshCw, RotateCw } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 
@@ -8,11 +8,13 @@ import { ContainerRepo } from '../components/ContainerRepo'
 import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
+import { OpenFindings } from '../components/OpenFindings'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
 import { Skeleton } from '../components/Skeleton'
 import { Stat } from '../components/Stat'
 import { StatusBadge } from '../components/StatusBadge'
+import { containerLabel } from '../containerStatus'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
 import { RANGES } from '../ranges'
 import type { RangeId } from '../ranges'
@@ -55,7 +57,12 @@ export default function ContainerDetail() {
         <EmptyState
           kind="error"
           title="Couldn't load this container"
-          action={<Button onClick={() => void reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(error.detail, 'The container itself is not affected.')}
         </EmptyState>
@@ -106,7 +113,7 @@ export default function ContainerDetail() {
         title={name}
         mono
         breadcrumbs={crumbs}
-        meta={data && <StatusBadge status={data.status} />}
+        meta={data && <StatusBadge status={data.status} label={containerLabel(data)} />}
         actions={askAgent}
       />
       <RangeTabs value={range} onChange={setRange} />
@@ -115,6 +122,7 @@ export default function ContainerDetail() {
         <Skeleton variant="block" height={200} label="Loading the container" />
       ) : (
         <>
+          <OpenFindings subject={name} />
           {data.removed && <Alert tone="info" title="This container was removed from the host." />}
           {!data.removed && !running && (
             <Alert

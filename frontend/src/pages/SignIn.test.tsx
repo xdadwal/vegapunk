@@ -49,7 +49,7 @@ describe('Sign in', () => {
       'GET /me': { status: 401, body: { detail: 'Not signed in.' } },
       'POST /auth/sign-in': {
         status: 429,
-        body: { detail: 'Sign-in is paused after 5 failed tries.', locked_until: '2026-01-01T15:12:00+00:00' },
+        body: { detail: 'Sign-in is paused after 5 failed tries.', locked_until: '2026-11-26T15:12:00+00:00' },
       },
     })
     renderApp('/')
