@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 from logpose import ToolDef, tool
 
+from vegapunk.ai import history
 from vegapunk.ai.redact import limit_text, redact
 from vegapunk.api.host import SeriesMetric
 from vegapunk.api.payloads import (
@@ -31,8 +32,10 @@ from vegapunk.api.queries import container_row_by_name
 from vegapunk.db import connect
 from vegapunk.github.access import NoRepo, RepoAccess
 from vegapunk.github.client import GitHubError
+from vegapunk.host.actions import is_rollback_copy
 from vegapunk.host.docker import DockerError, DockerHost
 from vegapunk.options import Options
+from vegapunk.timefmt import from_ts
 
 # Containers listed to the agent at once.
 MAX_CONTAINERS = 50
@@ -41,6 +44,7 @@ TOOL_NAMES = (
     "host_overview",
     "list_containers",
     "container_details",
+    "container_history",
     "container_metrics",
     "host_metrics",
     "container_logs",
@@ -86,6 +90,7 @@ _DETAIL_FIELDS = (
     "mem_limit",
     "now",
 )
+RESTARTS_SHOWN = 5
 
 Range = Literal["1h", "6h", "24h", "7d", "30d"]
 
@@ -97,6 +102,34 @@ def _fit(payload: dict, rows_key: str, max_chars: int) -> dict:
         rows.pop()
         payload["shown"] = len(rows)
     return payload
+
+
+def _copy_mark(name: str) -> dict:
+    """`rollback_copy: true` for the stopped copy Vegapunk kept when it updated a container."""
+    return {"rollback_copy": True} if is_rollback_copy(name) else {}
+
+
+def _how_it_stopped(conn: sqlite3.Connection, container_id: str, now: datetime) -> dict:
+    """The exit code, OOM kill and finish time of the last exit, and the restarts of the last
+    24 hours (their number and the newest times). The restart log is keyed by Docker id, so a
+    recreated container starts from zero."""
+    row = conn.execute(
+        "SELECT exit_code, oom_killed, exit_marker FROM containers WHERE id = ?", (container_id,)
+    ).fetchone()
+    since = int(now.timestamp()) - 86_400
+    restarts = conn.execute(
+        "SELECT ts, restart_count, previous_count FROM container_restarts "
+        "WHERE container_id = ? AND ts >= ? ORDER BY ts DESC",
+        (container_id, since),
+    ).fetchall()
+    count = sum(max(0, r["restart_count"] - r["previous_count"]) for r in restarts)
+    last = [from_ts(r["ts"]) for r in restarts[:RESTARTS_SHOWN]]
+    return {
+        "exit_code": row["exit_code"] if row else None,
+        "oom_killed": bool(row["oom_killed"]) if row else False,
+        "finished_at": row["exit_marker"] if row else None,
+        "restarts_24h": {"count": count, "last": last},
+    }
 
 
 def _unknown(name: Any) -> str:
@@ -182,12 +215,14 @@ def build_tools(
     host_mounted: bool = False,
     repos: RepoAccess | None = None,
     options: Options | None = None,
+    secret: str | None = None,
 ) -> list[ToolDef]:
     """`host_mounted` says whether this Vegapunk was given the host's read-only mounts, so
     the host tools can say why they have nothing instead of looking broken. `repos` opens a
     container's linked GitHub repository; without it the repository tools say GitHub isn't
     available. `options` are the run's options (read when the run started), for the
-    `tools.*` caps; the defaults without them."""
+    `tools.*` caps; the defaults without them. `secret` is the API key, scrubbed by value from
+    what `container_history` returns."""
     caps = (options or Options.defaults()).tools
     max_chars, max_log_lines = caps.max_chars, caps.max_log_lines
     max_log_bytes, max_containers = caps.max_log_bytes, MAX_CONTAINERS
@@ -218,22 +253,45 @@ def build_tools(
             items = containers_payload(conn, interval=interval, now=utcnow())["items"]
         if status:
             items = [i for i in items if i["status"] == status]
-        rows = [{k: i[k] for k in _LIST_FIELDS} for i in items[:max_containers]]
+        rows = [
+            {**{k: i[k] for k in _LIST_FIELDS}, **_copy_mark(i["name"])}
+            for i in items[:max_containers]
+        ]
         return fit({"total": len(items), "shown": len(rows), "containers": rows}, "containers")
 
     @tool
     def container_details(name: str) -> dict | str:
-        """Get one container's image, state, health, status, restart count, start time and
-        current CPU and memory use.
+        """Get one container's image, state, health, status, restart count, start time,
+        current CPU and memory use, and how it last stopped: exit code, whether it was killed
+        for running out of memory, when it finished, and how many times it restarted in the
+        last 24 hours.
 
         Args:
             name: The container's name, as shown by list_containers.
         """
         with _connection(db_path) as conn:
             payload = container_payload(conn, name, range_="1h", interval=interval, now=utcnow())
-        if payload is None:
-            return _unknown(name)
-        return {k: payload[k] for k in _DETAIL_FIELDS}
+            if payload is None:
+                return _unknown(name)
+            stopped = _how_it_stopped(conn, payload["id"], utcnow())
+        return {
+            **{k: payload[k] for k in _DETAIL_FIELDS},
+            **stopped,
+            **_copy_mark(payload["name"]),
+        }
+
+    @tool
+    def container_history(name: str) -> dict | str:
+        """Get what Vegapunk already knows about one container from the last 30 days: its
+        findings (rule, status, dates, the title, and the administrator's reason if they
+        reviewed it) and the fixes proposed for them (kind, summary, actions, outcome,
+        whether it was verified or rolled back). Use it before proposing or repeating a fix.
+
+        Args:
+            name: The container's name, as shown by list_containers.
+        """
+        with _connection(db_path) as conn:
+            return history.history_json(conn, name, now=utcnow(), secret=secret)
 
     @tool
     def container_metrics(name: str, range: Range = "1h") -> dict | str:
@@ -545,6 +603,7 @@ def build_tools(
         host_overview,
         list_containers,
         container_details,
+        container_history,
         container_metrics,
         host_metrics,
         container_logs,

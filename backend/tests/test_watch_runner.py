@@ -2124,3 +2124,12 @@ def test_an_investigation_has_neither_list(world, signals):
     run(real_runner(world, FakeProvider(NOTHING), calls, Clock()).tick())
     system = calls[0]["system"]
     assert "Recent decisions" not in system and "backup job" not in system
+
+
+def test_a_rollback_copy_is_not_a_subject_a_finding_may_be_about(world, signals):
+    db(world, lambda c: listing(c, T0, obs("a", "web"), obs("r", "web.vegapunk-rollback-a1b2")))
+    inv = Investigator([])
+    signals.now = [RESTART]
+    run(runner(world, inv, Clock()).tick())
+    assert "web.vegapunk-rollback-a1b2" not in inv.calls[0]["subjects"]
+    assert "web" in inv.calls[0]["subjects"]

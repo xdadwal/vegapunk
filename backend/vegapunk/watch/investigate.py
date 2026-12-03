@@ -184,6 +184,7 @@ class InvestigationAgentFactory:
                 host_mounted=self.settings.host_root is not None,
                 repos=self.repos,
                 options=self.options,
+                secret=self.config.api_key,
             ),
             on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), checks.max_lookups),
             max_iterations=checks.max_steps,

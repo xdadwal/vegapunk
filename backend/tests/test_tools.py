@@ -29,6 +29,11 @@ ALLOWED_DETAIL_KEYS = {
     "mem_used",
     "mem_limit",
     "now",
+    "exit_code",
+    "oom_killed",
+    "finished_at",
+    "restarts_24h",
+    "rollback_copy",
 }
 
 
@@ -71,6 +76,7 @@ def test_tool_names_are_pinned(env):
         "host_overview",
         "list_containers",
         "container_details",
+        "container_history",
         "container_metrics",
         "host_metrics",
         "container_logs",
@@ -443,3 +449,106 @@ def test_host_history_takes_only_known_metrics_and_ranges(env):
 
     assert tuple(schema["metric"]["enum"]) == METRICS
     assert schema["range"]["enum"] == ["1h", "6h", "24h", "7d", "30d"]
+
+
+# ---- container_history, fuller details and rollback copies
+HIST_KEY = "sk-" + "h" * 30
+
+
+def history_env(db_path):
+    docker = FakeDocker()
+    conn = connect(db_path)
+    tools = {
+        t.name: t
+        for t in build_tools(db_path, docker, interval=15, started_at=now(), secret=HIST_KEY)
+    }
+    return SimpleEnv(conn, tools, docker)
+
+
+def seed_web_history(conn, text="boom"):
+    from vegapunk.fixes import store as fixes_store
+    from vegapunk.fixes.store import FixDraft
+    from vegapunk.watch.findings import FindingDraft, upsert_finding
+
+    t = now()
+    fid = upsert_finding(
+        conn,
+        FindingDraft("web", "Web restarts " + HIST_KEY, "d", "f", ()),
+        key="restart_loop:web",
+        trigger="watch",
+        now=t,
+    )
+    xid = fixes_store.propose(
+        conn,
+        fid,
+        FixDraft("container", "Restart web", "restart"),
+        target_id="a",
+        target_name="web",
+        now=t,
+    )
+    fixes_store.decide(conn, xid, "approved", t)
+    fixes_store.start(conn, xid, t)
+    fixes_store.finish(conn, xid, "failed", text + " " + HIST_KEY, t)
+
+
+def test_container_history_returns_its_findings_and_fixes_redacted_and_scrubbed(db_path):
+    env = history_env(db_path)
+    listing(env.conn, now(), obs("a", "web"), obs("b", "web-2"))
+    seed_web_history(env.conn)
+    result = env["container_history"]("web")
+    dumped = json.dumps(result)
+    assert result["container"] == "web" and len(dumped) <= 8_000
+    assert "Web restarts" in dumped and "Restart web" in dumped and "boom" in dumped
+    assert HIST_KEY not in dumped and HIST_KEY[:6] not in dumped.replace("[redacted]", "")
+    other = env["container_history"]("web-2")
+    assert other["findings"] == [] and other["fixes"] == []
+
+
+def test_container_history_says_so_for_the_host_and_unknown_names(db_path):
+    env = history_env(db_path)
+    listing(env.conn, now(), obs("a", "web"))
+    host = env["container_history"]("host")
+    assert isinstance(host, str) and "container" in host and len(host) < 200
+    for name in ("nope", "x/../y", ""):
+        unknown = env["container_history"](name)
+        assert isinstance(unknown, str) and unknown.startswith("No container named")
+
+
+def test_container_details_says_how_it_stopped(env):
+    t = now()
+    listing(env.conn, t, obs("a", "web", state="exited"))
+    marker = "2026-12-01T08:00:00.123456789Z"
+    env.conn.execute(
+        "UPDATE containers SET exit_code = 137, oom_killed = 1, exit_marker = ? WHERE id = 'a'",
+        (marker,),
+    )
+    ts = int(t.timestamp())
+    for i in range(7):  # seven restarts in the last day, one two days ago
+        env.conn.execute(
+            "INSERT INTO container_restarts (container_id, ts, restart_count, previous_count) "
+            "VALUES ('a', ?, ?, ?)",
+            (ts - 60 * (i + 1), i + 1, i),
+        )
+    env.conn.execute(
+        "INSERT INTO container_restarts (container_id, ts, restart_count, previous_count) "
+        "VALUES ('a', ?, 0, 0)",
+        (ts - 3 * 86_400,),
+    )
+    env.conn.commit()
+    result = env["container_details"]("web")
+    assert result["exit_code"] == 137 and result["oom_killed"] is True
+    assert result["finished_at"] == marker
+    assert result["restarts_24h"]["count"] == 7 and len(result["restarts_24h"]["last"]) == 5
+    assert result["restarts_24h"]["last"][0] > result["restarts_24h"]["last"][-1]  # newest first
+    assert "rollback_copy" not in result
+
+
+def test_a_rollback_copy_is_labelled_in_both_tools(env):
+    listing(env.conn, now(), obs("a", "web"), obs("b", "web.vegapunk-rollback-a1b2"))
+    details = env["container_details"]("web.vegapunk-rollback-a1b2")
+    assert details["rollback_copy"] is True
+    rows = {r["name"]: r for r in env["list_containers"]()["containers"]}
+    assert rows["web.vegapunk-rollback-a1b2"]["rollback_copy"] is True
+    assert "rollback_copy" not in rows["web"] and "rollback_copy" not in env["container_details"](
+        "web"
+    )

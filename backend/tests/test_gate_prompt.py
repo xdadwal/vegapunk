@@ -424,3 +424,11 @@ def test_fix_prompt_covers_host_commands():
         "`secret.key`",
     ]:
         assert phrase in prompt.replace(" \n", " ").replace("\n", " ") or phrase in prompt, phrase
+
+
+def test_the_gate_allows_the_history_tool_with_the_other_reads():
+    from vegapunk.ai.tools import TOOL_NAMES
+
+    gate = make_gate(TOOL_NAMES, 5)
+    assert "container_history" in TOOL_NAMES
+    assert gate(SimpleNamespace(name="container_history")) is None

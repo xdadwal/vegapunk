@@ -569,6 +569,7 @@ class Executor:
             host_mounted=self._settings.host_root is not None,
             repos=self._repos,
             options=opts,
+            secret=config.api_key,
         )
         fix_id = fix["id"]
         acts = build_action_tools(

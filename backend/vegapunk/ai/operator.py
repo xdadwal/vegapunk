@@ -213,6 +213,8 @@ def step_label(name: Any, args: Any, max_lines: int | None = None) -> str:
                 return "Read the status of the containers"
             case "container_details" if target:
                 return f"Read the details of `{target}`"
+            case "container_history" if target:
+                return f"Read the history of `{target}`"
             case "container_metrics" if target:
                 phrase = _RANGE_PHRASE.get(args.get("range", "1h"), "last hour")
                 return f"Read the {phrase} of CPU and memory for `{target}`"
@@ -716,6 +718,7 @@ class Operator:
                             host_mounted=self._settings.host_root is not None,
                             repos=self._repos,
                             options=opts,
+                            secret=config.api_key,
                         ),
                         on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), opts.chat.max_lookups),
                         max_iterations=opts.chat.max_steps,

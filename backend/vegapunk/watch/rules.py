@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from vegapunk.capture.hosts import LOCAL_HOST_ID
+from vegapunk.host.actions import is_rollback_copy
 from vegapunk.options import Options
 from vegapunk.watch.findings import used_markers
 
@@ -101,7 +102,8 @@ def _current_containers(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         (LOCAL_HOST_ID,),
     ).fetchall()
     latest = {r["name"]: r for r in rows}  # later rows overwrite earlier ones
-    return list(latest.values())
+    # A rollback copy Vegapunk kept is stopped on purpose: no rule is about it.
+    return [r for r in latest.values() if not is_rollback_copy(r["name"])]
 
 
 def _restart_loops(conn: sqlite3.Connection, now: int, r: Any) -> list[Signal]:
