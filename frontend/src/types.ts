@@ -376,6 +376,8 @@ export type LimitOption = {
   hint: string
   locked_by_env: boolean
   env: string | null
+  /** The logpose argument this option is passed as, or null when Vegapunk reads it itself. */
+  logpose: string | null
 }
 export type LimitGroup = { key: string; title: string; options: LimitOption[] }
 export type LimitsState = {

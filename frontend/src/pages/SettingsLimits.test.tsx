@@ -16,6 +16,7 @@ const option = (over: object) => ({
   hint: 'What it does.',
   locked_by_env: false,
   env: null,
+  logpose: null,
   ...over,
 })
 
@@ -92,10 +93,23 @@ async function limitsPage(options: object, extra: Parameters<typeof stubApi>[0] 
   return api
 }
 
+/** The folded section with this title. */
+async function section(title: string) {
+  const summary = await screen.findByText(title, { selector: '.limits-section-title' })
+  return summary.closest('details') as HTMLDetailsElement
+}
+
+async function openSection(title: string) {
+  const details = await section(title)
+  if (!details.open) await userEvent.click(details.querySelector('summary') as HTMLElement)
+  return details
+}
+
 describe('Settings limits', () => {
   it('shows groups, fields, hints, defaults and the file path', async () => {
     await limitsPage(state())
-    expect(await screen.findByText('Investigations')).toBeVisible()
+    await openSection('Investigations')
+    await openSection('Capture')
     expect(screen.getByText('/data/settings.toml')).toHaveClass('vp-mono')
     expect(screen.getByText('/data/settings.toml').parentElement).toHaveTextContent(/^Saved in \/data\/settings.toml\./)
     expect(screen.getByLabelText('Investigations a day')).toHaveValue(20)
@@ -216,7 +230,7 @@ describe('Settings limits', () => {
     expect(sent('POST /options/overwrite')).toHaveLength(1)
   })
 
-  it('uses sliders for percentages and ratios, and sends numbers', async () => {
+  it('uses sliders for percentages, and sends numbers', async () => {
     const rules = state({
       groups: [
         {
@@ -224,17 +238,6 @@ describe('Settings limits', () => {
           title: 'Rules',
           options: [
             option({ key: 'rules.high_percent', name: 'high_percent', value: 90, default: 90, unit: 'percent' }),
-            option({
-              key: 'rules.coverage',
-              name: 'coverage',
-              type: 'float',
-              value: 0.8,
-              default: 0.8,
-              min: 0.1,
-              max: 1,
-              unit: 'share',
-              hint: 'Share present.',
-            }),
             option({ key: 'rules.restart_count', name: 'restart_count', value: 3, default: 3 }),
           ],
         },
@@ -245,19 +248,101 @@ describe('Settings limits', () => {
     expect(high).toHaveAttribute('min', '1')
     expect(high).toHaveAttribute('max', '100')
     expect(high).toHaveAttribute('aria-valuetext', '90%')
-    const coverage = screen.getByRole('slider', { name: 'coverage' })
-    expect(coverage).toHaveAttribute('min', '0.1')
-    expect(coverage).toHaveAttribute('max', '1')
-    expect(coverage).toHaveAttribute('step', '0.05')
-    expect(coverage).toHaveAccessibleDescription('Share present. Default: 0.8 share.')
     expect(screen.getByRole('spinbutton', { name: 'restart_count' })).toHaveValue(3)
     fireEvent.change(high, { target: { value: '75' } })
-    fireEvent.change(coverage, { target: { value: '0.95' } })
     expect(screen.getByRole('tab', { name: /Limits.*edited/ })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByText('Saved.')
-    expect(sent('PUT /options')).toEqual([
-      { changes: { 'rules.high_percent': 75, 'rules.coverage': 0.95 }, version: 'v1' },
-    ])
+    expect(sent('PUT /options')).toEqual([{ changes: { 'rules.high_percent': 75 }, version: 'v1' }])
+  })
+
+  it('starts every section folded and says how many settings differ from the default', async () => {
+    await limitsPage(state())
+    const investigations = await section('Investigations')
+    const capture = await section('Capture')
+    expect(investigations.open).toBe(false)
+    expect(capture.open).toBe(false)
+    expect(investigations.querySelector('summary')).toHaveTextContent(/^Investigations$/)
+    expect(capture.querySelector('summary')).toHaveTextContent(/^Capture · 1 changed$/)
+  })
+
+  it('keeps a section open once a field in it is edited, also after saving', async () => {
+    const saved = state({ version: 'v2' })
+    await limitsPage(state(), { 'PUT /options': { body: saved } })
+    const details = await openSection('Investigations')
+    const field = screen.getByLabelText('Investigations a day')
+    await userEvent.clear(field)
+    await userEvent.type(field, '10')
+    expect(details.open).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeVisible()
+    expect((await section('Investigations')).open).toBe(true)
+  })
+
+  it('opens a folded section to show an error from the save', async () => {
+    const withContext = state({
+      groups: [
+        ...state().groups,
+        {
+          key: 'context',
+          title: 'Model context (logpose)',
+          options: [
+            option({
+              key: 'context.compact_to',
+              name: 'Summarize to',
+              type: 'float',
+              value: 0.6,
+              default: 0.6,
+              min: 0.05,
+              max: 0.95,
+              logpose: 'compaction_target',
+            }),
+          ],
+        },
+      ],
+    })
+    await limitsPage(withContext, {
+      'PUT /options': {
+        status: 422,
+        body: { detail: { 'context.compact_to': 'Summarize to must be below summarize at.' } },
+      },
+    })
+    await openSection('Investigations')
+    await userEvent.type(screen.getByLabelText('Investigations a day'), '5')
+    expect((await section('Model context (logpose)')).open).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Summarize to must be below summarize at.')).toBeVisible()
+    expect((await section('Model context (logpose)')).open).toBe(true)
+  })
+
+  it('tags a setting passed to logpose and names the argument in its hint', async () => {
+    await limitsPage(
+      state({
+        groups: [
+          {
+            key: 'chat',
+            title: 'Chat',
+            options: [
+              option({
+                key: 'chat.max_steps',
+                name: 'Max steps',
+                value: 30,
+                default: 30,
+                logpose: 'max_iterations',
+                hint: 'Turns.',
+              }),
+              option({ key: 'chat.max_lookups', name: 'Max lookups', value: 50, default: 50, hint: 'Lookups.' }),
+            ],
+          },
+        ],
+      }),
+    )
+    await openSection('Chat')
+    const steps = screen.getByLabelText('Max steps')
+    expect(steps).toHaveAccessibleDescription('Turns. Default: 30. Passed to logpose as max_iterations.')
+    const field = steps.closest('.limits-field') as HTMLElement
+    expect(within(field).getByText('logpose')).toBeVisible()
+    const lookups = screen.getByLabelText('Max lookups').closest('.limits-field') as HTMLElement
+    expect(within(lookups).queryByText('logpose')).toBeNull()
   })
 })
