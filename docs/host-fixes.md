@@ -9,9 +9,9 @@ A host fix lets the agent change the host itself, not only a container: free spa
 3. The executor reads with the same tools as chat and runs commands through one tool, `host_command`. Each command:
    - runs on its own in `/bin/sh`, starting in `/`, in the host's namespaces (entered with `nsenter` through the host's first process);
    - gets only `PATH` and `HOME` as its environment, so none of Vegapunk's own settings reach it, and has no input;
-   - is stopped, with every process it started, after 60 seconds (`fixes.host_command_timeout` in Settings > Limits);
+   - is stopped, with every process it started, after 60 seconds (fixed);
    - is recorded as a step on the card: the command, its exit code and the end of its output, redacted.
-4. A fix may run at most 15 commands in 10 minutes (Settings > Limits). **Stop** kills the running command and everything it started. The fix is done if at least one command exited 0; otherwise it failed.
+4. A fix may run at most 15 commands in 20 minutes by default (Settings > Limits). **Stop** kills the running command and everything it started. The fix is done if at least one command exited 0; otherwise it failed.
 5. If the finding came from a rule (storage filling up, high load), Vegapunk then watches the rule's signal to verify the fix, as for container fixes. There is no rollback: a host command can't be undone by Vegapunk.
 
 ## What root means here
