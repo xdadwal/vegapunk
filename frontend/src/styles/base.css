@@ -250,10 +250,10 @@ a.vp-btn {
   text-overflow: ellipsis;
 }
 
-/* Settings > Limits: one folding section per group (the app's own; the design system has no
- * disclosure). The arrow points right while folded and down when open, like the chat's
+/* Settings > Limits and Prompts: one folding section per group (FoldSection; the app's own, the
+ * design system has no disclosure). The arrow points right while folded and down when open, like the chat's
  * thinking toggle. */
-.limits-section > summary {
+.fold-section > summary {
   list-style: none;
   display: flex;
   gap: var(--space-2);
@@ -265,32 +265,32 @@ a.vp-btn {
   color: var(--ink);
 }
 
-.limits-section > summary::-webkit-details-marker {
+.fold-section > summary::-webkit-details-marker {
   display: none;
 }
 
-.limits-section-arrow {
+.fold-section-arrow {
   flex: none;
   color: var(--ink-muted);
   transition: transform var(--m-out) var(--ease);
 }
 
-.limits-section[open] .limits-section-arrow {
+.fold-section[open] .fold-section-arrow {
   transform: rotate(90deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .limits-section-arrow {
+  .fold-section-arrow {
     transition: none;
   }
 }
 
-.limits-section-count {
+.fold-section-count {
   font-weight: 400;
   color: var(--ink-muted);
 }
 
-.limits-section-body {
+.fold-section-body {
   margin-top: var(--space-4);
 }
 

@@ -367,7 +367,7 @@ export function AiProviderForm({
       )}
       {embedded && (
         <p className="page-note">
-          What the agent is told about this host is now on the <Link to="/prompts?tab=about_host">Prompts page</Link>.
+          What the agent is told about this host is now on the <Link to="/settings?tab=prompts">Prompts tab</Link>.
         </p>
       )}
       {test && <Alert tone={test.tone} title={test.text} />}

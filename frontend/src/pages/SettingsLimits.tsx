@@ -1,4 +1,4 @@
-import { ChevronRight, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useImperativeHandle, useState } from 'react'
 import type { Ref } from 'react'
 
@@ -7,6 +7,7 @@ import { useAuth } from '../auth/auth-context'
 import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
+import { FoldSection, toggled } from '../components/FoldSection'
 import { Input } from '../components/Input'
 import type { SectionHandle } from '../components/section'
 import { Slider } from '../components/Slider'
@@ -274,32 +275,18 @@ export function LimitsSection({ ref, onDirty }: Props) {
           action={<Button onClick={() => setAttempt((n) => n + 1)}>Reload</Button>}
         />
       )}
-      {state.groups.map((g) => {
-        const differ = g.options.filter((o) => toDraft(o.value) !== toDraft(o.default)).length
-        // A save error opens its section (reveal); after that, a click can fold it.
-        const isOpen = open.has(g.key)
-        return (
-          <details key={g.key} className="vp-card limits-section" open={isOpen}>
-            <summary
-              onClick={(e) => {
-                // The page holds the open state, so a reload of the data cannot fold it.
-                e.preventDefault()
-                setOpen((current) => {
-                  const next = new Set(current)
-                  if (isOpen) next.delete(g.key)
-                  else next.add(g.key)
-                  return next
-                })
-              }}
-            >
-              <Icon icon={ChevronRight} size={16} className="limits-section-arrow" />
-              <span className="limits-section-title">{g.title}</span>
-              {differ > 0 && <span className="limits-section-count"> · {differ} changed</span>}
-            </summary>
-            <div className="profile-form limits-section-body">{g.options.map(field)}</div>
-          </details>
-        )
-      })}
+      {state.groups.map((g) => (
+        <FoldSection
+          key={g.key}
+          title={g.title}
+          changed={g.options.filter((o) => toDraft(o.value) !== toDraft(o.default)).length}
+          // A save error opens its section (reveal); after that, a click can fold it.
+          open={open.has(g.key)}
+          onToggle={() => setOpen((current) => toggled(current, g.key))}
+        >
+          {g.options.map(field)}
+        </FoldSection>
+      ))}
     </div>
   )
 }

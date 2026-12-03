@@ -47,6 +47,7 @@ describe('Settings', () => {
       'GitHub',
       'General',
       'Limits',
+      'Prompts',
     ])
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1) // the other panels are hidden
   })
@@ -55,7 +56,7 @@ describe('Settings', () => {
     settingsPage(CONFIGURED)
     await screen.findByLabelText('Base URL')
     expect(screen.queryByLabelText('Instructions')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Prompts page' })).toHaveAttribute('href', '/prompts?tab=about_host')
+    expect(screen.getByRole('link', { name: 'Prompts tab' })).toHaveAttribute('href', '/settings?tab=prompts')
   })
 
   it('has one Save button, with nothing to save until something changes', async () => {
@@ -77,12 +78,12 @@ describe('Settings', () => {
     await userEvent.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveFocus()
-    await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}')
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{End}')
-    expect(screen.getByRole('tab', { name: 'Limits' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Prompts' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{Home}{ArrowLeft}')
-    expect(screen.getByRole('tab', { name: 'Limits' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Prompts' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('falls back to the first tab for a tab it does not have', async () => {

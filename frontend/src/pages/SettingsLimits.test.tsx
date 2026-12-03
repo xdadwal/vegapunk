@@ -95,7 +95,8 @@ async function limitsPage(options: object, extra: Parameters<typeof stubApi>[0] 
 
 /** The folded section with this title. */
 async function section(title: string) {
-  const summary = await screen.findByText(title, { selector: '.limits-section-title' })
+  const panel = document.getElementById('settings-panel-limits') as HTMLElement
+  const summary = await within(panel).findByText(title, { selector: '.fold-section-title' })
   return summary.closest('details') as HTMLDetailsElement
 }
 
