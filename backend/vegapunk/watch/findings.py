@@ -313,6 +313,18 @@ def review(
     return cur.rowcount > 0
 
 
+def reviewed_since(conn: sqlite3.Connection, since: datetime) -> list[dict]:
+    """Container findings reviewed since `since`, newest first (the host's are left out):
+    subject, key, trigger, when, and the administrator's reason if they gave one."""
+    rows = conn.execute(
+        "SELECT subject, key, trigger, reviewed_at, review_reason FROM findings "
+        "WHERE status = 'reviewed' AND reviewed_at >= ? AND subject != 'host' "
+        "ORDER BY reviewed_at DESC, id DESC",
+        (z(since),),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def resolve(conn: sqlite3.Connection, key: str, now: datetime) -> None:
     with transaction(conn):
         conn.execute(_CLOSE_FIXES.format(where="key = ?"), (FIX_CLOSED_RESOLVED, z(now), key))

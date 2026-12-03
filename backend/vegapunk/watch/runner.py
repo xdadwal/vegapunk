@@ -26,6 +26,7 @@ from vegapunk.ai.prompts_store import load_prompts
 from vegapunk.ai.store import AiConfig
 from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.fixes import permissions
 from vegapunk.fixes import store as fixes
 from vegapunk.fixes.propose import propose_fix
 from vegapunk.fixes.store import FixDraft
@@ -469,6 +470,12 @@ class Runner:
                 open_now = [f for f in open_now if f["agent_state"] == "done"]
             about = None
             sections: dict[str, str] = {}
+            if focus is None:
+                secret = getattr(config, "api_key", None)
+                sections = {
+                    "history": history.daily_summary(conn, now=now, secret=secret),
+                    "approvable": history.approvability(permissions.load_level(conn)),
+                }
             if focus is not None:
                 row = conn.execute(
                     "SELECT id, agent_state FROM findings WHERE key = ? AND status = 'open'",

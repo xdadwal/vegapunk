@@ -2044,3 +2044,83 @@ def test_a_host_investigation_gets_none_of_the_new_sections(world, signals):
     run(real_runner(world, FakeProvider(NOTHING), calls, Clock()).tick())
     system = calls[0]["system"]
     assert "Agent permission level" not in system and "Container history" not in system
+
+
+# ---- the daily check knows what was decided
+def seed_decisions(settings):
+    def seed(c):
+        def finding(key, subject, at):
+            return findings_module.upsert_finding(
+                c, draft(subject=subject, title="SECRET-TITLE"), key=key, trigger="watch", now=at
+            )
+
+        for i in range(12):  # twelve reviewed in the last week: ten are listed
+            at = T0 - timedelta(hours=i + 1)
+            f = finding(f"r{i}:web{i}", f"web{i}", at)
+            review(c, f, at, reason="backup job" if i == 0 else None)
+        old = finding("old:db", "db", T0 - timedelta(days=9))
+        review(c, old, T0 - timedelta(days=8))  # older than a week: left out
+        host = finding("disk:host", "host", T0 - timedelta(hours=1))
+        review(c, host, T0 - timedelta(hours=1), reason="HOST-REASON")
+        done = finding("fix:web", "web", T0 - timedelta(days=3))
+        for status, summary in (("failed", "Restart web"), ("rejected", "Stop web")):
+            x = fixes_store.propose(
+                c,
+                done,
+                FixDraft("container", summary, summary),
+                target_id="a",
+                target_name="web",
+                now=T0 - timedelta(days=2),
+            )
+            if status == "rejected":
+                fixes_store.decide(c, x, "rejected", T0 - timedelta(days=2), reason="not now")
+            else:
+                fixes_store.decide(c, x, "approved", T0 - timedelta(days=2))
+                fixes_store.start(c, x, T0 - timedelta(days=2))
+                fixes_store.add_step(
+                    c,
+                    x,
+                    tool="container_action",
+                    input='{"action":"restart"}',
+                    output="SECRET-OUT",
+                    ok=False,
+                    now=T0 - timedelta(days=2),
+                )
+                fixes_store.finish(c, x, "failed", "SECRET-REPORT", T0 - timedelta(days=2))
+
+    db(settings, seed)
+
+
+def run_daily_check(settings, calls):
+    r = real_runner(settings, FakeProvider(NOTHING), calls, Clock())
+
+    async def go():
+        assert await r.run_check_now()
+        await asyncio.wait([r._check_task])
+
+    run(go())
+
+
+def test_the_daily_check_lists_what_was_reviewed_and_which_fixes_failed(world):
+    seed_decisions(world)
+    calls: list[dict] = []
+    run_daily_check(world, calls)
+    system = calls[0]["system"]
+    assert "web0, r0, 27 Nov 2026" in system and 'reason: "backup job"' in system
+    assert system.count(", r") >= 10 and "web9" in system and "web10" not in system
+    assert "[cut: 2 more]" in system
+    assert "db, old" not in system and "HOST-REASON" not in system
+    assert "web, container restart, failed, 25 Nov 2026" in system
+    assert "web, container stop, rejected" in system and 'reason: "not now"' in system
+    for model_text in ("SECRET-TITLE", "SECRET-OUT", "SECRET-REPORT"):
+        assert model_text not in system
+    assert "Agent permission level: Ask first" in system
+
+
+def test_an_investigation_has_neither_list(world, signals):
+    seed_decisions(world)
+    signals.now = [RESTART]
+    calls: list[dict] = []
+    run(real_runner(world, FakeProvider(NOTHING), calls, Clock()).tick())
+    system = calls[0]["system"]
+    assert "Recent decisions" not in system and "backup job" not in system

@@ -394,3 +394,36 @@ def repeats(conn: sqlite3.Connection, fix: dict) -> dict | None:
             at = earlier["finished_at"] or earlier["decided_at"] or earlier["created_at"]
             return {"fix_id": earlier["id"], "outcome": outcome, "at": at}
     return None
+
+
+def ended_badly_since(conn: sqlite3.Connection, since: datetime) -> list[dict]:
+    """Container and Docker fixes that ended badly since `since`, newest first: failed,
+    stopped, rejected by the administrator, rolled back or not verified. Host fixes are left
+    out. target_name, kind, actions, outcome, at and the administrator's reason."""
+    rows = conn.execute(
+        f"SELECT {_COLUMNS} FROM fixes WHERE kind IN ('container', 'docker') "
+        "AND COALESCE(finished_at, decided_at) >= ? AND (status IN ('failed', 'stopped', "
+        "'rejected', 'done') OR verification = 'not_verified') "
+        "ORDER BY COALESCE(finished_at, decided_at) DESC, id DESC",
+        (z(since),),
+    ).fetchall()
+    out = []
+    for row in rows:
+        fix = _payload(conn, row)
+        outcome = _bad_end(fix)
+        if outcome is None:
+            continue
+        if outcome == "failed" and fix["status"] == "stopped":
+            outcome = "stopped"
+        actions = sorted(_ran(fix["steps"]) or fix_actions(fix))
+        out.append(
+            {
+                "target_name": fix["target_name"],
+                "kind": fix["kind"],
+                "actions": " ".join(actions),
+                "outcome": outcome.replace("_", " "),
+                "at": fix["finished_at"] or fix["decided_at"],
+                "reason": fix["reject_reason"],
+            }
+        )
+    return out
