@@ -1,7 +1,8 @@
 """The executor: carries out one approved fix with an agent, one fix at a time.
 
-The agent has the read tools and one action tool, `container_action`, closed over the fix's
-own container. Each action it takes is stored as a step; reads are not. The run happens in a
+The agent has the read tools and the action tool of its fix's kind: `container_action`,
+closed over the fix's own container, or `docker_cleanup` for a fix to Docker itself. Each
+action it takes is stored as a step; reads are not. The run happens in a
 background task that outlives the request that started it: only `stop` (the administrator)
 or `shutdown` cancels it. Like a check, the agent keeps no session: logpose's database is a
 temporary directory deleted when the run ends.
@@ -11,10 +12,12 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import tempfile
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from contextlib import aclosing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from logpose import (
@@ -26,6 +29,7 @@ from logpose import (
     RunTimeoutError,
     ToolCall,
     ToolResult,
+    TurnEnd,
 )
 
 from vegapunk.ai import store as ai_store
@@ -33,17 +37,28 @@ from vegapunk.ai.gate import make_split_gate
 from vegapunk.ai.operator import RECALL_TOOL, Operator, build_agent, default_make_agent
 from vegapunk.ai.prompt import build_fix_prompt
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts
-from vegapunk.ai.redact import scrub_secret
+from vegapunk.ai.reasoning import REFUSED_TEXT, refused
+from vegapunk.ai.redact import redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
 from vegapunk.db import connect
-from vegapunk.fixes import store
-from vegapunk.fixes.tools import ACTION_TOOL_NAMES, build_action_tools
+from vegapunk.fixes import store, verify
+from vegapunk.fixes.permissions import AUTO_ACTIONS
+from vegapunk.fixes.tools import (
+    ACTION_TIME_LIMIT,
+    ACTION_TOOL_NAMES,
+    build_action_tools,
+    succeeded,
+    tool_names,
+)
+from vegapunk.fixes.verify import expiry_text
 from vegapunk.github.access import RepoAccess
-from vegapunk.host.actions import CLIENT_MARGIN, SUCCESS_SENTENCES, ContainerActions
-from vegapunk.host.docker import DockerHost
+from vegapunk.host.actions import CLIENT_MARGIN, KEPT_GONE, UP_TO_DATE, ContainerActions, Outcome
+from vegapunk.host.docker import DockerError, DockerHost
+from vegapunk.host.shell import HostShell
 from vegapunk.options import Options, OptionStore, capture_interval, current
+from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.findings import get_finding
 
 log = logging.getLogger(__name__)
@@ -60,8 +75,15 @@ TOO_MANY_STEPS = "The fix needed too many steps."
 PROBLEM = "The fix hit a problem."
 NO_REPORT = "The agent ended without a report."
 NO_ACTION = "No action was carried out."
-NOT_SUPPORTED = "Only fixes to a container can be carried out."
+NOT_SUPPORTED = "Only fixes to a container, to Docker or to the host can be carried out."
+HOST_RECHECK = timedelta(minutes=1)  # how often an unavailable host shell is probed again
 OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
+STILL_ACTING = "An action was still in progress and may have completed."
+NOTHING_CHANGED = "Nothing was changed: the container already runs the newest image."
+NO_COMMAND_WORKED = "No command exited successfully."
+
+
+DISCARD_RETRY = timedelta(hours=1)  # after an automatic discard of a kept copy failed
 
 
 class ExecutorBusy(Exception):
@@ -79,11 +101,16 @@ class Executor:
         make_agent: Callable[..., Agent] | None = None,
         repos: RepoAccess | None = None,
         options: OptionStore | None = None,
+        shell: HostShell | None = None,
     ) -> None:
         self._options = options  # the settings file; each fix reads it once, when it starts
         self._settings = settings
         self._docker = docker
         self._actions = actions
+        # Runs a host fix's commands; None (as in most tests) and host fixes can't run.
+        self._shell = shell
+        self._host_reason: str | None = None if shell is not None else "Host fixes can't run here."
+        self._host_checked: datetime | None = None
         self._crypto_key = crypto_key
         self._started_at = started_at
         self._make_agent = make_agent or default_make_agent
@@ -98,6 +125,13 @@ class Executor:
         # still be changing the container when the fix is stopped: its worker thread runs on.
         self._pending: list[tuple[str, str, dict]] = []
         self._acted = 0  # this run's actions that returned a success sentence
+        self._changed = 0  # of those, the ones that changed something (not "up to date")
+        self._pre_recorded = False  # the running update recorded its kept copy before renaming
+        # Held while an action runs on its worker thread, which nothing can stop: a stopped
+        # or timed-out fix's update may still be recreating the container.
+        self._action_lock = threading.Lock()
+        self._recorder: RunRecorder | None = None  # the record of the running fix's agent run
+        self._discard_failed: dict[int, datetime] = {}  # fix id -> last failed automatic discard
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -112,16 +146,57 @@ class Executor:
 
     async def _finish(self, fix_id: int, status: str, report: str) -> bool:
         now = datetime.now(UTC)
-        return await self._db(lambda c: store.finish(c, fix_id, status, report, now))  # type: ignore[arg-type]
+
+        def write(conn) -> bool:
+            ended = store.finish(conn, fix_id, status, report, now)  # type: ignore[arg-type]
+            if ended and status == "done":
+                verify.begin(conn, fix_id, now)  # watched by the runner from here
+            return ended
+
+        return await self._db(write)
+
+    def _still_acting(self, report: str) -> str:
+        """`report`, plus a sentence when an action's thread is still at work (its tool call
+        was answered, by logpose's tool timeout, before the action ended)."""
+        return f"{report} {STILL_ACTING}" if self._action_lock.locked() else report
 
     def _cut_short(self, report: str) -> str:
         """`report`, plus a sentence for each action the fix was stopped in the middle of."""
         notes = [
             f"A `{args.get('action')}` was in progress and may have completed."
+            if name == "container_action"
+            else "A command was running and was stopped, with everything it started."
+            if name == "host_command"
+            else "A clean-up was in progress and may have completed."
             for _, name, args in self._pending
             if name in ACTION_TOOL_NAMES
         ]
+        if not notes:
+            return self._still_acting(report)
         return " ".join([report, *notes])
+
+    async def check_host(self, *, force: bool = False) -> str | None:
+        """Why host commands can't run, or None when they can. Probed (in a thread, never on
+        a page load) at startup, and again at most once a minute while it says no."""
+        if self._shell is None:
+            return self._host_reason
+        now = datetime.now(UTC)
+        due = self._host_checked is None or (
+            self._host_reason is not None and now - self._host_checked >= HOST_RECHECK
+        )
+        if force or due:
+            self._host_checked = now
+            try:
+                self._host_reason = await asyncio.to_thread(self._shell.available)
+            except Exception as exc:
+                log.error("Could not check host commands: %s", type(exc).__name__)
+                self._host_reason = "Vegapunk couldn't check whether it can run host commands."
+        return self._host_reason
+
+    @property
+    def host_reason(self) -> str | None:
+        """The last known reason host commands can't run (None: they can), without probing."""
+        return self._host_reason
 
     async def refresh_own_id(self) -> str | None:
         """The container Vegapunk runs in, read again when it is not known yet (Docker may have
@@ -138,9 +213,91 @@ class Executor:
             )
         return self.own_id
 
+    # ---- copies updates kept
+    async def discard_expired(self, now: datetime, opts: Options) -> int:
+        """Remove the copies updates kept once their time is up: `fixes.rollback_keep` after
+        the fix was verified, or after it ended when it cannot be verified (a daily-check
+        finding). A pending or not verified fix keeps its copy until the administrator rolls
+        back or discards it. Skipped while a fix or another action is at work, and tried
+        again at the next tick. Returns how many were removed."""
+        if self.busy():
+            return 0
+        due = await self._db(lambda c: store.expired_rollbacks(c, now, opts.fixes.rollback_keep))
+        # One that failed is tried again an hour later, not every tick (each try is a step).
+        due = [
+            (fid, kept)
+            for fid, kept in due
+            if now - self._discard_failed.get(fid, now - DISCARD_RETRY) >= DISCARD_RETRY
+        ]
+        if not due:
+            return 0
+        own_id = await self.refresh_own_id()
+        stop_timeout = int(opts.fixes.docker_stop_timeout.total_seconds())
+        keep = opts.fixes.rollback_keep
+
+        def discard(fix_id: int, kept: str) -> bool:
+            try:
+                with self.hold_action():
+                    try:
+                        out = self._actions.discard_rollback(
+                            kept, stop_timeout=stop_timeout, own_id=own_id
+                        )
+                    except DockerError as exc:
+                        out = Outcome(str(exc), ok=False)
+            except ExecutorBusy:
+                return False
+            ok = bool(getattr(out, "ok", False))
+            gone = ok or out == KEPT_GONE
+            conn = connect(self._settings.db_path)
+            try:
+                store.add_step(
+                    conn,
+                    fix_id,
+                    tool="discard_rollback",
+                    input=json.dumps({"container": kept}, separators=(",", ":")),
+                    output=f"{expiry_text(keep)} {out}",
+                    ok=ok,
+                    now=datetime.now(UTC),
+                    running_only=False,
+                )
+                if gone:
+                    store.set_rollback_container(conn, fix_id, None)
+            finally:
+                conn.close()
+            return gone
+
+        removed = 0
+        for fix_id, kept in due:
+            if self.busy():
+                break
+            if await asyncio.to_thread(discard, fix_id, kept):
+                removed += 1
+                self._discard_failed.pop(fix_id, None)
+            elif not self.busy():
+                self._discard_failed[fix_id] = now
+        return removed
+
     # ---- the one running fix
-    def busy(self) -> bool:
+    def running(self) -> bool:
+        """A fix is starting or its run is live."""
         return self._starting or (self._task is not None and not self._task.done())
+
+    def busy(self) -> bool:
+        """A fix is starting or running, or an action (a fix's, even one that has ended, or
+        a rollback) is still at work."""
+        return self.running() or self._action_lock.locked()
+
+    @contextlib.contextmanager
+    def hold_action(self) -> Iterator[None]:
+        """Hold the one action lock for an action outside a fix (a rollback or a discard),
+        so no fix starts or acts meanwhile. Raises ExecutorBusy, without waiting, when an
+        action already holds it."""
+        if not self._action_lock.acquire(blocking=False):
+            raise ExecutorBusy
+        try:
+            yield
+        finally:
+            self._action_lock.release()
 
     async def start(self, fix_id: int, config: AiConfig) -> None:
         """Mark an approved fix running and carry it out in the background. Does nothing
@@ -156,6 +313,8 @@ class Executor:
             self._stopping = False
             self._pending = []
             self._acted = 0
+            self._changed = 0
+            self._pre_recorded = False
             self._task = asyncio.create_task(self._run(fix_id, config))
         finally:
             self._starting = False
@@ -167,7 +326,11 @@ class Executor:
         if self._fix_id != fix_id or task is None or task.done():
             return False
         self._stopping = True
+        if self._shell is not None:
+            self._shell.kill()  # a host command runs on a thread cancelling can't reach
         report = self._cut_short(STOPPED)
+        if self._recorder is not None:
+            self._recorder.set_outcome("stopped", STOPPED)
         task.cancel()
         # Recorded here, not only by the task, so it holds even if the cleanup is slow.
         stopped = await self._finish(fix_id, "stopped", report)
@@ -181,6 +344,8 @@ class Executor:
         task = self._task
         if task is None or task.done():
             return
+        if self._shell is not None:
+            self._shell.kill()
         task.cancel()
         await asyncio.wait([task])
 
@@ -214,23 +379,76 @@ class Executor:
     async def _execute(self, fix_id: int, config: AiConfig) -> tuple[str, str]:
         # The prompts are read once, with the fix: the whole run uses them.
         fix, host, finding, prompts = await self._db(lambda c: self._context(c, fix_id))
-        if fix is None or fix["kind"] != "container" or not fix["target_id"]:
+        if fix is None or not tool_names(fix["kind"]):
             return "failed", NOT_SUPPORTED
-        own_id = await self.refresh_own_id()
-        if own_id is not None and fix["target_id"] == own_id:
-            return "failed", OWN_CONTAINER
+        own_id = None
+        if fix["kind"] == "container":
+            if not fix["target_id"]:
+                return "failed", NOT_SUPPORTED
+            own_id = await self.refresh_own_id()
+            if own_id is not None and fix["target_id"] == own_id:
+                return "failed", OWN_CONTAINER
+        if fix["kind"] == "host":
+            reason = await self.check_host()
+            if reason is not None:
+                return "failed", reason
+        recorder = RunRecorder(
+            self._settings.db_path,
+            "fix",
+            model=config.model,
+            finding_id=fix["finding_id"],
+            fix_id=fix_id,
+            subject=fix["target_name"],
+            fields=getattr(config, "fields", None),
+        )
+        self._recorder = recorder
+        try:
+            async with recorder:
+                status, report = await self._agent_run(
+                    fix_id, config, host, finding, fix, prompts, recorder, own_id
+                )
+                outcome = "timeout" if report.startswith(TIMEOUT) else status
+                recorder.set_outcome(outcome, None if status == "done" else report)
+        finally:
+            self._recorder = None
+        return status, report
+
+    async def _agent_run(
+        self,
+        fix_id: int,
+        config: AiConfig,
+        host,
+        finding: dict,
+        fix: dict,
+        prompts: Prompts,
+        recorder: RunRecorder,
+        own_id: str | None = None,
+    ) -> tuple[str, str]:
         text = ""
         with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
             agent: Agent | None = None
             try:
                 opts = current(self._options)
                 agent = self._agent(
-                    config, host, finding, fix, Path(scratch) / "logpose.db", opts, prompts
+                    config,
+                    host,
+                    finding,
+                    fix,
+                    Path(scratch) / "logpose.db",
+                    opts,
+                    prompts,
+                    own_id,
                 )
                 pending = self._pending
+                own_tools = tool_names(fix["kind"])  # a call to any other is refused, not a step
+                recorder.add("request", prompts.fix_request)
                 stream = agent.stream(prompts.fix_request)
                 async with aclosing(stream) as events:
                     async for event in events:
+                        recorder.observe(event, final_text="answer")
+                        # Saved as the run goes, so the page can show a fix live.
+                        if isinstance(event, (ToolResult, TurnEnd)):
+                            await recorder.flush()
                         if isinstance(event, ToolCall):
                             args = event.input if isinstance(event.input, dict) else {}
                             pending.append((event.id, event.name, args))
@@ -239,7 +457,9 @@ class Executor:
                             # still says the action may have completed.
                             at = _find(pending, event.id)
                             call = pending[at] if at is not None else None
-                            if call is not None and call[1] in ACTION_TOOL_NAMES:
+                            # The tool body records its own result (`_on_result`); here only
+                            # what never reached it: a refusal, an error, logpose's timeout.
+                            if call is not None and call[1] in own_tools and event.is_error:
                                 await self._step(fix_id, call[1], call[2], event)
                             if at is not None:
                                 del pending[at]
@@ -251,9 +471,13 @@ class Executor:
                 return "failed", KEY_REJECTED
             except ProviderError as exc:
                 detail = scrub_secret(exc.message, config.api_key)
+                if refused(exc.status_code, getattr(config, "fields", None) or {}):
+                    now = datetime.now(UTC)
+                    await self._db(lambda c: ai_store.mark_thinking_refused(c, now))
+                    return "failed", REFUSED_TEXT.format(model=config.model, detail=detail)
                 return "failed", f"The AI provider couldn't answer: {detail}"
             except RunTimeoutError:
-                return "failed", TIMEOUT
+                return "failed", self._cut_short(TIMEOUT)
             except MaxIterationsError:
                 return "failed", TOO_MANY_STEPS
             finally:
@@ -265,8 +489,12 @@ class Executor:
         # without calling any tool.
         report = text.strip()
         if self._acted == 0:
-            return "failed", f"{NO_ACTION}\n\n{report}" if report else NO_ACTION
-        return "done", report or NO_REPORT
+            none = NO_COMMAND_WORKED if fix["kind"] == "host" else NO_ACTION
+            return "failed", self._still_acting(f"{none}\n\n{report}" if report else none)
+        report = report or NO_REPORT
+        if self._changed == 0 and fix["kind"] == "container":
+            report = f"{report}\n\n{NOTHING_CHANGED}"
+        return "done", self._still_acting(report)
 
     def _agent(
         self,
@@ -277,6 +505,7 @@ class Executor:
         db_path: Path,
         opts: Options,
         prompts: Prompts,
+        own_id: str | None = None,
     ) -> Agent:
         limits = opts.fixes
         stop_timeout = int(limits.docker_stop_timeout.total_seconds())
@@ -285,6 +514,18 @@ class Executor:
         # stop timeout to the client's read timeout (stop + margin): a slow stop or restart can
         # take 2 x stop + margin, and the tool gets 10 seconds more than that.
         floor = 2 * stop_timeout + CLIENT_MARGIN + TOOL_SLACK
+        # An update (pull and recreate) or a clean-up has its own, longer deadline. logpose has
+        # one tool timeout for every tool, so it is raised for the whole run of a fix that may
+        # need one: the read tools end long before it on their own timeouts. Should logpose
+        # give up on an action anyway (a fix the guess missed, or the run's own time limit),
+        # the action's thread finishes it, records what it kept, and holds the executor busy
+        # until then; a second action meanwhile is refused.
+        if may_take_long(fix):
+            floor = max(floor, ACTION_TIME_LIMIT + TOOL_SLACK)
+        # A host command has its own limit, and is killed with its group when it passes it.
+        command_timeout = int(limits.host_command_timeout.total_seconds())
+        if fix["kind"] == "host":
+            floor = max(floor, command_timeout + TOOL_SLACK)
         tool_timeout = max(limits.tool_time_limit.total_seconds(), floor)
         reads = build_tools(
             self._settings.db_path,
@@ -295,8 +536,21 @@ class Executor:
             repos=self._repos,
             options=opts,
         )
+        fix_id = fix["id"]
         acts = build_action_tools(
-            self._actions, container_id=fix["target_id"], stop_timeout=stop_timeout
+            self._actions,
+            kind=fix["kind"],
+            container_id=fix["target_id"],
+            stop_timeout=stop_timeout,
+            token=str(fix_id),
+            own_id=own_id,
+            lock=self._action_lock,
+            on_outcome=lambda *result: self._on_result(fix_id, *result),
+            before_update=lambda kept, policy: self._before_update(fix_id, kept, policy),
+            allowed=AUTO_ACTIONS if fix.get("approved_by") == "auto-fix" else None,
+            shell=self._shell if fix["kind"] == "host" else None,
+            command_timeout=command_timeout,
+            secret=config.api_key,
         )
         return build_agent(
             self._make_agent,
@@ -305,7 +559,7 @@ class Executor:
             tools=[*reads, *acts],
             on_tool_call=make_split_gate(
                 (*TOOL_NAMES, RECALL_TOOL),
-                ACTION_TOOL_NAMES,
+                tool_names(fix["kind"]),
                 max_reads=limits.max_reads,
                 max_acts=limits.max_actions,
             ),
@@ -317,17 +571,68 @@ class Executor:
             tool_timeout=tool_timeout,
         )
 
+    def _before_update(self, fix_id: int, kept: str, policy: dict | None) -> None:
+        """Record where an update is about to keep the original, before it is renamed: should
+        Vegapunk stop in the middle, the fix still says where the original is."""
+        self._with_db(lambda c: store.set_rollback_container(c, fix_id, kept, None, policy))
+        self._pre_recorded = True
+
+    def _on_result(self, fix_id: int, name: str, args: dict, outcome: str, shown: str) -> None:
+        """Record one result of an action tool, on the action's own thread, before the tool
+        answers: so it is recorded, and counted, even when logpose stopped waiting for the
+        tool or the fix was stopped while the action ran. The one place actions are counted."""
+        ok = bool(getattr(outcome, "ok", True))
+        if name == "host_command" and ok or ok and succeeded(str(outcome)):
+            self._acted += 1
+            if str(outcome) != UP_TO_DATE:
+                self._changed += 1
+        kept = getattr(outcome, "rollback_container", None)
+        pre_recorded, self._pre_recorded = self._pre_recorded, False
+
+        def write(conn) -> None:
+            if kept:
+                store.set_rollback_container(
+                    conn,
+                    fix_id,
+                    kept,
+                    getattr(outcome, "new_container_id", None),
+                    getattr(outcome, "restart_policy", None),
+                )
+            elif pre_recorded:  # the update failed and put the original back
+                store.set_rollback_container(conn, fix_id, None)
+            store.add_step(
+                conn,
+                fix_id,
+                tool=name,
+                # Redacted: a command can carry a secret as well as its output can.
+                input=redact(json.dumps(args, separators=(",", ":"), sort_keys=True, default=str)),
+                output=shown,
+                ok=ok,
+                now=datetime.now(UTC),
+                running_only=False,
+            )
+
+        self._with_db(write)
+
     async def _step(self, fix_id: int, name: str, args: dict, event: ToolResult) -> None:
         content = event.content if isinstance(event.content, str) else json.dumps(event.content)
-        text = json.dumps(args, separators=(",", ":"), sort_keys=True, default=str)
-        if not event.is_error and content in SUCCESS_SENTENCES:
-            self._acted += 1
+        text = redact(json.dumps(args, separators=(",", ":"), sort_keys=True, default=str))
         now = datetime.now(UTC)
         await self._db(
             lambda c: store.add_step(
                 c, fix_id, tool=name, input=text, output=content, ok=not event.is_error, now=now
             )
         )
+
+
+_LONG = re.compile(r"\b(?:updat|upgrad|pull|recreat)", re.IGNORECASE)
+
+
+def may_take_long(fix: dict) -> bool:
+    """Whether a fix may run an action that takes minutes: any Docker clean-up, or a
+    container fix whose prompt mentions updating. A guess that only sets how long logpose
+    waits for a tool; it never decides what the agent may do."""
+    return fix.get("kind") == "docker" or bool(_LONG.search(fix.get("prompt") or ""))
 
 
 def _find(pending: list[tuple[str, str, dict]], id: str) -> int | None:

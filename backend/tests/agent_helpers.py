@@ -40,6 +40,7 @@ class Turn:
     # Waits for this event before sending the delta at index `wait_at` (a test-held gate).
     wait: asyncio.Event | None = None
     wait_at: int = 0
+    usage: Usage | None = None  # what the model reports for this turn (none: zero)
 
     @classmethod
     def text(cls, text: str, chunks: list[str] | None = None) -> "Turn":
@@ -115,7 +116,8 @@ class FakeProvider:
             if turn.wait is not None and index == turn.wait_at:
                 await turn.wait.wait()
             yield delta
-        yield CompletionDone(message=turn.message, stop_reason=turn.stop_reason, usage=Usage())  # type: ignore[arg-type]
+        usage = turn.usage or Usage()
+        yield CompletionDone(message=turn.message, stop_reason=turn.stop_reason, usage=usage)  # type: ignore[arg-type]
 
 
 class FakeDocker:
@@ -151,7 +153,9 @@ def agent_factory(provider: FakeProvider, calls: list[dict] | None = None):
     def make(**kwargs):
         if calls is not None:
             calls.append(dict(kwargs))
-        kwargs = {k: v for k, v in kwargs.items() if k not in ("base_url", "api_key")}
+        # Provider settings (and thinking fields) belong to a real provider, not a fake one.
+        dropped = ("base_url", "api_key", "extra_body")
+        kwargs = {k: v for k, v in kwargs.items() if k not in dropped}
         return Agent(provider, **kwargs)
 
     return make

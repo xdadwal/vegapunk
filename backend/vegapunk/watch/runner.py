@@ -29,10 +29,13 @@ from vegapunk.db import connect
 from vegapunk.fixes import store as fixes
 from vegapunk.fixes.propose import propose_fix
 from vegapunk.fixes.store import FixDraft
+from vegapunk.fixes.verify import Verifier
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval
 from vegapunk.options import current as current_options
+from vegapunk.runs import store as runs
+from vegapunk.runs.recorder import RunRecorder, outcome_for
 from vegapunk.timefmt import z
 from vegapunk.watch import findings, rules
 from vegapunk.watch.findings import EvidenceLine, FindingDraft
@@ -113,6 +116,11 @@ def _provider(conn: sqlite3.Connection, crypto_key: bytes) -> _Provider:
     return _Provider(loaded.config, None, updated)
 
 
+def _model(config: AiConfig) -> str:
+    """The model a run's record names (a stand-in config in tests may have none)."""
+    return str(getattr(config, "model", "") or "")
+
+
 def _subjects(conn: sqlite3.Connection) -> list[str]:
     rows = conn.execute("SELECT DISTINCT name FROM containers WHERE removed_at IS NULL")
     return sorted({r["name"] for r in rows} | {HOST})
@@ -131,8 +139,16 @@ class Runner:
         start: bool = True,
         repos: RepoAccess | None = None,
         options: OptionStore | None = None,
+        maintain: Callable[[datetime, Options], Awaitable[None]] | None = None,
+        on_proposed: Callable[[int], Awaitable[None]] | None = None,
     ) -> None:
+        # Told of each fix a run stores, after it is stored: Auto-fix may approve it.
+        self._on_proposed = on_proposed
         self._repos = repos
+        # Work for the end of each tick that acts on Docker (removing the copies updates
+        # kept, once their time is up): the executor's, which holds the one action lock.
+        self._maintain = maintain
+        self._verifier = Verifier()  # whether fixes held, from the signals each tick sees
         self._options = options  # the settings file; each run reads it once, when it starts
         self._settings = settings
         self._docker = docker
@@ -157,6 +173,7 @@ class Runner:
         self._unsupported_for: str | None = None  # the provider settings' updated_at
         self._skipped: str | None = None
         self._run_options: Options | None = None  # the options of the run in progress
+        self._run_recorder: RunRecorder | None = None  # the record of the run in progress
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -231,6 +248,7 @@ class Runner:
         """Evaluate the rules, resolve what has cleared, and give each firing rule its
         finding, all in one database visit. Returns what was seen and the usable provider."""
         signals = self._evaluate(conn, now, opts)
+        self._verifier.tick(conn, signals, now, opts)
         agent = {
             k: v for k, v in findings.open_agent_states(conn).items() if not k.startswith(SCHEDULED)
         }
@@ -296,6 +314,11 @@ class Runner:
             self._first_tick = now
         opts = current_options(self._options)  # once per tick
         seen, config = await self._db(lambda c: self._see(c, now, first, opts))
+        if self._maintain is not None:
+            try:
+                await self._maintain(now, opts)
+            except Exception as exc:
+                log.error("Clean-up after fixes hit a problem: %s", type(exc).__name__)
         if config is None or self._lock.locked():
             return
         async with self._lock:
@@ -420,9 +443,8 @@ class Runner:
         key, trigger = (focus.key, "watch") if focus else (CHECK_KEY, "scheduled")
         now = self._clock()
         opts = opts if opts is not None else current_options(self._options)
-        review_quiet = opts.investigations.review_quiet
         # For `_investigate`, whose signature is the investigator's; runs hold the lock, so
-        # only one is ever set.
+        # only one is ever set (the options, and the run's record).
         self._run_options = opts
 
         def begin(conn):
@@ -438,22 +460,61 @@ class Runner:
                 # Only findings the agent has diagnosed: a placeholder (the focus's own among
                 # them) has no diagnosis to say "what changed since" about.
                 open_now = [f for f in open_now if f["agent_state"] == "done"]
-            return run_id, open_now, _subjects(conn)
+            about = None
+            if focus is not None:
+                row = conn.execute(
+                    "SELECT id FROM findings WHERE key = ? AND status = 'open'", (focus.key,)
+                ).fetchone()
+                about = row["id"] if row else None
+            return run_id, open_now, _subjects(conn), about
 
-        run_id, open_now, subjects = await self._db(begin)
+        run_id, open_now, subjects, about = await self._db(begin)
+        recorder = RunRecorder(
+            self._settings.db_path,
+            "investigation" if focus else "check",
+            model=_model(config),
+            finding_id=about,
+            subject=focus.subject if focus else None,
+            fields=getattr(config, "fields", None),
+        )
+        self._run_recorder = recorder
+        try:
+            async with recorder:
+                return await self._investigate_and_store(
+                    config, focus, opts, recorder, run_id, open_now, subjects, now, trigger
+                )
+        finally:
+            self._run_recorder = None
+
+    async def _investigate_and_store(
+        self,
+        config: AiConfig,
+        focus: Signal | None,
+        opts: Options,
+        recorder: RunRecorder,
+        run_id: int,
+        open_now: list[dict],
+        subjects: list[str],
+        now: datetime,
+        trigger: str,
+    ) -> bool:
+        review_quiet = opts.investigations.review_quiet
         try:
             drafts = await self._investigator(config, focus, open_now, subjects)
         except InvestigationError as exc:
+            recorder.set_outcome(outcome_for(exc.code), exc.message)
             await self._failed(run_id, focus, exc.code, exc.message)
             return exc.code not in ("key_rejected", "unsupported")
         except Exception as exc:
             # By type only: an exception's text or traceback may hold container log text.
             log.error("A check hit a problem: %s", type(exc).__name__)
+            recorder.set_outcome("failed", PROBLEM)
             await self._failed(run_id, focus, "error", PROBLEM)
             return True
 
         keyed = self._keyed(drafts, focus)
         done = self._clock()
+        proposed: list[int] = []
 
         def finish(conn):
             # A scheduled key stays quiet for a day after its finding was reviewed, as rule
@@ -469,12 +530,20 @@ class Runner:
             outcome = "finding" if items else "discarded" if len(keyed) < len(drafts) else "nothing"
             if items:
                 ids = findings.store_findings(conn, items, trigger=trigger, now=done)
+                for finding_id, (k, _) in zip(ids, items, strict=True):
+                    if focus is not None and k == focus.key and recorder.run_id is not None:
+                        try:
+                            runs.update_run_link(conn, recorder.run_id, finding_id)
+                        except Exception as exc:
+                            log.warning("Could not link a run (%s)", type(exc).__name__)
                 for finding_id, (_, d) in zip(ids, items, strict=True):
                     # One fix per finding from investigations: after it is rejected or ends,
                     # another comes only when the administrator asks ("Propose a fix").
                     if d.fix is not None and fixes.latest_for(conn, finding_id) is None:
                         try:
-                            self._propose(conn, finding_id, d.subject, d.fix, done)
+                            fix_id = self._propose(conn, finding_id, d.subject, d.fix, done)
+                            if fix_id is not None:
+                                proposed.append(fix_id)
                         except Exception as exc:
                             # By type only: the message may hold container text.
                             log.error("A fix could not be stored: %s", type(exc).__name__)
@@ -486,19 +555,38 @@ class Runner:
 
         await self._db(finish)
         self._watch_error = None
+        await self._proposed(proposed)
         return True
+
+    async def _proposed(self, fix_ids: list[int]) -> None:
+        """Hand each stored fix to `on_proposed`; a failure there never fails the run."""
+        if self._on_proposed is None:
+            return
+        for fix_id in fix_ids:
+            try:
+                await self._on_proposed(fix_id)
+            except Exception as exc:
+                log.error("A proposed fix could not be passed on: %s", type(exc).__name__)
 
     @staticmethod
     def _propose(
         conn: sqlite3.Connection, finding_id: int, subject: str, fix: FixDraft, now: datetime
-    ) -> None:
-        """Store a fix for a finding about `subject`; a container fix needs the live container."""
+    ) -> int | None:
+        """Store a fix for a finding about `subject`; a container (or repository) fix needs
+        the live container. A Docker fix is about Docker itself, whatever the subject."""
         target_id = None
-        if fix.kind != "host":
+        target_name = subject
+        if fix.kind == "docker":
+            target_name = fixes.DOCKER_TARGET
+        elif fix.kind == "host":
+            target_name = fixes.HOST_TARGET
+        else:
             target_id = fixes.current_container_id(conn, subject)
             if target_id is None:
-                return  # no container to act on
-        fixes.propose(conn, finding_id, fix, target_id=target_id, target_name=subject, now=now)
+                return None  # no container to act on
+        return fixes.propose(
+            conn, finding_id, fix, target_id=target_id, target_name=target_name, now=now
+        )
 
     @staticmethod
     def _review_quiet(conn: sqlite3.Connection, key: str, now: datetime, quiet: timedelta) -> bool:
@@ -527,6 +615,8 @@ class Runner:
                 findings.set_check_error(conn, message)
             if code == "key_rejected":
                 store.mark_key_rejected(conn, now)
+            if code == "thinking_refused":
+                store.mark_thinking_refused(conn, now)
             if focus is not None:
                 if code in ("key_rejected", "unsupported"):
                     findings.set_placeholder(conn, focus.key, "off", AGENT_OFF, now)
@@ -567,7 +657,11 @@ class Runner:
     ) -> list[FindingDraft]:
         factory = await self._factory(config, self._run_options)
         return await investigate(
-            factory, focus=focus, open_findings=open_findings, subjects=subjects
+            factory,
+            focus=focus,
+            open_findings=open_findings,
+            subjects=subjects,
+            recorder=self._run_recorder,
         )
 
     # ---- for the API
@@ -631,11 +725,30 @@ class Runner:
         finding = await self._db(wanted)
         if finding is None:
             return  # it closed, or got a fix, since it was asked for
-        draft = await propose_fix(await self._factory(config, None), finding)
+        recorder = RunRecorder(
+            self._settings.db_path,
+            "proposal",
+            model=_model(config),
+            finding_id=finding_id,
+            subject=str(finding.get("subject") or "") or None,
+            fields=getattr(config, "fields", None),
+        )
+        async with recorder:
+            try:
+                draft = await propose_fix(
+                    await self._factory(config, None), finding, recorder=recorder
+                )
+            except InvestigationError as exc:
+                recorder.set_outcome(outcome_for(exc.code), exc.message)
+                raise
         if draft is None:
             return
         done = self._clock()
-        await self._db(lambda c: self._propose(c, finding_id, finding["subject"], draft, done))
+        fix_id = await self._db(
+            lambda c: self._propose(c, finding_id, finding["subject"], draft, done)
+        )
+        if fix_id is not None:
+            await self._proposed([fix_id])
 
     async def _provider_failed(self, code: str) -> None:
         """A rejected key or a provider without structured answers stops checks too."""
@@ -644,8 +757,13 @@ class Runner:
         def write(conn):
             if code == "key_rejected":
                 store.mark_key_rejected(conn, now)
+            if code == "thinking_refused":
+                store.mark_thinking_refused(conn, now)
             return _provider(conn, self._crypto_key).updated_at
 
+        if code == "thinking_refused":
+            await self._db(write)
+            return
         if code not in ("key_rejected", "unsupported"):
             return
         updated_at = await self._db(write)

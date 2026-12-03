@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { CONFIGURED, findingItem, findingList } from '../test-fixtures'
+import { CONFIGURED, agentRun, findingItem, findingList } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 import type { FindingList } from '../types'
 
@@ -19,7 +19,8 @@ function show(list: FindingList, extra: Parameters<typeof stubApi>[0] = {}) {
   })
 }
 
-const titles = () => screen.queryAllByRole('row').map((r) => within(r).getByRole('link').textContent)
+const titles = () => screen.queryAllByRole('rowheader').map((c) => c.textContent)
+const rowOf = (title: string) => screen.getByRole('rowheader', { name: title }).closest('tr') as HTMLElement
 
 describe('Findings', () => {
   it.each([
@@ -44,9 +45,9 @@ describe('Findings', () => {
     show(findingList([OPEN]))
     renderApp('/findings')
     const link = await screen.findByRole('link', { name: 'web keeps restarting' })
-    expect(link).toHaveClass('vp-card-link')
+    expect(link).toHaveClass('vp-row-link')
     expect(link).toHaveAttribute('href', '/findings/a')
-    expect(screen.getByRole('row')).toHaveClass('vp-service-linked')
+    expect(rowOf('web keeps restarting')).toHaveClass('vp-tr-link')
   })
 
   it('links a finding to its agent conversation, apart from the row link', async () => {
@@ -58,13 +59,14 @@ describe('Findings', () => {
       },
     })
     renderApp('/findings', { probe: true })
-    const rows = await screen.findAllByRole('row')
-    const chat = within(rows[0]).getByRole('link', { name: 'Agent conversation' })
+    await screen.findByRole('table', { name: 'Findings' })
+    const chat = within(rowOf('web keeps restarting')).getByRole('link', { name: 'Agent conversation' })
     expect(chat).toHaveAttribute('href', `/agent?c=${cid}`)
-    expect(chat).toHaveClass('finding-row-chat')
-    expect(chat.closest('.vp-service-meta')).not.toBeNull()
-    expect(chat.closest('.vp-card-link')).toBeNull()
-    expect(within(rows[1]).queryByRole('link', { name: 'Agent conversation' })).not.toBeInTheDocument()
+    expect(chat.closest('td')).not.toBeNull()
+    expect(chat.closest('.vp-row-link')).toBeNull()
+    expect(
+      within(rowOf('Disk was filling')).queryByRole('link', { name: 'Agent conversation' }),
+    ).not.toBeInTheDocument()
     const user = userEvent.setup()
     for (let i = 0; i < 50 && document.activeElement !== chat; i++) await user.tab()
     expect(chat).toHaveFocus()
@@ -75,12 +77,20 @@ describe('Findings', () => {
   it('names each status and shows the subject and time found', async () => {
     show(findingList([OPEN, RESOLVED, REVIEWED]))
     renderApp('/findings')
-    const rows = await screen.findAllByRole('row')
-    expect(within(rows[0]).getByText('Needs you')).toBeVisible()
-    expect(within(rows[1]).getByText('Resolved')).toBeVisible()
-    expect(within(rows[2]).getByText('Reviewed')).toBeVisible()
-    expect(within(rows[1]).getByText('host')).toHaveClass('vp-mono')
-    expect(within(rows[0]).getByText('Found 3:00 PM UTC')).toBeVisible()
+    await screen.findByRole('table', { name: 'Findings' })
+    expect(within(rowOf('web keeps restarting')).getByText('Needs you')).toBeVisible()
+    expect(within(rowOf('Disk was filling')).getByText('Resolved')).toBeVisible()
+    expect(within(rowOf('db was killed')).getByText('Reviewed')).toBeVisible()
+    expect(within(rowOf('Disk was filling')).getByRole('cell', { name: 'host' })).toHaveClass('vp-mono')
+    expect(within(rowOf('web keeps restarting')).getByRole('cell', { name: '3:00 PM UTC' })).toBeVisible()
+  })
+
+  it('sorts by status, open first', async () => {
+    show(findingList([RESOLVED, REVIEWED, OPEN]))
+    renderApp('/findings')
+    await screen.findByRole('table', { name: 'Findings' })
+    await userEvent.click(screen.getByRole('button', { name: 'Status' }))
+    expect(titles()).toEqual(['web keeps restarting', 'Disk was filling', 'db was killed'])
   })
 
   it('keeps the order the server sends', async () => {
@@ -102,8 +112,9 @@ describe('Findings', () => {
     expect(titles()).toEqual(['db was killed'])
     await user.type(screen.getByLabelText('Search findings'), 'zzz')
     expect(screen.getByText('No findings match')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Reset search and filters' }))
+    const resets = screen.getAllByRole('button', { name: 'Reset search and filters' })
+    expect(resets).toHaveLength(2) // the FilterBar's, and the no-match state's own
+    await user.click(resets[1])
     expect(titles()).toHaveLength(3)
     expect(screen.getByLabelText('Status')).toHaveValue('any')
   })
@@ -160,7 +171,7 @@ describe('Findings', () => {
   })
 
   it('names the last scheduled check in the header', async () => {
-    show(findingList([OPEN], { last_run_at: '2026-11-27T02:00:00Z' }))
+    show(findingList([OPEN], { last_run_at: '2026-11-26T02:00:00Z' }))
     renderApp('/findings')
     expect(
       await screen.findByText(
@@ -272,7 +283,42 @@ describe('Findings', () => {
   it('shows a malformed timestamp as it came instead of crashing', async () => {
     show(findingList([findingItem({ first_seen_at: 'not a date' })], { last_run_at: 'also bad' }))
     renderApp('/findings')
-    expect(await screen.findByText('Found not a date')).toBeVisible()
+    expect(await screen.findByRole('cell', { name: 'not a date' })).toBeVisible()
     expect(screen.getByText(/last scheduled check also bad/)).toBeVisible()
+  })
+
+  it('lists the last daily checks with what each reported and used, and opens one', async () => {
+    show(findingList([OPEN]), {
+      'GET /agent-runs?kind=check&limit=30': {
+        body: {
+          runs: [
+            agentRun({ id: 9, kind: 'check', findings_raised: 1, cost: 0.5 }),
+            agentRun({ id: 8, kind: 'check', findings_raised: null }),
+          ],
+        },
+      },
+      'GET /agent-runs/9': {
+        body: {
+          ...agentRun({ id: 9, kind: 'check' }),
+          events: [{ position: 0, at: '2026-11-26T15:01:03Z', kind: 'answer', name: null, text: 'All quiet' }],
+        },
+      },
+    })
+    renderApp('/findings')
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Daily checks' })
+    const list = await within(heading.closest('section') as HTMLElement).findByRole('list', { name: 'daily checks' })
+    const [first, second] = within(list).getAllByRole('listitem')
+    expect(first).toHaveTextContent('Findings reported 1')
+    expect(first).toHaveTextContent('12,345 in · 678 out')
+    expect(first).toHaveTextContent('$0.5000')
+    expect(second).toHaveTextContent('Findings reported —')
+    await userEvent.click(within(first).getByRole('button'))
+    expect(await screen.findByText('All quiet')).toBeVisible()
+  })
+
+  it('shows daily checks even before there is a finding', async () => {
+    show(findingList([]))
+    renderApp('/findings')
+    expect(await screen.findByText('No daily checks recorded yet.')).toBeVisible()
   })
 })

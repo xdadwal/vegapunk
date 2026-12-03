@@ -1,15 +1,16 @@
-import { Bot } from 'lucide-react'
+import { Bot, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
-import { EvidenceLog } from '../components/EvidenceLog'
 import { Icon } from '../components/Icon'
 import { FixPanel } from '../components/FixPanel'
+import { LogView } from '../components/LogView'
 import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
 import { AgentStateNote } from '../components/AgentStateNote'
@@ -86,7 +87,12 @@ export default function FindingDetail() {
         <EmptyState
           kind="error"
           title="Couldn't load this finding"
-          action={<Button onClick={() => void reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(error.detail, 'The finding and its fix are not affected.')}
         </EmptyState>
@@ -130,9 +136,18 @@ export default function FindingDetail() {
         </section>
         <section className="page-section" aria-labelledby="evidence-h">
           <h2 id="evidence-h">Evidence</h2>
-          <EvidenceLog
-            lines={data.evidence}
-            title={hasLog ? `docker logs ${data.subject} · times in ${zoneLabel()}` : undefined}
+          <LogView
+            lines={data.evidence.map((line) => ({
+              time: line.at ?? undefined,
+              text: line.source === 'metric' ? `Measured: ${line.text}` : line.text,
+            }))}
+            title={
+              hasLog
+                ? `docker logs ${data.subject} · times in ${zoneLabel()}`
+                : `Measured by Vegapunk · times in ${zoneLabel()}`
+            }
+            follow={false}
+            emptyText="No evidence lines were kept."
           />
         </section>
         <section className="page-section" aria-labelledby="fix-h">
@@ -147,6 +162,15 @@ export default function FindingDetail() {
             onChange={() => void reload()}
             proposing={proposing}
             onProposed={() => setProposing(true)}
+          />
+        </section>
+        <section className="page-section" aria-labelledby="runs-h">
+          <h2 id="runs-h">Agent runs</h2>
+          <AgentRunList
+            query={`finding_id=${encodeURIComponent(data.id)}`}
+            label="agent runs"
+            emptyTitle="No agent runs recorded for this finding yet."
+            refreshKey={`${fix?.id ?? ''}:${fix?.status ?? ''}`}
           />
         </section>
       </article>

@@ -1,8 +1,10 @@
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
@@ -67,6 +69,9 @@ export default function Prompts() {
         title="Prompts"
         description="What the agent is told for each job. Every field starts with Vegapunk's default; your changes are kept in the database."
       />
+      <p className="vp-hint">
+        To measure a prompt change, run the evals: see <span className="vp-mono">docs/evals.md</span>.
+      </p>
       {loading ? (
         <Skeleton variant="block" height={240} label="Loading the prompts" />
       ) : data ? (
@@ -82,6 +87,7 @@ export default function Prompts() {
                 setAttempt((n) => n + 1)
               }}
             >
+              <Icon icon={RefreshCw} />
               Try again
             </Button>
           }

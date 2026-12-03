@@ -648,12 +648,22 @@ def test_a_container_or_repository_fix_for_the_host_is_dropped(world, kind):
     assert draft.title
 
 
-def test_a_host_fix_for_the_host_is_kept(world):
+@pytest.mark.parametrize("kind", ["host", "docker"])
+def test_a_host_or_docker_fix_for_the_host_is_kept(world, kind):
     focus = Signal("disk:host", "disk", "host", "Storage at 93%.")
-    plan = {"kind": "host", "summary": "Prune images.", "prompt": "Run docker image prune."}
+    plan = {"kind": kind, "summary": "Prune images.", "prompt": "Remove dangling images."}
     fake = FakeOpenAI(script=[*answer(finding(subject="host", fix_plan=plan))])
     (draft,) = check(world, fake, focus=focus)
-    assert draft.fix.kind == "host"
+    assert draft.fix.kind == kind
+
+
+def test_a_docker_fix_for_a_container_is_kept(world):
+    plan = {"kind": "docker", "summary": "Clean up.", "prompt": "Remove the build cache."}
+    fake = FakeOpenAI(
+        script=[logs_call("web"), *answer(finding(lines=["database is locked"], fix_plan=plan))]
+    )
+    (draft,) = check(world, fake)
+    assert draft.fix.kind == "docker"
 
 
 @pytest.mark.parametrize("field", ["prompt", "summary"])

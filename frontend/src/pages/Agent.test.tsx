@@ -4,7 +4,7 @@ import { MemoryRouter, useNavigate } from 'react-router'
 
 import App from '../App'
 
-import { CONFIGURED, aiSettings, detailPayload, findingDetail, hostPayload } from '../test-fixtures'
+import { CONFIGURED, agentRun, aiSettings, detailPayload, findingDetail, hostPayload } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 import { LocationProbe } from '../test-probe'
 import type { AiSettings, ChatEvent } from '../types'
@@ -13,7 +13,12 @@ const CID = 'c'.repeat(32)
 const line = (event: ChatEvent) => JSON.stringify(event) + '\n'
 const enc = new TextEncoder()
 // Stop ignores clicks right after Send (a double-click must not stop the answer)
-const later = () => new Promise((resolve) => setTimeout(resolve, 550))
+// Past the half second in which Stop is held back. The test clock (test-setup.ts) follows real
+// time only roughly under load, so it is moved on as well.
+const later = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 550))
+  vi.setSystemTime(Date.now() + 550)
+}
 
 const ANSWER: ChatEvent[] = [
   { type: 'conversation', id: CID, title: 'Is anything wrong?', finding_id: null },
@@ -59,17 +64,37 @@ function chatCall(fetchMock: ReturnType<typeof stubApi>['fetchMock']) {
 }
 
 describe('Agent page', () => {
+  it('names the agent permission level in the header', async () => {
+    agentPage({ extra: { 'GET /settings/agent': { body: { permission_level: 'ask_first' } } } })
+    expect(
+      await screen.findByText(
+        "Reads this host's containers, logs and metrics and answers questions · fixes only within the agent permission level, Ask first · the agent gives times in UTC",
+      ),
+    ).toBeVisible()
+  })
+
+  it('offers starter questions while the conversation is empty, and sends the one picked', async () => {
+    const { fetchMock } = agentPage()
+    const starters = await screen.findByRole('group', { name: 'Questions to start with' })
+    expect(
+      within(starters)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Is anything wrong right now?', 'Which containers restarted today?', 'Anything new in the last hour?'])
+    await userEvent.click(within(starters).getByRole('button', { name: 'Which containers restarted today?' }))
+    await vi.waitFor(() => expect(chatCall(fetchMock)).toBeDefined())
+    expect(JSON.parse(chatCall(fetchMock)![1].body as string)).toMatchObject({
+      message: 'Which containers restarted today?',
+    })
+    expect(screen.queryByRole('group', { name: 'Questions to start with' })).not.toBeInTheDocument()
+  })
+
   it('shows the header, the read-only note and the empty thread prompt', async () => {
     agentPage()
     expect(await screen.findByRole('heading', { level: 1, name: 'Agent' })).toBeVisible()
-    expect(
-      screen.getByText("Reads this host's containers, logs and metrics and answers questions · times in UTC"),
-    ).toBeVisible()
     expect(await screen.findByText("The agent only reads. It can't start, stop or change anything.")).toBeVisible()
     expect(await screen.findByText('Ask about this host')).toBeVisible()
-    expect(
-      screen.getByText('For example: “Is anything wrong right now?” or “Why is a container restarting?”'),
-    ).toBeVisible()
+    expect(screen.getByText('Its containers, their logs and metrics, and what the agent has found.')).toBeVisible()
     expect(await composer()).toHaveAccessibleDescription('Enter sends. Shift+Enter adds a line.')
     expect(screen.getByRole('link', { name: 'History' })).toHaveAttribute('href', '/agent/history')
     expect(screen.getByRole('link', { name: 'History' })).toHaveClass('vp-btn-quiet') // the design's secondary header link
@@ -231,7 +256,7 @@ describe('Agent page: key rejected', () => {
   it('shows the banner and disables the composer after the error event', async () => {
     let rejected = false
     agentPage({
-      settings: () => (rejected ? { ...CONFIGURED, key_rejected_at: '2026-01-01T15:12:00Z' } : CONFIGURED),
+      settings: () => (rejected ? { ...CONFIGURED, key_rejected_at: '2026-11-26T15:12:00Z' } : CONFIGURED),
       chat: () => {
         rejected = true // the provider rejects the key as the answer is asked for
         return {
@@ -254,7 +279,7 @@ describe('Agent page: key rejected', () => {
   })
 
   it('shows the banner on arrival when settings say so', async () => {
-    agentPage({ settings: { ...CONFIGURED, key_rejected_at: '2026-01-01T15:12:00Z' } })
+    agentPage({ settings: { ...CONFIGURED, key_rejected_at: '2026-11-26T15:12:00Z' } })
     expect(await screen.findByText('Your AI provider rejected the API key')).toBeVisible()
     expect(await composer()).toBeDisabled()
   })
@@ -300,6 +325,51 @@ describe('Agent page: conversations', () => {
       },
     ],
   }
+
+  it("shows the conversation's token total under the thread, from its finished chat runs", async () => {
+    agentPage(
+      {
+        conversation: { body: STORED },
+        extra: {
+          [`GET /agent-runs?kind=chat&conversation_id=${CID}&limit=100`]: {
+            body: {
+              runs: [
+                agentRun({
+                  id: 3,
+                  kind: 'chat',
+                  input_tokens: 100,
+                  output_tokens: 5,
+                  finished_at: null,
+                  outcome: null,
+                }),
+                agentRun({ id: 2, kind: 'chat', input_tokens: 1200, output_tokens: 80, cost: 0.01 }),
+                agentRun({ id: 1, kind: 'chat', input_tokens: 300, output_tokens: 20, cost: 0.002 }),
+              ],
+            },
+          },
+        },
+      },
+      `/agent?c=${CID}`,
+    )
+    expect(
+      await screen.findByText('This conversation (recent answers): 2 answers · 1,500 in · 100 out tokens · $0.0120'),
+    ).toBeVisible()
+  })
+
+  it('leaves the cost out of the total when prices are not set', async () => {
+    agentPage(
+      {
+        conversation: { body: STORED },
+        extra: {
+          [`GET /agent-runs?kind=chat&conversation_id=${CID}&limit=100`]: {
+            body: { runs: [agentRun({ kind: 'chat', input_tokens: 10, output_tokens: 2 })] },
+          },
+        },
+      },
+      `/agent?c=${CID}`,
+    )
+    expect(await screen.findByText('This conversation (recent answers): 1 answer · 10 in · 2 out tokens')).toBeVisible()
+  })
 
   it('loads and shows a stored conversation from ?c=, and continues it', async () => {
     const { sent } = agentPage({ conversation: { body: STORED } }, `/agent?c=${CID}`)
@@ -594,6 +664,17 @@ describe('Agent page: about a container', () => {
     await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
     await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent$/))
     expect(sent('POST /agent/chat')).toHaveLength(0)
+  })
+
+  it('offers no general starter questions, while the container is looked up or after', async () => {
+    let answer: (reply: typeof WEB) => void = () => {}
+    const slow = new Promise<typeof WEB>((resolve) => (answer = resolve))
+    agentPage({ extra: { 'GET /containers/web': () => slow } }, '/agent?container=web')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Agent' })).toBeVisible()
+    expect(screen.queryByRole('group', { name: 'Questions to start with' })).not.toBeInTheDocument()
+    answer(WEB)
+    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
+    expect(screen.queryByRole('group', { name: 'Questions to start with' })).not.toBeInTheDocument()
   })
 
   it('shows which container the conversation is about, with a link to it', async () => {

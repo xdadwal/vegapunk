@@ -66,7 +66,13 @@ A finding about the host has no container log lines to cite as evidence, so the 
 
 On Docker Desktop the storage figure can read high (see known issue 1), which can raise a filling-storage finding that is not real.
 
+### 11. Host fixes have not run a real command yet
+
+Host fixes (2026-12-03) are tested with a fake shell and, for the shell itself, with `/bin/sh` on the build machine. In the review instance on Docker Desktop, only the check that Vegapunk can enter the host has run (`true`). No real host fix has run on Docker Desktop or on a Linux host.
+
 ## Deliberate limits (decided, not bugs)
+
+- **Host fixes run as root with nothing but the prompt to guide them** (the owner's decision, 2026-12-03). Vegapunk is root on the host all the time; the admin account is root on the host; one approval covers every command the executor chooses; a command can read Vegapunk's own key, stop Vegapunk, or start a process that outlives the fix. See `docs/host-fixes.md`.
 
 - **Sign-in pause is server-wide.** Anyone who can reach Vegapunk can pause sign-in for 15 minutes with five wrong tries. Follows the design; acceptable behind a firewall.
 - **A recreated container starts a fresh history** (same name, new Docker id). Plan decision D5.
@@ -75,6 +81,7 @@ On Docker Desktop the storage figure can read high (see known issue 1), which ca
 - **Container CPU is a share of the whole host**, so it reads about a tenth of `docker stats` on a 10-core machine. Plan decision D1.
 - **The list of repositories a GitHub token was given** is worked out, because GitHub has no call for it: a public repository is listed only if the token can list its collaborators. A repository you selected for the token but cannot push to (read-only access in an organisation) fails that test and is left out; add it with "Other…". A classic token lists everything its owner can see.
 - **Times follow the Time zone setting** (Settings; by default the host's own zone, read from its `/etc/timezone` or `/etc/localtime` through the host mounts, else UTC). Under Docker Desktop the host is Docker's VM, whose zone is UTC, so choose yours. Times are stored and sent in UTC. **The agent's answers and findings' text still give times in UTC**, and say so. The daily check's time is stored in UTC, on the hour or the half hour, and the list in Settings shows it in the chosen zone; in a zone offset by 45 minutes the choices fall on the quarter hours.
+- **Thinking and effort are measured, not known.** Providers don't say what a model supports and usually ignore a field they don't know, so Test connection tries each known field and keeps one only if the model's reasoning clearly changes. One sample per field: a model can occasionally measure differently on another day (Re-check runs it again). A provider that hides its reasoning and reports no reasoning tokens is judged from its output tokens. A provider that changes a model behind the same name can make a measurement stale; if it then refuses the field, the AI provider tab says so. The check takes about 3 minutes on a local model (measured: Gemma 4 through Docker Model Runner found the on/off switch and no effort control, 2026-12-02); Z.ai's GLM 5.3 Flash measured with the on/off switch (`thinking`; Off still leaves a token-sized thought) and effort levels.
 - **Dark theme only.**
 - **A stopped or failed answer leaves its question in History without an answer.** The next message sends two questions in a row, which providers accept.
 - **No per-message times in the chat.** logpose messages carry no timestamps; History shows when each conversation last changed.

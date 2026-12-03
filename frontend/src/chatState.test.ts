@@ -122,3 +122,40 @@ describe('fromStored', () => {
     ])
   })
 })
+
+describe('thinking', () => {
+  const asking: Msg[] = [
+    { role: 'user', text: 'why?', steps: [] },
+    { role: 'assistant', text: '', steps: [], status: 'thinking' },
+  ]
+
+  it('collects the reasoning and times it until the answer begins', () => {
+    let m = applyEvent(asking, { type: 'thinking', text: 'Exit code 1, ' }, 1_000)
+    m = applyEvent(m, { type: 'thinking', text: 'so a crash.' }, 5_000)
+    expect(m[1]).toMatchObject({ thinking: 'Exit code 1, so a crash.', thinkingSince: 1_000 })
+    m = applyEvent(m, { type: 'text', text: 'It crashed.' }, 43_000)
+    expect(m[1].thinkingSince).toBeUndefined()
+    expect(m[1]).toMatchObject({ thoughtSeconds: 42, text: 'It crashed.', status: 'streaming' })
+  })
+
+  it('times reasoning that ends with the stream', () => {
+    let m = applyEvent(asking, { type: 'thinking', text: 'hm' }, 0)
+    m = applyEvent(m, { type: 'error', code: 'stopped', message: 'Stopped.' }, 200)
+    expect(m[1]).toMatchObject({ thoughtSeconds: 1, stopped: true })
+    let d = applyEvent(asking, { type: 'thinking', text: 'hm' }, 0)
+    d = applyEvent(d, { type: 'done', usage: { input_tokens: 1, output_tokens: 1 } }, 3_000)
+    expect(d[1].thoughtSeconds).toBe(3)
+    let e = applyEvent(asking, { type: 'thinking', text: 'hm' }, 0)
+    e = applyEvent(e, { type: 'error', code: 'provider_error', message: 'No.' }, 2_000)
+    expect(e[1]).toMatchObject({ thoughtSeconds: 2, error: 'No.' })
+  })
+
+  it('keeps stored thinking, without a duration', () => {
+    const m = fromStored([
+      { role: 'user', text: 'q', steps: [] },
+      { role: 'assistant', text: 'a', steps: [], thinking: 'because' },
+    ])
+    expect(m[0]).not.toHaveProperty('thinking')
+    expect(m[1]).toEqual({ role: 'assistant', text: 'a', steps: [], thinking: 'because' })
+  })
+})

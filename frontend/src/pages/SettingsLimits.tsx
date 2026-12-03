@@ -1,8 +1,10 @@
+import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useImperativeHandle, useState } from 'react'
 import type { Ref } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
@@ -154,6 +156,7 @@ export function LimitsSection({ ref, onDirty }: Props) {
           title="Couldn't load the limits"
           action={
             <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+              <Icon icon={RefreshCw} />
               Try again
             </Button>
           }

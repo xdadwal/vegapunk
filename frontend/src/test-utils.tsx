@@ -15,6 +15,8 @@ type Reply = {
 }
 type Handler = Reply | ((request: { body: unknown }) => Reply | Promise<Reply>)
 
+const IDLE_CHECK = { state: 'idle', model: '', request: 0, max_requests: 5, error: null, capabilities: null }
+
 export const ADMIN = {
   username: 'admin',
   display_name: 'admin',
@@ -27,16 +29,24 @@ export function stubApi(routes: Record<string, Handler>) {
   routes = {
     'GET /findings?status=open': { body: findingList() },
     'GET /settings/checks': { body: { enabled: true, hour: 2, watch_enabled: true } },
+    'GET /settings/agent': { body: { permission_level: 'ask_first' } },
     'GET /github': { body: { token_saved: false, token_hint: null, repos: [] } },
     'GET /options': { body: { path: '/data/settings.toml', version: 'v1', error: null, warnings: [], groups: [] } },
     'GET /prompts': { body: { items: [] } },
     // The frame asks which time zone to show times in before it renders a page.
     'GET /settings/display': { body: { timezone: null, host_timezone: null, effective: 'UTC' } },
+    // Agent run lists on the Findings and Finding detail pages.
+    'GET /agent-runs?kind=check&limit=30': { body: { runs: [] } },
+    'GET /agent-runs?finding_id=f1': { body: { runs: [] } },
+    // The AI provider form looks up what the model supports (any query), and checks it after a test.
+    'GET /settings/ai/thinking': { body: IDLE_CHECK },
+    'POST /settings/ai/thinking': { body: IDLE_CHECK },
     ...routes,
   }
   const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${input.replace(/^\/api/, '')}`
-    const handler = routes[key]
+    // A route without its query answers any query, unless the exact one is stubbed.
+    const handler = routes[key] ?? (key.includes('?') ? routes[key.split('?')[0]] : undefined)
     if (!handler) throw new Error(`Unmocked request: ${key}`)
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined
     const reply = await (typeof handler === 'function' ? handler({ body }) : handler)

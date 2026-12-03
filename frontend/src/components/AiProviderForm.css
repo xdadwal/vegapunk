@@ -24,3 +24,21 @@
 .ai-model > .vp-field {
   flex: 1;
 }
+
+.ai-thinking {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.ai-thinking-checking {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.ai-thinking-checked {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+}

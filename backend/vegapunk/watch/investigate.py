@@ -36,6 +36,7 @@ from logpose import (
     StructuredOutputUnsupportedError,
     ToolCall,
     ToolResult,
+    TurnEnd,
 )
 from pydantic import BaseModel
 
@@ -43,6 +44,7 @@ from vegapunk.ai.gate import make_gate
 from vegapunk.ai.operator import RECALL_TOOL, build_agent, default_make_agent
 from vegapunk.ai.prompt import build_investigation_prompt, build_proposal_prompt
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, SUBJECT, Prompts
+from vegapunk.ai.reasoning import REFUSED_TEXT, refused
 from vegapunk.ai.redact import redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
@@ -51,6 +53,7 @@ from vegapunk.fixes.store import MAX_PROMPT, MAX_SUMMARY, FixDraft, Kind
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, capture_interval
+from vegapunk.runs.recorder import RunRecorder
 from vegapunk.timefmt import z
 from vegapunk.watch.findings import (
     MAX_DIAGNOSIS,
@@ -251,12 +254,14 @@ async def investigate(
     open_findings: list[dict],
     subjects: Collection[str],
     secret: str | None = _NOT_GIVEN,
+    recorder: RunRecorder | None = None,
 ) -> list[FindingDraft]:
     """Run one check and return its verified drafts (an empty list when nothing is wrong).
 
     `subjects` are the names a finding may be about: the current containers and "host".
     `secret` is the API key, removed from any error text; it comes from the factory made by
     `investigation_agent_factory` and must be given explicitly with any other factory.
+    `recorder`, when given, records the run's events and token use (its caller ends it).
     Raises InvestigationError, or TypeError when no key source was given.
     """
     secret = _secret_for(agent_factory, secret)
@@ -277,6 +282,7 @@ async def investigate(
         answer_request=prompts.check_answer,
         secret=secret,
         on_result=keep_logs,
+        recorder=recorder,
         focus_summary=focus.summary if focus else None,
         open_subjects=open_subjects,
     )
@@ -300,6 +306,7 @@ async def run_structured(
     answer_request: str,
     secret: str | None,
     on_result: Callable[[str, dict, str], None] | None = None,
+    recorder: RunRecorder | None = None,
     **factory_kwargs: Any,
 ) -> BaseModel | None:
     """One run of a check-shaped agent that answers as `output_type`: its output, or None
@@ -311,7 +318,39 @@ async def run_structured(
     logpose's own run timeout apply to each phase, and `checks.time_limit` also bounds both
     phases together.
     `on_result(tool name, arguments, text)` sees each tool result that did not fail, in either
-    phase. Errors become InvestigationError, with `secret` scrubbed from them."""
+    phase. Errors become InvestigationError, with `secret` scrubbed from them.
+    `recorder`, when given, sees every event of both phases (the first phase's final text as
+    the agent's notes, the second's as its answer) and the error a run ends with; it is
+    flushed after each phase. Its caller ends it."""
+    try:
+        return await _run_structured(
+            agent_factory,
+            request,
+            output_type,
+            answer_request=answer_request,
+            secret=secret,
+            on_result=on_result,
+            recorder=recorder,
+            **factory_kwargs,
+        )
+    except InvestigationError as exc:
+        if recorder is not None:
+            recorder.add("error", exc.message)
+            await recorder.flush()
+        raise
+
+
+async def _run_structured(
+    agent_factory: AgentFactory,
+    request: str,
+    output_type: type[BaseModel],
+    *,
+    answer_request: str,
+    secret: str | None,
+    on_result: Callable[[str, dict, str], None] | None,
+    recorder: RunRecorder | None,
+    **factory_kwargs: Any,
+) -> BaseModel | None:
     output: BaseModel | None = None
     time_limit = options_for(agent_factory).checks.time_limit.total_seconds()
     # logpose keeps no session here, but writes run records to its database: keep that
@@ -327,9 +366,17 @@ async def run_structured(
                 # open, and a result must never be matched to the other phase's call.
                 pending: list[tuple[str, str, dict]] = []
                 result: BaseModel | None = None
+                final = "notes" if shape is None else "answer"
+                if recorder is not None:
+                    recorder.add("request", prompt)
                 stream = built.stream(prompt, conversation=conversation, output_type=shape)
                 async with aclosing(stream) as events:
                     async for event in events:
+                        if recorder is not None:
+                            recorder.observe(event, final_text=final)
+                            # Saved as the run goes, so the page can show a check live.
+                            if isinstance(event, (ToolResult, TurnEnd)):
+                                await recorder.flush()
                         if isinstance(event, ToolCall):
                             args = event.input if isinstance(event.input, dict) else {}
                             pending.append((event.id, event.name, args))
@@ -341,6 +388,8 @@ async def run_structured(
                                 on_result(call[1], call[2], event.content)
                         elif isinstance(event, RunEnd):
                             result = event.result.output
+                if recorder is not None:
+                    await recorder.flush()
                 return result
 
             async with asyncio.timeout(time_limit):
@@ -357,6 +406,16 @@ async def run_structured(
             ) from None
         except ProviderError as exc:
             detail = scrub_secret(exc.message, secret)
+            config = (
+                agent_factory.config
+                if isinstance(agent_factory, InvestigationAgentFactory)
+                else None
+            )
+            if refused(exc.status_code, getattr(config, "fields", None) or {}):
+                model = str(getattr(config, "model", "") or "the model")
+                raise InvestigationError(
+                    "thinking_refused", REFUSED_TEXT.format(model=model, detail=detail)
+                ) from None
             raise InvestigationError(
                 "provider_error", f"The AI provider couldn't answer: {detail}"
             ) from None
@@ -445,14 +504,14 @@ def fix_draft(subject: str, fix: ReportedFix | None) -> FixDraft | None:
     """The fix the model reported for a finding about `subject`, or None when it is dropped."""
     if fix is None:
         return None
-    if fix.kind not in ("container", "host", "repository"):
+    if fix.kind not in ("container", "host", "repository", "docker"):
         return None  # a kind we do not know drops the fix, not the report
     summary = _text(fix.summary, MAX_SUMMARY)
     prompt = _text(fix.prompt, MAX_PROMPT)
     if not summary or not prompt:
         return None
-    if subject.strip() == HOST and fix.kind != "host":
-        return None  # a finding about the host can only get a host fix
+    if subject.strip() == HOST and fix.kind not in ("host", "docker"):
+        return None  # a finding about the host can only get a host or Docker fix
     return FixDraft(cast(Kind, fix.kind), summary, prompt)
 
 
