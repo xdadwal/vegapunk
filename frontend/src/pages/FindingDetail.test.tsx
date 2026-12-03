@@ -1,5 +1,8 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useNavigate } from 'react-router'
+
+import App from '../App'
 
 import { agentRun, findingDetail, fixFixture } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
@@ -133,6 +136,28 @@ describe('Finding detail', () => {
     await user.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
     await screen.findByText('Reviewed')
     expect(sent('POST /findings/f1/review')).toEqual([{ reason: 'nightly backup job' }])
+  })
+
+  it('starts Why? empty on another finding, not with a reason typed for the last one', async () => {
+    page({
+      'GET /findings/f1': { body: findingDetail() },
+      'GET /findings/f2': { body: findingDetail({ id: 'f2', title: 'Second finding' }) },
+    })
+    function GoToSecond() {
+      const navigate = useNavigate()
+      return <button onClick={() => navigate('/findings/f2')}>go to f2</button>
+    }
+    render(
+      <MemoryRouter initialEntries={['/findings/f1']}>
+        <App />
+        <GoToSecond />
+      </MemoryRouter>,
+    )
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Why? (optional)'), 'typed for f1')
+    await user.click(screen.getByRole('button', { name: 'go to f2' }))
+    await screen.findByRole('heading', { name: 'Second finding' })
+    expect(screen.getByLabelText('Why? (optional)')).toHaveValue('')
   })
 
   it('sends no body when the reason is empty', async () => {

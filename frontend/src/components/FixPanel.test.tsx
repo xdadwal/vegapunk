@@ -492,6 +492,15 @@ describe('FixPanel', () => {
     expect(onChange).toHaveBeenCalled()
   })
 
+  it('starts Why? empty for the next fix, not with a reason typed for an earlier one', async () => {
+    stubApi({})
+    const panel = (fix: Fix) => frame(<FixPanel findingId="f1" findingOpen fix={fix} onChange={vi.fn()} />)
+    const { rerender } = render(panel(fixFixture()))
+    await userEvent.setup().type(screen.getByLabelText('Why? (optional)'), 'typed for fix 7')
+    rerender(panel(fixFixture({ id: 8 })))
+    expect(screen.getByLabelText('Why? (optional)')).toHaveValue('')
+  })
+
   it('sends no body when Why? is left empty', async () => {
     const { sent } = stubApi({ 'POST /fixes/7/reject': { status: 204 } })
     show(fixFixture())

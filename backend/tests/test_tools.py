@@ -552,3 +552,21 @@ def test_a_rollback_copy_is_labelled_in_both_tools(env):
     assert "rollback_copy" not in rows["web"] and "rollback_copy" not in env["container_details"](
         "web"
     )
+
+
+def test_container_history_keeps_to_the_tools_character_limit(db_path):
+    from vegapunk.options import Options
+
+    conn = connect(db_path)
+    listing(conn, now(), obs("a", "web"))
+    for _ in range(6):
+        seed_web_history(conn, text="x" * 600)
+        conn.execute("UPDATE findings SET key = key || 'x'")  # a new finding each time
+        conn.commit()
+    small = Options.defaults().replace({"tools.max_chars": 1000})
+    tools = {
+        t.name: t
+        for t in build_tools(db_path, FakeDocker(), interval=15, started_at=now(), options=small)
+    }
+    result = tools["container_history"]("web")
+    assert len(json.dumps(result)) <= 1000 and result["cut"] > 0

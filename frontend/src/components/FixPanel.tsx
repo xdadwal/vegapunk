@@ -183,7 +183,8 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const [failure, setFailure] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null)
   const [asking, setAsking] = useState(false)
-  const [why, setWhy] = useState('')
+  // Tied to the fix it was typed for, like `draft`: a later fix starts with an empty field.
+  const [whyDraft, setWhy] = useState<{ id: number; text: string } | null>(null)
   const [kept, setKept] = useState<'rollback' | 'discard' | null>(null)
 
   // A fix this page saw under way that has now ended is announced, wherever the reader is.
@@ -255,6 +256,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const state = busy === 'approve' ? 'running' : APPROVAL[fix.status]
   const asks = state === 'pending' || state === 'running'
   const text = draft && draft.id === fix.id ? draft.text : fix.prompt
+  const why = whyDraft && whyDraft.id === fix.id ? whyDraft.text : ''
   // Approve runs the saved prompt: an unsaved edit would not be what the agent follows.
   const unsaved = text !== fix.prompt
   const base = `/fixes/${fix.id}`
@@ -282,7 +284,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           hint="Sent with Not now. The agent reads it in later runs about this container, so it doesn't propose the same thing again."
           value={why}
           maxLength={200}
-          onChange={(e) => setWhy(e.target.value)}
+          onChange={(e) => setWhy({ id: fix.id, text: e.target.value })}
         />
       )}
       <ActionApproval

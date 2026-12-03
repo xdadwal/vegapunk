@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts
 from vegapunk.ai.redact import redact
+from vegapunk.fixes.store import MAX_REASON
 
 FINDING_CAP = 4_000
 FIX_EVIDENCE_CAP = 1_000
@@ -209,6 +210,9 @@ def _finding_section(finding: dict) -> str:
     trigger = _TRIGGER.get(finding.get("trigger"))
     if trigger:
         facts.append(f"How it was found: {trigger}")
+    reason = _one_line(finding.get("review_reason"))[:MAX_REASON]
+    if finding.get("status") == "reviewed" and reason:
+        facts.append(f"Your reason for reviewing it: {reason}")
     head = f"{_FINDING_INTRO}\n\n" + "\n".join([start, *facts])
     tail = f"\n{end}\n\n{_FINDING_WARNING}"
     diagnosis = _text(finding.get("diagnosis"))

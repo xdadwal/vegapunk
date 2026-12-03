@@ -448,3 +448,52 @@ def test_clean_reason_refuses(text):
 def test_clean_reason_trims_and_empty_is_none():
     assert store.clean_reason("  why  ") == "why"
     assert store.clean_reason("   ") is None and store.clean_reason(None) is None
+
+
+def test_an_update_after_a_failed_start_is_not_a_repeat(conn):
+    # The new fix's text also says "started", but what it does is update.
+    f = finding(conn)
+    first = propose(conn, f, summary="Start web", prompt="start it")
+    end(conn, first, "failed", steps=act("start"))
+    new = next_fix(
+        conn, f, "Update web to the latest image", "Pull the new image, then make sure it started"
+    )
+    assert store.repeats(conn, new) is None
+
+
+def test_a_restart_that_mentions_stopped_is_still_a_restart(conn):
+    f = finding(conn)
+    first = propose(conn, f, summary="Stop web", prompt="stop it")
+    end(conn, first, "failed", steps=act("stop"))
+    new = next_fix(conn, f, "Restart web. If it is still stopped afterwards, report it")
+    assert store.repeats(conn, new) is None
+
+
+def test_a_refused_action_was_not_tried(conn):
+    from vegapunk.fixes.tools import AUTO_ONLY
+
+    f = finding(conn)
+    first = propose(conn, f, summary="Restart web", prompt="restart it")
+    store.decide(conn, first, "approved", NOW)
+    store.start(conn, first, NOW)
+    store.add_step(
+        conn,
+        first,
+        tool="container_action",
+        input='{"action":"restart"}',
+        output="o",
+        ok=True,
+        now=NOW,
+    )
+    store.add_step(
+        conn,
+        first,
+        tool="container_action",
+        input='{"action":"stop"}',
+        output=AUTO_ONLY,
+        ok=False,
+        now=NOW,
+    )
+    store.finish(conn, first, "failed", "r", NOW)
+    assert repeated_by(conn, f, "Stop web") is None
+    assert repeated_by(conn, f, "Restart web")["fix_id"] == first

@@ -1,9 +1,12 @@
 import pytest
 
 from vegapunk.fixes.permissions import (
+    AUTO_ONLY,
+    BUSY,
     approvability,
-    fix_actions,
     load_level,
+    main_action,
+    ran_actions,
     save_level,
     start_restart_only,
 )
@@ -85,24 +88,32 @@ def test_approvability_differs_by_level():
 
 
 @pytest.mark.parametrize(
-    ("text", "actions"),
+    ("summary", "prompt", "action"),
     [
-        ("Restart `web` and check it.", {"restart"}),
-        ("Start `web` again.", {"start"}),
-        ("Stop `web`.", {"stop"}),
-        ("Pull the newest image and recreate `web`.", {"update"}),
-        ("Stop it, then start it.", {"stop", "start"}),
-        ("Look at the logs.", set()),
+        ("Restart `web` and check it.", "", "restart"),
+        ("Start `web` again.", "", "start"),
+        ("Stop `web`.", "", "stop"),
+        ("Pull the newest image and recreate `web`.", "", "update"),
+        ("Stop it, then start it.", "", "stop"),
+        ("Update web to the latest image", "Pull it, then make sure it started", "update"),
+        ("Restart web. If it is still stopped afterwards, report it", "", "restart"),
+        ("Fix web", "Restart it.", "restart"),
+        ("Remove dangling images.", "Clear the build cache.", "dangling_images"),
+        ("Look at the logs.", "", None),
     ],
 )
-def test_fix_actions_read_the_text_keeping_restart_and_start_apart(text, actions):
-    assert fix_actions({"kind": "container", "summary": "", "prompt": text}) == actions
+def test_main_action_is_the_first_the_summary_names_else_the_prompt(summary, prompt, action):
+    assert main_action({"kind": "container", "summary": summary, "prompt": prompt}) == action
 
 
-def test_fix_actions_for_a_docker_cleanup():
-    fix = {
-        "kind": "docker",
-        "summary": "Remove dangling images.",
-        "prompt": "Clear the build cache.",
-    }
-    assert fix_actions(fix) == {"dangling_images", "build_cache"}
+def test_ran_actions_skip_refused_calls_and_other_tools():
+    steps = [
+        {"tool": "container_details", "input": "{}", "output": "x"},
+        {"tool": "container_action", "input": '{"action":"restart"}', "output": "ok"},
+        {"tool": "container_action", "input": '{"action":"stop"}', "output": AUTO_ONLY},
+        {"tool": "container_action", "input": '{"action":"update"}', "output": BUSY + " more"},
+        {"tool": "container_action", "input": '{"action":"restart"}', "output": "again"},
+        {"tool": "docker_cleanup", "input": '{"what":"build_cache"}', "output": "Reclaimed 1 GB."},
+        {"tool": "container_action", "input": "not json", "output": "x"},
+    ]
+    assert ran_actions(steps) == ["restart", "build_cache"]

@@ -291,7 +291,7 @@ def build_tools(
             name: The container's name, as shown by list_containers.
         """
         with _connection(db_path) as conn:
-            return history.history_json(conn, name, now=utcnow(), secret=secret)
+            return history.history_json(conn, name, now=utcnow(), secret=secret, cap=max_chars)
 
     @tool
     def container_metrics(name: str, range: Range = "1h") -> dict | str:

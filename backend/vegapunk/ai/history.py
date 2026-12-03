@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from vegapunk.ai.prompt import _markers, _one_line, _text, retry_evidence_section
 from vegapunk.ai.redact import REDACTED, redact
 from vegapunk.capture.hosts import LOCAL_HOST_ID
-from vegapunk.fixes.permissions import approvability, load_level
+from vegapunk.fixes.permissions import approvability, load_level, main_action, ran_actions
 from vegapunk.fixes.store import MAX_REASON, ended_badly_since
 from vegapunk.timefmt import z
 from vegapunk.watch.findings import reviewed_since
@@ -122,19 +122,14 @@ def _rule(finding) -> str:
     return _line(str(finding["key"]).split(":", 1)[0], 40) or "rule"
 
 
-def _actions(steps) -> str:
-    seen: list[str] = []
-    for step in steps:
-        if step["tool"] not in ("container_action", "docker_cleanup"):
-            continue
-        try:
-            args = json.loads(step["input"])
-        except ValueError:
-            continue
-        word = args.get("action") or args.get("what") if isinstance(args, dict) else None
-        if isinstance(word, str) and word not in seen:
-            seen.append(_line(word, 30))
-    return ", ".join(seen)
+def _actions(fix, steps) -> str:
+    """What a fix did: the actions its steps really tried (refused calls left out), else the
+    one its text is about. Words from a fixed set, never model text."""
+    tried = ran_actions(steps)
+    if not tried:
+        main = main_action(dict(fix))
+        tried = [main] if main else []
+    return ", ".join(tried)
 
 
 def _steps(conn: sqlite3.Connection, fix_id: int) -> list[sqlite3.Row]:
@@ -204,8 +199,9 @@ def container_section(
     ).fetchone()[0]
     fixes_where = "f.subject = ? AND x.created_at >= ? AND f.id != ? AND x.finding_id IS NOT NULL"
     fixes = conn.execute(
-        "SELECT x.id, x.kind, x.status, x.approved_by, x.verification, x.rollback_container, "
-        "x.created_at, x.decided_at, x.finished_at, x.reject_reason FROM fixes x "
+        "SELECT x.id, x.kind, x.summary, x.prompt, x.status, x.approved_by, x.verification, "
+        "x.rollback_container, x.created_at, x.decided_at, x.finished_at, x.reject_reason "
+        "FROM fixes x "
         f"JOIN findings f ON f.id = x.finding_id WHERE {fixes_where} "
         "ORDER BY x.id DESC LIMIT ?",
         (name, since, exclude, CONTAINER_FIXES),
@@ -224,7 +220,7 @@ def container_section(
         items.append(text)
     for x in fixes:
         steps = _steps(conn, x["id"])
-        action = _actions(steps)
+        action = _actions(x, steps)
         label = f"{x['kind']} {action}".strip() if action else x["kind"]
         items.append(
             f"- Fix: {label}, " + ", ".join(_facts(x, steps)) + _reason(x["reject_reason"])
@@ -331,11 +327,16 @@ def render_section(section: Section, *, secret: str | None) -> str:
 
 
 def history_json(
-    conn: sqlite3.Connection, name: str, *, now: datetime, secret: str | None
+    conn: sqlite3.Connection,
+    name: str,
+    *,
+    now: datetime,
+    secret: str | None,
+    cap: int = TOOL_CAP,
 ) -> dict | str:
     """One container's findings and fixes of the last 30 days, with titles and summaries,
-    for the `container_history` tool: within 8,000 characters, redacted and scrubbed. A string
-    when `name` is not a container."""
+    for the `container_history` tool: within 8,000 characters (or `cap`, the tools' own
+    limit, when lower), redacted and scrubbed. A string when `name` is not a container."""
     if name == HOST_SUBJECT:
         return "container_history takes a container's name, not the host."
     known = conn.execute(
@@ -368,7 +369,8 @@ def history_json(
     ]
     fixes = []
     for x in conn.execute(
-        "SELECT x.id, x.kind, x.summary, x.status, x.report, x.approved_by, x.verification, "
+        "SELECT x.id, x.kind, x.summary, x.prompt, x.status, x.report, x.approved_by, "
+        "x.verification, "
         "x.rollback_container, x.created_at, x.decided_at, x.finished_at, x.reject_reason "
         "FROM fixes x JOIN findings f ON f.id = x.finding_id "
         "WHERE f.subject = ? AND x.created_at >= ? ORDER BY x.id DESC LIMIT 20",
@@ -380,7 +382,7 @@ def history_json(
                 "kind": x["kind"],
                 "summary": clean(x["summary"], SUMMARY_CAP),
                 "status": x["status"],
-                "actions": _actions(steps),
+                "actions": _actions(x, steps),
                 "verification": x["verification"],
                 "rolled_back": _rolled_back(steps),
                 "date": _day(x["finished_at"] or x["decided_at"] or x["created_at"]),
@@ -389,7 +391,8 @@ def history_json(
             }
         )
     out: dict = {"container": name, "findings": findings, "fixes": fixes, "cut": 0}
-    while len(json.dumps(out)) > TOOL_CAP and (out["findings"] or out["fixes"]):
+    limit = min(cap, TOOL_CAP)
+    while len(json.dumps(out)) > limit and (out["findings"] or out["fixes"]):
         side = "fixes" if len(out["fixes"]) >= len(out["findings"]) else "findings"
         out[side].pop()
         out["cut"] += 1

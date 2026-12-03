@@ -9,7 +9,7 @@ from typing import Literal
 from vegapunk.ai.redact import redact
 from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.db import transaction
-from vegapunk.fixes.permissions import fix_actions
+from vegapunk.fixes.permissions import main_action, ran_actions
 from vegapunk.timefmt import z
 
 Kind = Literal["container", "host", "repository", "docker"]
@@ -339,22 +339,6 @@ def running_id(conn: sqlite3.Connection) -> int | None:
     return row["id"] if row else None
 
 
-def _ran(steps: list[dict]) -> set[str]:
-    """The actions a fix's steps carried out: the `action` or `what` of their JSON input."""
-    out: set[str] = set()
-    for step in steps:
-        if step["tool"] not in ("container_action", "docker_cleanup"):
-            continue
-        try:
-            args = json.loads(step["input"])
-        except ValueError:
-            continue
-        word = args.get("action") or args.get("what") if isinstance(args, dict) else None
-        if isinstance(word, str):
-            out.add(word)
-    return out
-
-
 def _bad_end(fix: dict) -> str | None:
     """How an earlier fix ended badly, or None when it did not (or was closed by its finding)."""
     if fix["status"] == "rejected":
@@ -370,14 +354,15 @@ def _bad_end(fix: dict) -> str | None:
 
 def repeats(conn: sqlite3.Connection, fix: dict) -> dict | None:
     """The newest earlier fix of the same finding that failed, was stopped, was not
-    verified, was rolled back or was rejected, and does what `fix` would do: the same kind and
-    at least one action in common (restart and start are different actions). An earlier fix's
-    actions are the ones its steps ran, else the ones its text names. {fix_id, outcome, at},
-    or None. A guess that only informs: nothing here blocks approval."""
+    verified, was rolled back or was rejected, and did what `fix` would do: the same kind, and
+    `fix`'s main action (`permissions.main_action`) among the actions the earlier fix really
+    tried, or, when it tried none, equal to its own main action. Restart and start are
+    different actions. {fix_id, outcome, at}, or None. A guess that only informs: nothing here
+    blocks approval."""
     if fix["kind"] == "host" or fix.get("finding_id") is None:
         return None
-    wanted = fix_actions(fix)
-    if not wanted:
+    wanted = main_action(fix)
+    if wanted is None:
         return None
     rows = conn.execute(
         f"SELECT {_COLUMNS} FROM fixes WHERE finding_id = ? AND id < ? AND kind = ? "
@@ -389,8 +374,8 @@ def repeats(conn: sqlite3.Connection, fix: dict) -> dict | None:
         outcome = _bad_end(earlier)
         if outcome is None:
             continue
-        did = _ran(earlier["steps"]) or fix_actions(earlier)
-        if wanted & did:
+        tried = ran_actions(earlier["steps"])
+        if (wanted in tried) if tried else (main_action(earlier) == wanted):
             at = earlier["finished_at"] or earlier["decided_at"] or earlier["created_at"]
             return {"fix_id": earlier["id"], "outcome": outcome, "at": at}
     return None
@@ -415,7 +400,8 @@ def ended_badly_since(conn: sqlite3.Connection, since: datetime) -> list[dict]:
             continue
         if outcome == "failed" and fix["status"] == "stopped":
             outcome = "stopped"
-        actions = sorted(_ran(fix["steps"]) or fix_actions(fix))
+        tried = ran_actions(fix["steps"])
+        actions = tried or [a for a in [main_action(fix)] if a]
         out.append(
             {
                 "target_name": fix["target_name"],

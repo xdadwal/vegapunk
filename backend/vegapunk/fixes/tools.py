@@ -22,6 +22,7 @@ from typing import Literal
 from logpose import ToolDef, tool
 
 from vegapunk.ai.redact import REDACTED, limit_text, redact
+from vegapunk.fixes.permissions import AUTO_ONLY, BUSY, NOT_AVAILABLE
 from vegapunk.host.actions import SUCCESS_SENTENCES, UP_TO_DATE, ContainerActions, Outcome
 from vegapunk.host.docker import DockerError
 from vegapunk.host.shell import CommandRefused, HostShell, ShellResult
@@ -37,14 +38,6 @@ MAX_OUTPUT = 2_000
 # the read timeout of a prune, which answers only when it is done.
 ACTION_TIME_LIMIT = 15 * 60
 
-BUSY = (
-    "Another action is still running. Check the container with the read tools before trying again."
-)
-NOT_AVAILABLE = "That action isn't available."
-AUTO_ONLY = (
-    "This fix was approved by Auto-fix, which may only start or restart. Stopping and "
-    "updating always ask: say so in your report."
-)
 _RECLAIMED = re.compile(r"Reclaimed \d+(?:\.\d)? [kMGT]?B\.")
 
 

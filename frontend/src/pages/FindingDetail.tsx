@@ -51,7 +51,9 @@ export default function FindingDetail() {
   }, [proposing])
   const [reviewed, setReviewed] = useState<string | null>(null)
   const [marking, setMarking] = useState(false)
-  const [why, setWhy] = useState('')
+  // Tied to the finding it was typed for: another finding starts with an empty field.
+  const [whyDraft, setWhy] = useState<{ id: string; text: string } | null>(null)
+  const why = whyDraft && whyDraft.id === id ? whyDraft.text : ''
   const [failure, setFailure] = useState<string | null>(null)
 
   async function markReviewed() {
@@ -191,7 +193,7 @@ export default function FindingDetail() {
           hint="Sent with Mark as reviewed. The agent reads it in later runs about this container, so it doesn't raise the same thing again."
           value={why}
           maxLength={200}
-          onChange={(e) => setWhy(e.target.value)}
+          onChange={(e) => setWhy({ id, text: e.target.value })}
         />
       )}
       <div className="finding-actions">

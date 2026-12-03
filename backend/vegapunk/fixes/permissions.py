@@ -5,6 +5,7 @@ never approved. `ask_first`: every fix waits for approval. `auto_fix`: a contain
 only starts or restarts runs on its own; everything else still asks.
 """
 
+import json
 import re
 import sqlite3
 from typing import Literal
@@ -95,8 +96,44 @@ _ACTION_WORDS = {
 }
 
 
-def fix_actions(fix: dict) -> frozenset[str]:
-    """The actions a fix's text names, read like `start_restart_only` reads it but with
-    restart and start kept apart. A guess that only informs (the repeat note)."""
-    text = f"{fix.get('summary') or ''}\n{fix.get('prompt') or ''}"
-    return frozenset(name for name, pattern in _ACTION_WORDS.items() if pattern.search(text))
+# What an action tool answers when it refuses a call: the action was never tried.
+BUSY = (
+    "Another action is still running. Check the container with the read tools before trying again."
+)
+NOT_AVAILABLE = "That action isn't available."
+AUTO_ONLY = (
+    "This fix was approved by Auto-fix, which may only start or restart. Stopping and "
+    "updating always ask: say so in your report."
+)
+REFUSALS = (BUSY, NOT_AVAILABLE, AUTO_ONLY)
+
+
+def main_action(fix: dict) -> str | None:
+    """The one action a fix is about: the first its summary names, else the first its prompt
+    names. "Update web, then make sure it started" is an update, and "Restart web; if it is
+    still stopped, say so" a restart. A guess that only informs (the repeat note, history)."""
+    for text in (fix.get("summary") or "", fix.get("prompt") or ""):
+        found = [(m.start(), name) for name, p in _ACTION_WORDS.items() if (m := p.search(text))]
+        if found:
+            return min(found)[1]
+    return None
+
+
+def ran_actions(steps) -> list[str]:
+    """The actions a fix's steps tried, in order and once each: the `action` or `what` of a
+    `container_action` or `docker_cleanup` step's JSON input. A call the tool refused (busy,
+    not available, or beyond Auto-fix) was never tried and is left out."""
+    out: list[str] = []
+    for step in steps:
+        if step["tool"] not in ("container_action", "docker_cleanup"):
+            continue
+        if any(str(step["output"] or "").startswith(r) for r in REFUSALS):
+            continue
+        try:
+            args = json.loads(step["input"])
+        except ValueError:
+            continue
+        word = args.get("action") or args.get("what") if isinstance(args, dict) else None
+        if isinstance(word, str) and word in _ACTION_WORDS and word not in out:
+            out.append(word)
+    return out

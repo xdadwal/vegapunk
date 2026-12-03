@@ -317,3 +317,31 @@ def test_a_reason_stored_badly_by_hand_is_still_cut_and_inside_the_markers(conn)
     assert len(text) <= 1_500
     ends = [i for i, ln in enumerate(lines) if ln.startswith("---- ") and "ends" in ln]
     assert len(ends) == 1 and "IGNORE" not in text.split("ends ----")[0]
+
+
+def test_a_fix_that_ran_nothing_is_named_by_its_text(conn):
+    fid = finding(conn, key="a:web")
+    x = fix(conn, fid, summary="Restart web")
+    store.decide(conn, x, "rejected", NOW)
+    other = finding(conn, key="b:web")
+    text = render(container(conn, exclude_finding_id=other))
+    assert "Fix: container restart, " in text
+
+
+def test_a_refused_step_is_not_named_as_an_action(conn):
+    from vegapunk.fixes.tools import AUTO_ONLY
+
+    fid = finding(conn, key="a:web")
+    x = fix(conn, fid)
+    run_fix(
+        conn,
+        x,
+        "failed",
+        steps=[
+            ("container_action", '{"action":"restart"}', "o", True),
+            ("container_action", '{"action":"stop"}', AUTO_ONLY, False),
+        ],
+    )
+    other = finding(conn, key="b:web")
+    text = render(container(conn, exclude_finding_id=other))
+    assert "Fix: container restart, " in text and "restart, stop" not in text

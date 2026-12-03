@@ -1005,3 +1005,24 @@ def test_an_auto_fix_approval_is_told_to_the_executor(settings, db_path):
 def test_a_fix_with_no_history_gets_no_history_sections():
     prompt = build_fix_prompt(None, told(), {"title": "T", "evidence": []}, {"prompt": "p"})
     assert "Container history" not in prompt and "Fix history" not in prompt
+
+
+def test_a_docker_fix_for_a_container_finding_gets_the_history_too(settings, db_path):
+    fid = make_fix(db_path)
+    conn = connect(db_path)
+    finding_id = store.get(conn, fid)["finding_id"]
+    conn.execute("UPDATE fixes SET status = 'rejected' WHERE id = ?", (fid,))
+    conn.commit()
+    seed_history(conn, finding_id, NOW)
+    conn.execute(
+        "UPDATE fixes SET status = 'approved', kind = 'docker', target_id = NULL, "
+        "target_name = 'Docker' WHERE id = ?",
+        (fid,),
+    )
+    conn.commit()
+    try:
+        _, _, _, _, sections = executor(settings, FakeProvider([]))._context(conn, fid)
+    finally:
+        conn.close()
+    assert "Finding: oom_kill, resolved" in sections.get("history", "")
+    assert "It did not come back." in sections.get("fixes", "")

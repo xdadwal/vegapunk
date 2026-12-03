@@ -390,7 +390,8 @@ class Executor:
         sections: dict[str, str] = {}
         if finding is None:  # pruned: the fix keeps the finding's title
             finding = {"title": fix["finding_title"], "subject": fix["target_name"]}
-        elif fix["kind"] == "container":
+        elif history.is_container(finding.get("subject")):
+            # Any fix about a container (a Docker clean-up included); the host is a later plan.
             now = datetime.now(UTC)
             subject = finding.get("subject")
             sections = {
