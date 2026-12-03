@@ -13,6 +13,13 @@ is as it was.
 Regenerated on purpose on 2026-12-04 for `propose` and `fix` alone, in their current form (rules
 first), because a proposal and the executor now show the finding's evidence; the bare cases have
 none and are as before.
+
+Regenerated on purpose on 2026-12-04, in their current form, for the fourteen cases built from the
+`chat`, `check`, `propose` and `fix` defaults (chat_bare, chat_host, chat_renamed_instructions,
+chat_finding, chat_container, chat_about_host, chat_about_host_bare, check_bare, check_daily,
+check_focus, propose, propose_bare, fix, fix_bare), when those defaults learned about earlier
+fixes and history (the rules-first reordering is now part of the golden text, so the old
+transform is gone). Every other case is as it was.
 """
 
 import dataclasses
@@ -28,7 +35,7 @@ from vegapunk.ai.prompt import (
     build_system_prompt,
     build_title_request,
 )
-from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts
+from vegapunk.ai.prompts_store import Prompts
 from vegapunk.watch import investigate
 from vegapunk.watch.rules import Signal
 
@@ -116,25 +123,9 @@ def _render(monkeypatch=None) -> dict[str, str]:
     return {name: build() for name, build in _cases(_instructions).items()}
 
 
-# Cases whose rules (the default prompt's last paragraph) moved from the end to the front.
-MOVED = {"propose_bare": "propose", "fix_bare": "fix"}
-
-
-def _rules_first(before: str, key: str) -> str:
-    """`before` (head, data, rules) as it is now: head and rules (the whole default prompt),
-    then the same data, unchanged."""
-    default = DEFAULT_PROMPTS[key]
-    head, rules = default.rsplit("\n\n", 1)
-    assert rules.startswith("How to ") and before.endswith("\n\n" + rules)
-    assert before.startswith(head + "\n\n")
-    data = before[len(head) + 2 : -len(rules) - 2]
-    return default + "\n\n" + data
-
-
 def test_every_prompt_is_unchanged_with_the_defaults(monkeypatch):
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     rendered = _render(monkeypatch)
     assert rendered.keys() == golden.keys()
     for name, text in golden.items():
-        expected = _rules_first(text, MOVED[name]) if name in MOVED else text
-        assert rendered[name] == expected, name
+        assert rendered[name] == text, name
