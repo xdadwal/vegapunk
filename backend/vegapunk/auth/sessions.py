@@ -2,14 +2,17 @@ import hashlib
 import hmac
 import secrets
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from vegapunk.options import Options
 
+# Failed sign-ins that pause sign-in, and for how long.
+MAX_FAILURES = 5
+LOCKOUT = timedelta(minutes=15)
+
 SESSION_COOKIE = "vegapunk_session"
-# How long a session lasts (`sign_in.session_lifetime`), and how many wrong passwords in a row
-# (`sign_in.max_failures`) pause sign-in for how long (`sign_in.lockout`), come from the
-# settings file at each request; the defaults when `options` is None.
+# How long a session lasts (`sign_in.session_lifetime`) comes from the settings file at each
+# request; the defaults when `options` is None.
 
 
 def _limits(options: Options | None):
@@ -56,7 +59,7 @@ def delete_all_sessions(conn: sqlite3.Connection, *, except_token: str | None = 
 
 
 def record_failure(conn: sqlite3.Connection, now: datetime, options: Options | None = None) -> None:
-    lockout = _limits(options).lockout
+    lockout = LOCKOUT
     conn.execute(
         "DELETE FROM sign_in_failures WHERE failed_at <= ?", ((now - lockout).isoformat(),)
     )
@@ -70,12 +73,11 @@ def clear_failures(conn: sqlite3.Connection) -> None:
 def locked_until(
     conn: sqlite3.Connection, now: datetime, options: Options | None = None
 ) -> datetime | None:
-    limits = _limits(options)
     rows = conn.execute(
         "SELECT failed_at FROM sign_in_failures WHERE failed_at > ? "
         "ORDER BY failed_at DESC LIMIT ?",
-        ((now - limits.lockout).isoformat(), limits.max_failures),
+        ((now - LOCKOUT).isoformat(), MAX_FAILURES),
     ).fetchall()
-    if len(rows) < limits.max_failures:
+    if len(rows) < MAX_FAILURES:
         return None
-    return datetime.fromisoformat(rows[-1]["failed_at"]) + limits.lockout
+    return datetime.fromisoformat(rows[-1]["failed_at"]) + LOCKOUT

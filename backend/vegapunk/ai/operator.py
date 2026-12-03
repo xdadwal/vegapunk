@@ -60,6 +60,9 @@ from vegapunk.watch.findings import get_finding
 log = logging.getLogger(__name__)
 
 SESSION_TTL = timedelta(days=365)
+# A title: a few words, with room for a model that thinks first; and how long it may take.
+TITLE_MAX_TOKENS = 256
+TITLE_TIME_LIMIT = 30  # seconds
 # Events an answer keeps for readers who join late. Past it, step events are left out of the
 # record (live readers still get them) and text is merged into one event, so no text is lost.
 MAX_EVENTS = 5_000
@@ -590,8 +593,8 @@ class Operator:
                 tools=[],
                 on_tool_call=make_gate((), 0),
                 max_iterations=1,
-                max_tokens=opts.titles.max_tokens,
-                run_timeout=opts.titles.time_limit.total_seconds(),
+                max_tokens=TITLE_MAX_TOKENS,
+                run_timeout=TITLE_TIME_LIMIT,
                 db_path=Path(scratch) / "logpose.db",
                 session_ttl=None,
                 title=True,

@@ -23,7 +23,6 @@ import docker.errors
 from docker.utils import parse_repository_tag
 
 from vegapunk.host.docker import DockerError, _describe
-from vegapunk.options import Options
 
 ContainerAction = Literal["start", "stop", "restart", "update"]
 CleanupWhat = Literal["dangling_images", "build_cache"]
@@ -31,11 +30,11 @@ CleanupWhat = Literal["dangling_images", "build_cache"]
 # Seconds the HTTP read timeout outlasts Docker's stop timeout, so a slow stop or restart does
 # not look like an outage.
 CLIENT_MARGIN = 10
+# Seconds Docker waits for a container to stop before it kills it, on a stop or restart.
+DOCKER_STOP_TIMEOUT = 30
 # The read timeout of a client built before any fix (to find Vegapunk's own container): the
 # default Docker stop timeout plus the margin, as the first fix at the defaults would use.
-DEFAULT_CLIENT_TIMEOUT = (
-    int(Options.defaults().fixes.docker_stop_timeout.total_seconds()) + CLIENT_MARGIN
-)
+DEFAULT_CLIENT_TIMEOUT = DOCKER_STOP_TIMEOUT + CLIENT_MARGIN
 
 PROC_SELF = Path("/proc/self")
 # Docker bind-mounts these per-container files from its own directory for the container.
@@ -294,7 +293,7 @@ class ContainerActions:
         before_update: Callable[[str, dict | None], None] | None = None,
     ) -> str:
         """`stop_timeout` is how many seconds Docker waits for the container to stop before it
-        kills it (`fixes.docker_stop_timeout`). An update needs `token` (the fix's id), which
+        kills it (`DOCKER_STOP_TIMEOUT`). An update needs `token` (the fix's id), which
         names the kept copy `<name>.vegapunk-rollback-<token>`, and returns an `Outcome`
         carrying that name. `own_id`, when known, is Vegapunk's own container, which an
         update refuses. `before_update(kept name, original restart policy)` is called just

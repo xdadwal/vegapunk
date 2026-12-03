@@ -119,9 +119,8 @@ def test_bad_toml_keeps_the_last_good_values_and_names_the_line(path, clock):
     [
         '[investigations]\ndaily_cap = "lots"\n',
         "[investigations]\ndaily_cap = 501\n",
-        "[rules]\ncoverage = 0.0\n",
+        "[rules]\nhigh_percent = 0\n",
         '[chat]\ntime_limit = "1s"\n',
-        "[rules]\nclean_exit_codes = [0, 999]\n",
         "[titles]\nenabled = 1\n",
     ],
 )
@@ -134,10 +133,10 @@ def test_a_wrong_value_in_the_file_keeps_the_defaults(path, clock, text):
 
 def test_bounds_themselves_are_accepted(path, clock):
     path.write_text(
-        '[investigations]\ndaily_cap = 0\n[rules]\ncoverage = 1.0\n[chat]\ntime_limit = "10s"\n'
+        '[investigations]\ndaily_cap = 0\n[rules]\nhigh_percent = 100\n[chat]\ntime_limit = "10s"\n'
     )
     o = make(path, clock).current()
-    assert (o.investigations.daily_cap, o.rules.coverage) == (0, 1.0)
+    assert (o.investigations.daily_cap, o.rules.high_percent) == (0, 100)
     assert o.chat.time_limit == timedelta(seconds=10)
 
 
@@ -156,19 +155,39 @@ def test_unknown_keys_are_warned_and_kept_on_save(path, clock):
     assert len(store.status()["warnings"]) == 2
 
 
+def test_a_removed_option_in_the_file_is_kept_and_reported(path, clock):
+    """Options that became fixed values in the code still load from an old file: each is a
+    warning, kept on save, and its value is not used."""
+    path.write_text(
+        '[fixes]\nverify_window = "5m"\n\n[rules]\ndisk_horizon = "2d"\n\n[chat]\nmax_steps = 9\n'
+    )
+    store = make(path, clock)
+    status = store.status()
+    assert status["error"] is None
+    assert store.current().chat.max_steps == 9
+    assert status["warnings"] == [
+        "Line 2: fixes.verify_window isn't a Vegapunk setting. It is kept but not used.",
+        "Line 5: rules.disk_horizon isn't a Vegapunk setting. It is kept but not used.",
+    ]
+    store.save({"chat.max_steps": 10}, status["version"])
+    text = path.read_text()
+    assert 'verify_window = "5m"' in text and 'disk_horizon = "2d"' in text
+    assert store.current().chat.max_steps == 10
+
+
 def test_save_writes_only_the_values_that_differ(path, clock):
     store = make(path, clock)
     new = store.save(
-        {"investigations.daily_cap": 5, "investigations.cooldown": "2h", "rules.coverage": 1},
+        {"investigations.daily_cap": 5, "investigations.cooldown": "2h", "rules.high_percent": 100},
         store.status()["version"],
     )
     assert new.investigations.daily_cap == 5
     assert new.investigations.cooldown == timedelta(hours=2)
-    assert new.rules.coverage == 1.0
+    assert new.rules.high_percent == 100
     assert store.current() == new
     text = path.read_text()
     assert "\ndaily_cap = 5\n" in text and '\ncooldown = "2h"\n' in text
-    assert "\ncoverage = 1.0\n" in text
+    assert "\nhigh_percent = 100\n" in text
     # back to the default: commented out again
     store.save({"investigations.daily_cap": 20}, store.status()["version"])
     text = path.read_text()
@@ -183,7 +202,7 @@ def test_save_rejects_wrong_values_and_writes_nothing(path, clock):
         store.save(
             {
                 "investigations.daily_cap": -1,
-                "rules.coverage": "most",
+                "rules.high_percent": "most",
                 "chat.max_steps": True,
                 "chat.nothing": 1,
                 "investigations.cooldown": "soon",
@@ -192,7 +211,7 @@ def test_save_rejects_wrong_values_and_writes_nothing(path, clock):
         )
     assert set(e.value.errors) == {
         "investigations.daily_cap",
-        "rules.coverage",
+        "rules.high_percent",
         "chat.max_steps",
         "chat.nothing",
         "investigations.cooldown",

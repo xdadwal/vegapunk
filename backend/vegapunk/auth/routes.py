@@ -10,6 +10,7 @@ from vegapunk.auth import admin as admin_store
 from vegapunk.auth import sessions, setup_token
 from vegapunk.auth.admin import MIN_PASSWORD_LENGTH, USERNAME_PATTERN, Admin
 from vegapunk.auth.passwords import hash_password, verify_password
+from vegapunk.auth.sessions import MAX_FAILURES
 from vegapunk.db import get_db, transaction
 from vegapunk.options import Options, app_options
 
@@ -164,7 +165,7 @@ def sign_in(body: SignInIn, conn: Db, request: Request) -> Response:
         seconds = max(1, int((until - now).total_seconds()))
         return JSONResponse(
             {
-                "detail": f"Sign-in is paused after {opts.sign_in.max_failures} failed tries.",
+                "detail": f"Sign-in is paused after {MAX_FAILURES} failed tries.",
                 "locked_until": until.isoformat(),
             },
             status_code=429,

@@ -68,6 +68,10 @@ from vegapunk.watch.rules import Signal
 
 log = logging.getLogger(__name__)
 
+# Most findings one check may report, and the shortest log line accepted as evidence.
+MAX_FINDINGS = 5
+MIN_EVIDENCE_LINE = 12
+
 SCRATCH_PREFIX = "vegapunk-check-"  # the run's temporary directory; the runner sweeps leftovers
 
 HOST = "host"
@@ -265,7 +269,6 @@ async def investigate(
     Raises InvestigationError, or TypeError when no key source was given.
     """
     secret = _secret_for(agent_factory, secret)
-    checks = options_for(agent_factory).checks
     prompts = prompts_for(agent_factory)
     open_subjects = sorted({str(f["subject"]) for f in open_findings if f.get("subject")})
     reads: dict[str, list[str]] = {}
@@ -293,8 +296,8 @@ async def investigate(
         reads,
         focus=focus,
         subjects=subjects,
-        max_findings=checks.max_findings,
-        min_line=checks.min_evidence_line,
+        max_findings=MAX_FINDINGS,
+        min_line=MIN_EVIDENCE_LINE,
     )
 
 

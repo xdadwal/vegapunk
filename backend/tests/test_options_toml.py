@@ -41,8 +41,7 @@ def test_render_comments_every_default_with_its_hint(tmp_path):
         assert f"\n{o.key} = " not in text
         assert o.hint.split()[0] in text
     assert '# cooldown = "6h"' in text
-    assert "# clean_exit_codes = [0, 130, 137, 143]" in text
-    assert "# coverage = 0.8" in text
+    assert "# high_percent = 90" in text
     assert "# enabled = true" in text
     parsed = read(path)
     assert parsed.values == {} and parsed.warnings == [] and parsed.extra == {}
@@ -63,26 +62,23 @@ def test_only_values_that_differ_are_uncommented(tmp_path):
         path,
         {
             "investigations.daily_cap": 0,
-            "rules.coverage": 1.0,
+            "rules.high_percent": 100,
             "chat.time_limit": timedelta(seconds=10),
             "titles.enabled": False,
-            "rules.clean_exit_codes": (),
             "chat.max_steps": 8,  # the default: commented
         },
     )
     text = path.read_text()
     assert "\ndaily_cap = 0\n" in text
-    assert "\ncoverage = 1.0\n" in text
+    assert "\nhigh_percent = 100\n" in text
     assert '\ntime_limit = "10s"\n' in text
     assert "\nenabled = false\n" in text
-    assert "\nclean_exit_codes = []\n" in text
     assert "\n# max_steps = 8\n" in text
     assert read(path).values == {
         "investigations.daily_cap": 0,
-        "rules.coverage": 1.0,
+        "rules.high_percent": 100,
         "chat.time_limit": timedelta(seconds=10),
         "titles.enabled": False,
-        "rules.clean_exit_codes": (),
     }
 
 
@@ -149,12 +145,12 @@ def test_bad_toml_names_the_line(tmp_path):
 
 def test_wrong_type_names_the_line(tmp_path):
     path = tmp_path / "vegapunk.toml"
-    path.write_text('[chat]\nmax_steps = "nine"\n\n[rules]\ncoverage = 5\n')
+    path.write_text('[chat]\nmax_steps = "nine"\n\n[rules]\nhigh_percent = 500\n')
     with pytest.raises(InvalidFile) as e:
         read(path)
     assert str(e.value) == (
         "Line 2: chat.max_steps must be a whole number from 1 to 50. "
-        "Line 5: rules.coverage must be a number from 0.1 to 1."
+        "Line 5: rules.high_percent must be a whole number from 1 to 100."
     )
 
 

@@ -13,6 +13,11 @@ from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.options import Options
 from vegapunk.watch.findings import used_markers
 
+# Share of the expected samples needed before sustained high CPU or memory is trusted.
+COVERAGE = 0.8
+# Exit codes that count as a clean stop, not a crash: clean, Ctrl-C, killed, stopped.
+CLEAN_EXIT_CODES = (0, 130, 137, 143)
+
 # The thresholds are `rules.*` in the settings file, passed in by the runner each tick.
 MAX_GAP_INTERVALS = 2  # largest allowed gap between samples, in capture intervals
 
@@ -159,7 +164,7 @@ def _containers_down(
     started_at: datetime | None,
     r: Any,
 ) -> list[Signal]:
-    clean = set(r.clean_exit_codes)  # by default: clean, Ctrl-C, killed, stopped
+    clean = set(CLEAN_EXIT_CODES)
     out = []
     for c in _current_containers(conn):
         # exit_code keeps the previous exit while running, so only read it once stopped.
@@ -212,7 +217,7 @@ def _sustained(
     first."""
     start = now - int(r.sustain.total_seconds())
     window = [(t, v) for t, v in samples if start <= t <= now]
-    if len(window) < r.coverage * (r.sustain.total_seconds() / interval):
+    if len(window) < COVERAGE * (r.sustain.total_seconds() / interval):
         return None
     if any(v is None or v < r.high_percent for _, v in window):
         return None

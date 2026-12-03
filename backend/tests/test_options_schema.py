@@ -16,50 +16,30 @@ EXPECTED = {
     "checks.max_lookups": 20,
     "checks.time_limit": timedelta(seconds=300),
     "checks.max_tokens": 4096,
-    "checks.max_findings": 5,
-    "checks.min_evidence_line": 12,
     "investigations.cooldown": timedelta(hours=6),
-    "investigations.backoff": timedelta(minutes=30),
     "investigations.daily_cap": 20,
-    "investigations.clear_after": timedelta(minutes=30),
-    "investigations.review_quiet": timedelta(hours=24),
     "rules.restarts": 3,
     "rules.restart_window": timedelta(minutes=15),
     "rules.high_percent": 90,
     "rules.sustain": timedelta(minutes=10),
-    "rules.coverage": 0.8,
     "rules.disk_high_percent": 90,
-    "rules.clean_exit_codes": (0, 130, 137, 143),
     "fixes.max_steps": 30,
     "fixes.max_actions": 15,
     "fixes.max_reads": 20,
     "fixes.time_limit": timedelta(seconds=600),
     "fixes.tool_time_limit": timedelta(seconds=80),
-    "fixes.docker_stop_timeout": timedelta(seconds=30),
-    "fixes.host_command_timeout": timedelta(seconds=60),
     "fixes.max_tokens": 4096,
-    "fixes.verify_window": timedelta(minutes=10),
-    "fixes.rollback_keep": timedelta(hours=24),
     "titles.enabled": True,
-    "titles.max_tokens": 256,
-    "titles.time_limit": timedelta(seconds=30),
     "tools.max_chars": 8000,
     "tools.max_log_lines": 300,
     "tools.max_log_bytes": 1_000_000,
-    "tools.max_containers": 50,
     "capture.interval": timedelta(seconds=15),
-    "capture.raw_keep": timedelta(hours=24),
     "capture.rollup_keep": timedelta(days=30),
-    "capture.restart_keep": timedelta(days=30),
-    "capture.investigation_keep": timedelta(days=7),
     "capture.finding_keep": timedelta(days=90),
     "capture.fix_keep": timedelta(days=90),
     "capture.run_keep": timedelta(days=14),
     "github.refresh_every": timedelta(hours=6),
-    "github.per_tick": 10,
     "sign_in.session_lifetime": timedelta(days=30),
-    "sign_in.max_failures": 5,
-    "sign_in.lockout": timedelta(minutes=15),
 }
 
 
@@ -103,7 +83,6 @@ def test_options_are_immutable_and_read_by_group():
     o = Options.defaults()
     assert o.investigations.daily_cap == 20
     assert o["investigations.daily_cap"] == 20
-    assert o.rules.clean_exit_codes == (0, 130, 137, 143)
     with pytest.raises(AttributeError):
         o.chat = None
     with pytest.raises(AttributeError):
@@ -228,5 +207,6 @@ def test_coerce_int_list():
 def test_json_value():
     o = {x.name: x for x in OPTIONS}
     assert o["investigations.cooldown"].json_value(timedelta(hours=6)) == 21600
-    assert o["rules.clean_exit_codes"].json_value((0, 1)) == [0, 1]
+    codes = Option("codes", "rules", "int_list", (), "Exit codes.", 0, 255)
+    assert codes.json_value((0, 1)) == [0, 1]
     assert o["chat.max_steps"].json_value(8) == 8

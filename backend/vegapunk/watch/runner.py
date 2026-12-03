@@ -47,6 +47,12 @@ from vegapunk.watch.investigate import (
 )
 from vegapunk.watch.rules import Signal
 
+# Wait after a failed investigation; quiet time before an open finding counts as resolved; and
+# how long a reviewed finding's signal stays quiet before it raises a new one.
+BACKOFF = timedelta(minutes=30)
+CLEAR_AFTER = timedelta(minutes=30)
+REVIEW_QUIET = timedelta(days=1)
+
 log = logging.getLogger(__name__)
 
 # The limits (`investigations.*` in the settings file) are read once per tick: the cooldown
@@ -259,7 +265,7 @@ class Runner:
         held = rules.active_oom_keys(conn)
         provider = _provider(conn, self._crypto_key)
         seen = _Seen(signals, held, set(agent), provider, check.watch_enabled, agent)
-        for key in self._note_firing(seen, now, first, opts.investigations.clear_after):
+        for key in self._note_firing(seen, now, first, CLEAR_AFTER):
             if key in agent:
                 findings.resolve(conn, key, now)
                 del agent[key]
@@ -406,7 +412,7 @@ class Runner:
         last, failed, _ = findings.investigation_counts(conn, key, now)
         if last is not None:
             failed_last = failed is not None and failed >= last
-            wait = limits.backoff if failed_last else limits.cooldown
+            wait = BACKOFF if failed_last else limits.cooldown
             if now - last < wait:
                 return "wait"
         if quiet and self._quiet(conn, key, now, opts):
@@ -419,7 +425,7 @@ class Runner:
         reviewed = findings.last_reviewed_at(conn, key)
         if reviewed is None:
             return False
-        if now - reviewed < opts.investigations.review_quiet:
+        if now - reviewed < REVIEW_QUIET:
             return True
         return self._cleared_at.get(key, reviewed) <= reviewed  # not cleared since the review
 
@@ -498,7 +504,7 @@ class Runner:
         now: datetime,
         trigger: str,
     ) -> bool:
-        review_quiet = opts.investigations.review_quiet
+        review_quiet = REVIEW_QUIET
         try:
             drafts = await self._investigator(config, focus, open_now, subjects)
         except InvestigationError as exc:

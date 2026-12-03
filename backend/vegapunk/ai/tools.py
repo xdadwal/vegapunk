@@ -34,6 +34,9 @@ from vegapunk.github.client import GitHubError
 from vegapunk.host.docker import DockerError, DockerHost
 from vegapunk.options import Options
 
+# Containers listed to the agent at once.
+MAX_CONTAINERS = 50
+
 TOOL_NAMES = (
     "host_overview",
     "list_containers",
@@ -187,7 +190,7 @@ def build_tools(
     `tools.*` caps; the defaults without them."""
     caps = (options or Options.defaults()).tools
     max_chars, max_log_lines = caps.max_chars, caps.max_log_lines
-    max_log_bytes, max_containers = caps.max_log_bytes, caps.max_containers
+    max_log_bytes, max_containers = caps.max_log_bytes, MAX_CONTAINERS
 
     def fit(payload: dict, rows_key: str) -> dict:
         return _fit(payload, rows_key, max_chars)

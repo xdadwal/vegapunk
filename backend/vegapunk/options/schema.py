@@ -187,26 +187,13 @@ OPTIONS: tuple[Option, ...] = (
         "How long a check or investigation may run, both phases together."),
     _int("checks", "max_tokens", 4096, *TOKENS, "tokens",
         "Most tokens the provider may write in one reply in a check or investigation."),
-    _int("checks", "max_findings", 5, 1, 20, "findings",
-        "Most findings one check may raise; the rest are dropped. The Checks prompt asks for "
-        "at most 5; edit it on the Prompts page to match."),
-    _int("checks", "min_evidence_line", 12, 1, 200, "characters",
-        "Shortest log line, after its timestamp, kept as evidence. Shorter lines say too "
-        "little."),
     # Investigations: checks started by a signal.
     _dur("investigations", "cooldown", _h(6), _m(1), _d(30),
         "After an investigation of a container or the host, how long before the same one is"
         " investigated again."),
-    _dur("investigations", "backoff", _m(30), _m(1), _d(1),
-        "After an investigation fails, how long before it is tried again."),
     _int("investigations", "daily_cap", 20, 0, 500, "investigations",
         "Most investigations in any 24 hours, across everything. 0 means none: signals "
         "still raise findings, but the agent does not look into them."),
-    _dur("investigations", "clear_after", _m(30), _m(1), _d(1),
-        "How long a signal must stay quiet before its open finding is marked resolved."),
-    _dur("investigations", "review_quiet", _d(1), _s(0), _d(30),
-        "After you mark a finding reviewed, how long the same signal stays quiet before it "
-        "raises a new one."),
     # Rules: the cheap checks that decide when to investigate.
     _int("rules", "restarts", 3, 1, 100, "restarts",
         "Restarts within the restart window that count as a restart loop."),
@@ -217,16 +204,8 @@ OPTIONS: tuple[Option, ...] = (
         "time."),
     _dur("rules", "sustain", _m(10), _m(1), _d(1),
         "How long CPU or memory must stay high before it raises a finding."),
-    Option("coverage", "rules", "float", 0.8,
-        "Share of the expected samples (0.1 to 1) that must be present before sustained high"
-        " CPU or memory use is trusted.",
-        0.1, 1.0, "share"),
     _int("rules", "disk_high_percent", 90, 1, 100, "percent",
         "Storage used, in percent, that raises a finding."),
-    Option("clean_exit_codes", "rules", "int_list", (0, 130, 137, 143),
-        "Exit codes that count as a clean stop, not a crash: 0 clean, 130 Ctrl-C, 137 "
-        "killed, 143 stopped.",
-        0, 255, "exit codes"),
     # Fixes: the executor of an approved fix.
     _int("fixes", "max_steps", 30, 1, 100, "steps",
         "Model turns the agent may take to carry out one approved fix."),
@@ -240,29 +219,12 @@ OPTIONS: tuple[Option, ...] = (
         "How long one tool call in a fix may take. It must be more than twice the Docker "
         "stop timeout plus 20 seconds, so a slow stop or restart can finish; a lower value "
         "is raised to that."),
-    _dur("fixes", "docker_stop_timeout", _s(30), _s(1), _m(5),
-        "How long Docker waits for a container to stop before it kills it, in a stop or "
-        "restart."),
-    _dur("fixes", "host_command_timeout", _s(60), _s(5), _m(10),
-        "How long one shell command of a host fix may run before it is stopped, with "
-        "everything it started. A tool call in a host fix is given this plus 10 seconds."),
     _int("fixes", "max_tokens", 4096, *TOKENS, "tokens",
         "Most tokens the provider may write in one reply while carrying out a fix."),
-    _dur("fixes", "verify_window", _m(10), _m(2), _m(60),
-        "How long Vegapunk watches a finding's signal after a fix ends before it calls the "
-        "fix verified. If the signal fires again in that time, the fix is not verified."),
-    _dur("fixes", "rollback_keep", _h(24), _h(1), _d(14),
-        "How long the stopped copy an update keeps for rollback stays after the fix is "
-        "verified. It holds the old image and the container's own files until removed."),
     # Titles: naming a new conversation.
     Option("enabled", "titles", "bool", True,
         "Ask the provider for a short title after the first answer of a new conversation. "
         "Off, a conversation keeps its first question as its title."),
-    _int("titles", "max_tokens", 256, 16, 4096, "tokens",
-        "Most tokens the provider may write for a title. A title is a few words; the rest "
-        "is room for a model that thinks first."),
-    _dur("titles", "time_limit", _s(30), _s(5), _m(5),
-        "How long naming a conversation may take before it is given up."),
     # Tools: what one tool call may return to the agent.
     _int("tools", "max_chars", 8000, 1000, 100_000, "characters",
         "Most characters one tool call returns to the agent. More shows it more, and costs "
@@ -272,21 +234,13 @@ OPTIONS: tuple[Option, ...] = (
     _int("tools", "max_log_bytes", 1_000_000, 10_000, 50_000_000, "bytes",
         "Most bytes of a container's output read from Docker in one log call, before the "
         "lines are picked."),
-    _int("tools", "max_containers", 50, 1, 500, "containers",
-        "Most containers listed to the agent in one call."),
     # Capture: how often the host is read, and how long data is kept.
     _dur("capture", "interval", _s(15), _s(1), _h(1),
         "How often the host and its containers are read. Applied at the next capture cycle."
         " VEGAPUNK_CAPTURE_INTERVAL, when set, wins over this.",
         env="VEGAPUNK_CAPTURE_INTERVAL"),
-    _dur("capture", "raw_keep", _d(1), _h(1), _d(7),
-        "How long every sample is kept. After that only 5-minute averages are kept."),
     _dur("capture", "rollup_keep", _d(30), _d(1), _d(365),
         "How long 5-minute averages, and removed containers, are kept."),
-    _dur("capture", "restart_keep", _d(30), _d(1), _d(365),
-        "How long container restarts are kept."),
-    _dur("capture", "investigation_keep", _d(7), _d(1), _d(365),
-        "How long the record of each investigation is kept."),
     _dur("capture", "finding_keep", _d(90), _d(1), _d(3650),
         "How long a resolved or reviewed finding is kept."),
     _dur("capture", "fix_keep", _d(90), _d(1), _d(3650),
@@ -298,16 +252,9 @@ OPTIONS: tuple[Option, ...] = (
     _dur("github", "refresh_every", _h(6), _m(10), _d(7),
         "How often each linked repository's latest release is checked. Each check is one "
         "request to GitHub."),
-    _int("github", "per_tick", 10, 1, 100, "repositories",
-        "Most repositories checked in one pass (every 10 minutes), so a long list never "
-        "bursts at GitHub."),
     # Sign-in.
     _dur("sign_in", "session_lifetime", _d(30), _h(1), _d(365),
         "How long a sign-in lasts before you must sign in again."),
-    _int("sign_in", "max_failures", 5, 1, 100, "attempts",
-        "Wrong passwords in a row before sign-in is locked for the lockout time."),
-    _dur("sign_in", "lockout", _m(15), _m(1), _d(1),
-        "How long sign-in stays locked after too many wrong passwords."),
 )
 # fmt: on
 
