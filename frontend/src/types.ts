@@ -186,6 +186,8 @@ export type ChatEvent =
       host_name?: string | null
     }
   | { type: 'text'; text: string }
+  /** The model's reasoning before its answer, when the model shows it. */
+  | { type: 'thinking'; text: string }
   | { type: 'step'; id: string; label: string; status: StepStatus }
   | { type: 'done'; usage: { input_tokens: number; output_tokens: number } }
   | { type: 'error'; code: string; message: string }
@@ -215,6 +217,8 @@ export type StoredMessage = {
   role: 'user' | 'assistant'
   text: string
   steps: { label: string; status: 'done' | 'failed' }[]
+  /** The model's reasoning for this answer, when it showed any (redacted, cut). */
+  thinking?: string
 }
 
 export type AiSettings = {
@@ -233,6 +237,37 @@ export type AiSettings = {
   /** USD per million tokens; both set shows what each run cost. */
   price_in?: number | null
   price_out?: number | null
+  /** Thinking and effort for every run; null is the model's default. */
+  thinking?: Thinking | null
+  effort?: Effort | null
+  /** When a run's provider refused the thinking setting. */
+  thinking_refused_at?: string | null
+  /** What the saved model was measured to support, or null if it was never checked. */
+  capabilities?: Capabilities | null
+}
+
+export type Thinking = 'on' | 'off'
+export type Effort = 'low' | 'medium' | 'high'
+
+/** What a model was measured to support (Test connection checks it). */
+export type Capabilities = {
+  /** It reasons with no field at all. */
+  reasoned: boolean
+  /** Its thinking can be turned on and off. */
+  switch: boolean
+  /** `reasoning_effort` changes how much it reasons. */
+  effort: boolean
+  measured_at: string
+}
+
+/** A thinking check, as `GET /api/settings/ai/thinking` gives it. */
+export type ThinkingCheck = {
+  state: 'idle' | 'running' | 'done' | 'failed'
+  model: string
+  request: number
+  max_requests: number
+  error: string | null
+  capabilities: Capabilities | null
 }
 
 export type FindingStatus = 'open' | 'resolved' | 'reviewed'
@@ -275,11 +310,16 @@ export type FixStatus = 'proposed' | 'approved' | 'running' | 'done' | 'failed' 
 
 export type FixStep = { position: number; at: string; tool: string; input: string; output: string; ok: boolean }
 
+export type PermissionLevel = 'observe_only' | 'ask_first' | 'auto_fix'
+export type AgentSettings = { permission_level: PermissionLevel }
+
+export type Verification = 'pending' | 'verified' | 'not_verified' | 'not_applicable'
+
 export type Fix = {
   id: number
   finding_id: number | null
   finding_title: string
-  kind: 'container' | 'host' | 'repository'
+  kind: 'container' | 'host' | 'repository' | 'docker'
   target_id: string | null
   target_name: string
   summary: string
@@ -294,6 +334,23 @@ export type Fix = {
   steps: FixStep[]
   can_approve: boolean
   cannot_approve: string | null
+  /** The approval card's reason line: the level that applies, or that it always asks. */
+  approval_reason?: string
+  verification?: Verification
+  verified_at?: string | null
+  approved_by?: 'you' | 'auto-fix' | null
+  /** The stopped copy an update kept for rollback, by Docker name. */
+  rollback_container?: string | null
+  can_rollback?: boolean
+  can_discard_rollback?: boolean
+  /** Minutes the finding's signal is watched after the fix. */
+  verify_minutes?: number
+  /** Hours a kept copy stays after the fix is verified. */
+  rollback_keep_hours?: number
+  /** Seconds one host command may run before it is stopped. */
+  command_limit_seconds?: number
+  /** Most actions (host commands) one fix may take. */
+  max_actions?: number
 }
 
 export type FindingDetail = FindingItem & {
@@ -361,6 +418,9 @@ export type AgentRun = {
   output_tokens: number | null
   cached_tokens: number | null
   reasoning_tokens: number | null
+  /** What the run asked of the model's thinking; null where it was left to the model. */
+  thinking?: Thinking | null
+  effort?: Effort | null
   event_count: number
   tool_calls: number
   cost: number | null

@@ -256,8 +256,17 @@ OPTIONS: tuple[Option, ...] = (
     _dur("fixes", "docker_stop_timeout", _s(30), _s(1), _m(5),
         "How long Docker waits for a container to stop before it kills it, in a stop or "
         "restart."),
+    _dur("fixes", "host_command_timeout", _s(60), _s(5), _m(10),
+        "How long one shell command of a host fix may run before it is stopped, with "
+        "everything it started. A tool call in a host fix is given this plus 10 seconds."),
     _int("fixes", "max_tokens", 4096, *TOKENS, "tokens",
         "Most tokens the provider may write in one reply while carrying out a fix."),
+    _dur("fixes", "verify_window", _m(10), _m(2), _m(60),
+        "How long Vegapunk watches a finding's signal after a fix ends before it calls the "
+        "fix verified. If the signal fires again in that time, the fix is not verified."),
+    _dur("fixes", "rollback_keep", _h(24), _h(1), _d(14),
+        "How long the stopped copy an update keeps for rollback stays after the fix is "
+        "verified. It holds the old image and the container's own files until removed."),
     # Titles: naming a new conversation.
     Option("enabled", "titles", "bool", True,
         "Ask the provider for a short title after the first answer of a new conversation. "

@@ -1,4 +1,4 @@
-import { ChevronDown, LogOut, Settings, User } from 'lucide-react'
+import { ChevronDown, FileText, LogOut, Settings, User } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { NavLink, useMatch } from 'react-router'
@@ -10,12 +10,14 @@ import { useShell } from './shell-context'
 
 type Props = { name: string; onSignOut: () => void }
 
-/** The signed-in admin at the bottom of the sidebar: Profile and Sign out. */
+/** The signed-in admin at the bottom of the sidebar: Profile, Settings, Prompts and Sign out. */
 export function AccountMenu({ name, onSignOut }: Props) {
   const shell = useShell()
+  const tip = (label: string) => (shell?.collapsed ? label : undefined)
   const onProfile = useMatch('/profile') !== null
   const onSettings = useMatch('/settings') !== null
-  const onAdminPage = onProfile || onSettings
+  const onPrompts = useMatch('/prompts') !== null
+  const onAdminPage = onProfile || onSettings || onPrompts
   const [open, setOpen] = useState(onAdminPage)
   const menuId = useId()
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -43,6 +45,7 @@ export function AccountMenu({ name, onSignOut }: Props) {
         className="vp-account-btn"
         aria-expanded={open}
         aria-controls={menuId}
+        title={tip(name)}
         onClick={() => setOpen(!open)}
       >
         <Avatar name={name} />
@@ -54,6 +57,7 @@ export function AccountMenu({ name, onSignOut }: Props) {
           <li>
             <NavLink
               to="/profile"
+              title={tip('Profile')}
               className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
               onClick={() => shell?.close()}
             >
@@ -64,6 +68,7 @@ export function AccountMenu({ name, onSignOut }: Props) {
           <li>
             <NavLink
               to="/settings"
+              title={tip('Settings')}
               className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
               onClick={() => shell?.close()}
             >
@@ -72,9 +77,21 @@ export function AccountMenu({ name, onSignOut }: Props) {
             </NavLink>
           </li>
           <li>
+            <NavLink
+              to="/prompts"
+              title={tip('Prompts')}
+              className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
+              onClick={() => shell?.close()}
+            >
+              <Icon icon={FileText} />
+              <span className="vp-sidenav-label">Prompts</span>
+            </NavLink>
+          </li>
+          <li>
             <button
               type="button"
               className="vp-sidenav-item"
+              title={tip('Sign out')}
               onClick={() => {
                 shell?.close()
                 onSignOut()

@@ -153,7 +153,9 @@ def agent_factory(provider: FakeProvider, calls: list[dict] | None = None):
     def make(**kwargs):
         if calls is not None:
             calls.append(dict(kwargs))
-        kwargs = {k: v for k, v in kwargs.items() if k not in ("base_url", "api_key")}
+        # Provider settings (and thinking fields) belong to a real provider, not a fake one.
+        dropped = ("base_url", "api_key", "extra_body")
+        kwargs = {k: v for k, v in kwargs.items() if k not in dropped}
         return Agent(provider, **kwargs)
 
     return make

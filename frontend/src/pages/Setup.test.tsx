@@ -12,6 +12,13 @@ async function fill(user: ReturnType<typeof userEvent.setup>, username: string, 
 }
 
 describe('Setup', () => {
+  it('shows the setup steps, with the account as the current one', async () => {
+    stubApi({ 'GET /setup/status': { body: { admin_created: false } } })
+    renderApp('/')
+    const steps = await screen.findByRole('list', { name: 'Setup steps' })
+    expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent('Create the admin account')
+  })
+
   it('blocks submit when passwords differ', async () => {
     const { sent } = stubApi({ 'GET /setup/status': { body: { admin_created: false } } })
     renderApp('/')

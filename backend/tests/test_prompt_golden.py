@@ -3,6 +3,12 @@ be edited (captured in `golden_prompts.json`, with the markers' random values nu
 representative inputs. With the default prompts nothing the agent is told changes, except
 one thing on purpose: in the `propose` and `fix` prompts the rules used to follow the finding,
 and now the whole editable prompt comes first and the data the code adds follows it.
+
+Regenerated on purpose on 2026-12-02 for the seven cases built from the `check`, `propose` and
+`fix` defaults (check_bare, check_daily, check_focus, propose, propose_bare, fix, fix_bare),
+when those defaults gained the update action and `docker` clean-up fixes, and again on
+2026-12-03 for the same seven, when they gained host fixes (`host_command`). Every other case
+is as it was.
 """
 
 import dataclasses

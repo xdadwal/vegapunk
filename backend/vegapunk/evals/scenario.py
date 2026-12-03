@@ -17,7 +17,7 @@ HOST = "host"
 ANY_SUBJECT = "*"
 STATES = ("created", "running", "restarting", "paused", "exited", "dead", "removing")
 HEALTHS = ("healthy", "unhealthy", "starting")
-FIX_KINDS = ("container", "host", "repository", "any")
+FIX_KINDS = ("container", "host", "repository", "docker", "any")
 RULES: tuple[str, ...] = get_args(Rule)
 MAX_OFFSET = 30 * 86_400
 

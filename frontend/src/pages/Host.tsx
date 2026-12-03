@@ -1,4 +1,4 @@
-import { Bot, Cpu, Gauge, HardDrive, MemoryStick } from 'lucide-react'
+import { Bot, Cpu, Gauge, HardDrive, MemoryStick, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
@@ -7,14 +7,15 @@ import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
-import { cx } from '../components/cx'
 import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
+import { OpenFindings } from '../components/OpenFindings'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
 import { Skeleton } from '../components/Skeleton'
+import { StatusBadge } from '../components/StatusBadge'
 import { Stat } from '../components/Stat'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
 import type { ChartSeries, ChartUnit } from '../components/TimeSeriesChart'
@@ -33,7 +34,7 @@ import {
 } from '../format'
 import { RANGES } from '../ranges'
 import type { RangeId } from '../ranges'
-import type { Host, HostDetail, HostMetrics, HostSeries, HostSeriesMetric } from '../types'
+import type { Host, HostDetail, HostMetrics, HostSeries, HostSeriesMetric, Source } from '../types'
 import { usePolling } from '../usePolling'
 import { CaptureAlerts } from './CaptureAlerts'
 import './host.css'
@@ -43,6 +44,7 @@ import './overview.css'
 const MAX_LINES = 4
 const COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)']
 const HIGH = 90
+const RAISED = 75
 // What Docker reports as the operating system when it is Docker Desktop's own VM.
 const DOCKER_DESKTOP = 'Docker Desktop'
 
@@ -99,7 +101,9 @@ function History({ host, metric, range, title, unit, yMax }: HistoryProps) {
           series={chartLines(data)}
         />
       ) : error ? (
-        <p className="page-note">Couldn&apos;t load the chart.</p>
+        <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
+          The numbers above still update. It tries again on its own.
+        </EmptyState>
       ) : (
         <Skeleton variant="block" height={200} label={`Loading ${label}`} />
       )}
@@ -107,20 +111,34 @@ function History({ host, metric, range, title, unit, yMax }: HistoryProps) {
   )
 }
 
+/** A usage bar, as the design system's meter: brand, accent from 75%, danger from 90%. The number
+ * is always shown beside it, so the colour is never the only signal. */
 function Bar({ value, label }: { value: number; label: string }) {
   const shown = Math.max(0, Math.min(100, value))
+  const tone = shown >= HIGH ? 'danger' : shown >= RAISED ? 'accent' : 'brand'
   return (
     <div
-      className={cx('host-bar', shown >= HIGH && 'host-bar-high')}
+      className="vp-meter-track host-bar"
       role="meter"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(shown)}
     >
-      <div className="host-bar-fill" style={{ width: `${shown}%` }} />
+      <div className={`vp-meter-fill vp-meter-${tone}`} style={{ width: `${shown}%` }} />
     </div>
   )
+}
+
+/** Whether the host is being read: Online while capture succeeds, Stale when it has gone quiet,
+ * Offline when the last read failed. */
+function HostStatus({ source }: { source: Source }) {
+  // No capture yet, no error, and not overdue: Vegapunk has just started.
+  if (!source.ok && source.error === null && source.last_success_at === null && !source.stale)
+    return <StatusBadge status="unknown" label="Starting" />
+  if (!source.ok) return <StatusBadge status="offline" label="Not reporting" />
+  if (source.stale) return <StatusBadge status="degraded" label="Stale" />
+  return <StatusBadge status="online" />
 }
 
 const rate = (value: number | null) => (value === null ? '—' : formatRate(value))
@@ -209,7 +227,7 @@ export default function HostPage() {
     return (
       <div className="page-stack">
         <PageHeader title="Host" />
-        <Skeleton variant="host" count={1} label="Loading the host" />
+        <Skeleton variant="block" count={2} label="Loading the host" />
       </div>
     )
   }
@@ -221,7 +239,12 @@ export default function HostPage() {
         <EmptyState
           kind="error"
           title="Couldn't load the host"
-          action={<Button onClick={() => void host.reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void host.reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(host.error?.detail, 'Capture keeps running, and your containers are not affected.')}
         </EmptyState>
@@ -258,6 +281,7 @@ export default function HostPage() {
         title={h.name || h.hostname || 'Host'}
         mono={!h.name && Boolean(h.hostname)}
         description={[h.name ? h.hostname : null, h.os].filter(Boolean).join(' · ') || undefined}
+        meta={<HostStatus source={h.capture.sources.host} />}
         actions={
           <>
             <Button onClick={() => setRenaming(true)}>Rename</Button>
@@ -276,6 +300,7 @@ export default function HostPage() {
           </>
         }
       />
+      <OpenFindings subject="host" />
       {renaming && (
         <RenameHost
           host={key}
@@ -311,7 +336,6 @@ export default function HostPage() {
           computer&apos;s. What each container uses is real. Rename the host to show your computer&apos;s name.
         </Alert>
       )}
-      <RangeTabs value={range} onChange={setRange} />
       {latest && <p className="page-note">Last capture {formatAgo(latest.observed_at, now)}</p>}
 
       <div className="overview-stats">
@@ -358,6 +382,8 @@ export default function HostPage() {
         <DescriptionList label="Host facts" items={facts} />
       </div>
 
+      {/* The time range applies to the charts below, so it sits where they start. */}
+      <RangeTabs value={range} onChange={setRange} />
       <section className="page-section" aria-labelledby="host-cpu-h">
         <h2 id="host-cpu-h">CPU and memory, {phrase}</h2>
         {points ? (
@@ -378,7 +404,9 @@ export default function HostPage() {
             />
           </div>
         ) : metrics.error ? (
-          <p className="page-note">Couldn&apos;t load the chart.</p>
+          <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
+            The numbers above still update. It tries again on its own.
+          </EmptyState>
         ) : (
           <Skeleton variant="block" height={200} label="Loading the chart" />
         )}

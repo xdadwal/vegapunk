@@ -25,6 +25,8 @@ from vegapunk.ai import store
 from vegapunk.app import create_app as create_vegapunk
 from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.fixes import store as fixes_store
+from vegapunk.fixes import verify
 from vegapunk.fixes.store import FixDraft
 from vegapunk.watch import findings as findings_module
 from vegapunk.watch import rules
@@ -1295,7 +1297,17 @@ def test_a_host_fix_targets_the_host(world, signals):
     signals.now = [Signal("disk_filling:host", "disk_filling", "host", "Storage at 93%.")]
     run(runner(world, inv, clock).tick())
     (fix,) = fix_rows(world)
-    assert (fix["kind"], fix["target_id"], fix["target_name"]) == ("host", None, "host")
+    assert (fix["kind"], fix["target_id"], fix["target_name"]) == ("host", None, "Host")
+
+
+@pytest.mark.parametrize("subject", ["host", "web", "ghost"])
+def test_a_docker_fix_targets_docker_itself(world, signals, subject):
+    clock = Clock()
+    inv = Investigator([fixed(subject, "docker")])
+    signals.now = [Signal(f"disk_filling:{subject}", "disk_filling", subject, "Storage at 93%.")]
+    run(runner(world, inv, clock).tick())
+    (fix,) = fix_rows(world)
+    assert (fix["kind"], fix["target_id"], fix["target_name"]) == ("docker", None, "Docker")
 
 
 def test_a_container_fix_for_a_missing_container_is_skipped(world, signals):
@@ -1835,3 +1847,105 @@ def test_the_runner_gives_the_rules_its_start_time(world, monkeypatch):
     )
     run(runner(world, Investigator([]), Clock()).tick())
     assert seen and all(kw.get("started_at") == T0 for kw in seen)
+
+
+# ---- after a fix: whether it held, and the copies updates kept
+def done_fix_for(settings, key: str) -> int:
+    def write(c):
+        finding = findings_module.upsert_finding(
+            c,
+            FindingDraft("web", "Web keeps restarting", "d", "f", ()),
+            key=key,
+            trigger="watch",
+            now=T0,
+        )
+        fid = fixes_store.propose(
+            c, finding, FixDraft("container", "s", "p"), target_id="a", target_name="web", now=T0
+        )
+        fixes_store.decide(c, fid, "approved", T0, approved_by="you")
+        fixes_store.start(c, fid, T0)
+        fixes_store.finish(c, fid, "done", "Restarted web.", T0)
+        verify.begin(c, fid, T0)
+        return fid
+
+    return db(settings, write)
+
+
+def test_a_tick_verifies_a_fix_whose_signal_stays_clear(world, signals):
+    clock, inv = Clock(), Investigator([])
+    fid = done_fix_for(world, RESTART.key)
+    signals.now = []
+
+    async def go():
+        r = runner(world, inv, clock)
+        for _ in range(42):  # 10 minutes and a little more, at 15-second ticks
+            await r.tick()
+            clock.advance(seconds=15)
+
+    run(go())
+    fix = db(world, lambda c: fixes_store.get(c, fid))
+    assert fix["verification"] == "verified"
+    assert inv.calls == []
+
+
+def test_a_tick_runs_the_maintenance_hook(world, signals):
+    clock, inv = Clock(), Investigator([])
+    seen = []
+
+    async def maintain(now, opts):
+        seen.append(now)
+
+    async def go():
+        r = runner(world, inv, clock, maintain=maintain)
+        await r.tick()
+
+    run(go())
+    assert seen == [clock()]
+
+
+def test_a_failing_maintenance_hook_does_not_stop_the_tick(world, signals, caplog):
+    clock, inv = Clock(), Investigator([])
+    signals.now = [RESTART]
+
+    async def maintain(now, opts):
+        raise RuntimeError("Docker went away")
+
+    async def go():
+        r = runner(world, inv, clock, maintain=maintain)
+        await r.tick()
+
+    run(go())
+    assert len(inv.calls) == 1
+    assert "Clean-up after fixes hit a problem: RuntimeError" in caplog.text
+
+
+def test_each_stored_fix_is_passed_to_on_proposed(world, signals):
+    from tests.agent_helpers import FakeProvider, Turn, agent_factory
+
+    clock, inv = Clock(), Investigator([fixed("web")])
+    signals.now = [RESTART]
+    told: list[int] = []
+
+    async def on_proposed(fix_id):
+        told.append(fix_id)
+        if len(told) == 1:
+            raise RuntimeError("Auto-fix went wrong")  # never fails the run
+
+    asked = FakeProvider(
+        [
+            Turn.text("A restart should help."),
+            Turn.text(json.dumps({"fix": {"kind": "container", "summary": "S.", "prompt": "P."}})),
+        ]
+    )
+    r = runner(world, inv, clock, on_proposed=on_proposed, make_agent=agent_factory(asked))
+    run(r.tick())
+    (first,) = fix_rows(world)
+    assert told == [first["id"]]
+    db(world, lambda c: fixes_store.decide(c, first["id"], "rejected", T0))
+
+    async def ask():
+        assert await r.propose_fix_now(first["finding_id"]) is True
+        await asyncio.wait([r._propose_task])
+
+    run(ask())
+    assert told == [first["id"], fix_rows(world)[-1]["id"]]

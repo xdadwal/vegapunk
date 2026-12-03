@@ -1,8 +1,15 @@
+/* The page fills the main area and the thread takes what the header, notes and alerts leave,
+ * so the conversation scrolls inside the thread and the page itself doesn't. On a short window
+ * the thread keeps 360px and the page scrolls instead. */
+.agent-page {
+  height: 100%;
+}
+
 .agent-thread {
   display: flex;
   flex-direction: column;
+  flex: 1 0 360px;
   min-height: 360px;
-  height: calc(100dvh - 380px);
 }
 
 .agent-thread > .vp-chat {
@@ -35,4 +42,67 @@
 
 .agent-stopped {
   margin-top: var(--space-2);
+}
+
+/* The model's reasoning, folded above its answer. The arrow points right while it is folded and
+ * down when open (the flex summary has no marker of its own). */
+.vp-msg-thought-arrow {
+  flex: none;
+  transition: transform var(--m-out) var(--ease);
+}
+
+.vp-msg-thought[open] .vp-msg-thought-arrow {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vp-msg-thought-arrow {
+    transition: none;
+  }
+}
+
+.vp-msg-thought > summary {
+  list-style: none;
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--ink-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.vp-msg-thought > summary::-webkit-details-marker {
+  display: none;
+}
+
+.vp-msg-thought-text {
+  margin-top: var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--line);
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+/* Starter questions sit above the composer while a conversation is empty. */
+.agent-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.agent-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Send and Stop line up with the message box, not with the line under it (a 16px hint or error
+ * and its 4px gap), as the prototype places them. */
+.agent-composer .vp-composer > .vp-btn {
+  margin-bottom: 20px;
 }

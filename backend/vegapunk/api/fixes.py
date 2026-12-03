@@ -1,11 +1,12 @@
 """The fix routes: a finding's fix, as the administrator edits, approves, rejects or stops it,
-and asking the agent to propose one.
+rolls an update back or discards the copy it kept, and asking the agent to propose one.
 
 Approving runs every check first, in a fixed order, and the first that fails is the answer:
 the same text `cannot_approve` shows beside the fix before anyone presses Approve.
 """
 
 import contextlib
+import json
 import logging
 from datetime import UTC, datetime
 from typing import Annotated
@@ -19,8 +20,12 @@ from vegapunk.api.findings import _CONFLICTS, NO_SUCH, _finding_id
 from vegapunk.api.security import AppHeader
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
-from vegapunk.fixes import store
+from vegapunk.db import connect
+from vegapunk.fixes import permissions, store
 from vegapunk.fixes.execute import ExecutorBusy
+from vegapunk.host.actions import KEPT_GONE, Outcome
+from vegapunk.host.docker import DockerError
+from vegapunk.options import Options, app_options
 from vegapunk.watch import findings
 from vegapunk.watch.runner import _provider
 
@@ -35,7 +40,7 @@ MAX_ID = 2**63 - 1
 
 DECIDED = "This fix has already been decided."
 NOT_OPEN = "This finding is no longer open."
-HOST_LATER = "Host fixes come in a later version."
+HOST_UNAVAILABLE = "Host fixes can't run here."
 REPOSITORY_LATER = "Repository fixes come in a later version."
 CHANGED = "The container has changed since this fix was proposed."
 OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
@@ -46,10 +51,17 @@ CHECK_BUSY = "Another check is running. Try again in a moment."
 NO_RUNNER = "Checks aren't running on this server."
 RACE_REPORT = "Another fix was running."
 COULD_NOT_START = "The fix couldn't start."
+NO_ROLLBACK = "This fix kept no copy to roll back to."
+OBSERVE_ONLY = "Agent permission level is Observe only."
+ALWAYS_ASK = "Stopping, updating and cleaning up always ask, at every agent permission level."
+HOST_ASKS = (
+    "Host fixes run commands as root on the host. They always ask, at every agent permission level."
+)
 
 _FIELDS = (
     "id finding_id finding_title kind target_id target_name summary prompt prompt_edited "
-    "status report created_at decided_at started_at finished_at steps"
+    "status report created_at decided_at started_at finished_at steps verification verified_at "
+    "approved_by rollback_container"
 ).split()
 
 
@@ -64,25 +76,36 @@ def _fix_id(raw: str) -> int:
 
 
 def approval(
-    conn, fix: dict, *, own_id: str | None, crypto_key: bytes, busy: bool
+    conn,
+    fix: dict,
+    *,
+    own_id: str | None,
+    crypto_key: bytes,
+    busy: bool,
+    host_reason: str | None = HOST_UNAVAILABLE,
 ) -> tuple[str | None, AiConfig | None]:
-    """Why `fix` cannot be approved now (None if it can), and the provider to run it with."""
+    """Why `fix` cannot be approved now (None if it can), and the provider to run it with.
+    `host_reason` is why host commands can't run (None: they can), as last probed."""
     if fix["status"] != "proposed":
         return DECIDED, None
+    if permissions.load_level(conn) == "observe_only":
+        return OBSERVE_ONLY, None
     finding = findings.get_finding(conn, fix["finding_id"]) if fix["finding_id"] else None
     if finding is None or finding["status"] != "open":
         return NOT_OPEN, None
     if fix["kind"] == "host":
-        return HOST_LATER, None
-    if fix["kind"] != "container":
+        if host_reason is not None:
+            return host_reason, None
+    elif fix["kind"] not in ("container", "docker"):
         return REPOSITORY_LATER, None
-    if (
-        fix["target_id"] is None
-        or store.current_container_id(conn, fix["target_name"]) != fix["target_id"]
-    ):
-        return CHANGED, None
-    if own_id is not None and fix["target_id"] == own_id:
-        return OWN_CONTAINER, None
+    if fix["kind"] == "container":  # a Docker fix has no container to check
+        if (
+            fix["target_id"] is None
+            or store.current_container_id(conn, fix["target_name"]) != fix["target_id"]
+        ):
+            return CHANGED, None
+        if own_id is not None and fix["target_id"] == own_id:
+            return OWN_CONTAINER, None
     provider = _provider(conn, crypto_key)
     if provider.skipped is not None or provider.config is None:
         return _CONFLICTS[provider.skipped or "off"], None
@@ -91,15 +114,107 @@ def approval(
     return None, provider.config
 
 
-def fix_payload(conn, fix: dict, *, own_id: str | None, crypto_key: bytes, busy: bool) -> dict:
+def fix_payload(
+    conn,
+    fix: dict,
+    *,
+    own_id: str | None,
+    crypto_key: bytes,
+    busy: bool,
+    options: Options | None = None,
+    host_reason: str | None = HOST_UNAVAILABLE,
+) -> dict:
     """The fix as the API shows it, with whether it can be approved now and, for a proposed
-    fix that cannot, why not."""
-    problem, _ = approval(conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy)
+    fix that cannot, why not. Never probes the host: `host_reason` is the cached answer."""
+    problem, _ = approval(
+        conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy, host_reason=host_reason
+    )
+    keep = (options or Options.defaults()).fixes
     return {
+        "verify_minutes": int(keep.verify_window.total_seconds() // 60),
+        "rollback_keep_hours": int(keep.rollback_keep.total_seconds() // 3600),
+        "command_limit_seconds": int(keep.host_command_timeout.total_seconds()),
+        "max_actions": keep.max_actions,
         **{k: fix[k] for k in _FIELDS},
         "can_approve": problem is None,
         "cannot_approve": problem if fix["status"] == "proposed" else None,
+        "approval_reason": approval_reason(conn, fix),
+        "can_rollback": _kept_problem(fix, busy, rollback=True) is None,
+        "can_discard_rollback": _kept_problem(fix, busy, rollback=False) is None,
     }
+
+
+def approval_reason(conn, fix: dict) -> str:
+    """The reason line of the approval card: the level that applies, or that this kind of
+    action always asks."""
+    if fix["kind"] == "host":
+        return HOST_ASKS
+    if not permissions.start_restart_only(fix):
+        return ALWAYS_ASK
+    return f"Agent permission level is {permissions.LABELS[permissions.load_level(conn)]}."
+
+
+async def auto_approve(app, fix_id: int) -> bool:
+    """Approve and start a just-proposed fix on Auto-fix's word: only at the Auto-fix level,
+    only a container fix that reads as starting or restarting, and only when it could be
+    approved by hand right now. Its tool then refuses anything but start and restart. False
+    when it was left for the administrator."""
+    executor = app.state.executor
+    crypto_key = app.state.crypto_key
+    own_id = await executor.refresh_own_id()
+    busy = executor.busy()
+
+    def decide() -> AiConfig | None:
+        conn = connect(app.state.settings.db_path)
+        try:
+            fix = store.get(conn, fix_id)
+            if fix is None or permissions.load_level(conn) != "auto_fix":
+                return None
+            if not permissions.start_restart_only(fix):
+                return None
+            problem, config = approval(conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy)
+            if problem is not None:
+                return None
+            if not store.decide(
+                conn, fix_id, "approved", datetime.now(UTC), approved_by="auto-fix"
+            ):
+                return None
+            return config
+        finally:
+            conn.close()
+
+    config = await run_in_threadpool(decide)
+    if config is None:
+        return False
+    try:
+        await executor.start(fix_id, config)
+    except Exception as exc:
+        # Never left approved with nothing running. By type only.
+        log.error("An Auto-fix fix could not start: %s", type(exc).__name__)
+
+        def fail() -> None:
+            conn = connect(app.state.settings.db_path)
+            try:
+                store.finish(conn, fix_id, "failed", COULD_NOT_START, datetime.now(UTC))
+            finally:
+                conn.close()
+
+        with contextlib.suppress(Exception):
+            await run_in_threadpool(fail)
+        return False
+    return True
+
+
+def _kept_problem(fix: dict, busy: bool, *, rollback: bool) -> str | None:
+    """Why the copy an update kept can't be rolled back to (or discarded) now; None if it can.
+    A kept copy without the new container's id (an update cut off after it renamed the
+    original) can still be rolled back: the rollback puts it back only when nothing else
+    has the name."""
+    if fix["kind"] != "container" or not fix["rollback_container"]:
+        return NO_ROLLBACK
+    if busy or fix["status"] in store.LIVE:
+        return FIX_RUNNING
+    return None
 
 
 def latest_payload(request: Request, conn, finding_id: int) -> dict | None:
@@ -116,6 +231,8 @@ def _payload(request: Request, conn, fix: dict) -> dict:
         own_id=executor.own_id,
         crypto_key=request.app.state.crypto_key,
         busy=executor.busy(),
+        options=app_options(request.app),
+        host_reason=executor.host_reason,
     )
 
 
@@ -146,13 +263,22 @@ async def approve(fix_id: str, request: Request, conn: Db, _: Admin_, __: None =
     busy = executor.busy()
     # Read again (off the loop) when it was unknown at startup; still unknown, it warns once.
     own_id = await executor.refresh_own_id()
+    # Probed again (in a thread, at most once a minute) only while it says host commands can't.
+    host_reason = await executor.check_host()
 
     def decide() -> AiConfig:
         fix = _get(conn, fid)
-        problem, config = approval(conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy)
+        problem, config = approval(
+            conn,
+            fix,
+            own_id=own_id,
+            crypto_key=crypto_key,
+            busy=busy,
+            host_reason=host_reason,
+        )
         if problem is not None:
             raise HTTPException(409, problem)
-        if not store.decide(conn, fid, "approved", datetime.now(UTC)):
+        if not store.decide(conn, fid, "approved", datetime.now(UTC), approved_by="you"):
             raise HTTPException(409, DECIDED)
         return config
 
@@ -198,6 +324,85 @@ async def stop(
     if not await request.app.state.executor.stop(fid):
         raise HTTPException(409, NOT_RUNNING)
     return Response(status_code=204)
+
+
+async def _kept_action(request: Request, conn, fid: int, *, rollback: bool) -> dict:
+    """Roll an update back, or discard the copy it kept: an action the administrator asked
+    for, run off the event loop and recorded as a step of the fix."""
+    executor = request.app.state.executor
+    actions = request.app.state.actions
+    own_id = await executor.refresh_own_id()
+    stop_timeout = int(app_options(request.app).fixes.docker_stop_timeout.total_seconds())
+
+    def act() -> tuple[bool, str]:
+        fix = _get(conn, fid)  # read again under the lock: a fix may have ended or started
+        problem = _kept_problem(fix, executor.running(), rollback=rollback)
+        if problem is not None:
+            raise HTTPException(409, problem)
+        kept = fix["rollback_container"]
+        try:
+            if rollback:
+                out = actions.rollback(
+                    fix["target_name"],
+                    kept,
+                    fix["new_container_id"],
+                    stop_timeout=stop_timeout,
+                    own_id=own_id,
+                    restart_policy=fix["rollback_policy"],
+                )
+            else:
+                out = actions.discard_rollback(kept, stop_timeout=stop_timeout, own_id=own_id)
+        except DockerError as exc:
+            out = Outcome(str(exc), ok=False)
+        except ValueError:
+            raise HTTPException(409, NO_ROLLBACK) from None
+        ok = bool(getattr(out, "ok", False))
+        now = datetime.now(UTC)
+        store.add_step(
+            conn,
+            fid,
+            tool="rollback" if rollback else "discard_rollback",
+            input=json.dumps({"container": kept}, separators=(",", ":")),
+            output=str(out),
+            ok=ok,
+            now=now,
+            running_only=False,
+        )
+        # Gone (rolled back, discarded, or already removed): nothing is kept any more.
+        if ok or out == KEPT_GONE:
+            store.set_rollback_container(conn, fid, None)
+        if ok and rollback:
+            store.settle_pending(conn, fid, "not_verified", now)
+        return ok, str(out)
+
+    def held() -> dict:
+        problem = _kept_problem(_get(conn, fid), executor.busy(), rollback=rollback)
+        if problem is not None:
+            raise HTTPException(409, problem)
+        try:
+            # The executor's one action lock: no fix starts or acts while this runs, and
+            # `busy()` says so to anyone who asks.
+            with executor.hold_action():
+                ok, message = act()
+        except ExecutorBusy:
+            raise HTTPException(409, FIX_RUNNING) from None
+        return {"ok": ok, "message": message, "fix": _payload(request, conn, _get(conn, fid))}
+
+    return await run_in_threadpool(held)
+
+
+@router.post("/{fix_id}/rollback")
+async def rollback(
+    fix_id: str, request: Request, conn: Db, _: Admin_, __: None = AppHeader
+) -> dict:
+    return await _kept_action(request, conn, _fix_id(fix_id), rollback=True)
+
+
+@router.post("/{fix_id}/discard-rollback")
+async def discard_rollback(
+    fix_id: str, request: Request, conn: Db, _: Admin_, __: None = AppHeader
+) -> dict:
+    return await _kept_action(request, conn, _fix_id(fix_id), rollback=False)
 
 
 @findings_router.post("/{finding_id}/fix", status_code=202)

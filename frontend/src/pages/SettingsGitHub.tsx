@@ -115,6 +115,7 @@ export function GitHubSection({ ref, onDirty }: Props) {
           title="Couldn't load the GitHub settings"
           action={
             <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+              <Icon icon={RefreshCw} />
               Try again
             </Button>
           }
