@@ -99,8 +99,12 @@ def test_check_together():
     message = "Summarize to must be below summarize at."
     assert check_together(bad) == {"context.compact_at": message, "context.compact_to": message}
     tight = ok | {"context.window": 16384 + 2047}
+    below = "Must be at least 2048 tokens below the context window (18431)."
     assert check_together(tight) == {
-        "context.window": "Must be at least 2048 tokens above the largest max_tokens (16384)."
+        "context.window": "Must be at least 2048 tokens above the largest max_tokens (16384).",
+        "chat.max_tokens": below,
+        "checks.max_tokens": below,
+        "fixes.max_tokens": below,
     }
     assert (
         check_together(

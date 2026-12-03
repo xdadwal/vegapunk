@@ -481,7 +481,12 @@ def test_window_must_leave_room_for_max_tokens(path, clock):
     store = make(path, clock)
     with pytest.raises(InvalidOptions) as e:
         store.save({"context.window": 16384}, store.status()["version"])
-    assert set(e.value.errors) == {"context.window"}
+    assert set(e.value.errors) == {
+        "context.window",
+        "chat.max_tokens",
+        "checks.max_tokens",
+        "fixes.max_tokens",
+    }
     # Lowering max_tokens in the same save makes room.
     store.save(
         {
@@ -503,3 +508,14 @@ def test_a_file_breaking_the_context_rule_keeps_the_last_good_values(path, clock
     assert store.current() == Options.defaults()
     error = store.status()["error"]
     assert "Line 3: context.compact_to" in error and "Summarize to must be below" in error
+
+
+def test_a_max_tokens_that_leaves_no_room_in_the_window_is_named_too(path, clock):
+    store = make(path, clock)
+    store.save({"context.window": 20000}, store.status()["version"])
+    with pytest.raises(InvalidOptions) as e:
+        store.save({"chat.max_tokens": 30000}, store.status()["version"])
+    assert set(e.value.errors) == {"context.window", "chat.max_tokens"}
+    assert e.value.errors["chat.max_tokens"] == (
+        "Must be at least 2048 tokens below the context window (20000)."
+    )

@@ -301,6 +301,12 @@ def check_together(values: Mapping[str, Any]) -> dict[str, str]:
         errors["context.window"] = (
             f"Must be at least {WINDOW_ROOM} tokens above the largest max_tokens ({largest})."
         )
+        # Also on each max_tokens that leaves no room, so the field just changed shows it.
+        for key in MAX_TOKENS_KEYS:
+            if key in values and window < values[key] + WINDOW_ROOM:
+                errors[key] = (
+                    f"Must be at least {WINDOW_ROOM} tokens below the context window ({window})."
+                )
     return errors
 
 
