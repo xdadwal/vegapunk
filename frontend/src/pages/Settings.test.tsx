@@ -549,6 +549,19 @@ describe('Settings time zone', () => {
     expect(select).toHaveAccessibleDescription(/shown in this time zone, now (GMT\+[12]|CES?T)\./)
   })
 
+  it('narrows the time zone list as you type, keeping the chosen zone', async () => {
+    settingsPage(CONFIGURED, { 'GET /settings/display': { body: display('UTC', null) } })
+    const box = await openTab('General')
+    const search = within(box).getByLabelText('Find a time zone')
+    await userEvent.type(search, 'new york')
+    const names = within(within(box).getByLabelText('Time zone'))
+      .getAllByRole('option')
+      .map((o) => o.textContent)
+    expect(names).toEqual(["The host's time zone (not known, so UTC)", 'UTC', 'America/New_York'])
+    expect(search).toHaveAccessibleDescription(/: 1 of \d+ shown\.$/)
+    expect(within(box).getByLabelText('Time zone')).toHaveValue('UTC')
+  })
+
   it('says so when the host does not report a time zone', async () => {
     settingsPage(CONFIGURED)
     const box = await openTab('General')
@@ -892,11 +905,11 @@ describe('Settings agent permission level', () => {
     const level = await within(checks).findByLabelText('Agent permission level')
     expect(level).toHaveValue('ask_first')
     expect(level).toHaveAccessibleDescription(
-      'The agent proposes fixes and nothing changes until you approve each one.',
+      'Ask first: the agent proposes fixes and nothing changes until you approve each one.',
     )
     await userEvent.selectOptions(level, 'auto_fix')
     expect(level).toHaveAccessibleDescription(
-      'A fix that only starts or restarts a container runs on its own, and its tool refuses anything else. Stopping, updating and cleaning up always ask.',
+      'Auto-fix: a fix that only starts or restarts a container runs on its own, and its tool refuses anything else. Stopping, updating and cleaning up always ask.',
     )
     await userEvent.click(saveButton())
     await vi.waitFor(() => expect(api.sent('PUT /settings/agent')).toEqual([{ permission_level: 'auto_fix' }]))

@@ -194,7 +194,9 @@ export default function Overview() {
                 />
               </div>
             ) : metrics.error ? (
-              <p className="page-note">Couldn&apos;t load the chart.</p>
+              <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
+                The numbers above still update. It tries again on its own.
+              </EmptyState>
             ) : (
               <Skeleton variant="block" height={200} label="Loading the chart" />
             )}

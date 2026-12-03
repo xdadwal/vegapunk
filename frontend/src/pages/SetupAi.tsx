@@ -9,6 +9,7 @@ import { Skeleton } from '../components/Skeleton'
 import { errorText } from '../format'
 import type { AiSettings } from '../types'
 import { usePolling } from '../usePolling'
+import { SetupSteps } from './setupSteps'
 import './auth.css'
 
 /** Setup step 2, shown once after the account is created. The same form lives in Settings. */
@@ -27,6 +28,7 @@ export default function SetupAi() {
             metrics the agent reads, with secrets redacted.
           </p>
         </div>
+        <SetupSteps at={1} />
         {loading ? (
           <Skeleton variant="text" lines={4} label="Loading settings" />
         ) : !data ? (

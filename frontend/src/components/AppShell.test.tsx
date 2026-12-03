@@ -105,6 +105,13 @@ describe('App shell', () => {
     expect(menu).toHaveFocus()
   })
 
+  it('shows the version beside the account menu', async () => {
+    signedIn()
+    renderApp('/')
+    const nav = await screen.findByRole('navigation', { name: 'Main' })
+    expect(within(nav).getByText(/^v\d+\.\d+\.\d+$/)).toHaveClass('vp-mono')
+  })
+
   it('has Settings and Prompts in the account menu, between Profile and Sign out', async () => {
     signedIn()
     renderApp('/')

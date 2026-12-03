@@ -11,9 +11,11 @@ import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
+import { OpenFindings } from '../components/OpenFindings'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
 import { Skeleton } from '../components/Skeleton'
+import { StatusBadge } from '../components/StatusBadge'
 import { Stat } from '../components/Stat'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
 import type { ChartSeries, ChartUnit } from '../components/TimeSeriesChart'
@@ -32,7 +34,7 @@ import {
 } from '../format'
 import { RANGES } from '../ranges'
 import type { RangeId } from '../ranges'
-import type { Host, HostDetail, HostMetrics, HostSeries, HostSeriesMetric } from '../types'
+import type { Host, HostDetail, HostMetrics, HostSeries, HostSeriesMetric, Source } from '../types'
 import { usePolling } from '../usePolling'
 import { CaptureAlerts } from './CaptureAlerts'
 import './host.css'
@@ -99,7 +101,9 @@ function History({ host, metric, range, title, unit, yMax }: HistoryProps) {
           series={chartLines(data)}
         />
       ) : error ? (
-        <p className="page-note">Couldn&apos;t load the chart.</p>
+        <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
+          The numbers above still update. It tries again on its own.
+        </EmptyState>
       ) : (
         <Skeleton variant="block" height={200} label={`Loading ${label}`} />
       )}
@@ -124,6 +128,14 @@ function Bar({ value, label }: { value: number; label: string }) {
       <div className={`vp-meter-fill vp-meter-${tone}`} style={{ width: `${shown}%` }} />
     </div>
   )
+}
+
+/** Whether the host is being read: Online while capture succeeds, Stale when it has gone quiet,
+ * Offline when the last read failed. */
+function HostStatus({ source }: { source: Source }) {
+  if (!source.ok) return <StatusBadge status="offline" label="Not reporting" />
+  if (source.stale) return <StatusBadge status="degraded" label="Stale" />
+  return <StatusBadge status="online" />
 }
 
 const rate = (value: number | null) => (value === null ? '—' : formatRate(value))
@@ -266,6 +278,7 @@ export default function HostPage() {
         title={h.name || h.hostname || 'Host'}
         mono={!h.name && Boolean(h.hostname)}
         description={[h.name ? h.hostname : null, h.os].filter(Boolean).join(' · ') || undefined}
+        meta={<HostStatus source={h.capture.sources.host} />}
         actions={
           <>
             <Button onClick={() => setRenaming(true)}>Rename</Button>
@@ -284,6 +297,7 @@ export default function HostPage() {
           </>
         }
       />
+      <OpenFindings subject="host" />
       {renaming && (
         <RenameHost
           host={key}
@@ -386,7 +400,9 @@ export default function HostPage() {
             />
           </div>
         ) : metrics.error ? (
-          <p className="page-note">Couldn&apos;t load the chart.</p>
+          <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
+            The numbers above still update. It tries again on its own.
+          </EmptyState>
         ) : (
           <Skeleton variant="block" height={200} label="Loading the chart" />
         )}

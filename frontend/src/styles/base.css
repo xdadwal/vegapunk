@@ -115,3 +115,49 @@ a.vp-btn {
   align-items: center;
   min-height: 36px;
 }
+
+/* The version beside the account menu, as the prototype places it. */
+.sidenav-account {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.sidenav-account-menu {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidenav-version {
+  flex: none;
+  padding: 14px var(--space-2) 14px 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
+
+/* The design system defines .vp-steps, .vp-step and .vp-step-label twice: for a chat message's
+ * steps and for the Steps component, and the Steps rules come later and win. Inside a message,
+ * put the chat's own values back (until the design system renames one of them). */
+.vp-msg .vp-steps {
+  gap: var(--space-1);
+}
+
+.vp-msg .vp-step {
+  gap: var(--space-2);
+}
+
+.vp-msg .vp-step-label {
+  font-size: 13px;
+  line-height: 20px;
+  color: inherit;
+}
+
+.vp-msg .vp-step-failed .vp-step-label {
+  color: var(--ink);
+}
+
+/* Pagination under a DataTable sits at its right edge, as in the prototype. */
+.table-pages {
+  align-self: flex-end;
+}

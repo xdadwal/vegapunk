@@ -8,6 +8,9 @@ import { Icon } from '../components/Icon'
 import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
+import { DataTable } from '../components/DataTable'
+import { sortRows } from '../components/table'
+import type { Column, Sort } from '../components/table'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Input } from '../components/Input'
@@ -39,36 +42,46 @@ const BADGE: Record<FindingStatus, { status: Status; label: string }> = {
   reviewed: { status: 'unknown', label: 'Reviewed' },
 }
 
-function FindingRow({ finding }: { finding: FindingItem }) {
-  const badge = BADGE[finding.status]
-  return (
-    <div className="vp-service vp-service-linked" role="row">
-      <div className="vp-service-main" role="cell">
-        <div className="vp-service-name">
-          <Link className="vp-card-link" to={`/findings/${encodeURIComponent(finding.id)}`}>
-            {finding.title}
-          </Link>
-        </div>
-        <div className="vp-service-meta">
-          <span className="vp-mono">{finding.subject}</span> ·{' '}
-          <span>Found {formatClockSafe(finding.first_seen_at)}</span>
-          {finding.conversation_id && (
-            <>
-              {' · '}
-              <Link className="finding-row-chat" to={`/agent?c=${encodeURIComponent(finding.conversation_id)}`}>
-                Agent conversation
-              </Link>
-            </>
-          )}
-        </div>
+const RANK: Record<FindingStatus, number> = { open: 0, resolved: 1, reviewed: 2 }
+
+const COLUMNS: Column<FindingItem>[] = [
+  { key: 'title', header: 'Finding', sortable: true },
+  {
+    key: 'status',
+    header: 'Status',
+    sortable: true,
+    sortValue: (f) => RANK[f.status],
+    render: (f) => (
+      <div className="finding-status">
+        <StatusBadge status={BADGE[f.status].status} label={BADGE[f.status].label} />
+        <AgentStateNote state={f.agent_state} />
       </div>
-      <div className="vp-service-status" role="cell">
-        <StatusBadge status={badge.status} label={badge.label} />
-        <AgentStateNote state={finding.agent_state} />
-      </div>
-    </div>
-  )
-}
+    ),
+  },
+  { key: 'subject', header: 'Subject', mono: true, sortable: true },
+  {
+    key: 'conversation',
+    header: 'Agent',
+    render: (f) =>
+      f.conversation_id ? (
+        <Link to={`/agent?c=${encodeURIComponent(f.conversation_id)}`}>Agent conversation</Link>
+      ) : (
+        '—'
+      ),
+  },
+  {
+    key: 'first_seen_at',
+    header: 'Found',
+    align: 'right',
+    sortable: true,
+    defaultDir: 'desc',
+    sortValue: (f) => {
+      const at = Date.parse(f.first_seen_at)
+      return Number.isNaN(at) ? null : at
+    },
+    render: (f) => formatClockSafe(f.first_seen_at),
+  },
+]
 
 function emptyDescription(checks: FindingChecks): string {
   const daily = `The agent checks once a day at ${formatHour(checks.hour, checks.minute ?? 0)}`
@@ -86,6 +99,8 @@ export default function Findings() {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<'any' | FindingStatus>('any')
   const [page, setPage] = useState(0)
+  // Server order (newest first) until a column is picked.
+  const [sort, setSort] = useState<Sort | null>(null)
   const [starting, setStarting] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
 
@@ -143,9 +158,10 @@ export default function Findings() {
       (!needle || f.title.toLowerCase().includes(needle) || f.subject.toLowerCase().includes(needle)) &&
       (status === 'any' || f.status === status),
   )
-  const last = Math.max(0, Math.ceil(shown.length / PAGE_SIZE) - 1)
+  const sorted = sortRows(shown, COLUMNS, sort)
+  const last = Math.max(0, Math.ceil(sorted.length / PAGE_SIZE) - 1)
   const current = Math.min(page, last)
-  const visible = shown.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
+  const visible = sorted.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
   const reset = () => {
     setQuery('')
     setStatus('any')
@@ -243,12 +259,20 @@ export default function Findings() {
             />
           ) : (
             <>
-              <div className="vp-list" role="table" aria-label="Findings">
-                {visible.map((f) => (
-                  <FindingRow key={f.id} finding={f} />
-                ))}
-              </div>
+              <DataTable
+                caption="Findings"
+                columns={COLUMNS}
+                rows={visible}
+                rowKey={(f) => f.id}
+                rowHref={(f) => `/findings/${encodeURIComponent(f.id)}`}
+                sort={sort}
+                onSortChange={(next) => {
+                  setSort(next)
+                  setPage(0)
+                }}
+              />
               <Pagination
+                className="table-pages"
                 page={current}
                 pageSize={PAGE_SIZE}
                 total={shown.length}

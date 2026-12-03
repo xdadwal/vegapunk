@@ -45,6 +45,17 @@ function statCard(label: string): HTMLElement {
 }
 
 describe('Host page', () => {
+  it.each([
+    [{ ok: true, stale: false }, 'Online'],
+    [{ ok: true, stale: true }, 'Stale'],
+    [{ ok: false, stale: true }, 'Not reporting'],
+  ])('says in the header whether the host is being read (%o: %s)', async (state, word) => {
+    const host = hostPayload()
+    host.capture.sources.host = { ...host.capture.sources.host, ...state }
+    hostPage({ 'GET /hosts/local': { body: host } })
+    expect((await screen.findByText(word)).closest('.vp-pagehead')).not.toBeNull()
+  })
+
   it('shows placeholder blocks before the host arrives', async () => {
     hostPage({ 'GET /hosts/local': () => new Promise<never>(() => {}) })
     expect(await screen.findByText('Loading the host')).toHaveClass('vp-sr-only')
@@ -192,7 +203,7 @@ describe('Host page', () => {
 
   it('says a chart could not be loaded without losing the rest', async () => {
     hostPage({ 'GET /hosts/local/series?metric=temp&range=1h': { status: 500, body: { detail: 'boom' } } })
-    expect(await screen.findByText("Couldn't load the chart.")).toBeVisible()
+    expect(await screen.findByRole('heading', { name: "Couldn't load the chart" })).toBeVisible()
     expect(screen.getByRole('rowheader', { name: 'eth0' })).toBeVisible()
   })
 

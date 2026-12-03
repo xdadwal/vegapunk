@@ -79,7 +79,10 @@ export function SideNav({ account, openFindings = 0 }: { account: ReactNode; ope
           </ul>
         </div>
       </div>
-      <div className="vp-sidenav-account">{account}</div>
+      <div className="vp-sidenav-account sidenav-account">
+        <div className="sidenav-account-menu">{account}</div>
+        <span className="vp-mono sidenav-version">v{__APP_VERSION__}</span>
+      </div>
     </nav>
   )
 }

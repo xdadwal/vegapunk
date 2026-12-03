@@ -44,16 +44,9 @@ function historyPage(
   return api
 }
 
-const conversations = () => screen.findByRole('list', { name: 'Conversations' })
-const items = () => within(screen.getByRole('list', { name: 'Conversations' })).getAllByRole('listitem')
-const rows = () => {
-  const list = screen.queryByRole('list', { name: 'Conversations' })
-  return list
-    ? within(list)
-        .queryAllByRole('listitem')
-        .map((r) => within(r).getByRole('link').textContent)
-    : []
-}
+const conversations = () => screen.findByRole('table', { name: 'Conversations' })
+const items = () => screen.getAllByRole('rowheader').map((c) => c.closest('tr') as HTMLElement)
+const rows = () => screen.queryAllByRole('rowheader').map((c) => c.textContent)
 
 describe('History: conversations about a host', () => {
   it('says which host a conversation is about', async () => {
@@ -62,17 +55,17 @@ describe('History: conversations about a host', () => {
       { ...ITEMS[1], host_key: 'local', host_name: null },
     ])
     expect(await screen.findByText('Mac mini')).toHaveClass('vp-mono')
-    expect(screen.getByText('Mac mini').parentElement).toHaveTextContent('About host: Mac mini')
-    expect(screen.getByText('About the host')).toBeVisible()
+    expect(screen.getByText('Mac mini').closest('td')).toHaveTextContent('Host Mac mini')
+    expect(screen.getByRole('cell', { name: 'The host' })).toBeVisible()
   })
 })
 
 describe('History: conversations about a container', () => {
   it('says which container a conversation is about', async () => {
     historyPage([{ ...ITEMS[0], container_name: 'web' }, ITEMS[1]])
-    const name = await screen.findByText('web', { selector: '.vp-service-meta .vp-mono' })
-    expect(name.parentElement).toHaveTextContent('About container: web')
-    expect(screen.getAllByText(/^About container/)).toHaveLength(1)
+    const name = await screen.findByText('web', { selector: 'td .vp-mono' })
+    expect(name.closest('td')).toHaveTextContent('Container web')
+    expect(screen.getAllByRole('cell', { name: /^Container / })).toHaveLength(1)
   })
 })
 
@@ -81,16 +74,16 @@ describe('History: conversations about a finding', () => {
     historyPage([{ ...ITEMS[0], finding_id: 7, finding_title: 'web keeps <b>restarting</b>' }, ITEMS[1]])
     await conversations()
     const [linked, plain] = items()
-    expect(within(linked).getByText('About finding: web keeps <b>restarting</b>')).toHaveClass('vp-service-meta')
+    expect(within(linked).getByRole('cell', { name: 'Finding: web keeps <b>restarting</b>' })).toBeVisible()
     expect(within(linked).getAllByRole('link')).toHaveLength(1)
     expect(within(linked).getByRole('link')).toHaveAttribute('href', `/agent?c=${id(1)}`)
-    expect(within(plain).queryByText(/About finding/)).not.toBeInTheDocument()
+    expect(within(plain).queryByText(/Finding:/)).not.toBeInTheDocument()
   })
 
   it('names no title when the finding has none', async () => {
     historyPage([{ ...ITEMS[0], finding_id: 7, finding_title: null }])
     await conversations()
-    expect(within(items()[0]).getByText('About a finding')).toBeVisible()
+    expect(within(items()[0]).getByRole('cell', { name: 'A finding' })).toBeVisible()
   })
 })
 
@@ -101,7 +94,14 @@ describe('History', () => {
     expect(document.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
   })
 
-  it('lists conversations in the order given, as links to the agent page, with their time', async () => {
+  it('sorts by title when asked', async () => {
+    historyPage()
+    await conversations()
+    await userEvent.click(screen.getByRole('button', { name: 'Conversation' }))
+    expect(rows()).toEqual(['Free up space on tank', 'Is anything wrong right now?', 'Why is pihole restarting?'])
+  })
+
+  it('lists conversations newest first, as links to the agent page, with their time', async () => {
     historyPage()
     expect(await screen.findByRole('heading', { level: 1, name: 'History' })).toBeVisible()
     expect(screen.getByText('Past conversations with the agent, newest first')).toBeVisible()
@@ -118,7 +118,7 @@ describe('History', () => {
     historyPage([{ ...ITEMS[0], answering: true }, ITEMS[1]])
     await conversations()
     const [busy, idle] = items()
-    expect(within(busy).getByText('Answering…')).toBeVisible()
+    expect(within(busy).getByText(/Answering…/)).toBeVisible()
     expect(within(busy).getByText(/Jan 2, 3:12 PM UTC/)).toBeVisible()
     expect(within(idle).queryByText('Answering…')).not.toBeInTheDocument()
   })

@@ -49,6 +49,9 @@ function list(items = [DB, CACHE, WEB], extra: Parameters<typeof stubApi>[0] = {
   })
 }
 
+const names = () => screen.queryAllByRole('rowheader').map((c) => c.textContent)
+const rowOf = (name: string) => screen.getByRole('rowheader', { name }).closest('tr') as HTMLElement
+
 describe('Containers', () => {
   it('shows placeholder rows before the first list arrives, then the list', async () => {
     let answer: (reply: { body: unknown }) => void = () => {}
@@ -57,7 +60,7 @@ describe('Containers', () => {
     expect(await screen.findByText('Loading containers')).toHaveClass('vp-sr-only')
     expect(container.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
     answer({ body: { total: 1, items: [WEB] } })
-    expect(await screen.findAllByRole('row')).not.toHaveLength(0)
+    expect(await screen.findByRole('table', { name: 'Containers' })).toBeVisible()
     expect(screen.queryByText('Loading containers')).not.toBeInTheDocument()
   })
 
@@ -65,29 +68,57 @@ describe('Containers', () => {
     const repo = { owner: 'Acme', name: 'Web', url: 'https://github.com/Acme/Web' }
     list([{ ...WEB, repo: { ...repo, update: 'available' } }, { ...DB, repo: { ...repo, update: 'current' } }, CACHE])
     renderApp('/containers')
-    const rows = await screen.findAllByRole('row')
-    expect(rows.filter((r) => r.textContent?.includes('Acme/Web'))).toHaveLength(2)
-    expect(rows.filter((r) => r.textContent?.includes('Acme/Web · newer release available'))).toHaveLength(1)
+    await screen.findByRole('table', { name: 'Containers' })
+    expect(rowOf('web')).toHaveTextContent('Acme/Web · newer release')
+    expect(rowOf('db')).toHaveTextContent('Acme/Web')
+    expect(rowOf('db')).not.toHaveTextContent('newer release')
   })
 
   it('makes each whole row a link target, through the name', async () => {
     list()
     renderApp('/containers')
-    const rows = await screen.findAllByRole('row')
-    const row = rows.find((r) => r.querySelector('a'))!
-    expect(row).toHaveClass('vp-service-linked')
-    expect(within(row).getByRole('link')).toHaveClass('vp-card-link')
+    await screen.findByRole('table', { name: 'Containers' })
+    expect(rowOf('web')).toHaveClass('vp-tr-link')
+    expect(within(rowOf('web')).getByRole('link', { name: 'web' })).toHaveClass('vp-row-link')
   })
 
-  it('lists containers in the order the server sends, with counts above', async () => {
-    list()
+  it('lists containers worst first, with counts above', async () => {
+    list([WEB, CACHE, DB])
     renderApp('/containers')
     expect(await screen.findByText('3 Docker containers · 1 running')).toBeVisible()
-    const rows = screen.getAllByRole('row')
-    expect(rows.map((r) => within(r).getByRole('link').textContent)).toEqual(['db', 'cache', 'web'])
-    expect(within(rows[0]).getByText('Exited')).toBeVisible()
-    expect(within(rows[1]).getByText('Restarting')).toBeVisible()
-    expect(within(rows[2]).getByText('Running')).toBeVisible()
+    expect(names()).toEqual(['db', 'cache', 'web'])
+    expect(within(rowOf('db')).getByText('Exited')).toBeVisible()
+    expect(within(rowOf('cache')).getByText('Restarting')).toBeVisible()
+    expect(within(rowOf('web')).getByText('Running')).toBeVisible()
+    expect(screen.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'ascending')
+  })
+
+  it('sorts by a column, busiest first for CPU', async () => {
+    list([WEB, CACHE, DB, containerItem({ id: '4', name: 'busy', cpu_pct: 80 })])
+    renderApp('/containers')
+    await screen.findByRole('table', { name: 'Containers' })
+    await userEvent.click(screen.getByRole('button', { name: 'CPU' }))
+    expect(names()).toEqual(['busy', 'web', 'cache', 'db'])
+  })
+
+  it('offers Ask agent on a container that is not running', async () => {
+    list()
+    renderApp('/containers')
+    await screen.findByRole('table', { name: 'Containers' })
+    expect(within(rowOf('db')).getByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent?container=db')
+    expect(within(rowOf('web')).queryByRole('link', { name: 'Ask agent' })).not.toBeInTheDocument()
+  })
+
+  it('pages through more than 20 containers', async () => {
+    const many = Array.from({ length: 25 }, (_, i) =>
+      containerItem({ id: `c${i}`, name: `app${String(i).padStart(2, '0')}` }),
+    )
+    list(many)
+    renderApp('/containers')
+    await screen.findByRole('table', { name: 'Containers' })
+    expect(names()).toHaveLength(20)
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(names()).toHaveLength(5)
   })
 
   it('uses the singular for one container', async () => {
@@ -109,14 +140,25 @@ describe('Containers', () => {
       }),
     ])
     renderApp('/containers')
-    expect(await screen.findByText('CPU 5.0% · Memory 512.0 MiB of 1.0 GiB · 2 restarts')).toBeVisible()
-    expect(screen.getByText('CPU 2.0% · Memory 100.0 MiB, no limit · 1 restart')).toBeVisible()
+    await screen.findByRole('table', { name: 'Containers' })
+    const cells = (name: string) =>
+      within(rowOf(name))
+        .getAllByRole('cell')
+        .map((c) => c.textContent)
+    expect(cells('web').slice(2, 5)).toEqual(['5.0%', '512.0 MiB', '2'])
+    expect(cells('one').slice(2, 5)).toEqual(['2.0%', '100.0 MiB', '1'])
   })
 
   it('shows dashes for a container with no sample', async () => {
     list([DB])
     renderApp('/containers')
-    expect(await screen.findByText('CPU — · Memory —')).toBeVisible()
+    await screen.findByRole('table', { name: 'Containers' })
+    expect(
+      within(rowOf('db'))
+        .getAllByRole('cell')
+        .slice(2, 4)
+        .map((c) => c.textContent),
+    ).toEqual(['—', '—'])
   })
 
   it('shows the image', async () => {
@@ -130,7 +172,6 @@ describe('Containers', () => {
     renderApp('/containers')
     const user = userEvent.setup()
     await screen.findByText('3 Docker containers · 1 running')
-    const names = () => screen.queryAllByRole('row').map((r) => within(r).getByRole('link').textContent)
     const barReset = screen.getByRole('button', { name: 'Reset search and filters' })
     expect(barReset).toBeDisabled()
 
@@ -159,7 +200,7 @@ describe('Containers', () => {
     list([containerItem({ name: 'a.b' }), containerItem({ id: '2', name: 'axb' })])
     renderApp('/containers')
     await userEvent.type(await screen.findByLabelText('Search containers'), 'a.b')
-    expect(screen.getAllByRole('row')).toHaveLength(1)
+    expect(names()).toEqual(['a.b'])
   })
 
   it('keeps the header counts unfiltered while filtering', async () => {

@@ -7,17 +7,43 @@ import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { DataTable } from '../components/DataTable'
+import { sortRows } from '../components/table'
+import type { Column, Sort } from '../components/table'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
+import { Pagination } from '../components/Pagination'
 import { Skeleton } from '../components/Skeleton'
 import { formatDayTime, zoneLabel, errorText } from '../format'
 import type { Conversation } from '../types'
 import { usePolling } from '../usePolling'
 import './history.css'
 import './overview.css'
+
+const PAGE = 20
+
+/** What a conversation is about: a finding, a container or the host, if anything. */
+function about(c: Conversation) {
+  if (c.finding_id !== null) return c.finding_title ? `Finding: ${c.finding_title}` : 'A finding'
+  if (c.container_name)
+    return (
+      <>
+        Container <span className="vp-mono">{c.container_name}</span>
+      </>
+    )
+  if (c.host_key)
+    return c.host_name ? (
+      <>
+        Host <span className="vp-mono">{c.host_name}</span>
+      </>
+    ) : (
+      'The host'
+    )
+  return '—'
+}
 
 export default function History() {
   const { request } = useAuth()
@@ -27,6 +53,8 @@ export default function History() {
   const [busy, setBusy] = useState<string | null>(null)
   const [deleted, setDeleted] = useState<Set<string>>(new Set())
   const [failure, setFailure] = useState<string | null>(null)
+  const [sort, setSort] = useState<Sort>({ key: 'updated_at', dir: 'desc' })
+  const [page, setPage] = useState(0)
 
   async function remove(id: string) {
     setBusy(id)
@@ -94,6 +122,42 @@ export default function History() {
   const asking = confirming === null ? undefined : all.find((c) => c.id === confirming)
   const text = query.trim()
   const shown = text ? all.filter((c) => c.title.toLowerCase().includes(text.toLowerCase())) : all
+  const columns: Column<Conversation>[] = [
+    { key: 'title', header: 'Conversation', sortable: true },
+    { key: 'about', header: 'About', render: about },
+    {
+      key: 'updated_at',
+      header: 'Last message',
+      align: 'right',
+      sortable: true,
+      defaultDir: 'desc',
+      sortValue: (c) => Date.parse(c.updated_at),
+      render: (c) => (
+        <>
+          {formatDayTime(c.updated_at)} {zoneLabel(new Date(c.updated_at))}
+          {c.answering && <span className="history-answering"> · Answering…</span>}
+        </>
+      ),
+    },
+    {
+      key: 'delete',
+      header: 'Delete',
+      align: 'right',
+      render: (c) => (
+        <Button
+          size="sm"
+          variant="ghost"
+          loading={busy === c.id}
+          disabled={busy !== null}
+          aria-label={`Delete “${c.title}”`}
+          onClick={() => setConfirming(c.id)}
+        >
+          Delete
+        </Button>
+      ),
+    },
+  ]
+  const sorted = sortRows(shown, columns, sort)
 
   return (
     <div className="page-stack">
@@ -117,7 +181,10 @@ export default function History() {
           <FilterBar
             resetLabel="Reset search"
             active={query !== ''}
-            onReset={() => setQuery('')}
+            onReset={() => {
+              setQuery('')
+              setPage(0)
+            }}
             status={<FilterCount shown={shown.length} total={all.length} />}
           >
             <Input
@@ -126,7 +193,10 @@ export default function History() {
               autoComplete="off"
               spellCheck={false}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setPage(0)
+              }}
             />
           </FilterBar>
           {shown.length === 0 ? (
@@ -142,61 +212,31 @@ export default function History() {
               }
             />
           ) : (
-            <ul className="vp-list" aria-label="Conversations">
-              {shown.map((c) => (
-                <li key={c.id} className="vp-service vp-service-linked history-row">
-                  <div className="vp-service-main">
-                    <div className="vp-service-name">
-                      <Link className="vp-card-link" to={`/agent?c=${encodeURIComponent(c.id)}`}>
-                        {c.title}
-                      </Link>
-                    </div>
-                    {c.finding_id !== null && (
-                      <div className="vp-service-meta">
-                        {c.finding_title ? `About finding: ${c.finding_title}` : 'About a finding'}
-                      </div>
-                    )}
-                    {c.finding_id === null && c.container_name && (
-                      <div className="vp-service-meta">
-                        About container: <span className="vp-mono">{c.container_name}</span>
-                      </div>
-                    )}
-                    {c.finding_id === null && !c.container_name && c.host_key && (
-                      <div className="vp-service-meta">
-                        {c.host_name ? (
-                          <>
-                            About host: <span className="vp-mono">{c.host_name}</span>
-                          </>
-                        ) : (
-                          'About the host'
-                        )}
-                      </div>
-                    )}
-                    <div className="vp-service-meta">
-                      {formatDayTime(c.updated_at)} {zoneLabel(new Date(c.updated_at))}
-                      {c.answering && (
-                        <>
-                          {' · '}
-                          <span className="history-answering">Answering…</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <div className="history-actions">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      loading={busy === c.id}
-                      disabled={busy !== null}
-                      aria-label={`Delete “${c.title}”`}
-                      onClick={() => setConfirming(c.id)}
-                    >
-                      Delete
-                    </Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <>
+              <DataTable
+                caption="Conversations"
+                columns={columns}
+                rows={sorted.slice(page * PAGE, (page + 1) * PAGE)}
+                rowKey={(c) => c.id}
+                rowHref={(c) => `/agent?c=${encodeURIComponent(c.id)}`}
+                sort={sort}
+                onSortChange={(next) => {
+                  setSort(next)
+                  setPage(0)
+                }}
+              />
+              {sorted.length > PAGE && (
+                <Pagination
+                  className="table-pages"
+                  total={sorted.length}
+                  pageSize={PAGE}
+                  page={page}
+                  onPageChange={setPage}
+                  label="Conversation pages"
+                  itemLabel="conversations"
+                />
+              )}
+            </>
           )}
           <ConfirmDialog
             open={asking !== undefined}

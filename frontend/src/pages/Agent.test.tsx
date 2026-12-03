@@ -64,19 +64,37 @@ function chatCall(fetchMock: ReturnType<typeof stubApi>['fetchMock']) {
 }
 
 describe('Agent page', () => {
+  it('names the agent permission level in the header', async () => {
+    agentPage({ extra: { 'GET /settings/agent': { body: { permission_level: 'ask_first' } } } })
+    expect(
+      await screen.findByText(
+        "Reads this host's containers, logs and metrics and answers questions · fixes only within the agent permission level, Ask first · the agent gives times in UTC",
+      ),
+    ).toBeVisible()
+  })
+
+  it('offers starter questions while the conversation is empty, and sends the one picked', async () => {
+    const { fetchMock } = agentPage()
+    const starters = await screen.findByRole('group', { name: 'Questions to start with' })
+    expect(
+      within(starters)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Is anything wrong right now?', 'Which containers restarted today?', 'Anything new in the last hour?'])
+    await userEvent.click(within(starters).getByRole('button', { name: 'Which containers restarted today?' }))
+    await vi.waitFor(() => expect(chatCall(fetchMock)).toBeDefined())
+    expect(JSON.parse(chatCall(fetchMock)![1].body as string)).toMatchObject({
+      message: 'Which containers restarted today?',
+    })
+    expect(screen.queryByRole('group', { name: 'Questions to start with' })).not.toBeInTheDocument()
+  })
+
   it('shows the header, the read-only note and the empty thread prompt', async () => {
     agentPage()
     expect(await screen.findByRole('heading', { level: 1, name: 'Agent' })).toBeVisible()
-    expect(
-      screen.getByText(
-        "Reads this host's containers, logs and metrics and answers questions · the agent gives times in UTC",
-      ),
-    ).toBeVisible()
     expect(await screen.findByText("The agent only reads. It can't start, stop or change anything.")).toBeVisible()
     expect(await screen.findByText('Ask about this host')).toBeVisible()
-    expect(
-      screen.getByText('For example: “Is anything wrong right now?” or “Why is a container restarting?”'),
-    ).toBeVisible()
+    expect(screen.getByText('Its containers, their logs and metrics, and what the agent has found.')).toBeVisible()
     expect(await composer()).toHaveAccessibleDescription('Enter sends. Shift+Enter adds a line.')
     expect(screen.getByRole('link', { name: 'History' })).toHaveAttribute('href', '/agent/history')
     expect(screen.getByRole('link', { name: 'History' })).toHaveClass('vp-btn-quiet') // the design's secondary header link

@@ -59,3 +59,16 @@
   max-height: 24rem;
   overflow-y: auto;
 }
+
+/* Starter questions sit above the composer while a conversation is empty. */
+.agent-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.agent-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

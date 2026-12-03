@@ -8,9 +8,9 @@ import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
-import { EvidenceLog } from '../components/EvidenceLog'
 import { Icon } from '../components/Icon'
 import { FixPanel } from '../components/FixPanel'
+import { LogView } from '../components/LogView'
 import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
 import { AgentStateNote } from '../components/AgentStateNote'
@@ -136,9 +136,18 @@ export default function FindingDetail() {
         </section>
         <section className="page-section" aria-labelledby="evidence-h">
           <h2 id="evidence-h">Evidence</h2>
-          <EvidenceLog
-            lines={data.evidence}
-            title={hasLog ? `docker logs ${data.subject} · times in ${zoneLabel()}` : undefined}
+          <LogView
+            lines={data.evidence.map((line) => ({
+              time: line.at ?? undefined,
+              text: line.source === 'metric' ? `Measured: ${line.text}` : line.text,
+            }))}
+            title={
+              hasLog
+                ? `docker logs ${data.subject} · times in ${zoneLabel()}`
+                : `Measured by Vegapunk · times in ${zoneLabel()}`
+            }
+            follow={false}
+            emptyText="No evidence lines were kept."
           />
         </section>
         <section className="page-section" aria-labelledby="fix-h">
