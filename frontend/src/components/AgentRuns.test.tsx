@@ -58,6 +58,21 @@ describe('AgentRunList', () => {
     expect(await screen.findByText('Done', {}, { timeout: 5000 })).toBeVisible()
   }, 15_000)
 
+  it('stops reading again a run left open long past any time limit', async () => {
+    const { fetchMock } = show(
+      {
+        'GET /agent-runs?kind=check': {
+          body: { runs: [agentRun({ id: 5, kind: 'check', outcome: null, started_at: '2026-11-26T13:00:00Z' })] },
+        },
+      },
+      'kind=check',
+    )
+    const head = await screen.findByRole('button', { name: /^Daily check/ })
+    expect(head).toHaveAttribute('aria-expanded', 'false')
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/agent-runs'))).toHaveLength(1)
+  })
+
   it('shows ten runs a page', async () => {
     show({
       'GET /agent-runs?finding_id=1': {

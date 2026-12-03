@@ -83,6 +83,50 @@ def test_a_run_that_ends_normally_is_done(db_path):
     assert run["finished_at"] and kinds(run) == ["notes"]
 
 
+def test_a_run_cancelled_while_saving_keeps_its_events_in_order(db_path, monkeypatch):
+    """A save under way when the run is cancelled finishes first; the events after it and the
+    end of the run come after it, in order."""
+    real, real_finish = store.add_events, store.finish_run
+    entered = threading.Event()
+    order: list[str] = []
+
+    def slow(conn, run_id, events, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            time.sleep(0.3)  # the run is cancelled while this write is in its thread
+        real(conn, run_id, events, **kwargs)
+        order.append("events")
+
+    def finish(*args, **kwargs):
+        real_finish(*args, **kwargs)
+        order.append("finish")
+
+    monkeypatch.setattr(recorder_module.store, "add_events", slow)
+    monkeypatch.setattr(recorder_module.store, "finish_run", finish)
+
+    async def go():
+        rec = RunRecorder(db_path, "check", model="m")
+
+        async def run():
+            async with rec:
+                rec.add("request", "first")
+                await rec.flush()
+                rec.add("notes", "never reached")
+
+        task = asyncio.create_task(run())
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(go())
+    run = only_run(db_path)
+    assert run["outcome"] == "cancelled"
+    assert [(e["position"], e["text"]) for e in run["events"]] == [(0, "first")]
+    assert order == ["events", "finish"]
+
+
 @pytest.mark.parametrize(
     "error,outcome,message",
     [
@@ -581,6 +625,30 @@ def fix_run(settings, db_path, turns, actions=None):
 
     asyncio.run(go())
     return fid
+
+
+def test_a_fix_saves_its_events_while_it_runs(settings, db_path):
+    """The Fix panel's run shows each step as the executor takes it."""
+    seen: list[list[str]] = []
+
+    class Peeking(FakeProvider):
+        async def stream(self, req):
+            if self.requests:
+                seen.append(kinds(only_run(db_path)))
+            async for event in super().stream(req):
+                yield event
+
+    fid = make_fix(db_path)
+    turns = [Turn.tool("container_action", {"action": "restart"}), Turn.text("Restarted web.")]
+
+    async def go():
+        ex = fix_executor(settings, Peeking(turns), FakeActions())
+        await ex.start(fid, FIX_CONFIG)
+        await asyncio.wait([ex._task])
+
+    asyncio.run(go())
+    assert seen[0] == ["request", "tool_call", "tool_result"]
+    assert only_run(db_path)["outcome"] == "done"
 
 
 def test_a_fix_is_recorded_with_its_fix_and_finding(settings, db_path):

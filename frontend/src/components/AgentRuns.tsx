@@ -42,6 +42,14 @@ function eventLine(event: AgentRunEvent): LogLine {
 /** How often a run that is still going is read again. */
 const LIVE_MS = 2000
 
+/** Every run's time limit is at most an hour, so a run still open after this failed to record its
+ * end (it is closed as interrupted at the next start): stop reading it again. */
+const LIVE_FOR_MS = 90 * 60 * 1000
+
+function live(run: AgentRun): boolean {
+  return run.outcome === null && Date.now() - Date.parse(run.started_at) < LIVE_FOR_MS
+}
+
 function RunEvents({ run }: { run: AgentRun }) {
   const { request } = useAuth()
   const [detail, setDetail] = useState<AgentRunDetail | null>(null)
@@ -66,7 +74,7 @@ function RunEvents({ run }: { run: AgentRun }) {
   }, [request, run.id, run.outcome, attempt, tick])
 
   // A run still going is read again every LIVE_MS, so its steps show as it takes them.
-  const running = detail !== null && detail.outcome === null
+  const running = detail !== null && live(detail)
   useEffect(() => {
     if (!running) return
     const timer = window.setTimeout(() => setTick((n) => n + 1), LIVE_MS)
@@ -111,7 +119,7 @@ function RunEvents({ run }: { run: AgentRun }) {
 
 function RunRow({ run }: { run: AgentRun }) {
   // A run that is still going starts open, to be watched.
-  const [open, setOpen] = useState(run.outcome === null)
+  const [open, setOpen] = useState(live(run))
   const panel = useId()
   const outcome = run.outcome ? (OUTCOMES[run.outcome] ?? { status: 'unknown' as Status, label: run.outcome }) : null
   const when = `${formatDayTime(run.started_at)} ${zoneLabel(new Date(run.started_at))}`
@@ -201,7 +209,7 @@ export function AgentRunList({ query, label, emptyTitle, refreshKey }: Props) {
   }, [request, query, refreshKey, attempt, tick])
 
   // While a run is going, the list is read again every LIVE_MS for its figures and its end.
-  const running = runs?.some((r) => r.outcome === null) ?? false
+  const running = runs?.some(live) ?? false
   useEffect(() => {
     if (!running) return
     const timer = window.setTimeout(() => setTick((n) => n + 1), LIVE_MS)
@@ -223,10 +231,12 @@ export function AgentRunList({ query, label, emptyTitle, refreshKey }: Props) {
       />
     )
   if (runs.length === 0) return <EmptyState compact headingLevel={3} title={emptyTitle} />
+  // A reload or a delete can leave the page past the end: show the last one.
+  const current = Math.min(page, Math.max(0, Math.ceil(runs.length / RUNS_PAGE) - 1))
   return (
     <>
       <ul className="run-list" aria-label={label}>
-        {runs.slice(page * RUNS_PAGE, (page + 1) * RUNS_PAGE).map((run) => (
+        {runs.slice(current * RUNS_PAGE, (current + 1) * RUNS_PAGE).map((run) => (
           <RunRow key={run.id} run={run} />
         ))}
       </ul>
@@ -234,7 +244,7 @@ export function AgentRunList({ query, label, emptyTitle, refreshKey }: Props) {
         className="table-pages"
         total={runs.length}
         pageSize={RUNS_PAGE}
-        page={page}
+        page={current}
         onPageChange={setPage}
         label={`Pages of ${label}`}
         itemLabel={label}

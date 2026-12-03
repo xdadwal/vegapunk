@@ -133,6 +133,9 @@ function Bar({ value, label }: { value: number; label: string }) {
 /** Whether the host is being read: Online while capture succeeds, Stale when it has gone quiet,
  * Offline when the last read failed. */
 function HostStatus({ source }: { source: Source }) {
+  // No capture yet, no error, and not overdue: Vegapunk has just started.
+  if (!source.ok && source.error === null && source.last_success_at === null && !source.stale)
+    return <StatusBadge status="unknown" label="Starting" />
   if (!source.ok) return <StatusBadge status="offline" label="Not reporting" />
   if (source.stale) return <StatusBadge status="degraded" label="Stale" />
   return <StatusBadge status="online" />

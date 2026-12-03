@@ -6,7 +6,7 @@ import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { DataTable } from '../components/DataTable'
-import { sortRows } from '../components/table'
+import { sortRows, timeValue } from '../components/table'
 import type { Column, Sort } from '../components/table'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
@@ -70,7 +70,10 @@ function columns(now: Date | null): Column<ContainerItem>[] {
       align: 'right',
       sortable: true,
       // Longest running last: a container that just restarted comes first.
-      sortValue: (c) => (c.status === 'online' && c.started_at ? -Date.parse(c.started_at) : null),
+      sortValue: (c) => {
+        const at = c.status === 'online' ? timeValue(c.started_at) : null
+        return at === null ? null : -at
+      },
       render: (c) => (c.status === 'online' && c.started_at && now ? formatUptime(c.started_at, now) : '—'),
     },
     {
@@ -156,6 +159,8 @@ export default function Containers() {
   }
   const cols = columns(host.data ? new Date(host.data.now) : null)
   const sorted = sortRows(shown, cols, sort)
+  // A reload or a delete can leave the page past the end: show the last one.
+  const current = Math.min(page, Math.max(0, Math.ceil(sorted.length / PAGE) - 1))
 
   return (
     <div className="page-stack">
@@ -228,7 +233,7 @@ export default function Containers() {
               <DataTable
                 caption="Containers"
                 columns={cols}
-                rows={sorted.slice(page * PAGE, (page + 1) * PAGE)}
+                rows={sorted.slice(current * PAGE, (current + 1) * PAGE)}
                 rowKey={(c) => c.id}
                 rowHref={(c) => `/containers/${encodeURIComponent(c.name)}`}
                 sort={sort}
@@ -241,7 +246,7 @@ export default function Containers() {
                 className="table-pages"
                 total={sorted.length}
                 pageSize={PAGE}
-                page={page}
+                page={current}
                 onPageChange={setPage}
                 label="Container pages"
                 itemLabel="containers"

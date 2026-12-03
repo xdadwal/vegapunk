@@ -8,7 +8,7 @@ import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DataTable } from '../components/DataTable'
-import { sortRows } from '../components/table'
+import { sortRows, timeValue } from '../components/table'
 import type { Column, Sort } from '../components/table'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
@@ -154,7 +154,7 @@ export default function History() {
       align: 'right',
       sortable: true,
       defaultDir: 'desc',
-      sortValue: (c) => Date.parse(c.updated_at),
+      sortValue: (c) => timeValue(c.updated_at),
       render: (c) => (
         <>
           {formatDayTime(c.updated_at)} {zoneLabel(new Date(c.updated_at))}
@@ -182,6 +182,8 @@ export default function History() {
   ]
   const sorted = sortRows(shown, columns, sort)
 
+  // A reload or a delete can leave the page past the end: show the last one.
+  const current = Math.min(page, Math.max(0, Math.ceil(sorted.length / PAGE) - 1))
   return (
     <div className="page-stack">
       {header}
@@ -247,7 +249,7 @@ export default function History() {
               <DataTable
                 caption="Conversations"
                 columns={columns}
-                rows={sorted.slice(page * PAGE, (page + 1) * PAGE)}
+                rows={sorted.slice(current * PAGE, (current + 1) * PAGE)}
                 rowKey={(c) => c.id}
                 rowHref={(c) => `/agent?c=${encodeURIComponent(c.id)}`}
                 sort={sort}
@@ -260,7 +262,7 @@ export default function History() {
                 className="table-pages"
                 total={sorted.length}
                 pageSize={PAGE}
-                page={page}
+                page={current}
                 onPageChange={setPage}
                 label="Conversation pages"
                 itemLabel="conversations"

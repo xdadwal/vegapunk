@@ -666,6 +666,17 @@ describe('Agent page: about a container', () => {
     expect(sent('POST /agent/chat')).toHaveLength(0)
   })
 
+  it('offers no general starter questions, while the container is looked up or after', async () => {
+    let answer: (reply: typeof WEB) => void = () => {}
+    const slow = new Promise<typeof WEB>((resolve) => (answer = resolve))
+    agentPage({ extra: { 'GET /containers/web': () => slow } }, '/agent?container=web')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Agent' })).toBeVisible()
+    expect(screen.queryByRole('group', { name: 'Questions to start with' })).not.toBeInTheDocument()
+    answer(WEB)
+    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
+    expect(screen.queryByRole('group', { name: 'Questions to start with' })).not.toBeInTheDocument()
+  })
+
   it('shows which container the conversation is about, with a link to it', async () => {
     agentPage({ extra: { 'GET /containers/web': WEB } }, '/agent?container=web')
     const banner = await screen.findByTestId('agent-container')

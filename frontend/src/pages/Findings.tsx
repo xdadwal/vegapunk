@@ -9,7 +9,7 @@ import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { DataTable } from '../components/DataTable'
-import { sortRows } from '../components/table'
+import { sortRows, timeValue } from '../components/table'
 import type { Column, Sort } from '../components/table'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
@@ -75,10 +75,7 @@ const COLUMNS: Column<FindingItem>[] = [
     align: 'right',
     sortable: true,
     defaultDir: 'desc',
-    sortValue: (f) => {
-      const at = Date.parse(f.first_seen_at)
-      return Number.isNaN(at) ? null : at
-    },
+    sortValue: (f) => timeValue(f.first_seen_at),
     render: (f) => formatClockSafe(f.first_seen_at),
   },
 ]

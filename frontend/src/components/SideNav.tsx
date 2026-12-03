@@ -21,7 +21,6 @@ export function SideNav({ account, openFindings = 0 }: { account: ReactNode; ope
             type="button"
             className="vp-btn vp-btn-ghost shell-toggle"
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-pressed={collapsed}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             onClick={shell.toggleCollapsed}
           >

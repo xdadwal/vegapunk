@@ -47,3 +47,10 @@ export function sortRows<Row>(rows: Row[], columns: Column<Row>[], sort: Sort | 
     return sort.dir === 'desc' ? -d : d
   })
 }
+
+/** A time as a sort value: its milliseconds, or null (sorted last) when it cannot be read. */
+export function timeValue(iso: string | null | undefined): number | null {
+  if (!iso) return null
+  const at = Date.parse(iso)
+  return Number.isNaN(at) ? null : at
+}

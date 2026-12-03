@@ -49,6 +49,8 @@ describe('Host page', () => {
     [{ ok: true, stale: false }, 'Online'],
     [{ ok: true, stale: true }, 'Stale'],
     [{ ok: false, stale: true }, 'Not reporting'],
+    [{ ok: false, stale: false, error: 'permission denied' }, 'Not reporting'],
+    [{ ok: false, stale: false, error: null, last_success_at: null }, 'Starting'],
   ])('says in the header whether the host is being read (%o: %s)', async (state, word) => {
     const host = hostPayload()
     host.capture.sources.host = { ...host.capture.sources.host, ...state }

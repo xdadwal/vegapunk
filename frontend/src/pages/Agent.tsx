@@ -631,7 +631,10 @@ export default function Agent() {
     )
   }
 
-  const starters = messages.length === 0 && !loadingHistory && !streaming && !blocked
+  // General questions only for a general conversation: not about a finding, container or host,
+  // which brings its own question and is still being looked up while its parameter is set.
+  const general = about === null && !aboutParam && !containerParam && !hostParam
+  const starters = general && messages.length === 0 && !loadingHistory && !streaming && !blocked
   const composer = (
     <div className="agent-composer">
       {starters && (

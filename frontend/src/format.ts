@@ -147,7 +147,9 @@ function todayAtUtc(hour: number, minute: number): Date {
 
 /** "2:00 AM UTC": a time of day kept in UTC, as it falls today in the zone in use. */
 export function formatHour(hour: number, minute = 0): string {
-  return formatClock(todayAtUtc(hour, minute).toISOString())
+  // A time that recurs every day: the clock only, never a date, whichever day it falls on in
+  // the zone in use.
+  return plain(formatter('clock').format(todayAtUtc(hour, minute)))
 }
 
 /** The half hours of the day, to pick a daily time from. Each is kept in UTC (`hour`, `minute`)
