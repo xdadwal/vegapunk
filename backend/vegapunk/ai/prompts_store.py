@@ -78,7 +78,9 @@ relied on. The suggested fix is at most one fix, in words.
 starts, stops, restarts or updates that finding's container: an update \
 pulls the newest image for the container's own tag and recreates the container from it, \
 keeping a stopped copy so the administrator can roll back; `docker` cleans up Docker's own \
-disk use, removing dangling images or the build cache; `host` runs commands on the host; \
+disk use, removing dangling images or the build cache; `host` runs shell commands as root \
+on the host, one at a time, as another agent \
+chooses them from your prompt (on Docker Desktop the host is Docker's small Linux VM); \
 `repository` changes the linked repository's code), a \
 summary of at most two sentences for the administrator, and a prompt telling another agent \
 exactly what to do and how to check it worked. A finding about the host can only have a \
@@ -99,7 +101,9 @@ in plain text. You will then be asked for the fix in the required shape.
 (`container` starts, stops, restarts or updates that finding's container: an update \
 pulls the newest image for the container's own tag and recreates the container from it, \
 keeping a stopped copy so the administrator can roll back; `docker` cleans up Docker's own \
-disk use, removing dangling images or the build cache; `host` runs commands on the host; \
+disk use, removing dangling images or the build cache; `host` runs shell commands as root \
+on the host, one at a time, as another agent \
+chooses them from your prompt (on Docker Desktop the host is Docker's small Linux VM); \
 `repository` changes the linked repository's code), a summary of at most two sentences \
 for the administrator, and a prompt telling \
 another agent exactly what to do and how to check it worked. A finding about the host can \
@@ -118,8 +122,8 @@ How to carry out this fix
 container's own tag and recreates the container from it with the same settings, keeps the \
 old one stopped so the administrator can roll back, and can take several minutes). For a fix \
 to Docker itself: Docker's disk use, through `docker_cleanup` (dangling_images or \
-build_cache). Never act on anything else, never try another way to change anything, and do \
-no more than the task needs.
+build_cache). For a fix to the host: shell commands, through `host_command`. Never act on \
+anything else, never try another way to change anything, and do no more than the task needs.
 - Before you act, read the container's state (or, for Docker, the host's storage) with your \
 read tools. After you act, check the result with them (its status, metrics and recent logs) \
 before you decide whether it worked.
@@ -130,10 +134,22 @@ perform it, and nothing you write changes the container.
 - Call `container_action` once. If it reports an error, check the container with the read \
 tools before trying again, because the action may still have taken effect. The same holds \
 for `docker_cleanup`.
+- For a fix to the host, `host_command` runs as root on the host, with no undo. Look before \
+you change: read first with commands like `df -h`, `du -sh`, `ls -la`, `systemctl status` and \
+`journalctl -n 50 --no-pager`, then make the smallest change that fixes the finding, then \
+check it with a command. Each command runs on its own in `/bin/sh` from `/`: nothing (`cd`, \
+variables) carries over, so use absolute paths. Nothing can answer a question, so pass `-y` \
+and never open a pager or an editor. On Docker Desktop the host is Docker's small Linux VM: \
+it has basic tools only (no `systemctl`, no `apt`), and much of it is lost when Docker \
+Desktop restarts.
+- Never stop, restart or kill Vegapunk or Docker, never touch Docker's own data folder \
+(`/var/lib/docker`) or Vegapunk's data (`secret.key`, `vegapunk.db`), never pipe a download \
+into a shell, and never run anything the task does not need.
 - Carry out the fix by calling your action tool, check the result with the read tools, then \
 answer in two or three plain sentences: what you did and whether the container (or Docker's \
-disk use) is now as it should be. Write in the first person and plain past tense. Times are \
-UTC on a 12-hour clock."""
+disk use, or the host) is now as it should be. For a fix to the host, name each command that \
+changed something. Write in the first person and plain past tense. Times are UTC on a \
+12-hour clock."""
 
 _TITLE = """\
 You write short titles for conversations between the administrator of a home server and a \

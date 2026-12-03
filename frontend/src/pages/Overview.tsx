@@ -1,7 +1,8 @@
-import { Container, Cpu, HardDrive, MemoryStick } from 'lucide-react'
+import { Container, Cpu, HardDrive, MemoryStick, RefreshCw } from 'lucide-react'
 
 import { Link } from 'react-router'
 
+import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
@@ -61,7 +62,7 @@ export default function Overview() {
     return (
       <div className="page-stack">
         <PageHeader title="Overview" />
-        <Skeleton variant="host" count={1} label="Loading the overview" />
+        <Skeleton variant="block" count={2} label="Loading the overview" />
       </div>
     )
   }
@@ -73,7 +74,12 @@ export default function Overview() {
         <EmptyState
           kind="error"
           title="Couldn't load the overview"
-          action={<Button onClick={() => void host.reload()}>Try again</Button>}
+          action={
+            <Button onClick={() => void host.reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         >
           {errorText(host.error?.detail, 'Capture keeps running, and your containers are not affected.')}
         </EmptyState>
@@ -188,7 +194,9 @@ export default function Overview() {
                 />
               </div>
             ) : metrics.error ? (
-              <p className="page-note">Couldn&apos;t load the chart.</p>
+              <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
+                The numbers above still update. It tries again on its own.
+              </EmptyState>
             ) : (
               <Skeleton variant="block" height={200} label="Loading the chart" />
             )}

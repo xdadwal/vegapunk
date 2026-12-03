@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 
 import { ChatMessage } from './ChatMessage'
 
@@ -75,5 +76,34 @@ describe('ChatMessage', () => {
   it('shows no steps list when there are none', () => {
     render(<ChatMessage role="assistant" text="Hi" steps={[]} />)
     expect(screen.queryByRole('list', { name: 'Steps' })).not.toBeInTheDocument()
+  })
+})
+
+describe('ChatMessage thinking', () => {
+  it('folds the reasoning above the answer, with how long it took', async () => {
+    render(<ChatMessage role="assistant" text="It crashed." thinking="Exit code 1." thoughtSeconds={42} />)
+    const summary = screen.getByText('Thought for 42 s')
+    expect(screen.getByText('Exit code 1.')).not.toBeVisible()
+    await userEvent.click(summary)
+    expect(screen.getByText('Exit code 1.')).toBeVisible()
+  })
+
+  it('says Show thinking for a stored answer', () => {
+    render(<ChatMessage role="assistant" text="a" thinking="because" />)
+    expect(screen.getByText('Show thinking')).toBeInTheDocument()
+  })
+
+  it('counts the seconds while the model is still thinking', () => {
+    vi.useFakeTimers()
+    try {
+      const since = Date.now()
+      render(<ChatMessage role="assistant" text="" status="thinking" thinking="hm" thinkingSince={since} />)
+      expect(screen.getByText('Thinking… 0 s')).toBeInTheDocument()
+      act(() => vi.advanceTimersByTime(3_000))
+      expect(screen.getByText('Thinking… 3 s')).toBeInTheDocument()
+      expect(screen.queryByText('Thinking…')).not.toBeInTheDocument() // the plain placeholder is replaced
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -36,6 +36,7 @@ from logpose import (
     StructuredOutputUnsupportedError,
     ToolCall,
     ToolResult,
+    TurnEnd,
 )
 from pydantic import BaseModel
 
@@ -43,6 +44,7 @@ from vegapunk.ai.gate import make_gate
 from vegapunk.ai.operator import RECALL_TOOL, build_agent, default_make_agent
 from vegapunk.ai.prompt import build_investigation_prompt, build_proposal_prompt
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, SUBJECT, Prompts
+from vegapunk.ai.reasoning import REFUSED_TEXT, refused
 from vegapunk.ai.redact import redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
@@ -372,6 +374,9 @@ async def _run_structured(
                     async for event in events:
                         if recorder is not None:
                             recorder.observe(event, final_text=final)
+                            # Saved as the run goes, so the page can show a check live.
+                            if isinstance(event, (ToolResult, TurnEnd)):
+                                await recorder.flush()
                         if isinstance(event, ToolCall):
                             args = event.input if isinstance(event.input, dict) else {}
                             pending.append((event.id, event.name, args))
@@ -401,6 +406,16 @@ async def _run_structured(
             ) from None
         except ProviderError as exc:
             detail = scrub_secret(exc.message, secret)
+            config = (
+                agent_factory.config
+                if isinstance(agent_factory, InvestigationAgentFactory)
+                else None
+            )
+            if refused(exc.status_code, getattr(config, "fields", None) or {}):
+                model = str(getattr(config, "model", "") or "the model")
+                raise InvestigationError(
+                    "thinking_refused", REFUSED_TEXT.format(model=model, detail=detail)
+                ) from None
             raise InvestigationError(
                 "provider_error", f"The AI provider couldn't answer: {detail}"
             ) from None

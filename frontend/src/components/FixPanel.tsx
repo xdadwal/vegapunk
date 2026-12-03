@@ -64,13 +64,17 @@ function question(fix: Fix): ReactNode {
   return <>Apply this fix to {name(fix)}?</>
 }
 
-/** "restart → Restarted." from the step's JSON arguments and what the tool said. */
+/** "restart → Restarted." (or "$ df -h / → Exit code 0. …") from the step's JSON arguments
+ * and what the tool said. */
 function stepText(step: FixStep): string {
   let args = step.input
   try {
     const parsed: unknown = JSON.parse(step.input)
     if (parsed && typeof parsed === 'object' && 'action' in parsed && typeof parsed.action === 'string') {
       args = parsed.action
+    }
+    if (parsed && typeof parsed === 'object' && 'command' in parsed && typeof parsed.command === 'string') {
+      args = `$ ${parsed.command}`
     }
   } catch {
     // Not JSON: shown as stored.
@@ -92,6 +96,11 @@ function Steps({ fix }: { fix: Fix }) {
 
 /** What approving will do, under the Apply button. */
 function approveHint(fix: Fix): string {
+  if (fix.kind === 'host') {
+    const most = fix.max_actions ?? 15
+    const seconds = fix.command_limit_seconds ?? 60
+    return `The agent will run shell commands as root on the host (on Docker Desktop, in Docker's Linux VM), one at a time: at most ${most}, each stopped after ${seconds} seconds. There is no rollback.`
+  }
   if (fix.kind === 'docker') {
     return 'The agent will free Docker disk space now. Running containers, their images and volumes are not touched.'
   }
@@ -256,7 +265,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         state={state}
         title={question(fix)}
         reason={fix.approval_reason ?? 'Vegapunk asks before every fix.'}
-        actionLabel="Apply fix"
+        actionLabel={`Apply fix to ${where}`}
         runningLabel="Applying…"
         approveDisabled={busy !== null || !fix.can_approve || unsaved}
         dismissDisabled={busy !== null}
@@ -268,14 +277,22 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         }
         onApprove={asks ? () => void run('approve', `${base}/approve`, { method: 'POST' }) : undefined}
         onDismiss={() => void run('reject', `${base}/reject`, { method: 'POST' })}
-        result={<>Applied the fix to {name(fix)}.</>}
+        result={fix.kind === 'container' ? <>Applied the fix to {name(fix)}.</> : <>Applied the fix to {where}.</>}
         resultDetail={
           <>
             {report}
             <Steps fix={fix} />
           </>
         }
-        error={fix.status === 'stopped' ? 'Stopped by you.' : <>The fix on {name(fix)} failed.</>}
+        error={
+          fix.status === 'stopped' ? (
+            'Stopped by you.'
+          ) : fix.kind === 'container' ? (
+            <>The fix on {name(fix)} failed.</>
+          ) : (
+            <>The fix on {where} failed.</>
+          )
+        }
         errorDetail={
           <>
             {report}
@@ -318,7 +335,11 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         <>
           <Steps fix={fix} />
           <Action
-            hint="Stops the agent. An action already sent to Docker may still finish."
+            hint={
+              fix.kind === 'host'
+                ? 'Stops the agent and kills the running command, with everything it started.'
+                : 'Stops the agent. An action already sent to Docker may still finish.'
+            }
             disabled={busy !== null}
             loading={busy === 'stop'}
             onClick={() => setAsking(true)}
@@ -328,7 +349,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           <ConfirmDialog
             open={asking}
             title={`Stop the fix on ${where}?`}
-            confirmLabel="Stop the fix"
+            confirmLabel={`Stop the fix on ${where}`}
             tone="danger"
             busy={busy !== null}
             onCancel={() => setAsking(false)}
@@ -387,7 +408,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           <ConfirmDialog
             open={kept === 'discard'}
             title={`Remove the kept copy of ${fix.target_name}?`}
-            confirmLabel="Remove the kept copy"
+            confirmLabel={`Remove the kept copy of ${fix.target_name}`}
             tone="danger"
             busy={busy !== null}
             onCancel={() => setKept(null)}

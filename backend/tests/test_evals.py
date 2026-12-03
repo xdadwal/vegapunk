@@ -743,3 +743,21 @@ def test_eval_reports_a_result_it_cannot_write(cli_dir, tmp_path, capsys):
     )
     assert code == 1
     assert "Couldn't write the result" in capsys.readouterr().err
+
+
+def test_evals_use_the_saved_thinking_setting_only_for_a_measured_model(real_dir, tmp_path):
+    from vegapunk.ai import store as ai_store
+    from vegapunk.ai.reasoning import Capabilities
+
+    settings = Settings(data_dir=real_dir, static_dir=None, secure_cookies=False)
+    save_config(settings, thinking="off")
+    conn = connect(settings.db_path)
+    try:
+        caps = Capabilities(switch="template", effort=False, reasoned=True)
+        ai_store.save_capabilities(conn, "https://api.example.com/v1", "test-model", caps, NOW)
+    finally:
+        conn.close()
+    src = read_source(real_dir, tmp_path / "a")
+    assert src.config.fields == {"chat_template_kwargs": {"enable_thinking": False}}
+    other = read_source(real_dir, tmp_path / "b", model="another-model")
+    assert other.config.fields == {}

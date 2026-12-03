@@ -61,8 +61,8 @@ check: ## Run what CI's backend and frontend jobs run
 smoke: ## Build the image and check it starts healthy (needs Docker)
 	sh scripts/smoke.sh
 
-up: ## Build and start the Compose install on port 8000 (run from this folder)
-	docker compose up -d --build
+up: ## Build and start the Compose install (scripts/setup.sh: waits until healthy, prints the setup token)
+	sh scripts/setup.sh
 
 down: ## Stop the Compose install run from this folder (keeps the data volume); stops the instance you started from this clone
 	docker compose down

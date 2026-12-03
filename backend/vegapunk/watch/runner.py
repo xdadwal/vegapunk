@@ -475,6 +475,7 @@ class Runner:
             model=_model(config),
             finding_id=about,
             subject=focus.subject if focus else None,
+            fields=getattr(config, "fields", None),
         )
         self._run_recorder = recorder
         try:
@@ -577,7 +578,9 @@ class Runner:
         target_name = subject
         if fix.kind == "docker":
             target_name = fixes.DOCKER_TARGET
-        elif fix.kind != "host":
+        elif fix.kind == "host":
+            target_name = fixes.HOST_TARGET
+        else:
             target_id = fixes.current_container_id(conn, subject)
             if target_id is None:
                 return None  # no container to act on
@@ -612,6 +615,8 @@ class Runner:
                 findings.set_check_error(conn, message)
             if code == "key_rejected":
                 store.mark_key_rejected(conn, now)
+            if code == "thinking_refused":
+                store.mark_thinking_refused(conn, now)
             if focus is not None:
                 if code in ("key_rejected", "unsupported"):
                     findings.set_placeholder(conn, focus.key, "off", AGENT_OFF, now)
@@ -726,6 +731,7 @@ class Runner:
             model=_model(config),
             finding_id=finding_id,
             subject=str(finding.get("subject") or "") or None,
+            fields=getattr(config, "fields", None),
         )
         async with recorder:
             try:
@@ -751,8 +757,13 @@ class Runner:
         def write(conn):
             if code == "key_rejected":
                 store.mark_key_rejected(conn, now)
+            if code == "thinking_refused":
+                store.mark_thinking_refused(conn, now)
             return _provider(conn, self._crypto_key).updated_at
 
+        if code == "thinking_refused":
+            await self._db(write)
+            return
         if code not in ("key_rejected", "unsupported"):
             return
         updated_at = await self._db(write)

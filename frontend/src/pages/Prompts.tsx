@@ -1,8 +1,10 @@
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
@@ -85,6 +87,7 @@ export default function Prompts() {
                 setAttempt((n) => n + 1)
               }}
             >
+              <Icon icon={RefreshCw} />
               Try again
             </Button>
           }

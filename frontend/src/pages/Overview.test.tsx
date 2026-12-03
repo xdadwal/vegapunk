@@ -121,7 +121,7 @@ describe('Overview', () => {
 
   it('warns when a source has gone stale', async () => {
     const host = hostPayload()
-    host.capture.sources.docker = { ok: true, stale: true, last_success_at: '2026-01-01T15:12:00Z', error: null }
+    host.capture.sources.docker = { ok: true, stale: true, last_success_at: '2026-11-26T15:12:00Z', error: null }
     withHost(host)
     renderApp('/')
     expect(await screen.findByText('Data is out of date')).toBeVisible()
@@ -130,7 +130,7 @@ describe('Overview', () => {
 
   it('does not call a failing source stale as well', async () => {
     const host = hostPayload()
-    host.capture.sources.docker = { ok: false, stale: true, last_success_at: '2026-01-01T15:12:00Z', error: 'down' }
+    host.capture.sources.docker = { ok: false, stale: true, last_success_at: '2026-11-26T15:12:00Z', error: 'down' }
     withHost(host)
     renderApp('/')
     await screen.findByText("Can't reach Docker")
@@ -176,12 +176,12 @@ describe('Overview', () => {
     expect(await screen.findByText('Containers running')).toBeVisible()
   })
 
-  it('shows a placeholder host card rather than a blank page', async () => {
+  it('shows placeholder blocks rather than a blank page', async () => {
     withHost(() => new Promise<never>(() => {}))
     renderApp('/')
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible()
     expect(screen.getByText('Loading the overview')).toHaveClass('vp-sr-only')
-    expect(document.querySelector('[aria-busy="true"] .vp-host')).not.toBeNull()
+    expect(document.querySelector('[aria-busy="true"] .vp-bone-block')).not.toBeNull()
   })
 
   it('shows a placeholder for the chart until the metrics arrive', async () => {

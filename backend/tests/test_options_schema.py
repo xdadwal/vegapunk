@@ -41,6 +41,7 @@ EXPECTED = {
     "fixes.time_limit": timedelta(seconds=600),
     "fixes.tool_time_limit": timedelta(seconds=80),
     "fixes.docker_stop_timeout": timedelta(seconds=30),
+    "fixes.host_command_timeout": timedelta(seconds=60),
     "fixes.max_tokens": 4096,
     "fixes.verify_window": timedelta(minutes=10),
     "fixes.rollback_keep": timedelta(hours=24),

@@ -18,6 +18,7 @@ VERIFICATIONS = ("pending", "verified", "not_verified", "not_applicable")
 APPROVERS = ("you", "auto-fix")
 LIVE = ("proposed", "approved", "running")
 DOCKER_TARGET = "Docker"  # the target of a `docker` fix: Docker itself, not one container
+HOST_TARGET = "Host"  # the target of a `host` fix: the host itself
 
 MAX_SUMMARY = 400
 MAX_PROMPT = 4_000

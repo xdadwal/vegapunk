@@ -150,6 +150,7 @@ async def run_once(
         "investigation" if focus else "check",
         model=source.config.model,
         subject=focus.subject if focus else None,
+        fields=source.config.fields,
     )
     drafts: list[FindingDraft] = []
     error = None
