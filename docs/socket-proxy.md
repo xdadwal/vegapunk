@@ -31,7 +31,7 @@ What changes:
 
 What does not change:
 
-- **Fixes do not work behind the proxy.** Starting, stopping or restarting a container is a `POST`, which the proxy refuses with `403`, so an approved fix fails and says so. Fixes need the proxy to allow `POST`, which this file does not. The proxy stops Vegapunk's container changes, within the limits listed on this page; leave it out if you want fixes.
+- **Fixes do not work behind the proxy.** Starting, stopping or restarting a container is a `POST`, which the proxy refuses with `403`, so an approved fix fails and says so. Fixes need the proxy to allow `POST`, which this file does not. The proxy stops Vegapunk's container changes, within the limits listed on this page; leave it out if you want fixes. Host fixes don't use the socket, so they still run behind the proxy, and Vegapunk is still root on the host unless you also remove `privileged` and `pid` (see [host fixes](host-fixes.md)).
 - The read-only mounts of the host's `/proc`, `/sys` and `/` stay. The proxy is about Docker; see [SECURITY.md](../SECURITY.md#the-host-mounts) for those.
 
 - Vegapunk shows the same data, and the agent can read container logs as before.

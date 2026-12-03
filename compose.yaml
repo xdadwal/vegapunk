@@ -29,6 +29,14 @@ services:
     # http://host.docker.internal:11434/v1 (Docker Desktop provides the name itself).
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # Host fixes: an approved host fix runs shell commands as root on this host (on Docker
+    # Desktop, in Docker's Linux VM). These three lines make Vegapunk root with the host's
+    # process list, so it can enter the host; anyone who signs in as the admin can then run
+    # root commands here through an approved fix. Remove `privileged` and `pid` to do
+    # without: host fixes then can't be approved and say why. See docs/host-fixes.md.
+    user: "0"
+    privileged: true
+    pid: host
     restart: unless-stopped
     # Stopping waits up to 3 s for open requests, then lets running answers end cleanly
     # (up to about 8 s more). Docker's default 10 s would cut that short.

@@ -47,10 +47,10 @@ function promptsPage(body = items(), extra: Parameters<typeof stubApi>[0] = {}, 
 const saveButton = () => screen.getByRole('button', { name: 'Save' })
 
 describe('Prompts', () => {
-  it('is in the side navigation', async () => {
+  it('is in the account menu', async () => {
     promptsPage(items(), {}, '/')
-    const nav = await screen.findByRole('navigation', { name: 'Main' })
-    await userEvent.click(within(nav).getByRole('link', { name: 'Prompts' }))
+    await userEvent.click(await screen.findByRole('button', { name: /admin/ }))
+    await userEvent.click(within(screen.getByRole('list', { name: 'Account' })).getByRole('link', { name: 'Prompts' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Prompts' })).toBeVisible()
   })
 

@@ -66,7 +66,13 @@ A finding about the host has no container log lines to cite as evidence, so the 
 
 On Docker Desktop the storage figure can read high (see known issue 1), which can raise a filling-storage finding that is not real.
 
+### 11. Host fixes have not run a real command yet
+
+Host fixes (2026-12-03) are tested with a fake shell and, for the shell itself, with `/bin/sh` on the build machine. In the review instance on Docker Desktop, only the check that Vegapunk can enter the host has run (`true`). No real host fix has run on Docker Desktop or on a Linux host.
+
 ## Deliberate limits (decided, not bugs)
+
+- **Host fixes run as root with nothing but the prompt to guide them** (the owner's decision, 2026-12-03). Vegapunk is root on the host all the time; the admin account is root on the host; one approval covers every command the executor chooses; a command can read Vegapunk's own key, stop Vegapunk, or start a process that outlives the fix. See `docs/host-fixes.md`.
 
 - **Sign-in pause is server-wide.** Anyone who can reach Vegapunk can pause sign-in for 15 minutes with five wrong tries. Follows the design; acceptable behind a firewall.
 - **A recreated container starts a fresh history** (same name, new Docker id). Plan decision D5.

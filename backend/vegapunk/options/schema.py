@@ -256,6 +256,9 @@ OPTIONS: tuple[Option, ...] = (
     _dur("fixes", "docker_stop_timeout", _s(30), _s(1), _m(5),
         "How long Docker waits for a container to stop before it kills it, in a stop or "
         "restart."),
+    _dur("fixes", "host_command_timeout", _s(60), _s(5), _m(10),
+        "How long one shell command of a host fix may run before it is stopped, with "
+        "everything it started. A tool call in a host fix is given this plus 10 seconds."),
     _int("fixes", "max_tokens", 4096, *TOKENS, "tokens",
         "Most tokens the provider may write in one reply while carrying out a fix."),
     _dur("fixes", "verify_window", _m(10), _m(2), _m(60),

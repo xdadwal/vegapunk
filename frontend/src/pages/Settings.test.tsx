@@ -91,7 +91,7 @@ describe('Settings', () => {
   })
 
   it('shows the rejected-key banner with the time', async () => {
-    settingsPage({ ...CONFIGURED, key_rejected_at: '2026-01-01T15:12:00Z' })
+    settingsPage({ ...CONFIGURED, key_rejected_at: '2026-11-26T15:12:00Z' })
     const alert = await screen.findByText('Your AI provider rejected the API key')
     expect(alert).toBeVisible()
     expect(
@@ -102,7 +102,7 @@ describe('Settings', () => {
   })
 
   it('clears the banner after saving a working key', async () => {
-    let state: object = { ...CONFIGURED, key_rejected_at: '2026-01-01T15:12:00Z' }
+    let state: object = { ...CONFIGURED, key_rejected_at: '2026-11-26T15:12:00Z' }
     const { sent } = settingsPage(() => state, {
       'PUT /settings/ai': () => {
         state = CONFIGURED
@@ -510,7 +510,7 @@ describe('Settings checks', () => {
       'Once a day the agent reviews every container and the host, and reports what it finds. One request to your AI provider a day.',
     )
     expect(within(box).getByRole('switch', { name: 'Investigation' })).toHaveAccessibleDescription(
-      /^When a restart loop, a memory kill, sustained high CPU or memory, or filling storage is noticed, the agent investigates it and reports a finding\. At most 20 requests to your AI provider a day, and one every 6 hours for the same container or the host\.$/,
+      /^When a container crashes, .* by default at most 20 investigations a day, .*\(Limits tab\)\. Off, findings are still raised, without a diagnosis\.$/i,
     )
     expect(within(box).queryByText(/background watch/i)).not.toBeInTheDocument()
   })
@@ -536,7 +536,7 @@ describe('Settings time zone', () => {
     host_timezone,
     effective: timezone ?? host_timezone ?? 'UTC',
   })
-  const REJECTED = { ...CONFIGURED, key_rejected_at: '2026-01-10T09:42:00Z' }
+  const REJECTED = { ...CONFIGURED, key_rejected_at: '2026-11-26T09:42:00Z' }
 
   it("uses the host's time zone until one is chosen", async () => {
     settingsPage(CONFIGURED, { 'GET /settings/display': { body: display(null, 'Europe/Berlin') } })
@@ -547,6 +547,19 @@ describe('Settings time zone', () => {
     expect(within(box).getByRole('option', { name: 'Europe/Paris' })).toBeInTheDocument()
     expect(within(box).getByRole('option', { name: 'UTC' })).toBeInTheDocument()
     expect(select).toHaveAccessibleDescription(/shown in this time zone, now (GMT\+[12]|CES?T)\./)
+  })
+
+  it('narrows the time zone list as you type, keeping the chosen zone', async () => {
+    settingsPage(CONFIGURED, { 'GET /settings/display': { body: display('UTC', null) } })
+    const box = await openTab('General')
+    const search = within(box).getByLabelText('Find a time zone')
+    await userEvent.type(search, 'new york')
+    const names = within(within(box).getByLabelText('Time zone'))
+      .getAllByRole('option')
+      .map((o) => o.textContent)
+    expect(names).toEqual(["The host's time zone (not known, so UTC)", 'UTC', 'America/New_York'])
+    expect(search).toHaveAccessibleDescription(/: 1 of \d+ shown\.$/)
+    expect(within(box).getByLabelText('Time zone')).toHaveValue('UTC')
   })
 
   it('says so when the host does not report a time zone', async () => {
@@ -892,11 +905,11 @@ describe('Settings agent permission level', () => {
     const level = await within(checks).findByLabelText('Agent permission level')
     expect(level).toHaveValue('ask_first')
     expect(level).toHaveAccessibleDescription(
-      'The agent proposes fixes and nothing changes until you approve each one.',
+      'Ask first: the agent proposes fixes and nothing changes until you approve each one.',
     )
     await userEvent.selectOptions(level, 'auto_fix')
     expect(level).toHaveAccessibleDescription(
-      'A fix that only starts or restarts a container runs on its own, and its tool refuses anything else. Stopping, updating and cleaning up always ask.',
+      'Auto-fix: a fix that only starts or restarts a container runs on its own, and its tool refuses anything else. Stopping, updating and cleaning up always ask.',
     )
     await userEvent.click(saveButton())
     await vi.waitFor(() => expect(api.sent('PUT /settings/agent')).toEqual([{ permission_level: 'auto_fix' }]))

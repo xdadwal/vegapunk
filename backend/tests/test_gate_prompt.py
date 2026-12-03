@@ -396,7 +396,7 @@ def test_check_prompt_describes_fixes():
         "`docker` cleans up docker's own disk use",
         "dangling images or the build cache",
         "can only have a `host` or `docker` fix",
-        "runs commands on the host",
+        "runs shell commands as root on the host, one at a time",
         "changes the linked repository",
         "at most two sentences",
         "how to check it worked",
@@ -404,3 +404,20 @@ def test_check_prompt_describes_fixes():
     ]:
         assert phrase in prompt, phrase
     assert "carries out themselves" not in prompt
+
+
+def test_fix_prompt_covers_host_commands():
+    from vegapunk.ai.prompts_store import DEFAULT_PROMPTS
+
+    prompt = DEFAULT_PROMPTS["fix"]
+    for phrase in [
+        "`host_command`",
+        "as root on the host, with no undo",
+        "Look before you change",
+        "nothing (`cd`, variables) carries over",
+        "never open a pager",
+        "Docker's small Linux VM",
+        "Never stop, restart or kill Vegapunk or Docker",
+        "`secret.key`",
+    ]:
+        assert phrase in prompt.replace(" \n", " ").replace("\n", " ") or phrase in prompt, phrase

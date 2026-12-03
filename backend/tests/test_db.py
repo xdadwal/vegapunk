@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 23
+LATEST = 24
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -283,3 +283,56 @@ def test_migration_21_adds_the_permission_level(tmp_path):
         conn.execute("UPDATE agent_settings SET permission_level = 'anything'")
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO agent_settings (id) VALUES (2)")
+
+
+def test_keep_data_owned_does_nothing_unless_root(tmp_path, monkeypatch):
+    from vegapunk import db as db_module
+
+    (tmp_path / "f").write_text("x")
+    monkeypatch.setattr(db_module.os, "geteuid", lambda: 1000)
+    assert db_module.keep_data_owned(tmp_path) == 0
+
+
+def test_keep_data_owned_gives_files_back_to_the_folders_owner(tmp_path, monkeypatch):
+    from vegapunk import db as db_module
+
+    owner = tmp_path.stat()
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "f").write_text("x")
+    (tmp_path / "g").write_text("x")
+    real = db_module.os.lstat
+    changed: list = []
+
+    class Fake:
+        def __init__(self, st, uid):
+            self.st_uid, self.st_gid = uid, st.st_gid
+
+    def lstat(path, *a, **k):  # pretend "g" and "sub/f" were made by root
+        st = real(path)
+        return Fake(st, 0) if str(path).endswith(("g", "f")) else st
+
+    monkeypatch.setattr(db_module.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(db_module.Path, "lstat", lambda self: lstat(self))
+    monkeypatch.setattr(db_module.os, "lchown", lambda p, u, g: changed.append((str(p), u, g)))
+    assert db_module.keep_data_owned(tmp_path) == 2
+    assert {(u, g) for _, u, g in changed} == {(owner.st_uid, owner.st_gid)}
+    monkeypatch.setattr(db_module.Path, "stat", lambda self: Fake(real(self), 0))
+    assert db_module.keep_data_owned(tmp_path) == 0  # a root-owned folder: left alone
+
+
+def test_migration_24_rejects_host_fixes_proposed_before_they_could_run(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 23)
+    finding = _finding(conn)
+    host = _fix(conn, finding, "proposed")
+    container = _fix(conn, _finding(conn, "k2"), "proposed")
+    old = _fix(conn, _finding(conn, "k3"), "rejected", "d")
+    conn.execute("UPDATE fixes SET kind = 'host' WHERE id IN (?, ?)", (host, old))
+    conn.commit()
+    assert migrate(conn) == LATEST
+    rows = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM fixes")}
+    assert rows[host]["status"] == "rejected"
+    assert rows[host]["report"] == "Proposed before host fixes could run. Propose a fix again."
+    assert rows[host]["decided_at"].endswith("Z")
+    assert rows[container]["status"] == "proposed"
+    assert (rows[old]["report"], rows[old]["decided_at"]) == ("r", "d")

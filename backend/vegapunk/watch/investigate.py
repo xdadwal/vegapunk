@@ -36,6 +36,7 @@ from logpose import (
     StructuredOutputUnsupportedError,
     ToolCall,
     ToolResult,
+    TurnEnd,
 )
 from pydantic import BaseModel
 
@@ -373,6 +374,9 @@ async def _run_structured(
                     async for event in events:
                         if recorder is not None:
                             recorder.observe(event, final_text=final)
+                            # Saved as the run goes, so the page can show a check live.
+                            if isinstance(event, (ToolResult, TurnEnd)):
+                                await recorder.flush()
                         if isinstance(event, ToolCall):
                             args = event.input if isinstance(event.input, dict) else {}
                             pending.append((event.id, event.name, args))

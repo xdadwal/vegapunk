@@ -48,6 +48,19 @@ def outcome_for(code: str) -> str:
     return "timeout" if code == "timeout" else "failed"
 
 
+async def _settle(write: asyncio.Future) -> None:
+    """Wait for `write` to finish even through cancellation (it is shielded, so a cancel
+    cannot stop it halfway), then pass a cancellation on."""
+    cancelled = False
+    while not write.done():
+        try:
+            await asyncio.shield(write)
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -167,15 +180,7 @@ class RunRecorder:
         if self._finished:
             return
         self._finished = True
-        write = asyncio.ensure_future(self._flush_and_finish(outcome, error))
-        cancelled = False
-        while not write.done():
-            try:
-                await asyncio.shield(write)
-            except asyncio.CancelledError:
-                cancelled = True
-        if cancelled:
-            raise asyncio.CancelledError
+        await _settle(asyncio.ensure_future(self._flush_and_finish(outcome, error)))
 
     async def _flush_and_finish(self, outcome: str, error: str | None) -> None:
         await self.flush()
@@ -198,7 +203,13 @@ class RunRecorder:
             return
         events, self._buffer = self._buffer, []
         omitted, self._omitted = self._omitted, 0
-        await self._db("events", lambda c: store.add_events(c, run_id, events, omitted=omitted))
+        # Settled even if the run is cancelled meanwhile: the write is already under way in a
+        # thread, and the next one (the end of the run) must come after it, in order.
+        await _settle(
+            asyncio.ensure_future(
+                self._db("events", lambda c: store.add_events(c, run_id, events, omitted=omitted))
+            )
+        )
 
     # ---- what the run did
     def add(self, kind: EventKind, text: str, name: str | None = None) -> None:

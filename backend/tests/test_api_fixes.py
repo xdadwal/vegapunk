@@ -41,6 +41,12 @@ class FakeExecutor:
         self.late_own_id = None  # what a second look at Docker would find
         self.refreshed = 0
         self.lock = threading.Lock()  # the one action lock, as the real executor has
+        self.host_reason = "Vegapunk isn't running as root. See docs/host-fixes.md."
+        self.host_checks = 0
+
+    async def check_host(self, *, force=False):
+        self.host_checks += 1
+        return self.host_reason
 
     async def refresh_own_id(self):
         self.refreshed += 1
@@ -207,6 +213,8 @@ def test_finding_detail_has_its_fix(api):
         "can_discard_rollback",
         "approval_reason",
         "verify_minutes",
+        "command_limit_seconds",
+        "max_actions",
         "rollback_keep_hours",
     }
     assert "new_container_id" not in fix and "rollback_policy" not in fix
@@ -240,6 +248,34 @@ def test_approve_starts_once(api):
     r = api.post(f"/api/fixes/{fix_id}/approve")
     assert r.status_code == 409 and r.json()["detail"] == DECIDED
     assert api.executor.started == [fix_id]
+
+
+def test_a_host_fix_can_be_approved_when_the_host_can_run_commands(api):
+    fix_id = add_fix(api)
+    _host(api, fix_id)
+    fix = api.get(f"/api/findings/{finding_of(api, fix_id)}").json()["fix"]
+    assert fix["can_approve"] is False
+    assert fix["cannot_approve"].startswith("Vegapunk isn't running as root.")
+    assert fix["approval_reason"].startswith("Host fixes run commands as root on the host.")
+    assert fix["command_limit_seconds"] == 60 and fix["max_actions"] == 15
+    api.executor.host_reason = None
+    assert api.get(f"/api/findings/{finding_of(api, fix_id)}").json()["fix"]["can_approve"]
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 202 and api.executor.started == [fix_id]
+    assert api.executor.host_checks >= 1
+
+
+def test_observe_only_refuses_a_host_fix_too(api):
+    fix_id = add_fix(api)
+    _host(api, fix_id)
+    api.executor.host_reason = None
+    api.put("/api/settings/agent", json={"permission_level": "observe_only"})
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 409 and r.json()["detail"] == "Agent permission level is Observe only."
+
+
+def finding_of(api, fix_id):
+    return store.get(api.conn, fix_id)["finding_id"]
 
 
 def _resolve(api, fix_id):
@@ -301,7 +337,7 @@ def _running_in_db(api, fix_id):
         (_remove, "The container has changed since this fix was proposed."),
         (_recreate, "The container has changed since this fix was proposed."),
         (_own, "Vegapunk can't stop or restart its own container."),
-        (_host, "Host fixes come in a later version."),
+        (_host, "Vegapunk isn't running as root. See docs/host-fixes.md."),
         (_repository, "Repository fixes come in a later version."),
         (_off, OFF),
         (_rejected, "Your AI provider rejected the API key."),

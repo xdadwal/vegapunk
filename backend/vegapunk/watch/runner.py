@@ -578,7 +578,9 @@ class Runner:
         target_name = subject
         if fix.kind == "docker":
             target_name = fixes.DOCKER_TARGET
-        elif fix.kind != "host":
+        elif fix.kind == "host":
+            target_name = fixes.HOST_TARGET
+        else:
             target_id = fixes.current_container_id(conn, subject)
             if target_id is None:
                 return None  # no container to act on

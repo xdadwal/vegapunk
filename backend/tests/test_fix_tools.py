@@ -56,7 +56,7 @@ def call(name):
 
 
 def test_action_tool_names_are_pinned():
-    assert ACTION_TOOL_NAMES == ("container_action", "docker_cleanup")
+    assert ACTION_TOOL_NAMES == ("container_action", "docker_cleanup", "host_command")
 
 
 @pytest.mark.parametrize(
@@ -64,7 +64,7 @@ def test_action_tool_names_are_pinned():
     [
         ("container", ("container_action",)),
         ("docker", ("docker_cleanup",)),
-        ("host", ()),
+        ("host", ("host_command",)),
         ("repository", ()),
     ],
 )
@@ -202,3 +202,8 @@ def test_an_auto_fix_approval_allows_only_start_and_restart():
     assert actions.calls == []
     assert tool.handler(action="restart") == "Restarted."
     assert actions.calls == [("cid", "restart")]
+
+
+def test_host_command_takes_only_a_command():
+    schema = tools_for(FakeActions(), "host")["host_command"].input_schema
+    assert set(schema["properties"]) == {"command"}

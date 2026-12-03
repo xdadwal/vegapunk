@@ -40,7 +40,7 @@ MAX_ID = 2**63 - 1
 
 DECIDED = "This fix has already been decided."
 NOT_OPEN = "This finding is no longer open."
-HOST_LATER = "Host fixes come in a later version."
+HOST_UNAVAILABLE = "Host fixes can't run here."
 REPOSITORY_LATER = "Repository fixes come in a later version."
 CHANGED = "The container has changed since this fix was proposed."
 OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
@@ -54,6 +54,9 @@ COULD_NOT_START = "The fix couldn't start."
 NO_ROLLBACK = "This fix kept no copy to roll back to."
 OBSERVE_ONLY = "Agent permission level is Observe only."
 ALWAYS_ASK = "Stopping, updating and cleaning up always ask, at every agent permission level."
+HOST_ASKS = (
+    "Host fixes run commands as root on the host. They always ask, at every agent permission level."
+)
 
 _FIELDS = (
     "id finding_id finding_title kind target_id target_name summary prompt prompt_edited "
@@ -73,9 +76,16 @@ def _fix_id(raw: str) -> int:
 
 
 def approval(
-    conn, fix: dict, *, own_id: str | None, crypto_key: bytes, busy: bool
+    conn,
+    fix: dict,
+    *,
+    own_id: str | None,
+    crypto_key: bytes,
+    busy: bool,
+    host_reason: str | None = HOST_UNAVAILABLE,
 ) -> tuple[str | None, AiConfig | None]:
-    """Why `fix` cannot be approved now (None if it can), and the provider to run it with."""
+    """Why `fix` cannot be approved now (None if it can), and the provider to run it with.
+    `host_reason` is why host commands can't run (None: they can), as last probed."""
     if fix["status"] != "proposed":
         return DECIDED, None
     if permissions.load_level(conn) == "observe_only":
@@ -84,8 +94,9 @@ def approval(
     if finding is None or finding["status"] != "open":
         return NOT_OPEN, None
     if fix["kind"] == "host":
-        return HOST_LATER, None
-    if fix["kind"] not in ("container", "docker"):
+        if host_reason is not None:
+            return host_reason, None
+    elif fix["kind"] not in ("container", "docker"):
         return REPOSITORY_LATER, None
     if fix["kind"] == "container":  # a Docker fix has no container to check
         if (
@@ -111,14 +122,19 @@ def fix_payload(
     crypto_key: bytes,
     busy: bool,
     options: Options | None = None,
+    host_reason: str | None = HOST_UNAVAILABLE,
 ) -> dict:
     """The fix as the API shows it, with whether it can be approved now and, for a proposed
-    fix that cannot, why not."""
-    problem, _ = approval(conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy)
+    fix that cannot, why not. Never probes the host: `host_reason` is the cached answer."""
+    problem, _ = approval(
+        conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy, host_reason=host_reason
+    )
     keep = (options or Options.defaults()).fixes
     return {
         "verify_minutes": int(keep.verify_window.total_seconds() // 60),
         "rollback_keep_hours": int(keep.rollback_keep.total_seconds() // 3600),
+        "command_limit_seconds": int(keep.host_command_timeout.total_seconds()),
+        "max_actions": keep.max_actions,
         **{k: fix[k] for k in _FIELDS},
         "can_approve": problem is None,
         "cannot_approve": problem if fix["status"] == "proposed" else None,
@@ -131,6 +147,8 @@ def fix_payload(
 def approval_reason(conn, fix: dict) -> str:
     """The reason line of the approval card: the level that applies, or that this kind of
     action always asks."""
+    if fix["kind"] == "host":
+        return HOST_ASKS
     if not permissions.start_restart_only(fix):
         return ALWAYS_ASK
     return f"Agent permission level is {permissions.LABELS[permissions.load_level(conn)]}."
@@ -214,6 +232,7 @@ def _payload(request: Request, conn, fix: dict) -> dict:
         crypto_key=request.app.state.crypto_key,
         busy=executor.busy(),
         options=app_options(request.app),
+        host_reason=executor.host_reason,
     )
 
 
@@ -244,10 +263,19 @@ async def approve(fix_id: str, request: Request, conn: Db, _: Admin_, __: None =
     busy = executor.busy()
     # Read again (off the loop) when it was unknown at startup; still unknown, it warns once.
     own_id = await executor.refresh_own_id()
+    # Probed again (in a thread, at most once a minute) only while it says host commands can't.
+    host_reason = await executor.check_host()
 
     def decide() -> AiConfig:
         fix = _get(conn, fid)
-        problem, config = approval(conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy)
+        problem, config = approval(
+            conn,
+            fix,
+            own_id=own_id,
+            crypto_key=crypto_key,
+            busy=busy,
+            host_reason=host_reason,
+        )
         if problem is not None:
             raise HTTPException(409, problem)
         if not store.decide(conn, fid, "approved", datetime.now(UTC), approved_by="you"):
