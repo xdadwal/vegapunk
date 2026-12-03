@@ -96,7 +96,7 @@ def test_check_together():
     ok = Options.defaults().as_dict()
     assert check_together(ok) == {}
     bad = ok | {"context.compact_to": 0.85}
-    message = "Summarize to must be below summarize at."
+    message = "compact_to must be below compact_at."
     assert check_together(bad) == {"context.compact_at": message, "context.compact_to": message}
     tight = ok | {"context.window": 16384 + 2047}
     below = "Must be at least 2048 tokens below the context window (18431)."
@@ -277,3 +277,8 @@ def test_json_value():
     codes = Option("codes", "rules", "int_list", (), "Exit codes.", 0, 255)
     assert codes.json_value((0, 1)) == [0, 1]
     assert o["chat.max_steps"].json_value(8) == 8
+
+
+def test_the_tool_time_limit_hint_names_its_floor_not_a_removed_setting():
+    hint = {o.name: o for o in OPTIONS}["fixes.tool_time_limit"].hint
+    assert "Docker stop timeout" not in hint and "80 seconds" in hint

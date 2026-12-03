@@ -304,15 +304,19 @@ describe('Settings limits', () => {
     await limitsPage(withContext, {
       'PUT /options': {
         status: 422,
-        body: { detail: { 'context.compact_to': 'Summarize to must be below summarize at.' } },
+        body: { detail: { 'context.compact_to': 'compact_to must be below compact_at.' } },
       },
     })
     await openSection('Investigations')
     await userEvent.type(screen.getByLabelText('Investigations a day'), '5')
     expect((await section('Model context (logpose)')).open).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText('Summarize to must be below summarize at.')).toBeVisible()
-    expect((await section('Model context (logpose)')).open).toBe(true)
+    expect(await screen.findByText('compact_to must be below compact_at.')).toBeVisible()
+    const context = await section('Model context (logpose)')
+    expect(context.open).toBe(true)
+    // It can still be folded by hand once the error has been seen.
+    await userEvent.click(context.querySelector('summary') as HTMLElement)
+    expect(context.open).toBe(false)
   })
 
   it('tags a setting passed to logpose and names the argument in its hint', async () => {

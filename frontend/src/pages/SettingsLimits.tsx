@@ -276,7 +276,8 @@ export function LimitsSection({ ref, onDirty }: Props) {
       )}
       {state.groups.map((g) => {
         const differ = g.options.filter((o) => toDraft(o.value) !== toDraft(o.default)).length
-        const isOpen = open.has(g.key) || g.options.some((o) => errors[o.key] !== undefined)
+        // A save error opens its section (reveal); after that, a click can fold it.
+        const isOpen = open.has(g.key)
         return (
           <details key={g.key} className="vp-card limits-section" open={isOpen}>
             <summary

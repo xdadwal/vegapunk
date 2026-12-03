@@ -220,9 +220,8 @@ OPTIONS: tuple[Option, ...] = (
     _dur("fixes", "time_limit", _m(20), _s(30), _h(1),
         "How long one fix may run before it is stopped.", logpose="run_timeout"),
     _dur("fixes", "tool_time_limit", _s(90), _s(10), _m(10),
-        "How long one tool call in a fix may take. It must be more than twice the Docker "
-        "stop timeout plus 20 seconds, so a slow stop or restart can finish; a lower value "
-        "is raised to that.", logpose="tool_timeout"),
+        "How long one tool call in a fix may take. At least 80 seconds, so a slow container "
+        "stop or restart can finish; a lower value is raised to that.", logpose="tool_timeout"),
     _int("fixes", "max_tokens", 16384, *TOKENS, "tokens",
         "Most tokens the provider may write in one reply while carrying out a fix.",
         logpose="max_tokens"),
@@ -293,7 +292,7 @@ def check_together(values: Mapping[str, Any]) -> dict[str, str]:
     errors: dict[str, str] = {}
     at, to = values.get("context.compact_at"), values.get("context.compact_to")
     if at is not None and to is not None and to >= at:
-        message = "Summarize to must be below summarize at."
+        message = "compact_to must be below compact_at."
         errors["context.compact_at"] = errors["context.compact_to"] = message
     window = values.get("context.window")
     largest = max((values[k] for k in MAX_TOKENS_KEYS if k in values), default=None)

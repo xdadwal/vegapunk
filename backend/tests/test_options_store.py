@@ -507,7 +507,7 @@ def test_a_file_breaking_the_context_rule_keeps_the_last_good_values(path, clock
     clock.now += 3
     assert store.current() == Options.defaults()
     error = store.status()["error"]
-    assert "Line 3: context.compact_to" in error and "Summarize to must be below" in error
+    assert "Line 3: context.compact_to" in error and "compact_to must be below compact_at." in error
 
 
 def test_a_max_tokens_that_leaves_no_room_in_the_window_is_named_too(path, clock):
