@@ -459,4 +459,24 @@ describe('FixPanel', () => {
     expect(screen.getByRole('button', { name: 'Roll back' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Discard rollback' })).toBeDisabled()
   })
+
+  it.each([
+    ['failed', 'Same as an earlier fix that failed'],
+    ['rolled_back', 'Same as an earlier fix that was rolled back'],
+    ['not_verified', "Same as an earlier fix that wasn't verified"],
+    ['rejected', 'Same as an earlier fix you rejected'],
+  ] as const)('says when a proposed fix repeats one that %s, and still lets you apply it', (outcome, title) => {
+    stubApi({})
+    show(fixFixture({ repeats: { fix_id: 3, outcome, at: '2026-11-25T15:00:00Z' } }))
+    const note = screen.getByRole('alert')
+    expect(within(note).getByText(title)).toBeVisible()
+    expect(within(note).getByText(/Nov 25/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Apply fix to web' })).toBeEnabled()
+  })
+
+  it('has no repeat note when the fix repeats nothing', () => {
+    stubApi({})
+    show(fixFixture({ repeats: null }))
+    expect(screen.queryByText(/Same as an earlier fix/)).not.toBeInTheDocument()
+  })
 })

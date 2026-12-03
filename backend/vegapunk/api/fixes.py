@@ -140,6 +140,7 @@ def fix_payload(
         "can_approve": problem is None,
         "cannot_approve": problem if fix["status"] == "proposed" else None,
         "approval_reason": approval_reason(conn, fix),
+        "repeats": store.repeats(conn, fix) if fix["status"] == "proposed" else None,
         "can_rollback": _kept_problem(fix, busy, rollback=True) is None,
         "can_discard_rollback": _kept_problem(fix, busy, rollback=False) is None,
     }

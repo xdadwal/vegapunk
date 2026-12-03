@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
-import { zoneLabel } from '../format'
+import { formatDayTime, zoneLabel } from '../format'
 import type { Fix, FixStatus, FixStep, Status, Verification } from '../types'
 import { ActionApproval } from './ActionApproval'
 import { Alert } from './Alert'
@@ -41,6 +41,13 @@ const VERIFIED: Record<Verification, { status: Status; label: string }> = {
   not_verified: { status: 'offline', label: 'Not verified' },
   not_applicable: { status: 'unknown', label: 'Check it yourself' },
 }
+
+const REPEATED = {
+  failed: 'that failed',
+  rolled_back: 'that was rolled back',
+  not_verified: "that wasn't verified",
+  rejected: 'you rejected',
+} as const
 
 const UPDATES = /\b(updat|upgrad|pull|recreat)/i
 
@@ -261,6 +268,12 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         <StatusBadge status={badge.status} label={badge.label} />
       </div>
       {!asks && <p className="finding-text">{fix.summary}</p>}
+      {proposed && fix.repeats && (
+        <Alert tone="warning" title={`Same as an earlier fix ${REPEATED[fix.repeats.outcome]}`}>
+          That fix ended on {formatDayTime(fix.repeats.at)} ({zoneLabel()}). Check what is different before you apply
+          this one.
+        </Alert>
+      )}
       <ActionApproval
         state={state}
         title={question(fix)}

@@ -9,6 +9,7 @@ from typing import Literal
 from vegapunk.ai.redact import redact
 from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.db import transaction
+from vegapunk.fixes.permissions import fix_actions
 from vegapunk.timefmt import z
 
 Kind = Literal["container", "host", "repository", "docker"]
@@ -320,3 +321,60 @@ def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:
 def running_id(conn: sqlite3.Connection) -> int | None:
     row = conn.execute("SELECT id FROM fixes WHERE status = 'running' LIMIT 1").fetchone()
     return row["id"] if row else None
+
+
+def _ran(steps: list[dict]) -> set[str]:
+    """The actions a fix's steps carried out: the `action` or `what` of their JSON input."""
+    out: set[str] = set()
+    for step in steps:
+        if step["tool"] not in ("container_action", "docker_cleanup"):
+            continue
+        try:
+            args = json.loads(step["input"])
+        except ValueError:
+            continue
+        word = args.get("action") or args.get("what") if isinstance(args, dict) else None
+        if isinstance(word, str):
+            out.add(word)
+    return out
+
+
+def _bad_end(fix: dict) -> str | None:
+    """How an earlier fix ended badly, or None when it did not (or was closed by its finding)."""
+    if fix["status"] == "rejected":
+        return None if str(fix["report"] or "").startswith("Closed:") else "rejected"
+    if any(s["tool"] == "rollback" and s["ok"] for s in fix["steps"]):
+        return "rolled_back"
+    if fix["status"] in ("failed", "stopped"):
+        return "failed"
+    if fix["verification"] == "not_verified":
+        return "not_verified"
+    return None
+
+
+def repeats(conn: sqlite3.Connection, fix: dict) -> dict | None:
+    """The newest earlier fix of the same finding that failed, was stopped, was not
+    verified, was rolled back or was rejected, and does what `fix` would do: the same kind and
+    at least one action in common (restart and start are different actions). An earlier fix's
+    actions are the ones its steps ran, else the ones its text names. {fix_id, outcome, at},
+    or None. A guess that only informs: nothing here blocks approval."""
+    if fix["kind"] == "host" or fix.get("finding_id") is None:
+        return None
+    wanted = fix_actions(fix)
+    if not wanted:
+        return None
+    rows = conn.execute(
+        f"SELECT {_COLUMNS} FROM fixes WHERE finding_id = ? AND id < ? AND kind = ? "
+        "ORDER BY id DESC",
+        (fix["finding_id"], fix["id"], fix["kind"]),
+    ).fetchall()
+    for row in rows:
+        earlier = _payload(conn, row)
+        outcome = _bad_end(earlier)
+        if outcome is None:
+            continue
+        did = _ran(earlier["steps"]) or fix_actions(earlier)
+        if wanted & did:
+            at = earlier["finished_at"] or earlier["decided_at"] or earlier["created_at"]
+            return {"fix_id": earlier["id"], "outcome": outcome, "at": at}
+    return None

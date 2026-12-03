@@ -334,6 +334,9 @@ export type Fix = {
   steps: FixStep[]
   can_approve: boolean
   cannot_approve: string | null
+  /** A proposed fix that does what an earlier fix of this finding did and it failed, or was
+   * rolled back, not verified or rejected: a note only, approval is never blocked. */
+  repeats?: { fix_id: number; outcome: 'failed' | 'rolled_back' | 'not_verified' | 'rejected'; at: string } | null
   /** The approval card's reason line: the level that applies, or that it always asks. */
   approval_reason?: string
   verification?: Verification

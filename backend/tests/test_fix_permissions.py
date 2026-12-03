@@ -1,6 +1,12 @@
 import pytest
 
-from vegapunk.fixes.permissions import approvability, load_level, save_level, start_restart_only
+from vegapunk.fixes.permissions import (
+    approvability,
+    fix_actions,
+    load_level,
+    save_level,
+    start_restart_only,
+)
 
 
 def test_default_is_ask_first(conn):
@@ -76,3 +82,27 @@ def test_approvability_differs_by_level():
     texts = {approvability(lv) for lv in ("observe_only", "ask_first", "auto_fix")}
     assert len(texts) == 3
     assert "starts or restarts" in approvability("auto_fix")
+
+
+@pytest.mark.parametrize(
+    ("text", "actions"),
+    [
+        ("Restart `web` and check it.", {"restart"}),
+        ("Start `web` again.", {"start"}),
+        ("Stop `web`.", {"stop"}),
+        ("Pull the newest image and recreate `web`.", {"update"}),
+        ("Stop it, then start it.", {"stop", "start"}),
+        ("Look at the logs.", set()),
+    ],
+)
+def test_fix_actions_read_the_text_keeping_restart_and_start_apart(text, actions):
+    assert fix_actions({"kind": "container", "summary": "", "prompt": text}) == actions
+
+
+def test_fix_actions_for_a_docker_cleanup():
+    fix = {
+        "kind": "docker",
+        "summary": "Remove dangling images.",
+        "prompt": "Clear the build cache.",
+    }
+    assert fix_actions(fix) == {"dangling_images", "build_cache"}

@@ -45,7 +45,9 @@ _ASKS_MORE = re.compile(
     r"remove|delete|prune|clean|cleanup|roll ?back|kill)\b",
     re.IGNORECASE,
 )
-_STARTS = re.compile(r"\b(re)?start(s|ed|ing)?\b", re.IGNORECASE)
+_RESTART = r"\brestart(?:s|ed|ing)?\b"
+_START = r"\bstart(?:s|ed|ing)?\b"  # not "restart": \b cannot fall inside the word
+_STARTS = re.compile(f"{_START}|{_RESTART}", re.IGNORECASE)  # start_restart_only: either
 
 
 def start_restart_only(fix: dict) -> bool:
@@ -81,3 +83,20 @@ def approvability(level: Level) -> str:
     """One fixed line for the agent: what the permission level lets be approved, so it
     proposes only what can be."""
     return _APPROVABILITY.get(level, _APPROVABILITY[DEFAULT])
+
+
+_ACTION_WORDS = {
+    "restart": re.compile(_RESTART, re.IGNORECASE),
+    "start": re.compile(_START, re.IGNORECASE),
+    "stop": re.compile(r"\bstop(?:s|ped|ping)?\b", re.IGNORECASE),
+    "update": re.compile(r"\b(?:updat|upgrad|pull|recreat)", re.IGNORECASE),
+    "dangling_images": re.compile(r"\bdangling\b", re.IGNORECASE),
+    "build_cache": re.compile(r"\bbuild[ -]cache\b", re.IGNORECASE),
+}
+
+
+def fix_actions(fix: dict) -> frozenset[str]:
+    """The actions a fix's text names, read like `start_restart_only` reads it but with
+    restart and start kept apart. A guess that only informs (the repeat note)."""
+    text = f"{fix.get('summary') or ''}\n{fix.get('prompt') or ''}"
+    return frozenset(name for name, pattern in _ACTION_WORDS.items() if pattern.search(text))
