@@ -18,8 +18,10 @@ volume)
 	esac
 	;;
 run) [ -z "${FAKE_FAIL_CHOWN:-}" ] || exit 1 ;;
+ps) [ -z "${FAKE_RUNNING:-}" ] || echo vegapunk ;;
 compose)
 	case "$2" in
+	build) [ -z "${FAKE_FAIL_BUILD:-}" ] || exit 1 ;;
 	config)
         if [ "${3:-}" = --images ]; then echo vegapunk-vegapunk
         else echo "name: ${FAKE_PROJECT:-vegapunk}"; echo "services: {}"; fi
@@ -40,6 +42,8 @@ def run_setup(
     volume=True,
     project="vegapunk",
     fail_chown=False,
+    fail_build=False,
+    running=False,
     check=True,
 ):
     repo = tmp_path / "repo"
@@ -69,6 +73,8 @@ def run_setup(
         "HOME": str(tmp_path),
         "FAKE_PROJECT": project,
         **({"FAKE_FAIL_CHOWN": "1"} if fail_chown else {}),
+        **({"FAKE_FAIL_BUILD": "1"} if fail_build else {}),
+        **({"FAKE_RUNNING": "1"} if running else {}),
         **(sudo or {}),
     }
     result = subprocess.run(
@@ -144,6 +150,51 @@ def test_a_uid_that_is_not_a_number_is_refused(tmp_path):
         tmp_path, uid="0", gid="0", sudo={"SUDO_UID": "1000;x", "SUDO_GID": "1"}, check=False
     )
     assert "VEGAPUNK_UID" not in text and not any("chown" in c for c in calls)
+
+
+def test_a_uid_with_extra_colons_is_refused(tmp_path):
+    text, calls = run_setup(
+        tmp_path, uid="0", gid="0", sudo={"SUDO_UID": "1", "SUDO_GID": "2:3"}, check=False
+    )
+    assert "VEGAPUNK_UID" not in text and not any("chown" in c for c in calls)
+    text, calls = run_setup(
+        tmp_path / "b", uid="0", gid="0", sudo={"SUDO_UID": "1:2", "SUDO_GID": "3"}, check=False
+    )
+    assert "VEGAPUNK_UID" not in text and not any("chown" in c for c in calls)
+
+
+def test_the_image_is_built_once_and_visibly(tmp_path):
+    _, calls = run_setup(tmp_path)
+    assert calls.count("compose build") == 1
+    up = [c for c in calls if c.startswith("compose up")]
+    assert up and all("--build" not in c for c in up)
+    run_setup(tmp_path / "again", env_text="VEGAPUNK_UID=5\nVEGAPUNK_GID=6\n")
+    _, calls = run_setup(tmp_path / "again")
+    assert calls.count("compose build") == 1  # an existing identity still builds, once
+
+
+def test_a_failed_build_stops_setup_and_saves_nothing(tmp_path):
+    text, calls = run_setup(tmp_path, fail_build=True, check=False)
+    assert "VEGAPUNK_UID" not in text
+    assert not any("chown" in c or c.startswith("compose up") for c in calls)
+    assert "Building the image failed" in LAST["result"].stderr
+
+
+def test_a_failed_hand_over_stops_setup(tmp_path):
+    text, calls = run_setup(tmp_path, fail_chown=True, check=False)
+    assert "VEGAPUNK_UID" not in text
+    assert not any(c.startswith("compose up") for c in calls)
+    assert "Nothing was saved" in LAST["result"].stderr
+
+
+def test_a_running_vegapunk_is_stopped_before_the_hand_over(tmp_path):
+    _, calls = run_setup(tmp_path, running=True)
+    stop = calls.index("compose stop")
+    chown = [i for i, c in enumerate(calls) if "chown -R" in c]
+    up = [i for i, c in enumerate(calls) if c.startswith("compose up")]
+    assert stop < chown[0] < up[0]
+    _, calls = run_setup(tmp_path / "idle")
+    assert "compose stop" not in calls
 
 
 def test_an_existing_volume_is_not_created_again(tmp_path):
