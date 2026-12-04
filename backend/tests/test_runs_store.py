@@ -230,3 +230,75 @@ def test_a_large_batch_is_stored_redacted_and_cut(conn):
     stored = events_of(conn, rid)
     assert len(stored) == 150
     assert all(SECRET not in e["text"] and len(e["text"]) <= store.RESULT_CAP for e in stored)
+
+
+def _finding(conn, key="k"):
+    return upsert_finding(
+        conn, FindingDraft("web", "t", "d", "f", ()), key=key, trigger="watch", now=T
+    )
+
+
+def _run(conn, kind, finding, days_ago):
+    return store.start_run(
+        conn, kind, model="m", finding_id=finding, now=T - timedelta(days=days_ago)
+    )
+
+
+def _ids(conn):
+    return {r["id"] for r in store.list_runs(conn, limit=1000)}
+
+
+def test_runs_of_an_open_finding_are_kept_past_run_keep(conn):
+    finding = _finding(conn)
+    old = _run(conn, "investigation", finding, 40)
+    fix = _run(conn, "fix", finding, 40)
+    unlinked = _run(conn, "check", None, 40)
+    store.add_events(conn, old, [ev(kind="notes", text="what was found")])
+    prune_all(conn, T)
+    assert _ids(conn) == {old, fix}
+    assert events_of(conn, old)[0]["text"] == "what was found"
+    assert unlinked not in _ids(conn)
+
+
+def test_an_open_finding_keeps_its_fix_runs_and_its_newest_other_runs(conn):
+    finding = _finding(conn)
+    others = [_run(conn, "investigation", finding, 60 - i) for i in range(store.KEEP_OPEN + 5)]
+    fixes = [_run(conn, "fix", finding, 59), _run(conn, "fix", finding, 58)]
+    prune_all(conn, T)
+    assert _ids(conn) == set(others[5:]) | set(fixes)
+
+
+def test_runs_of_a_closed_finding_go_run_keep_after_it_closed(conn):
+    resolved = _finding(conn, "a")
+    reviewed = _finding(conn, "b")
+    long_ago = _finding(conn, "c")
+    r1 = _run(conn, "investigation", resolved, 40)
+    r2 = _run(conn, "proposal", reviewed, 40)
+    r3 = _run(conn, "investigation", long_ago, 40)
+    for fid, col, days in (
+        (resolved, "resolved", 3),
+        (reviewed, "reviewed", 3),
+        (long_ago, "resolved", 20),
+    ):
+        conn.execute(
+            f"UPDATE findings SET status = ?, {col}_at = ? WHERE id = ?",
+            (col, (T - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ"), fid),
+        )
+    conn.commit()
+    prune_all(conn, T)  # 7 days by default
+    assert _ids(conn) == {r1, r2}
+    assert r3 not in _ids(conn)
+    prune_all(conn, T + timedelta(days=12))
+    assert _ids(conn) == set()
+
+
+def test_a_finding_resolved_long_ago_then_reviewed_counts_from_the_review(conn):
+    finding = _finding(conn)
+    rid = _run(conn, "investigation", finding, 40)
+    conn.execute(
+        "UPDATE findings SET status = 'reviewed', resolved_at = ?, reviewed_at = ? WHERE id = ?",
+        ("2026-10-01T00:00:00Z", (T - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"), finding),
+    )
+    conn.commit()
+    prune_all(conn, T)
+    assert _ids(conn) == {rid}
