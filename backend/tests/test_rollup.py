@@ -350,3 +350,22 @@ def test_prune_drops_a_proposed_fix_whose_finding_was_pruned(conn):
     prune(conn, T)
     left = {r[0] for r in conn.execute("SELECT id FROM fixes")}
     assert left == {approved}  # an approved fix may still run; only the proposal goes
+
+
+def test_prune_keeps_a_waiting_fix_and_its_requests(conn):
+    from vegapunk.fixes import store
+    from vegapunk.watch.findings import FindingDraft, upsert_finding
+
+    f = upsert_finding(conn, FindingDraft("w", "w", "d", "f", ()), key="w", trigger="watch", now=T)
+    fix = store.propose(
+        conn, f, store.FixDraft("host", "s", "p"), target_id=None, target_name="Host", now=T
+    )
+    store.add_request(conn, fix, "ls", "r", as_root=True, source="agent", now=T)
+    conn.execute(
+        "UPDATE fixes SET status = 'waiting', decided_at = ?, created_at = ? WHERE id = ?",
+        (_z(T - timedelta(days=400)),) * 2 + (fix,),
+    )
+    conn.commit()
+    prune(conn, T)
+    assert conn.execute("SELECT count(*) FROM fixes WHERE id = ?", (fix,)).fetchone()[0] == 1
+    assert conn.execute("SELECT count(*) FROM command_requests").fetchone()[0] == 1

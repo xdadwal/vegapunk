@@ -31,7 +31,7 @@ MAX_STEP_INPUT = 300
 MAX_STEP_OUTPUT = 2_000
 INTERRUPTED = "Interrupted: Vegapunk restarted while this fix ran."
 
-_LIVE_SQL = "('proposed', 'approved', 'running', 'waiting')"
+LIVE_SQL = "(" + ", ".join(repr(s) for s in LIVE) + ")"
 _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
     "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
@@ -79,7 +79,7 @@ def propose(
         if row is None:
             return None
         live = conn.execute(
-            f"SELECT 1 FROM fixes WHERE finding_id = ? AND status IN {_LIVE_SQL}", (finding_id,)
+            f"SELECT 1 FROM fixes WHERE finding_id = ? AND status IN {LIVE_SQL}", (finding_id,)
         ).fetchone()
         if live:
             return None
@@ -316,7 +316,7 @@ def expired_rollbacks(
     cutoff = z(now - keep)
     rows = conn.execute(
         "SELECT id, rollback_container FROM fixes WHERE rollback_container IS NOT NULL "
-        f"AND kind = 'container' AND status NOT IN {_LIVE_SQL} AND ("
+        f"AND kind = 'container' AND status NOT IN {LIVE_SQL} AND ("
         "(verification = 'verified' AND verified_at <= ?) OR "
         "(verification = 'not_applicable' AND COALESCE(finished_at, decided_at) <= ?)"
         ") ORDER BY id",

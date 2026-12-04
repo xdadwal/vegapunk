@@ -10,6 +10,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from vegapunk.db import transaction
+from vegapunk.fixes import store as fixes
 from vegapunk.options import Options
 from vegapunk.runs import store as runs
 from vegapunk.timefmt import z
@@ -91,7 +92,7 @@ def prune(conn: sqlite3.Connection, now: datetime, options: Options | None = Non
         )
         # A live fix is never pruned; the rest go `fix_keep` (90 days) after they end.
         conn.execute(
-            "DELETE FROM fixes WHERE status NOT IN ('proposed', 'approved', 'running') "
+            f"DELETE FROM fixes WHERE status NOT IN {fixes.LIVE_SQL} "
             "AND COALESCE(finished_at, decided_at, created_at) < ?",
             (z(now - keep.fix_keep),),
         )
