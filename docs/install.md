@@ -103,7 +103,7 @@ Some base URLs:
 ## How Vegapunk reads your host
 
 - **Docker access.** Vegapunk reads container state and usage through the Docker socket. The socket gives this container control of Docker, whatever the mount flags say, so treat Vegapunk as having that power. Vegapunk reads from it in one small module (`backend/vegapunk/host/docker.py`) that only has read operations; the only changes are the start, stop or restart of a container that you approve in a fix (`backend/vegapunk/host/actions.py`). To take that power away from Vegapunk's container, put the optional [read-only socket proxy](socket-proxy.md) in front of Docker; fixes then fail.
-- **`DOCKER_GID`.** With the shipped `compose.yaml` the container runs as root (for [host fixes](host-fixes.md)) and can use the socket whatever its group. Without `user: "0"` it runs as the image's own non-root user and reaches the socket through the group that owns it; if the page then says "Vegapunk can't read the Docker socket", set `DOCKER_GID` as shown in [Install](#install).
+- **`DOCKER_GID`.** With the shipped `compose.yaml` the container runs as the user `scripts/setup.sh` saved (`VEGAPUNK_UID` and `VEGAPUNK_GID` in `.env`; see [host fixes](host-fixes.md)), not as root, and reaches the socket through the group that owns it; if the page then says "Vegapunk can't read the Docker socket", set `DOCKER_GID` as shown in [Install](#install).
 - **What is measured.** CPU, memory and uptime come from the container's own `/proc`, which on Linux already reports the whole host. The Host screen's detail (load, each CPU core, swap, every filesystem, disk and network rates, temperatures) comes from three read-only mounts of the host in `compose.yaml`: `/proc`, `/sys` and `/`. Remove them and `VEGAPUNK_HOST_ROOT` to do without it; [SECURITY.md](../SECURITY.md#the-host-mounts) says what they expose. A filesystem mounted on the host after Vegapunk started is seen after Vegapunk restarts. Storage is the disk Docker keeps its data on; to measure another disk, mount a folder on it read-only and set `VEGAPUNK_DISK_PATH` to that path. On Docker Desktop these numbers describe Docker's VM, not your computer (see [Troubleshooting](#docker-desktop-shows-the-wrong-memory-storage-or-host-name)).
 - **How often.** Every 30 seconds by default; change `capture.interval` in Settings > Limits, or set `VEGAPUNK_CAPTURE_INTERVAL` (seconds), which wins. Detail is kept for a day and 5-minute averages for 30 days.
 - **Logs are not collected.** Vegapunk does not capture or keep container logs. The agent reads them live from Docker when it needs them. A finding keeps the redacted lines it cites as evidence. A chat keeps the redacted lines the agent read, as part of the conversation, until you delete it.
@@ -143,7 +143,7 @@ services:
 
 Then run `docker compose up -d` again. If you use the socket proxy, Compose no longer picks the file up on its own; name it yourself: `docker compose -f compose.yaml -f compose.socket-proxy.yaml -f compose.override.yaml up -d`.
 
-**Using a folder instead of the volume?** The container runs as user ID 10001, so that user must be able to write to it. Put the mount in `compose.override.yaml` rather than editing `compose.yaml`, so `git pull` does not conflict when you upgrade. A mount at `/data` there replaces the volume:
+**Using a folder instead of the volume?** The container runs as the user `scripts/setup.sh` saved in `.env` as `VEGAPUNK_UID` and `VEGAPUNK_GID` (10001 if unset), so that user must be able to write to it. Put the mount in `compose.override.yaml` rather than editing `compose.yaml`, so `git pull` does not conflict when you upgrade. A mount at `/data` there replaces the volume:
 
 ```yaml
 services:
@@ -152,7 +152,7 @@ services:
       - ./data:/data
 ```
 
-Create the folder and hand it to user 10001 before the first start (otherwise Docker creates it owned by root), on Linux with `mkdir data && sudo chown 10001 data`. Not verified: `docker compose config` shows the folder replacing the volume, but Vegapunk has not been run with a folder mount.
+Create the folder and hand it to that user before the first start (otherwise Docker creates it owned by root), on Linux with `mkdir data && sudo chown "$VEGAPUNK_UID" data`. Not verified: `docker compose config` shows the folder replacing the volume, but Vegapunk has not been run with a folder mount.
 
 `compose.override.yaml` and `.env` are your own settings for this install; git ignores both.
 
@@ -198,7 +198,7 @@ docker compose stop
 docker compose start
 ```
 
-If you use a folder mount (`compose.override.yaml`) instead of the volume, the `docker inspect` line returns nothing. Back the folder up directly with `tar` on the host instead, after `docker compose stop`, running it as root or as user 10001 so ownership is kept (not verified).
+If you use a folder mount (`compose.override.yaml`) instead of the volume, the `docker inspect` line returns nothing. Back the folder up directly with `tar` on the host instead, after `docker compose stop`, running it as root or as that user so ownership is kept (not verified).
 
 `python:3.12-slim` is the base image in Vegapunk's `Dockerfile`, so it is normally on your machine already (Docker pulls it if not). Any image with GNU tar works. The archive keeps file ownership. Check what is in it:
 
@@ -223,7 +223,7 @@ docker volume rm "$VOLUME"
 
 On a new machine, clone the repository first and do not start it yet.
 
-Then (on a new machine, after cloning; on the same machine, straight after the removal above), in the cloned folder, create the empty volume, unpack the backup into it as root, give the files back to user 10001 (which Vegapunk runs as and which must be able to write them), and start:
+Then (on a new machine, after cloning; on the same machine, straight after the removal above), in the cloned folder, create the empty volume, unpack the backup into it as root, give the files back to that user (`VEGAPUNK_UID` and `VEGAPUNK_GID` in `.env`; which Vegapunk runs as and which must be able to write them), and start:
 
 ```sh
 # The volume Compose will use: <project>_vegapunk-data, where the project is this folder's
@@ -231,7 +231,7 @@ Then (on a new machine, after cloning; on the same machine, straight after the r
 VOLUME=$(docker compose config | awk '$1 == "name:" && $2 ~ /_vegapunk-data$/ {print $2}')
 docker volume create "$VOLUME"
 docker run --rm -i -v "$VOLUME":/data python:3.12-slim \
-  sh -c 'tar -C /data --same-owner -xpf - && chown -R 10001 /data' < ~/vegapunk-backup.tar
+  sh -c 'tar -C /data --same-owner -xpf - && chown -R <uid>:<gid> /data' < ~/vegapunk-backup.tar
 docker compose up -d --build
 ```
 
@@ -345,7 +345,7 @@ Set `VEGAPUNK_SECURE_COOKIES=1` (see [Configuration](#configuration)) so the sig
 
 ### "Can't use the data directory"
 
-Vegapunk cannot write to `/data`. This happens with a folder mount (or a restored volume) owned by another user. Make it writable by user 10001, for a folder `sudo chown -R 10001 data` on Linux, or for a volume the `chown` step in [Restore](#restore).
+Vegapunk cannot write to `/data`. This happens with a folder mount (or a restored volume) owned by another user. Make it writable by the user in `VEGAPUNK_UID` (10001 if unset), for a folder `sudo chown -R <uid>:<gid> data` on Linux, or for a volume the `chown` step in [Restore](#restore).
 
 ## What has been verified
 

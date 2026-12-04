@@ -20,7 +20,7 @@ Vegapunk is a single server that runs on your homelab host. It periodically capt
 
 **What it isn't (yet):**
 
-- It changes nothing by itself. The one exception is a fix you approve: the agent then starts, stops, restarts or updates that container, frees Docker's disk space, or runs shell commands as root on the host. For that, Vegapunk's container runs as root by default; [docs/host-fixes.md](docs/host-fixes.md) says what that means and how to turn it off.
+- It changes nothing by itself. The one exception is a fix you approve: the agent then starts, stops, restarts or updates that container, frees Docker's disk space, or runs shell commands on the host as your user (root only for a command you approve one by one). Vegapunk itself does not run as root; [docs/host-fixes.md](docs/host-fixes.md) says how host commands work and what they can't protect against.
 - It watches one host, the one it runs on, and Docker containers only, with one admin account.
 
 ## Screenshots

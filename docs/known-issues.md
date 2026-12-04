@@ -66,13 +66,30 @@ A finding about the host has no container log lines to cite as evidence, so the 
 
 On Docker Desktop the storage figure can read high (see known issue 1), which can raise a filling-storage finding that is not real.
 
-### 11. Host fixes have not run a real command yet
+### 11. Host commands have not run a real command yet
 
-Host fixes (2026-12-03) are tested with a fake shell and, for the shell itself, with `/bin/sh` on the build machine. In the review instance on Docker Desktop, only the check that Vegapunk can enter the host has run (`true`). No real host fix has run on Docker Desktop or on a Linux host.
+Host commands (redesigned 2026-12-04: the owner's user, a helper container, root by approval) are tested with a fake Docker client and a fake shell, and the helper's entry point with a faked operating system and fixture `/etc/passwd` and `/etc/group` files. No real helper container has run on Docker Desktop or on a Linux host, and no real host fix has. The setup script's hand-over of the data volume (`chown` from a throwaway container) is tested with a fake Docker too.
+
+### 12. A process that leaves the helper's own cgroup is not stopped
+
+Stop, the time limit and shutdown kill the helper container, which ends everything inside it. A process that moves itself out on purpose (a `systemd-run` unit, a daemon started through the host's init) keeps running after the fix. As before, `setsid` or `nohup` alone stay inside the helper and are stopped.
+
+### 13. The line "Host commands run as ..." is empty until the first check
+
+Settings > Checks shows the user host commands run as, and the agent is told what the host has, only after the first tool probe has run (a few seconds after start). Until then the line is blank, not an error. The probe's 5 second availability check may be too short on a slow host, and then says the helper didn't answer.
+
+### 14. Details of host commands that are known and not fixed
+
+- **A root request left pending when a run fails is skipped,** not kept for you: a failed, timed-out or step-limited run skips its requests, so root commands it asked for before failing are lost.
+- **Rootless Docker is not refused up front.** The probe tells the agent about it, but host commands there fail with the helper's own error.
+- **A missing or unenterable Compose folder falls back to your home folder silently,** while the agent was told the folder's name.
+- **The Fix panel's polling lists Docker once per read** to find a request's folder while a fix has requests.
+- **The fix card's approval reason still says host fixes run as root.** The wording is out of date; what runs is described in [host-fixes.md](host-fixes.md).
+- **A stop that lands between two steps of a root command's start can be lost,** and a Stop at the instant a fix starts can answer "not running". The next command is stopped normally.
 
 ## Deliberate limits (decided, not bugs)
 
-- **Host fixes run as root with nothing but the prompt to guide them** (the owner's decision, 2026-12-03). Vegapunk is root on the host all the time; the admin account is root on the host; one approval covers every command the executor chooses; a command can read Vegapunk's own key, stop Vegapunk, or start a process that outlives the fix. See `docs/host-fixes.md`.
+- **Host commands as your user are limited only by the prompt, your approval of the fix, the limits and Stop** (the owner's decision, 2026-12-03; revised 2026-12-04). Every command passes a decision point that allows everything for now. Root commands are approved by you one at a time. Being in the `docker` group is already root-equivalent, so a compromised Vegapunk could still start a privileged container; the helper design is a boundary against the agent and an accidental `sudo`. See `docs/host-fixes.md`.
 
 - **Sign-in pause is server-wide.** Anyone who can reach Vegapunk can pause sign-in for 15 minutes with five wrong tries. Follows the design; acceptable behind a firewall.
 - **A recreated container starts a fresh history** (same name, new Docker id). Plan decision D5.
