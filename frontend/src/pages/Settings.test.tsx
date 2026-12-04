@@ -447,6 +447,17 @@ describe('Settings checks', () => {
     checks(undefined, agent({ host_identity: null, host_reason: "Vegapunk isn't running as root." }))
     const again = await section()
     expect(await within(again).findByText("Host commands can't run: Vegapunk isn't running as root.")).toBeVisible()
+    cleanup()
+    checks(
+      undefined,
+      agent({ host_identity: null, host_reason: null, host_root_only: "uid 501 doesn't exist on the host" }),
+    )
+    const rootOnly = await section()
+    expect(
+      await within(rootOnly).findByText(
+        "Host commands can't run as the user: uid 501 doesn't exist on the host. Root commands still run after you approve them.",
+      ),
+    ).toBeVisible()
   })
 
   it('loads the current values', async () => {

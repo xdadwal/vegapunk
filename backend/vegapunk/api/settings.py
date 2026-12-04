@@ -391,6 +391,8 @@ def get_agent(request: Request, conn: Db, _: Admin_) -> dict:
         "permission_level": permissions.load_level(conn),
         "host_identity": executor.host_identity(),
         "host_reason": executor.host_reason,
+        # Root-only mode: why commands can't run as the user (root requests still run).
+        "host_root_only": getattr(executor, "root_only", None),
     }
 
 

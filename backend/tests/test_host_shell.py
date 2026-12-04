@@ -219,11 +219,12 @@ def test_kill_with_nothing_running_is_harmless():
 def test_unknown_uid_is_not_available_and_never_retried_as_root():
     line = "uid 501 doesn't exist on the host"
     shell, client = make(FakeClient(exit_code=125, output=line.encode() + b"\n"))
-    assert shell.available() == line
-    assert len(client.created) == 1 and "--root" not in client.created[0].kwargs["command"]
+    assert shell.available() == line  # root refused too: not root-only mode
+    user, root = (c.kwargs["command"] for c in client.created)
+    assert "--root" not in user and root[-3:] == ["--root", "--", "true"]  # the fixed probe
     result = shell.run("x", 10)
     assert result.exit_code == 125 and line in result.output
-    assert all("--root" not in c.kwargs["command"] for c in client.created)
+    assert "--root" not in client.created[-1].kwargs["command"]  # never retried as root
 
 
 def test_available_runs_true_as_the_user():

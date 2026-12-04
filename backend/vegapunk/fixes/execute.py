@@ -172,6 +172,7 @@ class Executor:
         self._shell = shell
         self._host_reason: str | None = None if shell is not None else "Host fixes can't run here."
         self._host_checked: datetime | None = None
+        self._root_only: str | None = None  # why only root requests run (see HostShell)
         self._tools: HostTools | None = None  # what the host has, in memory only
         self._probed_at: datetime | None = None
         self._cwd: str | None = None  # where the running fix's commands start
@@ -416,7 +417,15 @@ class Executor:
             except Exception as exc:
                 log.error("Could not check host commands: %s", type(exc).__name__)
                 self._host_reason = "Vegapunk couldn't check whether it can run host commands."
+            root_only = getattr(self._shell, "root_only", None)
+            self._root_only = root_only if self._host_reason is None else None
         return self._host_reason
+
+    @property
+    def root_only(self) -> str | None:
+        """Why host commands can't run as the user while approved root requests can
+        (root-only mode, e.g. Docker Desktop's VM); None otherwise."""
+        return self._root_only
 
     async def probe_tools(self, *, force: bool = False) -> HostTools | None:
         """Look at what the host has, as the configured user: at startup and once a day. A
@@ -443,7 +452,7 @@ class Executor:
         can't run here."""
         if self._shell is None or self._host_reason is not None:
             return ""
-        return host_line(self._tools, cwd)
+        return host_line(self._tools, cwd, self._root_only)
 
     def fix_folder(self, conn, fix_id: int) -> str | None:
         """Where a host fix's commands start: the Compose folder of its finding's container,
@@ -459,6 +468,8 @@ class Executor:
         or Vegapunk runs as the image's own user)."""
         tools = self._tools
         if self._shell is None or tools is None or self._host_reason is not None:
+            return None
+        if self._root_only is not None:  # the probe ran as root: it names no user
             return None
         uid, gid = self._shell.identity
         return {"user": tools.user, "uid": uid, "gid": gid, "home": tools.home or None}
@@ -876,6 +887,7 @@ class Executor:
             finding_id=fix.get("finding_id"),
             can_request_root=can_request,
             user_is_root=as_root,
+            as_user=self._root_only is None,
         )
         return build_agent(
             self._make_agent,

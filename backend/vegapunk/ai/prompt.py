@@ -44,11 +44,13 @@ def plain_folder(folder: str | None) -> str | None:
     return redact(folder)
 
 
-def host_line(tools: "HostTools | None", cwd: str | None) -> str:
+def host_line(tools: "HostTools | None", cwd: str | None, root_only: str | None = None) -> str:
     """The one fixed line about what the host has and where commands start, for the host
     executor and host proposals (about 40 tokens). It names only what the probe found and
-    the folder Vegapunk read; at root it doesn't mention `request_root`."""
-    if tools is None:
+    the folder Vegapunk read; at root it doesn't mention `request_root`. `root_only` (the
+    helper's fixed "uid N doesn't exist on the host") says every command goes through
+    `request_root`."""
+    if tools is None and root_only is None:
         return "The host's tools are unknown."
     if cwd is None:
         start = "starting in the home folder"
@@ -56,7 +58,14 @@ def host_line(tools: "HostTools | None", cwd: str | None) -> str:
         named = plain_folder(cwd)
         where = f"`{named}`" if named else PROJECT_FOLDER
         start = f"starting in {where} (or the home folder if it isn't there)"
-    if tools.user == "root":
+    if root_only is not None:
+        who = (
+            f"Commands can't run as the user ({root_only}): every command goes through "
+            f"request_root, which the administrator approves, {start}."
+        )
+        if tools is None:
+            return f"{who} The host's tools are unknown."
+    elif tools.user == "root":
         who = f"Commands run as root, {start}."
     else:
         who = f"Commands run as {tools.user}, {start}; root only through request_root."

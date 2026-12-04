@@ -69,6 +69,11 @@ HOST_ASKS = (
     "user is root); anything that needs root asks you again, one command at a time. They "
     "always ask, at every agent permission level."
 )
+HOST_ROOT_ONLY = (
+    "The user Vegapunk runs as has no account on the host, so the agent can't run commands "
+    "itself: it asks, and you approve each command, which runs as root. Host fixes always "
+    "ask, at every agent permission level."
+)
 
 _FIELDS = (
     "id finding_id finding_title kind target_id target_name summary prompt prompt_edited "
@@ -141,6 +146,7 @@ def fix_payload(
     options: Options | None = None,
     host_reason: str | None = HOST_UNAVAILABLE,
     folder: str | None = None,
+    root_only: str | None = None,
 ) -> dict:
     """The fix as the API shows it, with whether it can be approved now and, for a proposed
     fix that cannot, why not. Never probes the host: `host_reason` is the cached answer."""
@@ -157,7 +163,7 @@ def fix_payload(
         **{k: fix[k] for k in _FIELDS},
         "can_approve": problem is None,
         "cannot_approve": problem if fix["status"] == "proposed" else None,
-        "approval_reason": approval_reason(conn, fix),
+        "approval_reason": approval_reason(conn, fix, root_only=root_only),
         "repeats": store.repeats(conn, fix) if fix["status"] == "proposed" else None,
         "can_rollback": _kept_problem(fix, busy, rollback=True) is None,
         "can_discard_rollback": _kept_problem(fix, busy, rollback=False) is None,
@@ -191,11 +197,11 @@ def _request_view(r: dict, folder: str | None = None) -> dict:
     }
 
 
-def approval_reason(conn, fix: dict) -> str:
+def approval_reason(conn, fix: dict, *, root_only: str | None = None) -> str:
     """The reason line of the approval card: the level that applies, or that this kind of
-    action always asks."""
+    action always asks (`root_only`: host commands run only as approved root requests)."""
     if fix["kind"] == "host":
-        return HOST_ASKS
+        return HOST_ROOT_ONLY if root_only else HOST_ASKS
     if not permissions.start_restart_only(fix):
         return ALWAYS_ASK
     return f"Agent permission level is {permissions.LABELS[permissions.load_level(conn)]}."
@@ -286,6 +292,7 @@ def _payload(request: Request, conn, fix: dict) -> dict:
         options=app_options(request.app),
         host_reason=executor.host_reason,
         folder=folder,
+        root_only=getattr(executor, "root_only", None),
     )
 
 

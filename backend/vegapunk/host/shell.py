@@ -11,7 +11,8 @@ the command ends, times out or is stopped; any left over from a crash are remove
 Docker keeps stdout and stderr apart: the output holds both, as Docker returns them, newest
 64 KiB. stdin is never attached. If the helper can't enter or switch it exits 125 with one
 line, which is the reason; a command is never retried as root. On Docker Desktop the host is
-Docker's own Linux VM. The public methods are pinned by a test; adding one is a deliberate,
+Docker's own Linux VM, where the user usually has no account: if a fixed `true` then runs as
+root, host fixes work in root-only mode (`root_only`), where only approved root requests run. The public methods are pinned by a test; adding one is a deliberate,
 reviewed step.
 """
 
@@ -80,6 +81,9 @@ PROBE_SCRIPT = (
     "printf 'rootless=%s\\n' $r; "
     "printf 'home=%s\\n' \"$HOME\""
 )
+# The helper's line for a user with no account on the host (`host/enter.py` `lookup`): the one
+# refusal after which root is tried, for root-only mode.
+_UNKNOWN_UID = re.compile(r"uid \d+ doesn't exist on the host")
 _HOME = re.compile(r"/[\x21-\x7e]{0,255}")  # an absolute path of printable characters
 _USER = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]{0,31}")
 
@@ -171,6 +175,9 @@ class HostShell:
         self._own_id = own_id or (lambda: None)
         self._owner_name: str | None = None
         self._warned_owner = False
+        # Root-only mode: the user has no account on the host (Docker Desktop's VM), but the
+        # helper enters it as root. Only approved root requests run then; the reason says why.
+        self._root_only: str | None = None
         # The identity is the one Vegapunk's own process runs as.
         self._uid = os.getuid() if uid is None else uid
         self._gid = os.getgid() if gid is None else gid
@@ -182,6 +189,12 @@ class HostShell:
     def identity(self) -> tuple[int, int]:
         """The uid and gid host commands run as."""
         return self._uid, self._gid
+
+    @property
+    def root_only(self) -> str | None:
+        """Why commands can't run as the user while root ones can (from the last
+        `available`); None when they run as the user."""
+        return self._root_only
 
     def run(
         self,
@@ -198,6 +211,10 @@ class HostShell:
         reason = self._unfit()
         if reason:
             return ShellResult(exit_code=None, output=reason)
+        if self._root_only and not as_root:  # never run as root in the user's place
+            return ShellResult(
+                exit_code=None, output=f"Commands can't run as the user: {self._root_only}."
+            )
         if self._stop_requested():  # Stop held until the next fix starts (`clear_stop`)
             return ShellResult(exit_code=None, output="", stopped=True)
         return self._run(command, timeout, as_root, cwd, fix_id)
@@ -339,7 +356,11 @@ class HostShell:
 
     def available(self) -> str | None:
         """None when host commands can run, else why not. Starts one helper that runs `true`
-        as the user, at most PROBE_TIMEOUT seconds; the helper's own 125 line is the reason."""
+        as the user, at most PROBE_TIMEOUT seconds; the helper's own 125 line is the reason.
+        When the user has no account on the host but a fixed `true` runs as root, it is
+        root-only mode (`root_only` says why) and this answers None: only approved root
+        requests run."""
+        self._root_only = None
         reason = self._unfit()
         if reason:
             return reason
@@ -348,21 +369,28 @@ class HostShell:
             return None
         if result.exit_code == ENTER_REFUSED:
             line = result.output.strip().splitlines()
-            return line[-1] if line else "The helper couldn't enter the host."
+            why = line[-1] if line else "The helper couldn't enter the host."
+            if _UNKNOWN_UID.fullmatch(why):
+                root = self._run("true", PROBE_TIMEOUT, True, None, None, probe=True)
+                if root.exit_code == 0:
+                    self._root_only = why
+                    return None
+            return why
         if result.timed_out:
             return f"The helper container didn't answer within {PROBE_TIMEOUT:g} s. {SEE_DOCS}"
         return result.output or f"The helper exited with code {result.exit_code}. {SEE_DOCS}"
 
     def probe(self) -> HostTools | None:
-        """Which tools the host has: one fixed script, run as the configured user
-        (not as root) through the same helper, at most PROBE_RUN_TIMEOUT seconds. It ignores the
-        Stop flag.
+        """Which tools the host has: one fixed script, run as the configured user (as root
+        only in root-only mode, where the user has no account) through the same helper, at
+        most PROBE_RUN_TIMEOUT seconds. It ignores the Stop flag.
         None when the output isn't the expected shape; raises RuntimeError when the helper
         couldn't run it (the caller keeps what it knew)."""
         reason = self._unfit()
         if reason:
             raise RuntimeError("the helper is not set up")
-        result = self._run(PROBE_SCRIPT, PROBE_RUN_TIMEOUT, False, None, None, probe=True)
+        as_root = self._root_only is not None
+        result = self._run(PROBE_SCRIPT, PROBE_RUN_TIMEOUT, as_root, None, None, probe=True)
         if result.exit_code != 0:
             raise RuntimeError("the probe did not finish")
         return parse_probe(result.output)

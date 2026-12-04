@@ -50,9 +50,12 @@ ACTION_TIME_LIMIT = 15 * 60
 _RECLAIMED = re.compile(r"Reclaimed \d+(?:\.\d)? [kMGT]?B\.")
 
 
-def tool_names(kind: str, *, request_root: bool = True) -> tuple[str, ...]:
+def tool_names(kind: str, *, request_root: bool = True, as_user: bool = True) -> tuple[str, ...]:
     """The action tools a fix of `kind` gets: none for a kind that can't be carried out.
-    A host fix gets `request_root` too, unless Vegapunk already runs as root."""
+    A host fix gets `request_root` too, unless Vegapunk already runs as root; in root-only
+    mode (`as_user` false: the user has no account on the host) it gets `request_root` only."""
+    if kind == "host" and not as_user:
+        return ("request_root",)
     if kind == "host" and not request_root:
         return ("host_command",)
     return {"container": CONTAINER_TOOLS, "docker": DOCKER_TOOLS, "host": HOST_TOOLS}.get(kind, ())
@@ -98,6 +101,7 @@ def build_action_tools(
     finding_id: int | None = None,
     can_request_root: bool = True,
     user_is_root: bool = False,
+    as_user: bool = True,
 ) -> list[ToolDef]:
     """`stop_timeout`: seconds Docker waits for the container to stop before killing it.
     `token` (the fix's id) names the copy an update keeps; `own_id` is Vegapunk's own
@@ -110,7 +114,8 @@ def build_action_tools(
     A host command passes `decider` first: refused, it is not run and the step says so;
     asked about, it goes to `on_request(command, reason, as_root, source)` instead of
     running. `request_root` stores a request the same way and runs nothing. `user_is_root`:
-    the user commands run as is root, which the decision point is told."""
+    the user commands run as is root, which the decision point is told. `as_user` false is
+    root-only mode: no `host_command`, only `request_root`."""
     decider = decider or AllowAll()
     guard = lock or threading.Lock()
 
@@ -266,4 +271,5 @@ def build_action_tools(
         "host_command": host_command,
         "request_root": request_root,
     }
-    return [tools[name] for name in tool_names(kind, request_root=can_request_root)]
+    names = tool_names(kind, request_root=can_request_root, as_user=as_user)
+    return [tools[name] for name in names]

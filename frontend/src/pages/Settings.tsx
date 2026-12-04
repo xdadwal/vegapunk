@@ -38,7 +38,7 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
   const [time, setTime] = useState('0:0') // "hour:minute" in UTC
   const [watch, setWatch] = useState(true)
   const [savedLevel, setSavedLevel] = useState<PermissionLevel | null>(null)
-  const [identity, setIdentity] = useState<Pick<AgentSettings, 'host_identity' | 'host_reason'>>({})
+  const [identity, setIdentity] = useState<Pick<AgentSettings, 'host_identity' | 'host_reason' | 'host_root_only'>>({})
   const [level, setLevel] = useState<PermissionLevel>('ask_first')
   const [loadFailed, setLoadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -55,7 +55,11 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
         setWatch(loaded.watch_enabled)
         setSavedLevel(agent.permission_level)
         setLevel(agent.permission_level)
-        setIdentity({ host_identity: agent.host_identity, host_reason: agent.host_reason })
+        setIdentity({
+          host_identity: agent.host_identity,
+          host_reason: agent.host_reason,
+          host_root_only: agent.host_root_only,
+        })
         setLoadFailed(false)
       },
       () => current && setLoadFailed(true),
@@ -164,7 +168,15 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
 function HostIdentityLine({
   host_identity: who,
   host_reason: reason,
-}: Pick<AgentSettings, 'host_identity' | 'host_reason'>) {
+  host_root_only: rootOnly,
+}: Pick<AgentSettings, 'host_identity' | 'host_reason' | 'host_root_only'>) {
+  if (rootOnly) {
+    return (
+      <p className="vp-hint">
+        Host commands can&apos;t run as the user: {rootOnly}. Root commands still run after you approve them.
+      </p>
+    )
+  }
   if (who) {
     return (
       <p className="vp-hint">

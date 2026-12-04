@@ -316,6 +316,7 @@ export type AgentSettings = {
   /** Who host commands run as (null while unknown), and why they can't run (null when they can). */
   host_identity?: { user: string; uid: number; gid: number; home: string | null } | null
   host_reason?: string | null
+  host_root_only?: string | null
 }
 
 /** A command the agent asked the administrator to run on the host. The texts are redacted. */
