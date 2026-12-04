@@ -514,11 +514,11 @@ class Runner:
 
     @staticmethod
     def _history_for(conn, focus: Signal, row, now: datetime, secret) -> dict[str, str]:
-        """What a rule investigation is shown of the past (nothing for the host): the
-        container's history, what a failed investigation of this finding left when this is
-        its retry, and what the permission level allows. Read once, with the run's start."""
+        """What a rule investigation is shown of the past: the container's history (none for
+        the host), what a failed investigation of this finding left when this is its retry,
+        and what the permission level allows. Read once, with the run's start."""
         if not history.is_container(focus.subject):
-            return {}
+            return {"approvable": history.approvable_text(conn, focus.subject)}
         about = row["id"] if row else None
         retry = ""
         if row is not None and row["agent_state"] == "failed":

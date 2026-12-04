@@ -64,9 +64,74 @@ def test_empty_renders_nothing(conn):
     assert render(history.finding_fixes_section(conn, 999)) == ""
 
 
-def test_host_subject_gets_no_section(conn):
+def test_host_subject_never_gets_container_history(conn):
     finding(conn, "host", key="disk_full:host")
     assert not container(conn, "host")
+    assert history.container_text(conn, "host", now=NOW, secret=None) == ""
+
+
+def host_fix(conn, fid, steps=(), requests=(), status="failed", at=NOW):
+    xid = store.propose(
+        conn,
+        fid,
+        FixDraft("host", "Install perl", "install"),
+        target_id=None,
+        target_name="Host",
+        now=at,
+    )
+    run_fix(conn, xid, status, "It did not work.", steps, at)
+    for command, as_root, state in requests:
+        rid = store.add_request(conn, xid, command, "why", as_root=as_root, source="agent", now=at)
+        conn.execute("UPDATE command_requests SET state = ? WHERE id = ?", (state, rid))
+    conn.commit()
+    return xid
+
+
+def test_host_fix_line_names_the_failed_command(conn):
+    fid = finding(conn, "host", key="disk_full:host")
+    host_fix(
+        conn,
+        fid,
+        steps=[
+            ("host_command", "ls", "Exit code 0.\nfine", True),
+            ("root_command", "apt-get install -y perl", "Exit code 100.\nE: nope", False),
+        ],
+    )
+    text = render(history.finding_fixes_section(conn, fid))
+    assert "host fix, failed: `apt-get install -y perl` (root, exit 100)" in text
+
+
+def test_host_fix_failed_command_is_cut_redacted_and_stopped_has_no_exit_code(conn):
+    fid = finding(conn, "host", key="disk_full:host")
+    long = "echo " + "x" * 200 + f" {KEY}"
+    host_fix(conn, fid, steps=[("host_command", long, "Stopped after 60 seconds.", False)])
+    text = render(history.finding_fixes_section(conn, fid), secret=KEY)
+    assert KEY not in text
+    assert "(user, stopped)" in text and "exit" not in text.split("(user, stopped)")[0][-20:]
+    line = next(x for x in text.splitlines() if "host fix, failed" in x)
+    assert "x" * 81 not in line
+
+
+def test_skipped_root_request_is_named(conn):
+    fid = finding(conn, "host", key="disk_full:host")
+    host_fix(conn, fid, status="done", requests=[("rm -rf /var/cache/x", True, "skipped")])
+    text = render(history.finding_fixes_section(conn, fid))
+    assert "you skipped: `rm -rf /var/cache/x`" in text
+
+
+def test_host_fix_with_nothing_wrong_keeps_the_one_line(conn):
+    fid = finding(conn, "host", key="disk_full:host")
+    host_fix(conn, fid, status="done", steps=[("host_command", "ls", "Exit code 0.", True)])
+    text = render(history.finding_fixes_section(conn, fid))
+    assert "- host fix: Install perl (done" in text
+
+
+def test_host_subject_gets_fixes_but_no_container_history(conn):
+    fid = finding(conn, "host", key="disk_full:host")
+    host_fix(conn, fid, steps=[("host_command", "false", "Exit code 1.", False)])
+    assert "Install perl" in history.fixes_text(conn, fid, "host", secret=None)
+    assert history.container_text(conn, "host", now=NOW, secret=None) == ""
+    assert "Agent permission level" in history.approvable_text(conn, "host")
 
 
 def test_scoped_to_the_exact_name(conn):

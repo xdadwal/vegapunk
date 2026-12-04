@@ -8,11 +8,12 @@ API key by value and placed between random markers as data:
   model text (the `container_history` tool has the titles and summaries).
 - `finding_fixes_section`: one finding's earlier fixes in detail, plus the newest notes.
 
-Containers only: nothing is built for the subject `host`, and history never crosses
-containers (the subject is matched by exact name).
+Container history is for containers only (the host has none, and it never crosses
+containers: the subject is matched by exact name); a finding's fixes cover host fixes too.
 """
 
 import json
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -21,7 +22,13 @@ from vegapunk.ai.prompt import _markers, _one_line, _text, retry_evidence_sectio
 from vegapunk.ai.redact import REDACTED, redact
 from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.fixes.permissions import approvability, load_level, main_action, ran_actions
-from vegapunk.fixes.store import MAX_REASON, ended_badly_since
+from vegapunk.fixes.store import (
+    COMMAND_TOOLS,
+    MAX_REASON,
+    ROOT_TOOL,
+    ended_badly_since,
+    requests,
+)
 from vegapunk.timefmt import z
 from vegapunk.watch.findings import reviewed_since
 
@@ -42,6 +49,8 @@ TOOL_CAP = 8_000
 SUMMARY_DAYS = 7
 SUMMARY_LINES = 10
 HOST_SUBJECT = "host"
+COMMAND_CAP = 80
+_EXIT = re.compile(r"Exit code (\d+)\.")
 
 BAD_ENDS = ("failed", "stopped")
 
@@ -122,9 +131,44 @@ def _rule(finding) -> str:
     return _line(str(finding["key"]).split(":", 1)[0], 40) or "rule"
 
 
-def _actions(fix, steps) -> str:
+def _command_result(output) -> str:
+    """How a command ended, from the start of its step's output: "exit N", else stopped or
+    refused, else a plain "failed". Never the output's own words."""
+    text = str(output or "")
+    if match := _EXIT.match(text):
+        return f"exit {match.group(1)}"
+    if text.startswith("Stopped"):
+        return "stopped"
+    if text.startswith("Refused"):
+        return "refused"
+    return "failed"
+
+
+def _host_note(conn: sqlite3.Connection | None, fix, steps) -> str:
+    """For a host fix: its first failed command (with "root" or "user" and how it ended)
+    and the requests the administrator skipped. "" when neither, so the fix keeps its
+    one-line form. Commands are redacted and cut to 80 characters."""
+    notes = []
+    failed = next((s for s in steps if s["tool"] in COMMAND_TOOLS and not s["ok"]), None)
+    if failed is not None:
+        who = "root" if failed["tool"] == ROOT_TOOL else "user"
+        command = _line(redact(_text(failed["input"])), COMMAND_CAP)
+        notes.append(f"failed: `{command}` ({who}, {_command_result(failed['output'])})")
+    if conn is not None:
+        for r in requests(conn, fix["id"]):
+            if r["state"] == "skipped":
+                command = _line(redact(_text(r["command"])), COMMAND_CAP)
+                notes.append(f"you skipped: `{command}`")
+                break
+    return ", ".join(notes)
+
+
+def _actions(fix, steps, conn: sqlite3.Connection | None = None) -> str:
     """What a fix did: the actions its steps really tried (refused calls left out), else the
-    one its text is about. Words from a fixed set, never model text."""
+    one its text is about. Words from a fixed set, never model text. A host fix gives its
+    failed or skipped command instead (`_host_note`)."""
+    if fix["kind"] == "host":
+        return _host_note(conn, fix, steps)
     tried = ran_actions(steps)
     if not tried:
         main = main_action(dict(fix))
@@ -220,8 +264,11 @@ def container_section(
         items.append(text)
     for x in fixes:
         steps = _steps(conn, x["id"])
-        action = _actions(x, steps)
-        label = f"{x['kind']} {action}".strip() if action else x["kind"]
+        action = _actions(x, steps, conn)
+        if x["kind"] == "host":
+            label = f"host fix, {action}" if action else "host"
+        else:
+            label = f"{x['kind']} {action}".strip() if action else x["kind"]
         items.append(
             f"- Fix: {label}, " + ", ".join(_facts(x, steps)) + _reason(x["reject_reason"])
         )
@@ -232,7 +279,9 @@ def container_section(
 def _fix_item(conn: sqlite3.Connection, x) -> str:
     steps = _steps(conn, x["id"])
     rolled = _rolled_back(steps)
-    head = f"- {x['kind']} fix: {_line(x['summary'], SUMMARY_CAP)} ({', '.join(_facts(x, steps))})"
+    note = _actions(x, steps, conn) if x["kind"] == "host" else ""
+    what = f"{x['kind']} fix, {note}" if note else f"{x['kind']} fix"
+    head = f"- {what}: {_line(x['summary'], SUMMARY_CAP)} ({', '.join(_facts(x, steps))})"
     detailed = x["status"] in BAD_ENDS or x["verification"] == "not_verified" or rolled
     if x["status"] == "rejected":
         report = str(x["report"] or "")
@@ -382,7 +431,7 @@ def history_json(
                 "kind": x["kind"],
                 "summary": clean(x["summary"], SUMMARY_CAP),
                 "status": x["status"],
-                "actions": _actions(x, steps),
+                "actions": _scrub(_actions(x, steps, conn), secret),
                 "verification": x["verification"],
                 "rolled_back": _rolled_back(steps),
                 "date": _day(x["finished_at"] or x["decided_at"] or x["created_at"]),
@@ -426,17 +475,17 @@ def fixes_text(
     secret: str | None,
     exclude_fix_id: int | None = None,
 ) -> str:
-    """A finding's earlier fixes and newest notes, rendered; "" for the host, a finding
-    that is gone, or when there is nothing to say."""
-    if finding_id is None or not is_container(subject):
+    """A finding's earlier fixes and newest notes, rendered, for a container or the host;
+    "" for a finding that is gone or when there is nothing to say."""
+    if finding_id is None:
         return ""
     section = finding_fixes_section(conn, finding_id, exclude_fix_id=exclude_fix_id)
     return render_section(section, secret=secret)
 
 
 def approvable_text(conn: sqlite3.Connection, subject) -> str:
-    """The permission level's one line, for a container subject only."""
-    return approvability(load_level(conn)) if is_container(subject) else ""
+    """The permission level's one line, for a container or the host."""
+    return approvability(load_level(conn)) if subject else ""
 
 
 def retry_text(conn: sqlite3.Connection, finding: dict, *, secret: str | None) -> str:

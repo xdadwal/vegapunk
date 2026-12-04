@@ -278,15 +278,18 @@ def test_propose_after_a_failed_fix_gets_the_history_and_what_can_be_approved(wo
     assert "Old title" not in system  # no model text from other findings
 
 
-def test_propose_for_a_host_finding_gets_none_of_the_new_sections(world):
+def test_propose_for_a_host_finding_gets_its_fixes_and_the_permission_line_not_container_history(
+    world,
+):
     finding_id = add_finding(world, subject="host")
     db(world, lambda c: seed_history(c, finding_id, T, subject="host"))
     calls: list[dict] = []
     r = make_runner(world, FakeProvider([*proposal(None)]), calls)
     asyncio.run(propose_and_wait(r, finding_id))
     system = calls[0]["system"]
-    assert "It did not come back." not in system and "Agent permission level" not in system
-    assert "Finding: oom_kill" not in system and "NOTES-X" not in system
+    assert "It did not come back." in system and "NOTES-X" in system
+    assert "Agent permission level: Ask first" in system
+    assert "Finding: oom_kill" not in system  # no container history for the host
 
 
 def test_propose_for_a_container_with_no_history_gets_no_sections(world):

@@ -2038,12 +2038,12 @@ def test_an_investigation_retried_after_a_failure_gets_its_evidence_and_notes(wo
     assert "database is locked" in system and "NOTES-X the logs show a lock" in system
 
 
-def test_a_host_investigation_gets_none_of_the_new_sections(world, signals):
+def test_a_host_investigation_gets_the_permission_line_and_no_container_history(world, signals):
     signals.now = [Signal("disk_filling:host", "disk_filling", "host", "Disk 95% full.")]
     calls: list[dict] = []
     run(real_runner(world, FakeProvider(NOTHING), calls, Clock()).tick())
     system = calls[0]["system"]
-    assert "Agent permission level" not in system and "Container history" not in system
+    assert "Agent permission level: Ask first" in system and "Container history" not in system
 
 
 # ---- the daily check knows what was decided
