@@ -1,10 +1,12 @@
 import asyncio
-import contextlib
+import logging
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
+import docker as docker_sdk
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -31,7 +33,7 @@ from vegapunk.capture.collectors import Collector, build_collectors
 from vegapunk.capture.scheduler import Scheduler
 from vegapunk.config import Settings
 from vegapunk.crypto import load_or_create_key
-from vegapunk.db import connect, keep_data_owned, migrate, prepare_data_dir
+from vegapunk.db import connect, migrate, prepare_data_dir
 from vegapunk.fixes import store as fixes_store
 from vegapunk.fixes.execute import Executor
 from vegapunk.github.access import RepoAccess
@@ -44,11 +46,37 @@ from vegapunk.options import OptionStore
 from vegapunk.runs import store as runs_store
 from vegapunk.watch.runner import Runner
 
+log = logging.getLogger(__name__)
+
 
 def _default_provider(**kwargs):
     import logpose
 
     return logpose.resolve("openai-compat", **kwargs)
+
+
+def _default_shell(settings: Settings, actions: ContainerActions) -> HostShell:
+    """The host shell: helpers start from Vegapunk's own image, found through its own
+    container."""
+    holder: dict[str, Any] = {}
+
+    def client() -> Any:
+        if "client" not in holder:
+            holder["client"] = docker_sdk.DockerClient(base_url=settings.docker_url, timeout=120)
+        return holder["client"]
+
+    def own_image() -> str | None:
+        own = actions.own_id()
+        return client().containers.get(own).image.id if own else None
+
+    return HostShell(client, own_image)
+
+
+def _remove_leftovers(shell: Any) -> None:
+    try:
+        shell.remove_leftovers()
+    except Exception as exc:
+        log.warning("Couldn't remove leftover host-command helpers (%s).", type(exc).__name__)
 
 
 def create_app(
@@ -71,9 +99,6 @@ def create_app(
             options if options is not None else OptionStore(settings.data_dir / "vegapunk.toml")
         )
         app.state.crypto_key = load_or_create_key(settings.data_dir)
-        # Running as root (host fixes), files made by an earlier run are given back to the
-        # image's user, so Vegapunk still works if root is taken away again.
-        await asyncio.to_thread(keep_data_owned, settings.data_dir)
         host = docker or DockerHost(settings.docker_url)
         # What lets the agent read a container's linked repository, and only that.
         repos = RepoAccess(settings.db_path, app.state.crypto_key, app.state.make_github)
@@ -99,6 +124,7 @@ def create_app(
         # The one module that changes a container, used only for an approved fix.
         actions = make_actions(settings) if make_actions else ContainerActions(settings.docker_url)
         app.state.actions = actions  # also rolls an update back, on the administrator's word
+        shell = make_shell(settings) if make_shell else _default_shell(settings, actions)
         app.state.executor = Executor(
             settings,
             host,
@@ -109,10 +135,13 @@ def create_app(
             repos,
             app.state.options,
             # The one module that runs a command on the host, used only for an approved
-            # host fix. Whether it can (root, the host's namespaces) is probed once here.
-            shell=make_shell(settings) if make_shell else HostShell(),
+            # host fix, through a short-lived helper container. Whether it can is probed
+            # once here.
+            shell=shell,
         )
         app.state.executor.own_id = await asyncio.to_thread(actions.own_id)
+        # Helpers a crash left behind; failures are logged by type only.
+        asyncio.get_running_loop().run_in_executor(None, _remove_leftovers, shell)
         await app.state.executor.check_host(force=True)
         app.state.setup_token = None
         if settings.setup_token and needs_admin:
@@ -160,8 +189,6 @@ def create_app(
                 await refresher.stop()
             if scheduler is not None:
                 scheduler.stop()
-            with contextlib.suppress(Exception):
-                await asyncio.to_thread(keep_data_owned, settings.data_dir)
 
     app = FastAPI(title="Vegapunk", lifespan=lifespan)
     app.state.settings = settings

@@ -1,55 +1,52 @@
-"""The one module that runs a command on the host: a shell command, as root, in the host's
-namespaces, for an approved `host` fix and nothing else.
+"""The one module that runs a command on the host, for an approved `host` fix and nothing else.
 
 `host/docker.py` stays read-only and `host/actions.py` changes containers; this module runs
-host commands. It needs Vegapunk to run as root with `privileged: true` and `pid: host`
-(`compose.yaml`); `available()` says why it can't when it can't. On Docker Desktop the host
-is Docker's own Linux VM.
+host commands. Each command starts a short-lived helper container from Vegapunk's own image
+through Docker (privileged, `pid: host`, no network, no mounts, no environment of Vegapunk's),
+which runs `python -m vegapunk.host.enter` (`host/enter.py`): it enters the host and becomes
+the owner's user (or root, for an approved root command) and runs the command with
+`/bin/sh -l -c`. Vegapunk itself is neither root nor privileged. The helper is removed when
+the command ends, times out or is stopped; any left over from a crash are removed at startup.
 
-Each command runs on its own (`/bin/sh -c`), with an environment of only PATH and HOME, so
-none of Vegapunk's own environment reaches it; stdin is closed and stderr is merged into
-stdout. It runs in a new session, so a timeout, Stop or shutdown kills its whole process
-group. A command that leaves its group on purpose (`setsid`, a double fork) is not stopped.
-The public methods are pinned by a test; adding one is a deliberate, reviewed step.
+Docker keeps stdout and stderr apart: the output holds both, as Docker returns them, newest
+64 KiB. stdin is never attached. If the helper can't enter or switch it exits 125 with one
+line, which is the reason; a command is never retried as root. On Docker Desktop the host is
+Docker's own Linux VM. The public methods are pinned by a test; adding one is a deliberate,
+reviewed step.
 """
 
 import contextlib
+import logging
 import os
-import signal
-import subprocess
+import secrets
 import threading
-from collections import deque
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
-# Enter every namespace of the host's first process: its filesystem, hostname, IPC, network,
-# processes and cgroup (so a command is not killed with Vegapunk's container).
-ENTER = (
-    "nsenter",
-    "--target",
-    "1",
-    "--mount",
-    "--uts",
-    "--ipc",
-    "--net",
-    "--pid",
-    "--cgroup",
-    "--",
-)
-SHELL = ("/bin/sh", "-c")
-ENV = {
-    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    "HOME": "/root",
-}
+from docker.errors import APIError
+
+log = logging.getLogger(__name__)
+
 MAX_OUTPUT_BYTES = 64 * 1024  # the newest part of a command's output is kept
 MAX_COMMAND = 4_000  # characters
-READER_JOIN = 2.0  # seconds to wait for the output after the command ends
 PROBE_TIMEOUT = 5.0
+HELPER_PREFIX = "vegapunk-host-command-"
+ROLE_LABEL = "vegapunk.role"
+ROLE = "host-command"
+FIX_LABEL = "vegapunk.fix"
+IMAGE_USER_UID = 10001  # the image's own user: compose ran without the owner's identity
+ENTER_REFUSED = 125  # the helper's exit code when it can't enter or switch
 
-NOT_ROOT = "Vegapunk isn't running as root."
-NO_NAMESPACES = (
-    "Vegapunk can't enter the host's namespaces: it needs `privileged: true` and `pid: host`."
-)
 SEE_DOCS = "See docs/host-fixes.md."
+NO_IDENTITY = "Set VEGAPUNK_UID and VEGAPUNK_GID: run scripts/setup.sh again."
+NO_IMAGE = "Vegapunk can't find its own image to start a helper from. " + SEE_DOCS
+PRIVILEGED_REFUSED = (
+    "Docker refused to start a privileged helper container. Behind the Docker socket proxy "
+    "(compose.socket-proxy.yaml) host commands can't run. " + SEE_DOCS
+)
+HELPER_FAILED = "Vegapunk couldn't start a helper container: {why}. " + SEE_DOCS
 
 
 class CommandRefused(ValueError):
@@ -75,97 +72,158 @@ def check_command(command: str) -> str:
 
 
 class HostShell:
-    def __init__(self, prefix: tuple[str, ...] = ENTER) -> None:
-        # The prefix that enters the host; tests run with none.
-        self._prefix = prefix
+    def __init__(
+        self,
+        client_factory: Callable[[], Any],
+        own_image: Callable[[], str | None],
+        *,
+        uid: int | None = None,
+        gid: int | None = None,
+    ) -> None:
+        self._client_factory = client_factory
+        self._own_image = own_image
+        # The identity is the one Vegapunk's own process runs as.
+        self._uid = os.getuid() if uid is None else uid
+        self._gid = os.getgid() if gid is None else gid
         self._lock = threading.Lock()
-        self._running: subprocess.Popen | None = None
+        self._running: Any = None
         self._stopped = False
 
-    def run(self, command: str, timeout: float) -> ShellResult:
-        """Run one command and wait for it, at most `timeout` seconds. Raises CommandRefused
-        for a command it won't run."""
+    def run(
+        self,
+        command: str,
+        timeout: float,
+        *,
+        as_root: bool = False,
+        cwd: str | None = None,
+        fix_id: int | None = None,
+    ) -> ShellResult:
+        """Run one command in a helper and wait for it, at most `timeout` seconds. Raises
+        CommandRefused for a command it won't run."""
         check_command(command)
-        proc = subprocess.Popen(
-            [*self._prefix, *SHELL, command],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            env=dict(ENV),
-            cwd="/",
-            start_new_session=True,  # its own process group, killed as one
-            close_fds=True,
-        )
-        with self._lock:
-            self._running, self._stopped = proc, False
-        kept: deque[bytes] = deque()
-        size = 0
+        reason = self._unfit()
+        if reason:
+            return ShellResult(exit_code=None, output=reason)
+        return self._run(command, timeout, as_root, cwd, fix_id)
 
-        def read() -> None:
-            nonlocal size
-            assert proc.stdout is not None
-            for chunk in iter(lambda: proc.stdout.read1(8192), b""):  # type: ignore[union-attr]
-                kept.append(chunk)
-                size += len(chunk)
-                while size - len(kept[0]) >= MAX_OUTPUT_BYTES:
-                    size -= len(kept.popleft())
-
-        reader = threading.Thread(target=read, daemon=True)
-        reader.start()
-        timed_out = False
+    def _unfit(self) -> str | None:
+        if self._uid == IMAGE_USER_UID:
+            return NO_IDENTITY
         try:
-            proc.wait(timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-        finally:
-            # A background child may still hold the output open: end the whole group.
-            self._kill_group(proc)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(READER_JOIN)
-            reader.join(READER_JOIN)
+            image = self._own_image()
+        except Exception:
+            image = None
+        return None if image else NO_IMAGE
+
+    def _command(self, command: str, as_root: bool, cwd: str | None) -> list[str]:
+        argv = ["python", "-m", "vegapunk.host.enter", "--uid", str(self._uid)]
+        argv += ["--gid", str(self._gid)]
+        if as_root:
+            argv.append("--root")
+        if cwd:
+            argv += ["--cwd", cwd]
+        return [*argv, "--", command]
+
+    def _run(
+        self, command: str, timeout: float, as_root: bool, cwd: str | None, fix_id: int | None
+    ) -> ShellResult:
+        container = None
+        try:
+            client = self._client_factory()
+            container = client.containers.create(
+                self._own_image(),
+                self._command(command, as_root, cwd),
+                name=f"{HELPER_PREFIX}{secrets.token_hex(6)}",
+                labels={ROLE_LABEL: ROLE, FIX_LABEL: "" if fix_id is None else str(fix_id)},
+                privileged=True,
+                pid_mode="host",
+                network_mode="none",
+                userns_mode="host",
+                user="0",
+            )
+        except APIError as exc:
+            if getattr(exc, "status_code", None) == 403:
+                return ShellResult(exit_code=None, output=PRIVILEGED_REFUSED)
+            return ShellResult(exit_code=None, output=HELPER_FAILED.format(why=type(exc).__name__))
+        except Exception as exc:
+            return ShellResult(exit_code=None, output=HELPER_FAILED.format(why=type(exc).__name__))
+        with self._lock:
+            self._running, self._stopped = container, False
+        started = time.monotonic()
+        code: int | None = None
+        timed_out = False
+        failed: str | None = None
+        try:
+            container.start()
+            try:
+                code = int(container.wait(timeout=timeout).get("StatusCode"))
+            except Exception as exc:
+                with self._lock:
+                    stopped_now = self._stopped
+                if not stopped_now:
+                    if time.monotonic() - started >= timeout * 0.9:
+                        timed_out = True
+                    else:
+                        failed = HELPER_FAILED.format(why=type(exc).__name__)
             with self._lock:
-                stopped, self._running = self._stopped, None
-            if proc.stdout is not None:
-                with contextlib.suppress(OSError):
-                    proc.stdout.close()
-        data = b"".join(kept)[-MAX_OUTPUT_BYTES:]
+                stopped = self._stopped
+            if timed_out or stopped or failed:
+                with contextlib.suppress(Exception):
+                    container.kill()
+            data = b""
+            with contextlib.suppress(Exception):
+                data = container.logs(stdout=True, stderr=True) or b""
+        except Exception as exc:
+            failed, data, stopped = HELPER_FAILED.format(why=type(exc).__name__), b"", False
+        finally:
+            with self._lock:
+                self._running = None
+            with contextlib.suppress(Exception):
+                container.remove(force=True)
+        if failed:
+            return ShellResult(exit_code=None, output=failed)
         killed = timed_out or stopped
         return ShellResult(
-            exit_code=None if killed else proc.returncode,
-            output=data.decode("utf-8", errors="replace"),
+            exit_code=None if killed else code,
+            output=data[-MAX_OUTPUT_BYTES:].decode("utf-8", errors="replace"),
             timed_out=timed_out,
             stopped=stopped and not timed_out,
         )
 
     def kill(self) -> None:
-        """End the running command and everything in its process group (Stop, shutdown)."""
+        """End the running command's helper (Stop, shutdown)."""
         with self._lock:
-            proc = self._running
-            if proc is not None:
+            container = self._running
+            if container is not None:
                 self._stopped = True
-        if proc is not None:
-            self._kill_group(proc)
-
-    @staticmethod
-    def _kill_group(proc: subprocess.Popen) -> None:
-        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
+        if container is not None:
+            with contextlib.suppress(Exception):
+                container.kill()
 
     def available(self) -> str | None:
-        """None when host commands can run, else why not. Runs one harmless command (`true`
-        in the host's namespaces, through its shell), at most PROBE_TIMEOUT seconds."""
-        if hasattr(os, "geteuid") and os.geteuid() != 0 and self._prefix:
-            return f"{NOT_ROOT} {SEE_DOCS}"
-        try:
-            done = subprocess.run(
-                [*self._prefix, *SHELL, "true"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=dict(ENV),
-                timeout=PROBE_TIMEOUT,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return f"{NO_NAMESPACES} {SEE_DOCS}"
-        return None if done.returncode == 0 else f"{NO_NAMESPACES} {SEE_DOCS}"
+        """None when host commands can run, else why not. Starts one helper that runs `true`
+        as the user, at most PROBE_TIMEOUT seconds; the helper's own 125 line is the reason."""
+        reason = self._unfit()
+        if reason:
+            return reason
+        result = self._run("true", PROBE_TIMEOUT, False, None, None)
+        if result.exit_code == 0:
+            return None
+        if result.exit_code == ENTER_REFUSED:
+            line = result.output.strip().splitlines()
+            return line[-1] if line else "The helper couldn't enter the host."
+        if result.timed_out:
+            return f"The helper container didn't answer within {PROBE_TIMEOUT:g} s. {SEE_DOCS}"
+        return result.output or f"The helper exited with code {result.exit_code}. {SEE_DOCS}"
+
+    def remove_leftovers(self) -> int:
+        """Remove helper containers a crash left behind (by label). Returns how many."""
+        client = self._client_factory()
+        removed = 0
+        for container in client.containers.list(
+            all=True, filters={"label": f"{ROLE_LABEL}={ROLE}"}
+        ):
+            with contextlib.suppress(Exception):
+                container.remove(force=True)
+                removed += 1
+        return removed

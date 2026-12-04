@@ -285,41 +285,6 @@ def test_migration_21_adds_the_permission_level(tmp_path):
         conn.execute("INSERT INTO agent_settings (id) VALUES (2)")
 
 
-def test_keep_data_owned_does_nothing_unless_root(tmp_path, monkeypatch):
-    from vegapunk import db as db_module
-
-    (tmp_path / "f").write_text("x")
-    monkeypatch.setattr(db_module.os, "geteuid", lambda: 1000)
-    assert db_module.keep_data_owned(tmp_path) == 0
-
-
-def test_keep_data_owned_gives_files_back_to_the_folders_owner(tmp_path, monkeypatch):
-    from vegapunk import db as db_module
-
-    owner = tmp_path.stat()
-    (tmp_path / "sub").mkdir()
-    (tmp_path / "sub" / "f").write_text("x")
-    (tmp_path / "g").write_text("x")
-    real = db_module.os.lstat
-    changed: list = []
-
-    class Fake:
-        def __init__(self, st, uid):
-            self.st_uid, self.st_gid = uid, st.st_gid
-
-    def lstat(path, *a, **k):  # pretend "g" and "sub/f" were made by root
-        st = real(path)
-        return Fake(st, 0) if str(path).endswith(("g", "f")) else st
-
-    monkeypatch.setattr(db_module.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(db_module.Path, "lstat", lambda self: lstat(self))
-    monkeypatch.setattr(db_module.os, "lchown", lambda p, u, g: changed.append((str(p), u, g)))
-    assert db_module.keep_data_owned(tmp_path) == 2
-    assert {(u, g) for _, u, g in changed} == {(owner.st_uid, owner.st_gid)}
-    monkeypatch.setattr(db_module.Path, "stat", lambda self: Fake(real(self), 0))
-    assert db_module.keep_data_owned(tmp_path) == 0  # a root-owned folder: left alone
-
-
 def test_migration_24_rejects_host_fixes_proposed_before_they_could_run(tmp_path):
     conn = connect(tmp_path / "v.db")
     _at(conn, 23)

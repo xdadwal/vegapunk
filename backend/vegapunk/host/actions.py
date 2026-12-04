@@ -83,6 +83,14 @@ def is_rollback_copy(name: str) -> bool:
     return isinstance(name, str) and _ROLLBACK_NAME.fullmatch(name) is not None
 
 
+_HELPER_NAME = re.compile(r"vegapunk-host-command-[0-9a-f]{12}")
+
+
+def is_helper(name: str) -> bool:
+    """Whether `name` is a short-lived host-command helper container (`host/shell.py`)."""
+    return isinstance(name, str) and _HELPER_NAME.fullmatch(name) is not None
+
+
 _IMAGE_ID = re.compile(r"(?:sha256:)?[0-9a-f]{12,64}")
 MAX_MESSAGE = 300
 # Config keys that, when the container's value is the old image's own, are left out so the
