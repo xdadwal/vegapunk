@@ -1,5 +1,8 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useNavigate } from 'react-router'
+
+import App from '../App'
 
 import { agentRun, findingDetail, fixFixture } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
@@ -118,6 +121,61 @@ describe('Finding detail', () => {
     expect(screen.queryByText('Needs you')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Mark as reviewed' })).not.toBeInTheDocument()
     expect(sent('POST /findings/f1/review')).toHaveLength(1)
+  })
+
+  it('sends the optional reason with Mark as reviewed, and the field has a hint', async () => {
+    const { sent } = page({
+      'GET /findings/f1': { body: findingDetail() },
+      'POST /findings/f1/review': { status: 204 },
+    })
+    renderApp('/findings/f1')
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Why? (optional)')
+    expect(field).toHaveAccessibleDescription(/The agent reads it in later runs about this container/)
+    await user.type(field, 'nightly backup job')
+    await user.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
+    await screen.findByText('Reviewed')
+    expect(sent('POST /findings/f1/review')).toEqual([{ reason: 'nightly backup job' }])
+  })
+
+  it('starts Why? empty on another finding, not with a reason typed for the last one', async () => {
+    page({
+      'GET /findings/f1': { body: findingDetail() },
+      'GET /findings/f2': { body: findingDetail({ id: 'f2', title: 'Second finding' }) },
+    })
+    function GoToSecond() {
+      const navigate = useNavigate()
+      return <button onClick={() => navigate('/findings/f2')}>go to f2</button>
+    }
+    render(
+      <MemoryRouter initialEntries={['/findings/f1']}>
+        <App />
+        <GoToSecond />
+      </MemoryRouter>,
+    )
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Why? (optional)'), 'typed for f1')
+    await user.click(screen.getByRole('button', { name: 'go to f2' }))
+    await screen.findByRole('heading', { name: 'Second finding' })
+    expect(screen.getByLabelText('Why? (optional)')).toHaveValue('')
+  })
+
+  it('sends no body when the reason is empty', async () => {
+    const { sent } = page({
+      'GET /findings/f1': { body: findingDetail() },
+      'POST /findings/f1/review': { status: 204 },
+    })
+    renderApp('/findings/f1')
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Mark as reviewed' }))
+    await screen.findByText('Reviewed')
+    expect(sent('POST /findings/f1/review')).toEqual([undefined])
+  })
+
+  it('shows the saved reason of a reviewed finding, with no field', async () => {
+    page({ 'GET /findings/f1': { body: findingDetail({ status: 'reviewed', review_reason: 'nightly backup job' }) } })
+    renderApp('/findings/f1')
+    expect(await screen.findByText('Your reason: nightly backup job')).toBeVisible()
+    expect(screen.queryByLabelText('Why? (optional)')).not.toBeInTheDocument()
   })
 
   it('shows an alert and keeps the button when marking fails', async () => {

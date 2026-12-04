@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, StrictStr
 
 from vegapunk.ai.store import AiConfig
-from vegapunk.api.findings import _CONFLICTS, NO_SUCH, _finding_id
+from vegapunk.api.findings import _CONFLICTS, NO_SUCH, ReasonIn, _finding_id
 from vegapunk.api.security import AppHeader
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
@@ -62,7 +62,7 @@ HOST_ASKS = (
 _FIELDS = (
     "id finding_id finding_title kind target_id target_name summary prompt prompt_edited "
     "status report created_at decided_at started_at finished_at steps verification verified_at "
-    "approved_by rollback_container"
+    "approved_by rollback_container reject_reason"
 ).split()
 
 
@@ -140,6 +140,7 @@ def fix_payload(
         "can_approve": problem is None,
         "cannot_approve": problem if fix["status"] == "proposed" else None,
         "approval_reason": approval_reason(conn, fix),
+        "repeats": store.repeats(conn, fix) if fix["status"] == "proposed" else None,
         "can_rollback": _kept_problem(fix, busy, rollback=True) is None,
         "can_discard_rollback": _kept_problem(fix, busy, rollback=False) is None,
     }
@@ -308,10 +309,13 @@ async def approve(fix_id: str, request: Request, conn: Db, _: Admin_, __: None =
 
 
 @router.post("/{fix_id}/reject", status_code=204)
-def reject(fix_id: str, conn: Db, _: Admin_, __: None = AppHeader) -> Response:
+def reject(
+    fix_id: str, conn: Db, _: Admin_, __: None = AppHeader, body: ReasonIn | None = None
+) -> Response:
     fid = _fix_id(fix_id)
     _get(conn, fid)
-    if not store.decide(conn, fid, "rejected", datetime.now(UTC)):
+    reason = body.reason if body else None
+    if not store.decide(conn, fid, "rejected", datetime.now(UTC), reason=reason):
         raise HTTPException(409, DECIDED)
     return Response(status_code=204)
 

@@ -3,13 +3,14 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, StrictBool, StrictInt
+from pydantic import BaseModel, StrictBool, StrictInt, StrictStr, field_validator
 
 from vegapunk.ai import store
 from vegapunk.api.queries import z
 from vegapunk.api.security import AppHeader
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
+from vegapunk.fixes.store import clean_reason
 from vegapunk.watch import findings
 from vegapunk.watch.runner import CHECK_KEY
 
@@ -32,6 +33,18 @@ class ChecksIn(BaseModel):
     hour: StrictInt
     watch_enabled: StrictBool
     minute: StrictInt = 0  # 0 or 30
+
+
+class ReasonIn(BaseModel):
+    """The optional body of a rejection (and of a review): one short line of the
+    administrator's own words."""
+
+    reason: StrictStr | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def _clean(cls, value: str | None) -> str | None:
+        return clean_reason(value)  # a ValueError becomes a 422
 
 
 def _finding_id(raw: str) -> int:
@@ -138,11 +151,13 @@ def get_one(finding_id: str, request: Request, conn: Db, _: Admin_) -> dict:
 
 
 @router.post("/{finding_id}/review", status_code=204)
-def review_one(finding_id: str, conn: Db, _: Admin_, __: None = AppHeader) -> Response:
+def review_one(
+    finding_id: str, conn: Db, _: Admin_, __: None = AppHeader, body: ReasonIn | None = None
+) -> Response:
     fid = _finding_id(finding_id)
     if findings.get_finding(conn, fid) is None:
         raise HTTPException(404, NO_SUCH)
-    findings.review(conn, fid, datetime.now(UTC))
+    findings.review(conn, fid, datetime.now(UTC), body.reason if body else None)
     return Response(status_code=204)
 
 

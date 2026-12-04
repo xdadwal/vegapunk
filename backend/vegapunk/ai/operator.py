@@ -38,7 +38,7 @@ from logpose import (
     ToolResult,
 )
 
-from vegapunk.ai import store
+from vegapunk.ai import history, store
 from vegapunk.ai.gate import make_gate
 from vegapunk.ai.prompt import build_system_prompt, build_title_request
 from vegapunk.ai.prompts_store import Prompts, load_prompts
@@ -213,6 +213,8 @@ def step_label(name: Any, args: Any, max_lines: int | None = None) -> str:
                 return "Read the status of the containers"
             case "container_details" if target:
                 return f"Read the details of `{target}`"
+            case "container_history" if target:
+                return f"Read the history of `{target}`"
             case "container_metrics" if target:
                 phrase = _RANGE_PHRASE.get(args.get("range", "1h"), "last hour")
                 return f"Read the {phrase} of CPU and memory for `{target}`"
@@ -699,14 +701,14 @@ class Operator:
             async with recorder:
                 agent: Agent | None = None
                 try:
-                    facts, finding, about_container, about_host = await self._db(
-                        lambda c: self._context(c, cid)
+                    facts, finding, about_container, about_host, sections = await self._db(
+                        lambda c: self._context(c, cid, config.api_key)
                     )
                     agent = build_agent(
                         self._make_agent,
                         config=config,
                         system=build_system_prompt(
-                            facts, prompts, finding, about_container, about_host
+                            facts, prompts, finding, about_container, about_host, **sections
                         ),
                         tools=build_tools(
                             self._settings.db_path,
@@ -716,6 +718,7 @@ class Operator:
                             host_mounted=self._settings.host_root is not None,
                             repos=self._repos,
                             options=opts,
+                            secret=config.api_key,
                         ),
                         on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), opts.chat.max_lookups),
                         max_iterations=opts.chat.max_steps,
@@ -828,10 +831,12 @@ class Operator:
         return {"name": row["name"], "hostname": row["hostname"], "os": row["os"]}
 
     @classmethod
-    def _context(cls, conn, cid: str) -> tuple[dict | None, dict | None, dict | None, bool]:
+    def _context(
+        cls, conn, cid: str, secret: str | None = None
+    ) -> tuple[dict | None, dict | None, dict | None, bool, dict[str, str]]:
         """The host's facts and, read fresh for every answer, the conversation's finding and
-        its container (each None when it has none, or it was pruned), and whether it is
-        about the host."""
+        its container (each None when it has none, or it was pruned), whether it is about the
+        host, and the history sections: a finding's fixes and notes, a container's history."""
         row = conn.execute(
             "SELECT c.finding_id, c.host_id, k.name, k.image, k.state, k.health, k.restart_count, "
             "k.started_at, k.removed_at FROM conversations c "
@@ -852,7 +857,16 @@ class Operator:
             }
         finding = get_finding(conn, fid) if fid is not None else None
         about_host = row is not None and row["host_id"] is not None
-        return cls._host_facts(conn), finding, container, about_host
+        sections: dict[str, str] = {}
+        if finding is not None:
+            sections["fixes"] = history.fixes_text(
+                conn, finding["id"], finding.get("subject"), secret=secret
+            )
+        if container is not None:
+            sections["history"] = history.container_text(
+                conn, container["name"], now=datetime.now(UTC), secret=secret
+            )
+        return cls._host_facts(conn), finding, container, about_host, sections
 
     @staticmethod
     def _for_host(conn, key: str) -> tuple[dict | None, dict]:

@@ -216,6 +216,8 @@ def test_finding_detail_has_its_fix(api):
         "command_limit_seconds",
         "max_actions",
         "rollback_keep_hours",
+        "repeats",
+        "reject_reason",
     }
     assert "new_container_id" not in fix and "rollback_policy" not in fix
     assert (fix["verify_minutes"], fix["rollback_keep_hours"]) == (5, 24)
@@ -851,3 +853,83 @@ def test_an_auto_fix_that_cannot_start_is_failed(api):
 def test_auto_approve_of_a_missing_fix_does_nothing(api):
     set_level(api, "auto_fix")
     assert run_auto(api, 999) is False
+
+
+def test_a_proposed_fix_carries_repeats_and_a_decided_one_does_not(api):
+    fix_id = add_fix(api)
+    finding_id = store.get(api.conn, fix_id)["finding_id"]
+    assert api.get(f"/api/findings/{finding_id}").json()["fix"]["repeats"] is None
+    store.decide(api.conn, fix_id, "approved", T)
+    store.start(api.conn, fix_id, T)
+    store.add_step(
+        api.conn,
+        fix_id,
+        tool="container_action",
+        input='{"action":"restart"}',
+        output="x",
+        ok=False,
+        now=T,
+    )
+    store.finish(api.conn, fix_id, "failed", "no", T)
+    again = store.propose(
+        api.conn,
+        finding_id,
+        FixDraft("container", "Check web.", "Look at `web`."),
+        target_id="c1",
+        target_name="web",
+        now=T,
+    )
+    detail = lambda: api.get(f"/api/findings/{finding_id}").json()["fix"]  # noqa: E731
+    assert detail()["id"] == again and detail()["repeats"] is None
+    api.put(f"/api/fixes/{again}", json={"prompt": "Restart `web`."})  # follows edits
+    body = detail()
+    assert body["repeats"] == {"fix_id": fix_id, "outcome": "failed", "at": "2026-12-01T09:00:00Z"}
+    assert body["can_approve"] is True  # approval is never blocked by it
+    store.decide(api.conn, again, "rejected", T)
+    assert detail()["repeats"] is None  # only a proposed fix carries it
+
+
+BAD_REASONS = ["x" * 201, "two\nlines", "bell\x07", "tab\there"]
+
+
+def test_reject_with_no_body_stores_no_reason(api):
+    fix_id = add_fix(api)
+    assert api.post(f"/api/fixes/{fix_id}/reject").status_code == 204
+    assert store.get(api.conn, fix_id)["reject_reason"] is None
+
+
+def test_reject_stores_and_returns_the_reason(api):
+    fix_id = add_fix(api)
+    finding_id = store.get(api.conn, fix_id)["finding_id"]
+    r = api.post(f"/api/fixes/{fix_id}/reject", json={"reason": "  nightly backup job "})
+    assert r.status_code == 204
+    assert store.get(api.conn, fix_id)["reject_reason"] == "nightly backup job"
+    assert (
+        api.get(f"/api/findings/{finding_id}").json()["fix"]["reject_reason"]
+        == "nightly backup job"
+    )
+
+
+@pytest.mark.parametrize("reason", [None, "", "   "])
+def test_an_empty_reason_is_no_reason(api, reason):
+    fix_id = add_fix(api)
+    assert api.post(f"/api/fixes/{fix_id}/reject", json={"reason": reason}).status_code == 204
+    assert store.get(api.conn, fix_id)["reject_reason"] is None
+
+
+@pytest.mark.parametrize("reason", BAD_REASONS)
+def test_a_long_or_multiline_reason_is_refused(api, reason):
+    fix_id = add_fix(api)
+    r = api.post(f"/api/fixes/{fix_id}/reject", json={"reason": reason})
+    assert r.status_code == 422
+    assert status(api, fix_id) == "proposed"  # nothing was decided
+
+
+def test_a_fix_closed_by_its_finding_keeps_its_closing_report_and_no_reason(api):
+    fix_id = add_fix(api)
+    finding_id = store.get(api.conn, fix_id)["finding_id"]
+    assert (
+        api.post(f"/api/findings/{finding_id}/review", json={"reason": "fine"}).status_code == 204
+    )
+    fix = store.get(api.conn, fix_id)
+    assert fix["report"] == "Closed: the finding was reviewed." and fix["reject_reason"] is None

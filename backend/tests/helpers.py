@@ -80,3 +80,53 @@ class RecordingActions:
 
     def own_id(self) -> str | None:
         return None
+
+
+def seed_history(conn, finding_id, at, *, subject="web"):
+    """A finding that already had a failed restart, with the agent's notes, and an older
+    resolved finding on the same container: what a retry or a later run is shown."""
+    from vegapunk.fixes import store as fixes_store
+    from vegapunk.fixes.store import FixDraft
+    from vegapunk.timefmt import z
+    from vegapunk.watch import findings
+
+    earlier = findings.upsert_finding(
+        conn,
+        findings.FindingDraft(subject, "Old title", "Old diagnosis", "f", ()),
+        key=f"oom_kill:{subject}",
+        trigger="watch",
+        now=at - timedelta(days=3),
+    )
+    findings.resolve(conn, f"oom_kill:{subject}", at - timedelta(days=2))
+    xid = fixes_store.propose(
+        conn,
+        finding_id,
+        FixDraft("container", "Restart web.", "restart it"),
+        target_id="c1",
+        target_name=subject,
+        now=at - timedelta(hours=2),
+    )
+    fixes_store.decide(conn, xid, "approved", at - timedelta(hours=2))
+    fixes_store.start(conn, xid, at - timedelta(hours=2))
+    fixes_store.add_step(
+        conn,
+        xid,
+        tool="container_action",
+        input='{"action":"restart"}',
+        output="timeout talking to docker",
+        ok=False,
+        now=at - timedelta(hours=2),
+    )
+    fixes_store.finish(conn, xid, "failed", "It did not come back.", at - timedelta(hours=2))
+    run = conn.execute(
+        "INSERT INTO agent_runs (kind, finding_id, model, started_at) "
+        "VALUES ('investigation', ?, 'm', ?)",
+        (finding_id, z(at - timedelta(hours=3))),
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO agent_run_events (run_id, position, at, kind, text) "
+        "VALUES (?, 1, ?, 'notes', 'NOTES-X the logs show a lock')",
+        (run, z(at - timedelta(hours=3))),
+    )
+    conn.commit()
+    return earlier, xid

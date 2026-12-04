@@ -75,6 +75,14 @@ NEVER = {"Name": "no", "MaximumRetryCount": 0}
 ROLLBACK_MARK = ".vegapunk-rollback-"
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _ROLLBACK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.vegapunk-rollback-[A-Za-z0-9_.-]+")
+
+
+def is_rollback_copy(name: str) -> bool:
+    """Whether `name` is a stopped copy Vegapunk kept when it updated a container
+    (`<name>.vegapunk-rollback-<token>`)."""
+    return isinstance(name, str) and _ROLLBACK_NAME.fullmatch(name) is not None
+
+
 _IMAGE_ID = re.compile(r"(?:sha256:)?[0-9a-f]{12,64}")
 MAX_MESSAGE = 300
 # Config keys that, when the container's value is the old image's own, are left out so the

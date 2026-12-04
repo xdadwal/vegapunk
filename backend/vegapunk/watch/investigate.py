@@ -146,17 +146,30 @@ class InvestigationAgentFactory:
         focus_summary: str | None = None,
         open_subjects: Sequence[str] = (),
         finding: dict | None = None,
+        history: str = "",
+        fixes: str = "",
+        approvable: str = "",
     ) -> Agent:
         """With `finding`, the agent is asked for a fix to that finding instead of a check."""
         checks = self.options.checks
         system = (
-            build_proposal_prompt(self.host, self.prompts, finding)
+            build_proposal_prompt(
+                self.host,
+                self.prompts,
+                finding,
+                history=history,
+                fixes=fixes,
+                approvable=approvable,
+            )
             if finding is not None
             else build_investigation_prompt(
                 self.host,
                 self.prompts,
                 focus_summary=focus_summary,
                 open_subjects=open_subjects,
+                history=history,
+                fixes=fixes,
+                approvable=approvable,
             )
         )
         return build_agent(
@@ -171,6 +184,7 @@ class InvestigationAgentFactory:
                 host_mounted=self.settings.host_root is not None,
                 repos=self.repos,
                 options=self.options,
+                secret=self.config.api_key,
             ),
             on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), checks.max_lookups),
             max_iterations=checks.max_steps,
@@ -260,6 +274,9 @@ async def investigate(
     subjects: Collection[str],
     secret: str | None = _NOT_GIVEN,
     recorder: RunRecorder | None = None,
+    history: str = "",
+    fixes: str = "",
+    approvable: str = "",
 ) -> list[FindingDraft]:
     """Run one check and return its verified drafts (an empty list when nothing is wrong).
 
@@ -289,6 +306,9 @@ async def investigate(
         recorder=recorder,
         focus_summary=focus.summary if focus else None,
         open_subjects=open_subjects,
+        history=history,
+        fixes=fixes,
+        approvable=approvable,
     )
     if not isinstance(output, CheckReport):
         raise InvestigationError("error", "The check ended without an answer.")

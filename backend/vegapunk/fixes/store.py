@@ -9,6 +9,7 @@ from typing import Literal
 from vegapunk.ai.redact import redact
 from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.db import transaction
+from vegapunk.fixes.permissions import main_action, ran_actions
 from vegapunk.timefmt import z
 
 Kind = Literal["container", "host", "repository", "docker"]
@@ -21,6 +22,7 @@ DOCKER_TARGET = "Docker"  # the target of a `docker` fix: Docker itself, not one
 HOST_TARGET = "Host"  # the target of a `host` fix: the host itself
 
 MAX_SUMMARY = 400
+MAX_REASON = 200
 MAX_PROMPT = 4_000
 MAX_REPORT = 1_200
 MAX_TITLE = 120
@@ -33,8 +35,21 @@ _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
     "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
     "verification, verified_at, approved_by, rollback_container, new_container_id, "
-    "rollback_policy"
+    "rollback_policy, reject_reason"
 )
+
+
+def clean_reason(text: str | None) -> str | None:
+    """The administrator's reason for a decision: one printable line of at most MAX_REASON
+    characters, or None for none. Raises ValueError."""
+    reason = (text or "").strip()
+    if not reason:
+        return None
+    if len(reason) > MAX_REASON:
+        raise ValueError(f"A reason can be up to {MAX_REASON} characters.")
+    if not reason.isprintable():
+        raise ValueError("A reason must be one line, with no control characters.")
+    return reason
 
 
 @dataclass(frozen=True)
@@ -146,17 +161,19 @@ def decide(
     status: Literal["approved", "rejected"],
     now: datetime,
     approved_by: ApprovedBy | None = None,
+    reason: str | None = None,
 ) -> bool:
     """True only for the caller that moved the fix out of proposed. `approved_by` (who
-    approved it) is recorded with an approval."""
+    approved it) is recorded with an approval, `reason` (already clean) with a rejection."""
     if approved_by is not None and approved_by not in APPROVERS:
         raise ValueError(f"Unknown approver: {approved_by!r}")
     by = approved_by if status == "approved" else None
+    why = reason if status == "rejected" else None
     with transaction(conn):
         cur = conn.execute(
-            "UPDATE fixes SET status = ?, decided_at = ?, approved_by = COALESCE(?, approved_by) "
-            "WHERE id = ? AND status = 'proposed'",
-            (status, z(now), by, fix_id),
+            "UPDATE fixes SET status = ?, decided_at = ?, approved_by = COALESCE(?, approved_by), "
+            "reject_reason = ? WHERE id = ? AND status = 'proposed'",
+            (status, z(now), by, why, fix_id),
         )
         return cur.rowcount == 1
 
@@ -320,3 +337,79 @@ def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:
 def running_id(conn: sqlite3.Connection) -> int | None:
     row = conn.execute("SELECT id FROM fixes WHERE status = 'running' LIMIT 1").fetchone()
     return row["id"] if row else None
+
+
+def _bad_end(fix: dict) -> str | None:
+    """How an earlier fix ended badly, or None when it did not (or was closed by its finding)."""
+    if fix["status"] == "rejected":
+        return None if str(fix["report"] or "").startswith("Closed:") else "rejected"
+    if any(s["tool"] == "rollback" and s["ok"] for s in fix["steps"]):
+        return "rolled_back"
+    if fix["status"] in ("failed", "stopped"):
+        return "failed"
+    if fix["verification"] == "not_verified":
+        return "not_verified"
+    return None
+
+
+def repeats(conn: sqlite3.Connection, fix: dict) -> dict | None:
+    """The newest earlier fix of the same finding that failed, was stopped, was not
+    verified, was rolled back or was rejected, and did what `fix` would do: the same kind, and
+    `fix`'s main action (`permissions.main_action`) among the actions the earlier fix really
+    tried, or, when it tried none, equal to its own main action. Restart and start are
+    different actions. {fix_id, outcome, at}, or None. A guess that only informs: nothing here
+    blocks approval."""
+    if fix["kind"] == "host" or fix.get("finding_id") is None:
+        return None
+    wanted = main_action(fix)
+    if wanted is None:
+        return None
+    rows = conn.execute(
+        f"SELECT {_COLUMNS} FROM fixes WHERE finding_id = ? AND id < ? AND kind = ? "
+        "ORDER BY id DESC",
+        (fix["finding_id"], fix["id"], fix["kind"]),
+    ).fetchall()
+    for row in rows:
+        earlier = _payload(conn, row)
+        outcome = _bad_end(earlier)
+        if outcome is None:
+            continue
+        tried = ran_actions(earlier["steps"])
+        if (wanted in tried) if tried else (main_action(earlier) == wanted):
+            at = earlier["finished_at"] or earlier["decided_at"] or earlier["created_at"]
+            return {"fix_id": earlier["id"], "outcome": outcome, "at": at}
+    return None
+
+
+def ended_badly_since(conn: sqlite3.Connection, since: datetime) -> list[dict]:
+    """Container and Docker fixes that ended badly since `since`, newest first: failed,
+    stopped, rejected by the administrator, rolled back or not verified. Host fixes are left
+    out. target_name, kind, actions, outcome, at and the administrator's reason."""
+    rows = conn.execute(
+        f"SELECT {_COLUMNS} FROM fixes WHERE kind IN ('container', 'docker') "
+        "AND COALESCE(finished_at, decided_at) >= ? AND (status IN ('failed', 'stopped', "
+        "'rejected', 'done') OR verification = 'not_verified') "
+        "ORDER BY COALESCE(finished_at, decided_at) DESC, id DESC",
+        (z(since),),
+    ).fetchall()
+    out = []
+    for row in rows:
+        fix = _payload(conn, row)
+        outcome = _bad_end(fix)
+        if outcome is None:
+            continue
+        if outcome == "failed" and fix["status"] == "stopped":
+            outcome = "stopped"
+        tried = ran_actions(fix["steps"])
+        actions = tried or [a for a in [main_action(fix)] if a]
+        out.append(
+            {
+                "target_name": fix["target_name"],
+                "kind": fix["kind"],
+                "actions": " ".join(actions),
+                "outcome": outcome.replace("_", " "),
+                "at": fix["finished_at"] or fix["decided_at"],
+                "reason": fix["reject_reason"],
+            }
+        )
+    return out

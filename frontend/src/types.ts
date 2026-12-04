@@ -334,6 +334,11 @@ export type Fix = {
   steps: FixStep[]
   can_approve: boolean
   cannot_approve: string | null
+  /** A proposed fix that does what an earlier fix of this finding did and it failed, or was
+   * rolled back, not verified or rejected: a note only, approval is never blocked. */
+  repeats?: { fix_id: number; outcome: 'failed' | 'rolled_back' | 'not_verified' | 'rejected'; at: string } | null
+  /** The administrator's reason for rejecting this fix, if they gave one. */
+  reject_reason?: string | null
   /** The approval card's reason line: the level that applies, or that it always asks. */
   approval_reason?: string
   verification?: Verification
@@ -358,6 +363,8 @@ export type FindingDetail = FindingItem & {
   suggested_fix: string
   evidence: EvidenceLine[]
   fix: Fix | null
+  /** The administrator's reason for marking it reviewed, if they gave one. */
+  review_reason?: string | null
 }
 
 /** The daily check starts at `hour`:`minute` UTC; `minute` is 0 or 30. */

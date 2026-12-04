@@ -3,12 +3,13 @@ import type { ReactNode } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
-import { zoneLabel } from '../format'
+import { formatDayTime, zoneLabel } from '../format'
 import type { Fix, FixStatus, FixStep, Status, Verification } from '../types'
 import { ActionApproval } from './ActionApproval'
 import { Alert } from './Alert'
 import { Button } from './Button'
 import { ConfirmDialog } from './ConfirmDialog'
+import { Input } from './Input'
 import { LogView } from './LogView'
 import type { LogLine } from './LogView'
 import { StatusBadge } from './StatusBadge'
@@ -41,6 +42,13 @@ const VERIFIED: Record<Verification, { status: Status; label: string }> = {
   not_verified: { status: 'offline', label: 'Not verified' },
   not_applicable: { status: 'unknown', label: 'Check it yourself' },
 }
+
+const REPEATED = {
+  failed: 'that failed',
+  rolled_back: 'that was rolled back',
+  not_verified: "that wasn't verified",
+  rejected: 'you rejected',
+} as const
 
 const UPDATES = /\b(updat|upgrad|pull|recreat)/i
 
@@ -175,6 +183,8 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const [failure, setFailure] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null)
   const [asking, setAsking] = useState(false)
+  // Tied to the fix it was typed for, like `draft`: a later fix starts with an empty field.
+  const [whyDraft, setWhy] = useState<{ id: number; text: string } | null>(null)
   const [kept, setKept] = useState<'rollback' | 'discard' | null>(null)
 
   // A fix this page saw under way that has now ended is announced, wherever the reader is.
@@ -246,6 +256,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const state = busy === 'approve' ? 'running' : APPROVAL[fix.status]
   const asks = state === 'pending' || state === 'running'
   const text = draft && draft.id === fix.id ? draft.text : fix.prompt
+  const why = whyDraft && whyDraft.id === fix.id ? whyDraft.text : ''
   // Approve runs the saved prompt: an unsaved edit would not be what the agent follows.
   const unsaved = text !== fix.prompt
   const base = `/fixes/${fix.id}`
@@ -261,6 +272,21 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         <StatusBadge status={badge.status} label={badge.label} />
       </div>
       {!asks && <p className="finding-text">{fix.summary}</p>}
+      {proposed && fix.repeats && (
+        <Alert tone="warning" title={`Same as an earlier fix ${REPEATED[fix.repeats.outcome]}`}>
+          That fix ended on {formatDayTime(fix.repeats.at)} ({zoneLabel()}). Check what is different before you apply
+          this one.
+        </Alert>
+      )}
+      {proposed && (
+        <Input
+          label="Why? (optional)"
+          hint="Sent with Not now. The agent reads it in later runs about this container, so it doesn't propose the same thing again."
+          value={why}
+          maxLength={200}
+          onChange={(e) => setWhy({ id: fix.id, text: e.target.value })}
+        />
+      )}
       <ActionApproval
         state={state}
         title={question(fix)}
@@ -276,7 +302,13 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
             : undefined
         }
         onApprove={asks ? () => void run('approve', `${base}/approve`, { method: 'POST' }) : undefined}
-        onDismiss={() => void run('reject', `${base}/reject`, { method: 'POST' })}
+        onDismiss={() =>
+          void run(
+            'reject',
+            `${base}/reject`,
+            why.trim() ? { method: 'POST', body: { reason: why.trim() } } : { method: 'POST' },
+          )
+        }
         result={fix.kind === 'container' ? <>Applied the fix to {name(fix)}.</> : <>Applied the fix to {where}.</>}
         resultDetail={
           <>
@@ -303,6 +335,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
       >
         {fix.summary}
       </ActionApproval>
+      {fix.status === 'rejected' && fix.reject_reason && <p className="page-note">Your reason: {fix.reject_reason}</p>}
       {approvedBy && !proposed && <p className="page-note">{approvedBy}</p>}
       <Verified fix={fix} />
       {fix.prompt_edited && <p className="page-note">Edited by you</p>}

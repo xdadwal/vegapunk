@@ -17,7 +17,7 @@ MAX_EVIDENCE_TEXT = 300
 
 _COLUMNS = (
     "id, key, subject, title, diagnosis, suggested_fix, status, trigger, "
-    "first_seen_at, last_seen_at, resolved_at, reviewed_at, agent_state"
+    "first_seen_at, last_seen_at, resolved_at, reviewed_at, agent_state, review_reason"
 )
 
 
@@ -297,16 +297,32 @@ def _unseen_args(text: str) -> tuple[str, ...]:
     return (*LOOKED, text, *LOOKED)
 
 
-def review(conn: sqlite3.Connection, finding_id: int, now: datetime) -> bool:
-    """Mark an open finding reviewed. False if there is no such open finding."""
+def review(
+    conn: sqlite3.Connection, finding_id: int, now: datetime, reason: str | None = None
+) -> bool:
+    """Mark an open finding reviewed, with the administrator's reason if given (already
+    clean). False if there is no such open finding."""
     with transaction(conn):
         conn.execute(_CLOSE_FIXES.format(where="id = ?"), (FIX_CLOSED_REVIEWED, z(now), finding_id))
         cur = conn.execute(
-            "UPDATE findings SET status = 'reviewed', reviewed_at = ?, " + _UNSEEN + " "
-            "WHERE id = ? AND status = 'open'",
-            (z(now), *_unseen_args(REVIEWED_UNSEEN), finding_id),
+            "UPDATE findings SET status = 'reviewed', reviewed_at = ?, review_reason = ?, "
+            + _UNSEEN
+            + " WHERE id = ? AND status = 'open'",
+            (z(now), reason, *_unseen_args(REVIEWED_UNSEEN), finding_id),
         )
     return cur.rowcount > 0
+
+
+def reviewed_since(conn: sqlite3.Connection, since: datetime) -> list[dict]:
+    """Container findings reviewed since `since`, newest first (the host's are left out):
+    subject, key, trigger, when, and the administrator's reason if they gave one."""
+    rows = conn.execute(
+        "SELECT subject, key, trigger, reviewed_at, review_reason FROM findings "
+        "WHERE status = 'reviewed' AND reviewed_at >= ? AND subject != 'host' "
+        "ORDER BY reviewed_at DESC, id DESC",
+        (z(since),),
+    ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def resolve(conn: sqlite3.Connection, key: str, now: datetime) -> None:

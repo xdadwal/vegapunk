@@ -291,3 +291,26 @@ def test_huge_id_is_404(api):
     huge = "9" * 5000
     assert api.get(f"/api/findings/{huge}").status_code == 404
     assert api.post(f"/api/findings/{huge}/review").status_code == 404
+
+
+def test_review_with_no_body_stores_no_reason(api):
+    fid = add(api)
+    assert api.post(f"/api/findings/{fid}/review").status_code == 204
+    assert api.get(f"/api/findings/{fid}").json()["review_reason"] is None
+
+
+def test_review_stores_and_returns_the_reason(api):
+    fid = add(api)
+    r = api.post(f"/api/findings/{fid}/review", json={"reason": "nightly backup job"})
+    assert r.status_code == 204
+    assert api.get(f"/api/findings/{fid}").json()["review_reason"] == "nightly backup job"
+    # a second review does not rewrite the decision
+    api.post(f"/api/findings/{fid}/review", json={"reason": "something else"})
+    assert api.get(f"/api/findings/{fid}").json()["review_reason"] == "nightly backup job"
+
+
+@pytest.mark.parametrize("reason", ["x" * 201, "two\nlines", "bell\x07"])
+def test_a_long_or_multiline_reason_is_refused(api, reason):
+    fid = add(api)
+    assert api.post(f"/api/findings/{fid}/review", json={"reason": reason}).status_code == 422
+    assert api.get(f"/api/findings/{fid}").json()["status"] == "open"

@@ -17,8 +17,10 @@ from tests.agent_helpers import (
     agent_factory,
     save_config,
 )
-from tests.helpers import listing, obs
+from tests.helpers import listing, obs, seed_history
 from vegapunk.ai import store as ai_store
+from vegapunk.ai.prompt import FIX_EVIDENCE_CAP, build_proposal_prompt
+from vegapunk.ai.prompts_store import Prompts
 from vegapunk.db import connect
 from vegapunk.fixes import store
 from vegapunk.fixes.propose import propose_fix
@@ -258,3 +260,69 @@ def test_a_proposal_maps_errors_in_phase_two():
         asyncio.run(propose_fix(scripted(provider), FINDING, secret=API_KEY))
     assert caught.value.code == "key_rejected"
     assert len(provider.requests) == 2
+
+
+def test_propose_after_a_failed_fix_gets_the_history_and_what_can_be_approved(world):
+    finding_id = add_finding(world)
+    db(world, lambda c: seed_history(c, finding_id, T))
+    calls: list[dict] = []
+    r = make_runner(world, FakeProvider([*proposal(FIX)]), calls)
+    asyncio.run(propose_and_wait(r, finding_id))
+    system = calls[0]["system"]
+    assert "It did not come back." in system and "timeout talking to docker" in system
+    assert "NOTES-X the logs show a lock" in system  # the investigation's notes
+    assert "Finding: oom_kill, resolved" in system  # the container's history
+    assert "Agent permission level: Ask first" in system and system.rstrip().endswith(
+        "can't be approved yet."
+    )
+    assert "Old title" not in system  # no model text from other findings
+
+
+def test_propose_for_a_host_finding_gets_none_of_the_new_sections(world):
+    finding_id = add_finding(world, subject="host")
+    db(world, lambda c: seed_history(c, finding_id, T, subject="host"))
+    calls: list[dict] = []
+    r = make_runner(world, FakeProvider([*proposal(None)]), calls)
+    asyncio.run(propose_and_wait(r, finding_id))
+    system = calls[0]["system"]
+    assert "It did not come back." not in system and "Agent permission level" not in system
+    assert "Finding: oom_kill" not in system and "NOTES-X" not in system
+
+
+def test_propose_for_a_container_with_no_history_gets_no_sections(world):
+    finding_id = add_finding(world)
+    calls: list[dict] = []
+    r = make_runner(world, FakeProvider([*proposal(None)]), calls)
+    asyncio.run(propose_and_wait(r, finding_id))
+    system = calls[0]["system"]
+    assert "Container history" not in system and "Fix history" not in system
+    assert "Agent permission level: Ask first" in system
+
+
+def evidence_finding(n=40):
+    return {
+        **FINDING,
+        "evidence": [
+            {"source": "log", "text": f"error number {i} " + "x" * 60, "at": "2026-12-01T08:00:00Z"}
+            for i in range(n)
+        ]
+        + [{"source": "metric", "text": "Restarted 4 times in 12 min.", "at": None}],
+    }
+
+
+def evidence_of(system: str) -> str:
+    return system.split("Evidence:\n", 1)[1].split("\n---- ", 1)[0]
+
+
+def test_the_proposal_shows_the_evidence_facts_first_within_the_cap():
+    system = build_proposal_prompt(None, Prompts.defaults(), evidence_finding())
+    block = evidence_of(system)
+    assert block.startswith("- metric: Restarted 4 times in 12 min.")
+    assert "- log, 8:00 AM UTC on 1 Dec 2026: error number 0" in block
+    assert len(block) <= FIX_EVIDENCE_CAP + 100 and "more lines" in block
+    # inside the finding's markers
+    assert system.index("starts ----") < system.index("Evidence:") < system.index("ends ----")
+
+
+def test_a_finding_without_evidence_has_no_evidence_heading():
+    assert "Evidence:" not in build_proposal_prompt(None, Prompts.defaults(), FINDING)

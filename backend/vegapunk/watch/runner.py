@@ -20,17 +20,19 @@ from pathlib import Path
 
 from logpose import Agent
 
-from vegapunk.ai import store
+from vegapunk.ai import history, store
 from vegapunk.ai.operator import Operator, default_make_agent
 from vegapunk.ai.prompts_store import load_prompts
 from vegapunk.ai.store import AiConfig
 from vegapunk.config import Settings
 from vegapunk.db import connect
+from vegapunk.fixes import permissions
 from vegapunk.fixes import store as fixes
 from vegapunk.fixes.propose import propose_fix
 from vegapunk.fixes.store import FixDraft
 from vegapunk.fixes.verify import Verifier
 from vegapunk.github.access import RepoAccess
+from vegapunk.host.actions import is_rollback_copy
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval
 from vegapunk.options import current as current_options
@@ -129,7 +131,8 @@ def _model(config: AiConfig) -> str:
 
 def _subjects(conn: sqlite3.Connection) -> list[str]:
     rows = conn.execute("SELECT DISTINCT name FROM containers WHERE removed_at IS NULL")
-    return sorted({r["name"] for r in rows} | {HOST})
+    # Not a rollback copy Vegapunk kept: a draft about one is dropped as about an unknown name.
+    return sorted({r["name"] for r in rows if not is_rollback_copy(r["name"])} | {HOST})
 
 
 class Runner:
@@ -180,6 +183,7 @@ class Runner:
         self._skipped: str | None = None
         self._run_options: Options | None = None  # the options of the run in progress
         self._run_recorder: RunRecorder | None = None  # the record of the run in progress
+        self._run_sections: dict[str, str] = {}  # the history the run in progress is shown
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -467,14 +471,26 @@ class Runner:
                 # them) has no diagnosis to say "what changed since" about.
                 open_now = [f for f in open_now if f["agent_state"] == "done"]
             about = None
+            sections: dict[str, str] = {}
+            if focus is None:
+                secret = getattr(config, "api_key", None)
+                sections = {
+                    "history": history.daily_summary(conn, now=now, secret=secret),
+                    "approvable": history.approvability(permissions.load_level(conn)),
+                }
             if focus is not None:
                 row = conn.execute(
-                    "SELECT id FROM findings WHERE key = ? AND status = 'open'", (focus.key,)
+                    "SELECT id, agent_state FROM findings WHERE key = ? AND status = 'open'",
+                    (focus.key,),
                 ).fetchone()
                 about = row["id"] if row else None
-            return run_id, open_now, _subjects(conn), about
+                sections = self._history_for(
+                    conn, focus, row, now, getattr(config, "api_key", None)
+                )
+            return run_id, open_now, _subjects(conn), about, sections
 
-        run_id, open_now, subjects, about = await self._db(begin)
+        run_id, open_now, subjects, about, sections = await self._db(begin)
+        self._run_sections = sections
         recorder = RunRecorder(
             self._settings.db_path,
             "investigation" if focus else "check",
@@ -491,6 +507,27 @@ class Runner:
                 )
         finally:
             self._run_recorder = None
+            self._run_sections = {}
+
+    @staticmethod
+    def _history_for(conn, focus: Signal, row, now: datetime, secret) -> dict[str, str]:
+        """What a rule investigation is shown of the past (nothing for the host): the
+        container's history, what a failed investigation of this finding left when this is
+        its retry, and what the permission level allows. Read once, with the run's start."""
+        if not history.is_container(focus.subject):
+            return {}
+        about = row["id"] if row else None
+        retry = ""
+        if row is not None and row["agent_state"] == "failed":
+            found = findings.get_finding(conn, row["id"])
+            retry = history.retry_text(conn, found, secret=secret) if found else ""
+        return {
+            "history": history.container_text(
+                conn, focus.subject, now=now, secret=secret, exclude_finding_id=about
+            ),
+            "fixes": retry,
+            "approvable": history.approvable_text(conn, focus.subject),
+        }
 
     async def _investigate_and_store(
         self,
@@ -668,6 +705,7 @@ class Runner:
             open_findings=open_findings,
             subjects=subjects,
             recorder=self._run_recorder,
+            **self._run_sections,
         )
 
     # ---- for the API
@@ -726,11 +764,25 @@ class Runner:
             if found is None or found["status"] != "open":
                 return None
             live = fixes.latest_for(conn, finding_id)
-            return None if live and live["status"] in fixes.LIVE else found
+            if live and live["status"] in fixes.LIVE:
+                return None
+            subject, secret, at = (
+                found.get("subject"),
+                getattr(config, "api_key", None),
+                self._clock(),
+            )
+            return found, {
+                "fixes": history.fixes_text(conn, finding_id, subject, secret=secret),
+                "history": history.container_text(
+                    conn, subject, now=at, secret=secret, exclude_finding_id=finding_id
+                ),
+                "approvable": history.approvable_text(conn, subject),
+            }
 
-        finding = await self._db(wanted)
-        if finding is None:
+        wanted_now = await self._db(wanted)
+        if wanted_now is None:
             return  # it closed, or got a fix, since it was asked for
+        finding, sections = wanted_now
         recorder = RunRecorder(
             self._settings.db_path,
             "proposal",
@@ -742,7 +794,10 @@ class Runner:
         async with recorder:
             try:
                 draft = await propose_fix(
-                    await self._factory(config, None), finding, recorder=recorder
+                    await self._factory(config, None),
+                    finding,
+                    recorder=recorder,
+                    **sections,
                 )
             except InvestigationError as exc:
                 recorder.set_outcome(outcome_for(exc.code), exc.message)

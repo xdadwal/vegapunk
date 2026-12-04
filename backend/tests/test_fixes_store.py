@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from datetime import UTC, datetime
 
@@ -285,3 +286,214 @@ def test_a_step_can_be_added_to_an_ended_fix_when_asked(conn):
         running_only=False,
     )
     assert [s["tool"] for s in store.get(conn, fid)["steps"]] == ["rollback"]
+
+
+# ---- repeats: does a proposed fix do what an earlier one of this finding did
+def end(conn, fid, status, *, steps=(), report="r", verification=None, rolled_back=False):
+    store.decide(conn, fid, "approved", NOW)
+    store.start(conn, fid, NOW)
+    for tool, inp in steps:
+        store.add_step(conn, fid, tool=tool, input=inp, output="o", ok=True, now=NOW)
+    store.finish(conn, fid, status, report, NOW)
+    if verification:
+        store.set_verification(conn, fid, verification, NOW)
+    if rolled_back:
+        store.add_step(
+            conn, fid, tool="rollback", input="{}", output="o", ok=True, now=NOW, running_only=False
+        )
+
+
+def act(action):
+    return [("container_action", json.dumps({"action": action}))]
+
+
+def next_fix(conn, f, summary, prompt=""):
+    return store.get(conn, propose(conn, f, summary=summary, prompt=prompt or summary))
+
+
+def repeated_by(conn, f, summary):
+    """What `repeats` says of a new fix with this summary, which is then taken away so
+    that the next question can be asked of the same finding."""
+    new = next_fix(conn, f, summary)
+    found = store.repeats(conn, new)
+    conn.execute("DELETE FROM fixes WHERE id = ?", (new["id"],))
+    conn.commit()
+    return found
+
+
+def test_a_restart_after_a_failed_restart_repeats_it(conn):
+    f = finding(conn)
+    first = propose(conn, f, summary="Restart web", prompt="restart")
+    end(conn, first, "failed", steps=act("restart"))
+    again = next_fix(conn, f, "Restart web")
+    found = store.repeats(conn, again)
+    assert found == {"fix_id": first, "outcome": "failed", "at": found["at"]}
+    assert found["at"].startswith("2026-12-01")
+
+
+def test_each_kind_of_bad_end_is_reported_as_its_own_outcome(conn):
+    cases = [
+        ("rolled_back", dict(status="done", steps=act("update"), rolled_back=True), "Update web"),
+        (
+            "not_verified",
+            dict(status="done", steps=act("restart"), verification="not_verified"),
+            "Restart web",
+        ),
+        ("failed", dict(status="stopped", steps=act("restart")), "Restart web"),
+    ]
+    for outcome, kw, summary in cases:
+        f = finding(conn, key=outcome)
+        first = propose(conn, f, summary=summary)
+        end(conn, first, **kw)
+        found = store.repeats(conn, next_fix(conn, f, summary))
+        assert found["fix_id"] == first and found["outcome"] == outcome
+
+
+def test_a_restart_after_a_rejected_restart_repeats_it(conn):
+    f = finding(conn)
+    first = propose(conn, f, summary="Restart web")
+    store.decide(conn, first, "rejected", NOW)
+    found = store.repeats(conn, next_fix(conn, f, "Restart web"))
+    assert found["fix_id"] == first and found["outcome"] == "rejected"
+
+
+def test_a_fix_closed_by_the_finding_is_not_a_rejection(conn):
+    f = finding(conn)
+    first = propose(conn, f, summary="Restart web")
+    store.decide(conn, first, "rejected", NOW)
+    conn.execute(
+        "UPDATE fixes SET report = 'Closed: the finding was reviewed.' WHERE id = ?", (first,)
+    )
+    conn.commit()
+    assert store.repeats(conn, next_fix(conn, f, "Restart web")) is None
+
+
+def test_a_done_and_verified_restart_is_not_repeated(conn):
+    f = finding(conn)
+    first = propose(conn, f, summary="Restart web")
+    end(conn, first, "done", steps=act("restart"), verification="verified")
+    assert store.repeats(conn, next_fix(conn, f, "Restart web")) is None
+
+
+def test_a_different_action_is_not_a_repeat(conn):
+    f = finding(conn)
+    first = propose(conn, f, summary="Restart web")
+    end(conn, first, "failed", steps=act("restart"))
+    assert repeated_by(conn, f, "Stop web") is None
+    assert repeated_by(conn, f, "Start web") is None  # start is not restart
+
+
+def test_another_findings_failed_restart_is_not_a_repeat(conn):
+    other = finding(conn, key="other")
+    first = propose(conn, other, summary="Restart web")
+    end(conn, first, "failed", steps=act("restart"))
+    assert store.repeats(conn, next_fix(conn, finding(conn, key="mine"), "Restart web")) is None
+
+
+def test_the_earlier_actions_come_from_its_text_when_it_ran_none(conn):
+    f = finding(conn)
+    first = propose(conn, f, summary="Restart web", prompt="restart it")
+    end(conn, first, "failed")  # no steps
+    assert store.repeats(conn, next_fix(conn, f, "Restart web"))["fix_id"] == first
+
+
+def test_the_actions_it_ran_win_over_its_text(conn):
+    f = finding(conn)
+    first = propose(conn, f, summary="Restart web", prompt="restart it")
+    end(conn, first, "failed", steps=act("stop"))
+    assert repeated_by(conn, f, "Restart web") is None
+    assert repeated_by(conn, f, "Stop web")["fix_id"] == first
+
+
+def test_a_cleanup_is_compared_by_what_it_cleaned(conn):
+    f = finding(conn)
+    first = store.propose(
+        conn,
+        f,
+        FixDraft("docker", "Clean up", "remove dangling images"),
+        target_id=None,
+        target_name="Docker",
+        now=NOW,
+    )
+    end(conn, first, "failed", steps=[("docker_cleanup", '{"what":"dangling_images"}')])
+    again = store.get(
+        conn,
+        store.propose(
+            conn,
+            f,
+            FixDraft("docker", "Clean up", "remove dangling images"),
+            target_id=None,
+            target_name="Docker",
+            now=NOW,
+        ),
+    )
+    assert store.repeats(conn, again)["fix_id"] == first
+
+
+def test_decide_records_a_reason_only_for_a_rejection(conn):
+    a = propose(conn, finding(conn, key="a"))
+    assert store.decide(conn, a, "rejected", NOW, reason="backup job")
+    assert store.get(conn, a)["reject_reason"] == "backup job"
+    b = propose(conn, finding(conn, key="b"))
+    assert store.decide(conn, b, "approved", NOW, reason="ignored")
+    assert store.get(conn, b)["reject_reason"] is None
+
+
+@pytest.mark.parametrize("text", ["x" * 201, "a\nb", "a\x07b"])
+def test_clean_reason_refuses(text):
+    with pytest.raises(ValueError):
+        store.clean_reason(text)
+
+
+def test_clean_reason_trims_and_empty_is_none():
+    assert store.clean_reason("  why  ") == "why"
+    assert store.clean_reason("   ") is None and store.clean_reason(None) is None
+
+
+def test_an_update_after_a_failed_start_is_not_a_repeat(conn):
+    # The new fix's text also says "started", but what it does is update.
+    f = finding(conn)
+    first = propose(conn, f, summary="Start web", prompt="start it")
+    end(conn, first, "failed", steps=act("start"))
+    new = next_fix(
+        conn, f, "Update web to the latest image", "Pull the new image, then make sure it started"
+    )
+    assert store.repeats(conn, new) is None
+
+
+def test_a_restart_that_mentions_stopped_is_still_a_restart(conn):
+    f = finding(conn)
+    first = propose(conn, f, summary="Stop web", prompt="stop it")
+    end(conn, first, "failed", steps=act("stop"))
+    new = next_fix(conn, f, "Restart web. If it is still stopped afterwards, report it")
+    assert store.repeats(conn, new) is None
+
+
+def test_a_refused_action_was_not_tried(conn):
+    from vegapunk.fixes.tools import AUTO_ONLY
+
+    f = finding(conn)
+    first = propose(conn, f, summary="Restart web", prompt="restart it")
+    store.decide(conn, first, "approved", NOW)
+    store.start(conn, first, NOW)
+    store.add_step(
+        conn,
+        first,
+        tool="container_action",
+        input='{"action":"restart"}',
+        output="o",
+        ok=True,
+        now=NOW,
+    )
+    store.add_step(
+        conn,
+        first,
+        tool="container_action",
+        input='{"action":"stop"}',
+        output=AUTO_ONLY,
+        ok=False,
+        now=NOW,
+    )
+    store.finish(conn, first, "failed", "r", NOW)
+    assert repeated_by(conn, f, "Stop web") is None
+    assert repeated_by(conn, f, "Restart web")["fix_id"] == first

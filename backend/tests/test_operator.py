@@ -406,6 +406,7 @@ def test_a_follow_up_can_recall_an_earlier_long_tool_output(ready):
             {"name": "web", "query": "x"},
             "Searched the code of the repository for `web`",
         ),
+        ("container_history", {"name": "web"}, "Read the history of `web`"),
         ("repo_file", {}, "Ran repo_file"),
         ("recall_tool_output", {"call_id": "x"}, "Read earlier tool output"),
         ("something_else", {}, "Ran something_else"),

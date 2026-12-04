@@ -565,3 +565,21 @@ def test_every_rule_has_a_title_naming_its_subject():
         "container_down",
         "container_unhealthy",
     }
+
+
+def test_a_rollback_copy_raises_no_signal(conn):
+    # a stopped copy kept by an update: it exited, and was kept on purpose
+    container(
+        conn,
+        cid="c2",
+        name="web.vegapunk-rollback-a1b2",
+        state="exited",
+        code=1,
+        marker=finished(300),
+    )
+    container(
+        conn, cid="c3", name="db.vegapunk-rollback-x9", state="exited", oom=1, marker=finished(300)
+    )
+    assert keys(conn) == set()
+    container(conn, cid="c1", name="web", state="exited", code=1, marker=finished(300))
+    assert keys(conn) == {"container_down:web"}
