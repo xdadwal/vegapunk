@@ -49,14 +49,14 @@ def test_verified_after_the_window_clear(conn):
     verify.begin(conn, fid, NOW)
     v = Verifier()
     tick(v, conn, 1)  # first clear tick starts the window
-    tick(v, conn, 10)
+    tick(v, conn, 5)
     assert store.get(conn, fid)["verification"] == "pending"
-    tick(v, conn, 11)
+    tick(v, conn, 6)
     fix = store.get(conn, fid)
     assert fix["verification"] == "verified" and fix["verified_at"]
     step = fix["steps"][-1]
     assert step["tool"] == "verify" and step["ok"] is True
-    assert step["output"] == "Verified: the signal stayed clear for 10 minutes."
+    assert step["output"] == "Verified: the signal stayed clear for 5 minutes."
 
 
 def test_not_verified_when_it_fires_again(conn):
@@ -77,15 +77,15 @@ def test_a_signal_still_firing_from_before_waits_for_the_rule_lookback(conn):
     fid = done_fix(conn, key="restart_loop:web")
     verify.begin(conn, fid, NOW)
     v = Verifier()
-    loop = signal("restart_loop:web", "web restarted 3 times in 15 minutes.")
+    loop = signal("restart_loop:web", "web restarted 2 times in 5 minutes.")
     tick(v, conn, 1, loop)
-    tick(v, conn, 20, loop)  # window 10 + restart_window 15: not yet
+    tick(v, conn, 9, loop)  # window 5 + restart_window 5: not yet
     assert store.get(conn, fid)["verification"] == "pending"
-    tick(v, conn, 25, loop)
+    tick(v, conn, 10, loop)
     fix = store.get(conn, fid)
     assert fix["verification"] == "not_verified"
     assert fix["steps"][-1]["output"].startswith(
-        "Not verified: the signal was still firing 25 minutes after the fix."
+        "Not verified: the signal was still firing 10 minutes after the fix."
     )
 
 

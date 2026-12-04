@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useImperativeHandle, useState } from 'react'
 import type { Ref } from 'react'
 
@@ -19,16 +19,10 @@ type Draft = string | boolean
 
 const DURATION = /^[0-9]+[smhd]?$/
 
-/** Shares from 0 to 1, moved in steps of 0.05. */
-const RATIOS = new Set(['rules.coverage', 'rules.disk_min_r2'])
-
-/** How an option is shown as a slider, or null to keep it a field. */
+/** How an option is shown as a slider (percentages), or null to keep it a field. */
 function sliderOf(option: LimitOption): { min: number; max: number; step: number; unit: string } | null {
   if (option.type === 'int' && (option.unit === 'percent' || option.unit === '%')) {
     return { min: option.min ?? 0, max: option.max ?? 100, step: 1, unit: '%' }
-  }
-  if (option.type === 'float' && RATIOS.has(option.key)) {
-    return { min: option.min ?? 0, max: option.max ?? 1, step: 0.05, unit: '' }
   }
   return null
 }
@@ -63,8 +57,14 @@ function parse(option: LimitOption, draft: Draft): { value: OptionValue } | { er
 }
 
 function hintOf(option: LimitOption): string {
-  if (option.locked_by_env) return `${option.hint} Set by ${option.env ?? 'an environment variable'}; change it there.`
-  return `${option.hint} Default: ${String(toDraft(option.default))}${option.unit && option.type !== 'bool' ? ` ${option.unit}` : ''}.`
+  const logpose = option.logpose ? ` Passed to logpose as ${option.logpose}.` : ''
+  if (option.locked_by_env) {
+    return `${option.hint} Set by ${option.env ?? 'an environment variable'}; change it there.${logpose}`
+  }
+  const unit = option.unit && option.type !== 'bool' ? ` ${option.unit}` : ''
+  // A duration box takes a number with its unit: 30s, 15m, 6h or 2d.
+  const units = option.type === 'duration' ? ' Takes s, m, h or d.' : ''
+  return `${option.hint} Default: ${String(toDraft(option.default))}${unit}.${units}${logpose}`
 }
 
 /** The Limits tab: the numbers in the settings file, saved by the page's Save. */
@@ -77,6 +77,9 @@ export function LimitsSection({ ref, onDirty }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [failure, setFailure] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Sections the administrator opened, or that opened for an edit or an error. Kept across
+  // reloads of the data, so a section stays open after Save.
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
 
   const apply = useCallback((loaded: LimitsState) => {
     setState(loaded)
@@ -99,6 +102,13 @@ export function LimitsSection({ ref, onDirty }: Props) {
   }, [request, attempt, apply])
 
   const options = (state?.groups ?? []).flatMap((g) => g.options)
+  const groupOf = (key: string) => state?.groups.find((g) => g.options.some((o) => o.key === key))?.key
+
+  /** Open the sections that hold these fields, so their errors are seen. */
+  function reveal(keys: string[]) {
+    const groups = keys.map(groupOf).filter((g): g is string => g !== undefined)
+    if (groups.length > 0) setOpen((current) => new Set([...current, ...groups]))
+  }
   const changed = options.filter((o) => !o.locked_by_env && draft[o.key] !== toDraft(o.value))
   const dirty = changed.length > 0
   useEffect(() => onDirty(dirty), [dirty, onDirty])
@@ -114,6 +124,7 @@ export function LimitsSection({ ref, onDirty }: Props) {
       else changes[o.key] = parsed.value
     }
     setErrors(problems)
+    reveal(Object.keys(problems))
     if (Object.keys(problems).length > 0) return false
     try {
       apply(await request<LimitsState>('/options', { method: 'PUT', body: { changes, version: state.version } }))
@@ -123,6 +134,7 @@ export function LimitsSection({ ref, onDirty }: Props) {
         const detail = (error.body as { detail?: unknown } | undefined)?.detail
         if (typeof detail === 'object' && detail !== null) {
           setErrors(detail as Record<string, string>)
+          reveal(Object.keys(detail))
           return false
         }
       }
@@ -209,7 +221,8 @@ export function LimitsSection({ ref, onDirty }: Props) {
       />
     )
     return (
-      <div key={o.key}>
+      <div key={o.key} className="limits-field">
+        {o.logpose && <span className="vp-badge vp-mono limits-tag">logpose</span>}
         {control}
         {errors[o.key] && (o.type === 'bool' || slider) && <div className="vp-hint vp-hint-error">{errors[o.key]}</div>}
         {!o.locked_by_env && !isDefault && (
@@ -261,12 +274,32 @@ export function LimitsSection({ ref, onDirty }: Props) {
           action={<Button onClick={() => setAttempt((n) => n + 1)}>Reload</Button>}
         />
       )}
-      {state.groups.map((g) => (
-        <fieldset key={g.key} className="vp-card profile-form">
-          <legend className="vp-label">{g.title}</legend>
-          {g.options.map(field)}
-        </fieldset>
-      ))}
+      {state.groups.map((g) => {
+        const differ = g.options.filter((o) => toDraft(o.value) !== toDraft(o.default)).length
+        // A save error opens its section (reveal); after that, a click can fold it.
+        const isOpen = open.has(g.key)
+        return (
+          <details key={g.key} className="vp-card limits-section" open={isOpen}>
+            <summary
+              onClick={(e) => {
+                // The page holds the open state, so a reload of the data cannot fold it.
+                e.preventDefault()
+                setOpen((current) => {
+                  const next = new Set(current)
+                  if (isOpen) next.delete(g.key)
+                  else next.add(g.key)
+                  return next
+                })
+              }}
+            >
+              <Icon icon={ChevronRight} size={16} className="limits-section-arrow" />
+              <span className="limits-section-title">{g.title}</span>
+              {differ > 0 && <span className="limits-section-count"> · {differ} changed</span>}
+            </summary>
+            <div className="profile-form limits-section-body">{g.options.map(field)}</div>
+          </details>
+        )
+      })}
     </div>
   )
 }

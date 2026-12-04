@@ -56,6 +56,8 @@ class Option:
     max: Any = None
     unit: str | None = None
     env: str | None = None
+    # The logpose Agent argument this option is passed as, or None (Vegapunk reads it itself).
+    logpose: str | None = None
 
     @property
     def name(self) -> str:
@@ -159,170 +161,153 @@ def _int(group, key, default, lo, hi, unit, hint, **kw) -> Option:
 
 
 def _dur(group, key, default, lo, hi, hint, **kw) -> Option:
-    return Option(key, group, "duration", default, hint, lo, hi, "seconds", **kw)
+    return Option(key, group, "duration", default, hint, lo, hi, None, **kw)
 
 
 TOKENS = 256, 65_536
 
 # fmt: off
 OPTIONS: tuple[Option, ...] = (
-    # Chat: one answer in Agent chat.
-    _int("chat", "max_steps", 8, 1, 50, "steps",
-        "Model turns the agent may take for one chat answer. More lets it dig deeper; each "
-        "turn is a request to the provider."),
-    _int("chat", "max_lookups", 12, 1, 100, "lookups",
-        "Tool calls (container status, logs, metrics, GitHub) the agent may make for one "
-        "chat answer."),
-    _dur("chat", "time_limit", _m(3), _s(10), _h(1),
-        "How long one chat answer may run before it is stopped."),
-    _int("chat", "max_tokens", 4096, *TOKENS, "tokens",
-        "Most tokens the provider may write in one reply in chat."),
-    # Checks: the daily check and each investigation.
-    _int("checks", "max_steps", 10, 1, 50, "steps",
-        "Model turns a check or investigation may take in each of its two phases (looking, "
-        "then answering)."),
-    _int("checks", "max_lookups", 20, 1, 100, "lookups",
-        "Tool calls a check or investigation may make."),
-    _dur("checks", "time_limit", _m(5), _s(10), _h(1),
-        "How long a check or investigation may run, both phases together."),
-    _int("checks", "max_tokens", 4096, *TOKENS, "tokens",
-        "Most tokens the provider may write in one reply in a check or investigation."),
-    _int("checks", "max_findings", 5, 1, 20, "findings",
-        "Most findings one check may raise; the rest are dropped. The Checks prompt asks for "
-        "at most 5; edit it on the Prompts page to match."),
-    _int("checks", "min_evidence_line", 12, 1, 200, "characters",
-        "Shortest log line, after its timestamp, kept as evidence. Shorter lines say too "
-        "little."),
-    # Investigations: checks started by a signal.
-    _dur("investigations", "cooldown", _h(6), _m(1), _d(30),
-        "After an investigation of a container or the host, how long before the same one is"
-        " investigated again."),
-    _dur("investigations", "backoff", _m(30), _m(1), _d(1),
-        "After an investigation fails, how long before it is tried again."),
-    _int("investigations", "daily_cap", 20, 0, 500, "investigations",
-        "Most investigations in any 24 hours, across everything. 0 means none: signals "
-        "still raise findings, but the agent does not look into them."),
-    _dur("investigations", "clear_after", _m(30), _m(1), _d(1),
-        "How long a signal must stay quiet before its open finding is marked resolved."),
-    _dur("investigations", "review_quiet", _d(1), _s(0), _d(30),
-        "After you mark a finding reviewed, how long the same signal stays quiet before it "
-        "raises a new one."),
     # Rules: the cheap checks that decide when to investigate.
-    _int("rules", "restarts", 3, 1, 100, "restarts",
+    _int("rules", "restarts", 2, 1, 100, "restarts",
         "Restarts within the restart window that count as a restart loop."),
-    _dur("rules", "restart_window", _m(15), _m(1), _d(1),
+    _dur("rules", "restart_window", _m(5), _m(1), _d(1),
         "The window in which restarts are counted for a restart loop."),
     _int("rules", "high_percent", 90, 1, 100, "percent",
         "CPU or memory use, in percent, that counts as high when it lasts for the sustain "
         "time."),
     _dur("rules", "sustain", _m(10), _m(1), _d(1),
         "How long CPU or memory must stay high before it raises a finding."),
-    Option("coverage", "rules", "float", 0.8,
-        "Share of the expected samples (0.1 to 1) that must be present before sustained high"
-        " CPU or memory use is trusted.",
-        0.1, 1.0, "share"),
     _int("rules", "disk_high_percent", 90, 1, 100, "percent",
         "Storage used, in percent, that raises a finding."),
-    _dur("rules", "disk_horizon", _d(1), _h(1), _d(30),
-        "Raise a finding if storage is on course to be full within this time."),
-    _dur("rules", "disk_trend_window", _h(6), _m(30), _d(7),
-        "How far back storage use is read to work out its trend."),
-    _dur("rules", "disk_min_history", _h(2), _m(10), _d(7),
-        "Least history needed before a storage trend is trusted."),
-    Option("disk_min_slope", "rules", "float", 0.5,
-        "Slowest growth, in percentage points an hour, that counts as storage filling up.",
-        0.01, 100.0, "points an hour"),
-    Option("disk_min_r2", "rules", "float", 0.8,
-        "How closely (0 to 1, as R²) storage use must follow a straight line before its "
-        "trend is trusted.",
-        0.0, 1.0, "R²"),
-    Option("clean_exit_codes", "rules", "int_list", (0, 130, 137, 143),
-        "Exit codes that count as a clean stop, not a crash: 0 clean, 130 Ctrl-C, 137 "
-        "killed, 143 stopped.",
-        0, 255, "exit codes"),
+    # Investigations: checks started by a signal.
+    _dur("investigations", "cooldown", _h(6), _m(1), _d(30),
+        "After an investigation of a container or the host, how long before the same one is"
+        " investigated again."),
+    _int("investigations", "daily_cap", 100, 0, 500, "investigations",
+        "Most investigations in any 24 hours, across everything. 0 means none: signals "
+        "still raise findings, but the agent does not look into them."),
+    # Chat: one answer in Agent chat.
+    _int("chat", "max_steps", 30, 1, 50, "steps",
+        "Model turns the agent may take for one chat answer. More lets it dig deeper; each "
+        "turn is a request to the provider.", logpose="max_iterations"),
+    _int("chat", "max_lookups", 50, 1, 100, "lookups",
+        "Tool calls (container status, logs, metrics, GitHub) the agent may make for one "
+        "chat answer."),
+    _dur("chat", "time_limit", _m(5), _s(10), _h(1),
+        "How long one chat answer may run before it is stopped.", logpose="run_timeout"),
+    _int("chat", "max_tokens", 16384, *TOKENS, "tokens",
+        "Most tokens the provider may write in one reply in chat.", logpose="max_tokens"),
+    # Checks: the daily check and each investigation.
+    _int("checks", "max_steps", 30, 1, 50, "steps",
+        "Model turns a check or investigation may take in each of its two phases (looking, "
+        "then answering).", logpose="max_iterations"),
+    _int("checks", "max_lookups", 50, 1, 100, "lookups",
+        "Tool calls a check or investigation may make."),
+    _dur("checks", "time_limit", _m(15), _s(10), _h(1),
+        "How long a check or investigation may run, both phases together.",
+        logpose="run_timeout"),
+    _int("checks", "max_tokens", 16384, *TOKENS, "tokens",
+        "Most tokens the provider may write in one reply in a check or investigation.",
+        logpose="max_tokens"),
     # Fixes: the executor of an approved fix.
-    _int("fixes", "max_steps", 30, 1, 100, "steps",
-        "Model turns the agent may take to carry out one approved fix."),
+    _int("fixes", "max_steps", 50, 1, 100, "steps",
+        "Model turns the agent may take to carry out one approved fix.", logpose="max_iterations"),
     _int("fixes", "max_actions", 15, 1, 50, "actions",
         "Most start, stop or restart actions in one fix."),
-    _int("fixes", "max_reads", 20, 1, 100, "lookups",
+    _int("fixes", "max_reads", 50, 1, 100, "lookups",
         "Tool calls that only read (status, logs, metrics) in one fix."),
-    _dur("fixes", "time_limit", _m(10), _s(30), _h(1),
-        "How long one fix may run before it is stopped."),
-    _dur("fixes", "tool_time_limit", _s(80), _s(10), _m(10),
-        "How long one tool call in a fix may take. It must be more than twice the Docker "
-        "stop timeout plus 20 seconds, so a slow stop or restart can finish; a lower value "
-        "is raised to that."),
-    _dur("fixes", "docker_stop_timeout", _s(30), _s(1), _m(5),
-        "How long Docker waits for a container to stop before it kills it, in a stop or "
-        "restart."),
-    _dur("fixes", "host_command_timeout", _s(60), _s(5), _m(10),
-        "How long one shell command of a host fix may run before it is stopped, with "
-        "everything it started. A tool call in a host fix is given this plus 10 seconds."),
-    _int("fixes", "max_tokens", 4096, *TOKENS, "tokens",
-        "Most tokens the provider may write in one reply while carrying out a fix."),
-    _dur("fixes", "verify_window", _m(10), _m(2), _m(60),
-        "How long Vegapunk watches a finding's signal after a fix ends before it calls the "
-        "fix verified. If the signal fires again in that time, the fix is not verified."),
-    _dur("fixes", "rollback_keep", _h(24), _h(1), _d(14),
-        "How long the stopped copy an update keeps for rollback stays after the fix is "
-        "verified. It holds the old image and the container's own files until removed."),
+    _dur("fixes", "time_limit", _m(20), _s(30), _h(1),
+        "How long one fix may run before it is stopped.", logpose="run_timeout"),
+    _dur("fixes", "tool_time_limit", _s(90), _s(10), _m(10),
+        "How long one tool call in a fix may take. At least 80 seconds, so a slow container "
+        "stop or restart can finish; a lower value is raised to that.", logpose="tool_timeout"),
+    _int("fixes", "max_tokens", 16384, *TOKENS, "tokens",
+        "Most tokens the provider may write in one reply while carrying out a fix.",
+        logpose="max_tokens"),
+    # Tools: what one tool call may return to the agent.
+    _int("tools", "max_chars", 16000, 1000, 100_000, "characters",
+        "Most characters one tool call returns to the agent. More shows it more, and costs "
+        "more tokens."),
+    _int("tools", "max_log_lines", 500, 10, 5000, "lines",
+        "Most log lines the agent may read from a container in one call."),
+    _int("tools", "max_log_bytes", 2_000_000, 10_000, 50_000_000, "bytes",
+        "Most bytes of a container's output read from Docker in one log call, before the "
+        "lines are picked."),
+    # Model context: how much input logpose keeps for the model, for chat, checks and fixes.
+    _int("context", "window", 128000, 4096, 2_000_000, "tokens",
+        "The model's whole context window: a request that would not fit beside max_tokens is "
+        "refused before it is sent. Set it to your model's real window.",
+        logpose="context_window"),
+    _int("context", "budget", 64000, 2048, 2_000_000, "tokens",
+        "Most input in one request.", logpose="context_budget"),
+    Option("compact_at", "context", "float", 0.85,
+        "Share of the budget at which older turns are summarized.", 0.1, 1.0,
+        logpose="compaction_threshold"),
+    Option("compact_to", "context", "float", 0.6,
+        "Share of the budget the summary brings it down to.", 0.05, 0.95,
+        logpose="compaction_target"),
+    _int("context", "pointer_min_chars", 1000, 100, 100_000, "characters",
+        "A tool result from an earlier question longer than this is sent as a pointer the "
+        "agent can follow.", logpose="pointer_min_chars"),
     # Titles: naming a new conversation.
     Option("enabled", "titles", "bool", True,
         "Ask the provider for a short title after the first answer of a new conversation. "
         "Off, a conversation keeps its first question as its title."),
-    _int("titles", "max_tokens", 256, 16, 4096, "tokens",
-        "Most tokens the provider may write for a title. A title is a few words; the rest "
-        "is room for a model that thinks first."),
-    _dur("titles", "time_limit", _s(30), _s(5), _m(5),
-        "How long naming a conversation may take before it is given up."),
-    # Tools: what one tool call may return to the agent.
-    _int("tools", "max_chars", 8000, 1000, 100_000, "characters",
-        "Most characters one tool call returns to the agent. More shows it more, and costs "
-        "more tokens."),
-    _int("tools", "max_log_lines", 300, 10, 5000, "lines",
-        "Most log lines the agent may read from a container in one call."),
-    _int("tools", "max_log_bytes", 1_000_000, 10_000, 50_000_000, "bytes",
-        "Most bytes of a container's output read from Docker in one log call, before the "
-        "lines are picked."),
-    _int("tools", "max_containers", 50, 1, 500, "containers",
-        "Most containers listed to the agent in one call."),
     # Capture: how often the host is read, and how long data is kept.
-    _dur("capture", "interval", _s(15), _s(1), _h(1),
+    _dur("capture", "interval", _s(30), _s(1), _h(1),
         "How often the host and its containers are read. Applied at the next capture cycle."
         " VEGAPUNK_CAPTURE_INTERVAL, when set, wins over this.",
         env="VEGAPUNK_CAPTURE_INTERVAL"),
-    _dur("capture", "raw_keep", _d(1), _h(1), _d(7),
-        "How long every sample is kept. After that only 5-minute averages are kept."),
     _dur("capture", "rollup_keep", _d(30), _d(1), _d(365),
         "How long 5-minute averages, and removed containers, are kept."),
-    _dur("capture", "restart_keep", _d(30), _d(1), _d(365),
-        "How long container restarts are kept."),
-    _dur("capture", "investigation_keep", _d(7), _d(1), _d(365),
-        "How long the record of each investigation is kept."),
-    _dur("capture", "finding_keep", _d(90), _d(1), _d(3650),
+    _dur("capture", "finding_keep", _d(30), _d(1), _d(3650),
         "How long a resolved or reviewed finding is kept."),
-    _dur("capture", "fix_keep", _d(90), _d(1), _d(3650),
+    _dur("capture", "fix_keep", _d(30), _d(1), _d(3650),
         "How long a fix is kept after it ends."),
-    _dur("capture", "run_keep", _d(14), _d(1), _d(90),
+    _dur("capture", "run_keep", _d(7), _d(1), _d(90),
         "How long the record of each agent run — its tool calls, notes and token use — "
         "is kept."),
     # GitHub: release checks of linked repositories.
-    _dur("github", "refresh_every", _h(6), _m(10), _d(7),
+    _dur("github", "refresh_every", _h(12), _m(10), _d(7),
         "How often each linked repository's latest release is checked. Each check is one "
         "request to GitHub."),
-    _int("github", "per_tick", 10, 1, 100, "repositories",
-        "Most repositories checked in one pass (every 10 minutes), so a long list never "
-        "bursts at GitHub."),
     # Sign-in.
     _dur("sign_in", "session_lifetime", _d(30), _h(1), _d(365),
         "How long a sign-in lasts before you must sign in again."),
-    _int("sign_in", "max_failures", 5, 1, 100, "attempts",
-        "Wrong passwords in a row before sign-in is locked for the lockout time."),
-    _dur("sign_in", "lockout", _m(15), _m(1), _d(1),
-        "How long sign-in stays locked after too many wrong passwords."),
 )
 # fmt: on
+
+
+# logpose refuses to build an agent when these break, so every run would fail.
+MAX_TOKENS_KEYS = ("chat.max_tokens", "checks.max_tokens", "fixes.max_tokens")
+WINDOW_ROOM = 2048
+
+
+def check_together(values: Mapping[str, Any]) -> dict[str, str]:
+    """Errors by option name for values that are each valid but do not fit together.
+
+    `values` holds every option's value by name; a missing name is not checked.
+    """
+    errors: dict[str, str] = {}
+    at, to = values.get("context.compact_at"), values.get("context.compact_to")
+    if at is not None and to is not None and to >= at:
+        message = "compact_to must be below compact_at."
+        errors["context.compact_at"] = errors["context.compact_to"] = message
+    window = values.get("context.window")
+    largest = max((values[k] for k in MAX_TOKENS_KEYS if k in values), default=None)
+    if window is not None and largest is not None and window < largest + WINDOW_ROOM:
+        errors["context.window"] = (
+            f"Must be at least {WINDOW_ROOM} tokens above the largest max_tokens ({largest})."
+        )
+        # Also on each max_tokens that leaves no room, so the field just changed shows it.
+        for key in MAX_TOKENS_KEYS:
+            if key in values and window < values[key] + WINDOW_ROOM:
+                errors[key] = (
+                    f"Must be at least {WINDOW_ROOM} tokens below the context window ({window})."
+                )
+    return errors
+
 
 GROUPS: tuple[str, ...] = tuple(dict.fromkeys(o.group for o in OPTIONS))
 

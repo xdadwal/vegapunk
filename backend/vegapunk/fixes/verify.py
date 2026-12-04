@@ -3,7 +3,7 @@
 When a fix ends `done`, Vegapunk watches the rule that raised its finding:
 
 - The finding came from a rule (its key is not a daily check's): the fix is `pending`.
-  Once the rule is seen clear, it must stay clear for `fixes.verify_window` (10 minutes by
+  Once the rule is seen clear, it must stay clear for `VERIFY_WINDOW` (5 minutes by
   default) for the fix to be `verified`. If it fires again after it cleared, the fix is
   `not_verified`. A rule that never clears within the window plus the rule's own look-back
   (a restart loop counts restarts over `rules.restart_window`, high CPU or memory over
@@ -23,6 +23,9 @@ from datetime import datetime, timedelta
 from vegapunk.fixes import store
 from vegapunk.options import Options
 from vegapunk.watch.rules import Signal
+
+# How long a fixed problem must stay clear before the fix counts as verified.
+VERIFY_WINDOW = timedelta(minutes=5)
 
 SCHEDULED = "scheduled:"  # a daily check's finding keys start with this (watch/runner.py)
 VERIFY_TOOL = "verify"
@@ -90,7 +93,7 @@ class Verifier:
     ) -> None:
         """Settle what can be settled among the pending fixes."""
         firing = {s.key: s.summary for s in signals}
-        window = opts.fixes.verify_window
+        window = VERIFY_WINDOW
         rows = conn.execute(
             "SELECT fixes.id, fixes.finished_at, findings.key FROM fixes "
             "LEFT JOIN findings ON findings.id = fixes.finding_id "

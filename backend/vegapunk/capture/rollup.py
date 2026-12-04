@@ -1,18 +1,24 @@
 """Short-term detail, long-term history.
 
-Raw samples (res 0) are kept for `capture.raw_keep` (a day by default). Five-minute averages
+Raw samples (res 0) are kept for `RAW_KEEP` (a day). Five-minute averages
 (res 300) are kept for `capture.rollup_keep` (thirty days). Every retention is read from the
 settings file at each prune. Roll-ups are rewritten each cycle for the last few buckets, so
 repeating them is harmless and the current, partial bucket stays up to date.
 """
 
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from vegapunk.db import transaction
 from vegapunk.options import Options
 from vegapunk.runs import store as runs
 from vegapunk.timefmt import z
+
+# Raw samples, restart records (only the restart-loop rule reads them, no further back than
+# `rules.restart_window`, at most a day) and investigation bookkeeping are kept this long.
+RAW_KEEP = timedelta(days=1)
+RESTART_KEEP = timedelta(days=1)
+INVESTIGATION_KEEP = timedelta(days=7)
 
 BUCKET = 300
 RECENT = 600  # roll up the buckets touching the last ten minutes
@@ -53,7 +59,7 @@ def prune(conn: sqlite3.Connection, now: datetime, options: Options | None = Non
     None), measured from now. Newer rows are never touched, however long the gap since the
     previous sample."""
     keep = (options or Options.defaults()).capture
-    raw_cutoff = int((now - keep.raw_keep).timestamp())
+    raw_cutoff = int((now - RAW_KEEP).timestamp())
     rollup_cutoff = int((now - keep.rollup_keep).timestamp())
     removed_cutoff = (now - keep.rollup_keep).isoformat()
     with transaction(conn):
@@ -62,7 +68,7 @@ def prune(conn: sqlite3.Connection, now: datetime, options: Options | None = Non
             conn.execute(f"DELETE FROM {table} WHERE res = ? AND ts < ?", (BUCKET, rollup_cutoff))
         conn.execute(
             "DELETE FROM container_restarts WHERE ts < ?",
-            (int((now - keep.restart_keep).timestamp()),),
+            (int((now - RESTART_KEEP).timestamp()),),
         )
         for table in ("container_metrics", "container_restarts"):
             conn.execute(
@@ -75,7 +81,7 @@ def prune(conn: sqlite3.Connection, now: datetime, options: Options | None = Non
         conn.execute(
             "DELETE FROM investigations WHERE started_at < ? AND (marker IS NULL OR NOT EXISTS "
             "(SELECT 1 FROM containers WHERE containers.exit_marker = investigations.marker))",
-            (z(now - keep.investigation_keep),),
+            (z(now - INVESTIGATION_KEEP),),
         )
         # Open findings are kept at any age; evidence goes by ON DELETE CASCADE.
         conn.execute(

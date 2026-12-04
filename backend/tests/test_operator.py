@@ -257,7 +257,7 @@ def test_an_empty_answer_is_reported(ready):
 
 def test_the_tool_call_limit_is_enforced_by_the_gate(ready):
     turns = [Turn.tool("host_overview", id=f"t{i}") for i in range(14)] + [Turn.text("Enough.")]
-    options = FixedOptions({"chat.max_steps": 30})
+    options = FixedOptions({"chat.max_steps": 30, "chat.max_lookups": 12})
     events = run(collect(make_operator(ready, FakeProvider(turns), options=options), "hi"))
     results = [e["status"] for e in events if e["type"] == "step" and e["status"] != "running"]
     assert results.count("done") == 12 and results.count("failed") == 2
@@ -307,7 +307,7 @@ def test_the_saved_key_and_settings_are_what_the_agent_is_built_with(ready):
     )
     assert "The media stack lives on tank." in kw["system"] and "web" not in kw["system"]
     assert "Old column" not in kw["system"]
-    assert (kw["max_iterations"], kw["max_tokens"], kw["run_timeout"]) == (8, 4096, 180)
+    assert (kw["max_iterations"], kw["max_tokens"], kw["run_timeout"]) == (30, 16384, 300)
     assert kw["tracing"] is None and kw["db_path"] == str(ready.conversations_path)
     assert "tool_timeout" not in kw
 
@@ -379,7 +379,7 @@ def test_a_follow_up_can_recall_an_earlier_long_tool_output(ready):
         ("container_metrics", {"name": "web"}, "Read the last hour of CPU and memory for `web`"),
         ("host_metrics", {"range": "30d"}, "Read the host's CPU, memory and storage history"),
         ("container_logs", {"name": "web", "lines": 50}, "Read the last 50 log lines of `web`"),
-        ("container_logs", {"name": "web", "lines": 9999}, "Read the last 300 log lines of `web`"),
+        ("container_logs", {"name": "web", "lines": 9999}, "Read the last 500 log lines of `web`"),
         ("container_logs", {"name": "web"}, "Read the last 100 log lines of `web`"),
         (
             "host_details",

@@ -50,9 +50,9 @@ Covered by unit tests. A live run did not wait long enough to see a stale contai
 
 Milestone 3 was verified against a scripted fake OpenAI-compatible server over real HTTP, which exercises logpose's real code path. Since then it has been run with one local model, Gemma through Docker Model Runner. No hosted provider has been tried: how well other models use the tools, how long answers take, and how a given provider words its errors are unchecked.
 
-### 7. Thresholds are not tunable
+### 7. Thresholds are not tunable (resolved)
 
-The watch rules' thresholds are constants in `backend/vegapunk/watch/rules.py`. There is no setting for them yet.
+Resolved: the watch rules' thresholds (restarts and their window, high CPU and memory and how long it lasts, storage used) are settings in `[rules]`, under "Problems" in Settings > Limits. Storage warns only at its threshold; the disk trend rule was removed on 2026-12-03.
 
 ### 8. Findings have been tried with one local model only
 
@@ -87,7 +87,7 @@ Host fixes (2026-12-03) are tested with a fake shell and, for the shell itself, 
 - **No per-message times in the chat.** logpose messages carry no timestamps; History shows when each conversation last changed.
 - **Redaction of secrets is best effort.** It catches common shapes of secret, not every possible one.
 - **The API key's encryption key sits beside the database.** It protects a copied database, not someone who can read the whole data folder.
-- **One answer at a time**, server-wide, with at most 8 model turns and 12 lookups each.
+- **One answer at a time**, server-wide, with at most 30 model turns and 50 lookups each by default (Settings > Limits, Chat).
 - **An answer keeps running after the browser leaves**, until it ends, hits its limits by default; see Settings > Limits or someone presses Stop, so a model you are billed for keeps working meanwhile. A sync log read already under way when Stop is pressed finishes in the background.
 - **A reattached answer replays merged text.** A reader who joins late gets the text so far as one event; past 5,000 events, step events are no longer kept for late readers (live readers still get them).
 - **Chat conversations keep the log lines the agent read** (redacted) in `conversations.db` until the conversation is deleted. After a year with no new message its messages are hidden (the conversation stays listed in History), not erased.

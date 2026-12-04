@@ -430,7 +430,7 @@ def test_only_repos_not_checked_lately_are_checked_again(settings, conn, hub):
 
     key = Fernet.generate_key()
     add(conn, hub)
-    add(conn, hub, name="api", at=T - timedelta(hours=6, minutes=1))
+    add(conn, hub, name="api", at=T - timedelta(hours=12, minutes=1))
     hub.requests.clear()
     assert check_due(settings.db_path, key, hub.make, T) == 1
     assert {r.url.path for r in hub.requests} == {

@@ -12,7 +12,7 @@ from tests.conftest import CREDENTIALS
 from tests.helpers import listing, obs, set_status
 from tests.helpers import now as utc_now
 from tests.test_github import FakeHub, add
-from tests.test_watch_rules import NOW, container, see
+from tests.test_watch_rules import NOW, see
 from tests.test_watch_runner import (
     RESTART,
     T0,
@@ -25,12 +25,12 @@ from tests.test_watch_runner import (
     set_check,
 )
 from vegapunk.capture.ingest import ingest
-from vegapunk.capture.records import ContainerList, ContainerObservation, HostSample
+from vegapunk.capture.records import ContainerList, ContainerObservation
 from vegapunk.capture.rollup import prune
 from vegapunk.capture.scheduler import Scheduler
 from vegapunk.github.refresh import check_due
 from vegapunk.options import Options, capture_interval
-from vegapunk.watch.findings import record_investigation, review
+from vegapunk.watch.findings import record_investigation
 from vegapunk.watch.rules import evaluate
 from vegapunk.watch.runner import capped
 
@@ -105,77 +105,6 @@ def test_the_cooldown_comes_from_the_options(world, signals):
     assert len(inv.calls) == 2
 
 
-def test_the_back_off_comes_from_the_options(world, signals):
-    from vegapunk.watch.investigate import InvestigationError
-
-    clock = Clock()
-    inv = Investigator(InvestigationError("error", "down"), [])
-    signals.now = [RESTART]
-    store = FixedOptions({"investigations.backoff": timedelta(minutes=2)})
-
-    async def go():
-        r = runner(world, inv, clock, options=store)
-        await r.tick()
-        db(world, lambda c: c.execute("UPDATE findings SET agent_state = 'waiting'"))
-        clock.advance(minutes=1)
-        await r.tick()
-        assert len(inv.calls) == 1
-        clock.advance(minutes=2)
-        await r.tick()
-
-    asyncio.run(go())
-    assert len(inv.calls) == 2
-
-
-def test_clear_after_comes_from_the_options(world, signals):
-    clock, inv = Clock(), Investigator([])
-    store = FixedOptions({"investigations.clear_after": timedelta(minutes=2)})
-    signals.now = [RESTART]
-
-    async def go():
-        r = runner(world, inv, clock, options=store)
-        await r.tick()
-        signals.now = []
-        clock.advance(seconds=15)
-        await r.tick()  # first seen gone
-        clock.advance(minutes=1)
-        await r.tick()
-        assert len(open_findings(world)) == 1
-        clock.advance(minutes=1)
-        await r.tick()
-
-    asyncio.run(go())
-    assert open_findings(world) == []
-
-
-def test_review_quiet_comes_from_the_options(world, signals):
-    clock, inv = Clock(), Investigator([])
-    store = FixedOptions(
-        {
-            "investigations.review_quiet": timedelta(hours=1),
-            "investigations.clear_after": timedelta(minutes=1),
-        }
-    )
-    signals.now = [RESTART]
-
-    async def go():
-        r = runner(world, inv, clock, options=store)
-        await r.tick()
-        (finding,) = open_findings(world)
-        db(world, lambda c: review(c, finding["id"], clock()))
-        # It clears, then comes back after the quiet hour: a new finding.
-        signals.now = []
-        for _ in range(3):
-            clock.advance(minutes=1)
-            await r.tick()
-        clock.advance(hours=1)
-        signals.now = [RESTART]
-        await r.tick()
-
-    asyncio.run(go())
-    assert len(open_findings(world)) == 1
-
-
 def test_the_runner_passes_its_options_and_interval_to_the_rules(world, monkeypatch):
     from vegapunk.watch import rules
 
@@ -213,11 +142,16 @@ def test_the_runner_waits_one_capture_interval_between_ticks(world, signals, mon
 def test_the_restart_count_comes_from_the_options(conn):
     for ago, count in [(14, 0), (8, 1), (3, 2)]:
         see(conn, ago, count)
-    assert evaluate(conn, NOW) == []
-    (s,) = evaluate(conn, NOW, options=opts(rules__restarts=2))
+    assert evaluate(conn, NOW) == []  # 2 restarts, but only one in the last 5 minutes
+    wide = opts(rules__restart_window=timedelta(minutes=15))
+    (s,) = evaluate(conn, NOW, options=wide)
     assert s.key == "restart_loop:web"
-    short = opts(rules__restarts=2, rules__restart_window=timedelta(minutes=5))
-    assert evaluate(conn, NOW, options=short) == []
+    assert (
+        evaluate(
+            conn, NOW, options=opts(rules__restarts=3, rules__restart_window=timedelta(minutes=15))
+        )
+        == []
+    )
 
 
 def test_high_use_limits_come_from_the_options(conn):
@@ -236,18 +170,6 @@ def test_high_use_limits_come_from_the_options(conn):
     assert evaluate(conn, NOW, options=ten) == []
 
 
-def test_coverage_comes_from_the_options(conn):
-    t = int(NOW.timestamp())
-    # 32 samples 19 s apart: 80% of the 40 a 10-minute window expects at 15 s.
-    for i in range(32):
-        conn.execute(
-            "INSERT INTO host_metrics (res, ts, cpu_pct) VALUES (0, ?, 95)", (t - 19 * 31 + 19 * i,)
-        )
-    conn.commit()
-    assert [s.key for s in evaluate(conn, NOW, 15)] == ["high_cpu:host"]
-    assert evaluate(conn, NOW, 15, options=opts(rules__coverage=0.9)) == []
-
-
 def test_disk_high_percent_comes_from_the_options(conn):
     conn.execute(
         "INSERT INTO host_metrics (res, ts, disk_used, disk_total) VALUES (0, ?, 85, 100)",
@@ -257,40 +179,6 @@ def test_disk_high_percent_comes_from_the_options(conn):
     assert evaluate(conn, NOW) == []
     (s,) = evaluate(conn, NOW, options=opts(rules__disk_high_percent=80))
     assert s.summary == "Storage at 85% used."
-
-
-def test_the_disk_trend_limits_come_from_the_options(conn):
-    t = int(NOW.timestamp())
-    # 50% to 60% over three hours: 3.3 points an hour, full in about 12 h.
-    for i in range(7):
-        conn.execute(
-            "INSERT INTO host_metrics (res, ts, disk_used, disk_total) VALUES (300, ?, ?, 600)",
-            (t - 3 * 3600 + 1800 * i, 300 + 10 * i),
-        )
-    conn.commit()
-    assert [s.key for s in evaluate(conn, NOW)] == ["disk_filling:host"]
-    assert evaluate(conn, NOW, options=opts(rules__disk_horizon=timedelta(hours=6))) == []
-    assert evaluate(conn, NOW, options=opts(rules__disk_min_slope=5.0)) == []
-    assert evaluate(conn, NOW, options=opts(rules__disk_min_history=timedelta(hours=4))) == []
-    assert evaluate(conn, NOW, options=opts(rules__disk_trend_window=timedelta(hours=1))) == []
-
-
-def test_clean_exit_codes_come_from_the_options(conn):
-    container(conn, state="exited", code=1, marker="2026-01-01T11:50:00Z")
-    assert [s.key for s in evaluate(conn, NOW)] == ["container_down:web"]
-    assert evaluate(conn, NOW, options=opts(rules__clean_exit_codes=(0, 1))) == []
-
-
-# ---- retention
-def test_raw_keep_comes_from_the_options(conn):
-    t = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    for hours in (2, 0.5):
-        at = t - timedelta(hours=hours)
-        ingest(conn, at, [HostSample(1.0, 1, 2, 3, 4, at)])
-    prune(conn, t)
-    assert conn.execute("SELECT count(*) FROM host_metrics WHERE res = 0").fetchone()[0] == 2
-    prune(conn, t, opts(capture__raw_keep=timedelta(hours=1)))
-    assert conn.execute("SELECT count(*) FROM host_metrics WHERE res = 0").fetchone()[0] == 1
 
 
 def test_the_other_retention_limits_come_from_the_options(conn):
@@ -326,13 +214,14 @@ def test_the_other_retention_limits_come_from_the_options(conn):
             )
         ]
 
+    # Restart records go after a day whatever the options; investigations after 7 days.
     prune(conn, t)
-    assert counts() == [1, 1, 1, 1]
+    assert counts() == [1, 0, 1, 1]
     two = timedelta(days=2)
-    prune(conn, t, opts(capture__rollup_keep=two, capture__restart_keep=two))
+    prune(conn, t, opts(capture__rollup_keep=two))
     assert counts() == [0, 0, 1, 1]
-    prune(conn, t, opts(capture__investigation_keep=two, capture__finding_keep=two))
-    assert counts() == [0, 0, 0, 0]
+    prune(conn, t, opts(capture__finding_keep=two))
+    assert counts() == [0, 0, 1, 0]
 
 
 def test_fix_keep_comes_from_the_options(conn):
@@ -356,22 +245,23 @@ def test_the_scheduler_prunes_with_the_current_options(db_path):
 
     t = datetime(2026, 1, 1, 12, tzinfo=UTC)
     c = connect(db_path)
-    at = t - timedelta(hours=2)
-    ingest(c, at, [HostSample(1.0, 1, 2, 3, 4, at)])
+    old = int((t - timedelta(days=3)).timestamp())
+    c.execute("INSERT INTO host_metrics (res, ts, cpu_pct) VALUES (300, ?, 1)", (old,))
+    c.commit()
     c.close()
-    store = FixedOptions({"capture.raw_keep": timedelta(hours=1)})
+    store = FixedOptions({"capture.rollup_keep": timedelta(days=2)})
     Scheduler(db_path, [], clock=lambda: t, options=store).run_once()
     c = connect(db_path)
     try:
-        assert c.execute("SELECT count(*) FROM host_metrics WHERE res = 0").fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM host_metrics WHERE res = 300").fetchone()[0] == 0
     finally:
         c.close()
 
 
 # ---- the capture interval
 def test_capture_interval_is_whole_seconds():
-    assert capture_interval(Options.defaults()) == 15
-    assert capture_interval(opts(capture__interval=timedelta(seconds=30))) == 30
+    assert capture_interval(Options.defaults()) == 30
+    assert capture_interval(opts(capture__interval=timedelta(seconds=15))) == 15
 
 
 def test_the_scheduler_waits_the_interval_read_at_each_cycle(db_path):
@@ -395,6 +285,7 @@ def test_the_scheduler_waits_the_interval_read_at_each_cycle(db_path):
 
 def test_the_api_uses_the_current_capture_interval(signed_in, conn):
     set_status(conn, "host", utc_now() - timedelta(seconds=60))
+    signed_in.app.state.options = FixedOptions({"capture.interval": timedelta(seconds=15)})
     body = signed_in.get("/api/host").json()["capture"]
     assert body["interval_seconds"] == 15 and body["sources"]["host"]["stale"] is True
     signed_in.app.state.options = FixedOptions({"capture.interval": timedelta(seconds=30)})
@@ -405,7 +296,7 @@ def test_the_api_uses_the_current_capture_interval(signed_in, conn):
 
 
 # ---- GitHub refresh
-def test_refresh_every_and_per_tick_come_from_the_options(settings, conn):
+def test_refresh_every_comes_from_the_options(settings, conn):
     from cryptography.fernet import Fernet
 
     hub = FakeHub({f"acme/{n}": {"release": "v1.0.0"} for n in "abc"})
@@ -414,28 +305,13 @@ def test_refresh_every_and_per_tick_come_from_the_options(settings, conn):
     for name in ("a", "b", "c"):
         add(conn, hub, name=name, at=t - timedelta(hours=2))
     assert check_due(settings.db_path, key, hub.make, t) == 0  # 6 h by default
-    hourly = opts(github__refresh_every=timedelta(hours=1), github__per_tick=2)
-    assert check_due(settings.db_path, key, hub.make, t, hourly) == 2
-    assert check_due(settings.db_path, key, hub.make, t, hourly) == 1
+    hourly = opts(github__refresh_every=timedelta(hours=1))
+    assert check_due(settings.db_path, key, hub.make, t, hourly) == 3
+    assert check_due(settings.db_path, key, hub.make, t, hourly) == 0
 
 
 # ---- sign-in
 BAD = {"username": "admin", "password": "wrong"}
-
-
-def test_max_failures_and_lockout_come_from_the_options(admin_client):
-    admin_client.app.state.options = FixedOptions({"sign_in.max_failures": 2})
-    for _ in range(2):
-        assert admin_client.post("/api/auth/sign-in", json=BAD).status_code == 401
-    r = admin_client.post("/api/auth/sign-in", json=CREDENTIALS)
-    assert r.status_code == 429
-    assert r.json()["detail"] == "Sign-in is paused after 2 failed tries."
-    assert 0 < int(r.headers["retry-after"]) <= 15 * 60
-    admin_client.app.state.options = FixedOptions(
-        {"sign_in.max_failures": 2, "sign_in.lockout": timedelta(hours=1)}
-    )
-    r = admin_client.post("/api/auth/sign-in", json=CREDENTIALS)
-    assert 15 * 60 < int(r.headers["retry-after"]) <= 3600
 
 
 def test_the_session_lifetime_sets_the_cookie_and_the_expiry(admin_client, conn):

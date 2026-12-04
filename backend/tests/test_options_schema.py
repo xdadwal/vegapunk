@@ -3,73 +3,115 @@ from datetime import timedelta
 import pytest
 
 from vegapunk.options import OPTIONS, Options
-from vegapunk.options.schema import Option, format_duration, parse_duration
+from vegapunk.options.schema import GROUPS, Option, format_duration, parse_duration
 
-# Today's constants in the code. Tasks 2 and 3 make the code read the options; until then
-# these must match what the modules hold.
+# Every option and its default (docs/plans/2026-12-03-limits-redesign.md, "Final list").
 EXPECTED = {
-    "chat.max_steps": 8,
-    "chat.max_lookups": 12,
-    "chat.time_limit": timedelta(seconds=180),
-    "chat.max_tokens": 4096,
-    "checks.max_steps": 10,
-    "checks.max_lookups": 20,
-    "checks.time_limit": timedelta(seconds=300),
-    "checks.max_tokens": 4096,
-    "checks.max_findings": 5,
-    "checks.min_evidence_line": 12,
-    "investigations.cooldown": timedelta(hours=6),
-    "investigations.backoff": timedelta(minutes=30),
-    "investigations.daily_cap": 20,
-    "investigations.clear_after": timedelta(minutes=30),
-    "investigations.review_quiet": timedelta(hours=24),
-    "rules.restarts": 3,
-    "rules.restart_window": timedelta(minutes=15),
+    "rules.restarts": 2,
+    "rules.restart_window": timedelta(minutes=5),
     "rules.high_percent": 90,
     "rules.sustain": timedelta(minutes=10),
-    "rules.coverage": 0.8,
     "rules.disk_high_percent": 90,
-    "rules.disk_horizon": timedelta(hours=24),
-    "rules.disk_trend_window": timedelta(hours=6),
-    "rules.disk_min_history": timedelta(hours=2),
-    "rules.disk_min_slope": 0.5,
-    "rules.disk_min_r2": 0.8,
-    "rules.clean_exit_codes": (0, 130, 137, 143),
-    "fixes.max_steps": 30,
+    "investigations.cooldown": timedelta(hours=6),
+    "investigations.daily_cap": 100,
+    "chat.max_steps": 30,
+    "chat.max_lookups": 50,
+    "chat.time_limit": timedelta(minutes=5),
+    "chat.max_tokens": 16384,
+    "checks.max_steps": 30,
+    "checks.max_lookups": 50,
+    "checks.time_limit": timedelta(minutes=15),
+    "checks.max_tokens": 16384,
+    "fixes.max_steps": 50,
+    "fixes.max_reads": 50,
     "fixes.max_actions": 15,
-    "fixes.max_reads": 20,
-    "fixes.time_limit": timedelta(seconds=600),
-    "fixes.tool_time_limit": timedelta(seconds=80),
-    "fixes.docker_stop_timeout": timedelta(seconds=30),
-    "fixes.host_command_timeout": timedelta(seconds=60),
-    "fixes.max_tokens": 4096,
-    "fixes.verify_window": timedelta(minutes=10),
-    "fixes.rollback_keep": timedelta(hours=24),
+    "fixes.time_limit": timedelta(minutes=20),
+    "fixes.tool_time_limit": timedelta(seconds=90),
+    "fixes.max_tokens": 16384,
+    "tools.max_chars": 16000,
+    "tools.max_log_lines": 500,
+    "tools.max_log_bytes": 2_000_000,
     "titles.enabled": True,
-    "titles.max_tokens": 256,
-    "titles.time_limit": timedelta(seconds=30),
-    "tools.max_chars": 8000,
-    "tools.max_log_lines": 300,
-    "tools.max_log_bytes": 1_000_000,
-    "tools.max_containers": 50,
-    "capture.interval": timedelta(seconds=15),
-    "capture.raw_keep": timedelta(hours=24),
+    "capture.interval": timedelta(seconds=30),
     "capture.rollup_keep": timedelta(days=30),
-    "capture.restart_keep": timedelta(days=30),
-    "capture.investigation_keep": timedelta(days=7),
-    "capture.finding_keep": timedelta(days=90),
-    "capture.fix_keep": timedelta(days=90),
-    "capture.run_keep": timedelta(days=14),
-    "github.refresh_every": timedelta(hours=6),
-    "github.per_tick": 10,
+    "capture.finding_keep": timedelta(days=30),
+    "capture.fix_keep": timedelta(days=30),
+    "capture.run_keep": timedelta(days=7),
+    "github.refresh_every": timedelta(hours=12),
     "sign_in.session_lifetime": timedelta(days=30),
-    "sign_in.max_failures": 5,
-    "sign_in.lockout": timedelta(minutes=15),
 }
 
 
 def test_every_option_has_the_expected_default():
-    assert {o.name: o.default for o in OPTIONS} == EXPECTED
+    assert {o.name: o.default for o in OPTIONS if o.group != "context"} == EXPECTED
+
+
+def test_the_groups_are_in_the_page_order():
+    assert GROUPS[:6] == ("rules", "investigations", "chat", "checks", "fixes", "tools")
+    assert GROUPS[-4:] == ("titles", "capture", "github", "sign_in")
+
+
+def test_durations_have_no_unit():
+    # The box takes 30s, 15m, 6h or 2d: no field says "seconds".
+    assert [o.name for o in OPTIONS if o.type == "duration" and o.unit is not None] == []
+
+
+CONTEXT = {
+    "context.window": 128000,
+    "context.budget": 64000,
+    "context.compact_at": 0.85,
+    "context.compact_to": 0.6,
+    "context.pointer_min_chars": 1000,
+}
+
+
+def test_the_context_options_have_their_defaults():
+    assert {o.name: o.default for o in OPTIONS if o.group == "context"} == CONTEXT
+    assert GROUPS.index("context") == GROUPS.index("tools") + 1
+    assert len(OPTIONS) == 37
+
+
+def test_logpose_options_are_marked():
+    marked = {}
+    for g in ("chat", "checks", "fixes"):
+        marked |= {
+            f"{g}.max_steps": "max_iterations",
+            f"{g}.max_tokens": "max_tokens",
+            f"{g}.time_limit": "run_timeout",
+        }
+    marked |= {
+        "fixes.tool_time_limit": "tool_timeout",
+        "context.window": "context_window",
+        "context.budget": "context_budget",
+        "context.compact_at": "compaction_threshold",
+        "context.compact_to": "compaction_target",
+        "context.pointer_min_chars": "pointer_min_chars",
+    }
+    assert {o.name: o.logpose for o in OPTIONS if o.logpose} == marked
+
+
+def test_check_together():
+    from vegapunk.options.schema import check_together
+
+    ok = Options.defaults().as_dict()
+    assert check_together(ok) == {}
+    bad = ok | {"context.compact_to": 0.85}
+    message = "compact_to must be below compact_at."
+    assert check_together(bad) == {"context.compact_at": message, "context.compact_to": message}
+    tight = ok | {"context.window": 16384 + 2047}
+    below = "Must be at least 2048 tokens below the context window (18431)."
+    assert check_together(tight) == {
+        "context.window": "Must be at least 2048 tokens above the largest max_tokens (16384).",
+        "chat.max_tokens": below,
+        "checks.max_tokens": below,
+        "fixes.max_tokens": below,
+    }
+    assert (
+        check_together(
+            tight | {"chat.max_tokens": 4096, "checks.max_tokens": 4096, "fixes.max_tokens": 4096}
+        )
+        == {}
+    )
 
 
 def test_the_capture_interval_default_matches_the_environment_default():
@@ -106,9 +148,8 @@ def test_no_option_holds_a_prompt_or_a_secret():
 
 def test_options_are_immutable_and_read_by_group():
     o = Options.defaults()
-    assert o.investigations.daily_cap == 20
-    assert o["investigations.daily_cap"] == 20
-    assert o.rules.clean_exit_codes == (0, 130, 137, 143)
+    assert o.investigations.daily_cap == 100
+    assert o["investigations.daily_cap"] == 100
     with pytest.raises(AttributeError):
         o.chat = None
     with pytest.raises(AttributeError):
@@ -123,7 +164,7 @@ def test_options_are_immutable_and_read_by_group():
         o._values["chat.max_steps"] = 1
     assert o == Options.defaults()
     assert o.replace({"chat.max_steps": 9}).chat.max_steps == 9
-    assert o.chat.max_steps == 8
+    assert o.chat.max_steps == 30
     assert "Options" in repr(o) and "chat" in repr(o.chat)
 
 
@@ -233,5 +274,11 @@ def test_coerce_int_list():
 def test_json_value():
     o = {x.name: x for x in OPTIONS}
     assert o["investigations.cooldown"].json_value(timedelta(hours=6)) == 21600
-    assert o["rules.clean_exit_codes"].json_value((0, 1)) == [0, 1]
+    codes = Option("codes", "rules", "int_list", (), "Exit codes.", 0, 255)
+    assert codes.json_value((0, 1)) == [0, 1]
     assert o["chat.max_steps"].json_value(8) == 8
+
+
+def test_the_tool_time_limit_hint_names_its_floor_not_a_removed_setting():
+    hint = {o.name: o for o in OPTIONS}["fixes.tool_time_limit"].hint
+    assert "Docker stop timeout" not in hint and "80 seconds" in hint

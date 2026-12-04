@@ -510,7 +510,7 @@ describe('Settings checks', () => {
       'Once a day the agent reviews every container and the host, and reports what it finds. One request to your AI provider a day.',
     )
     expect(within(box).getByRole('switch', { name: 'Investigation' })).toHaveAccessibleDescription(
-      /^When a container crashes, .* by default at most 20 investigations a day, .*\(Limits tab\)\. Off, findings are still raised, without a diagnosis\.$/i,
+      /^When a container crashes, .* by default at most 100 investigations a day, .*\(Limits tab\)\. Off, findings are still raised, without a diagnosis\.$/i,
     )
     expect(within(box).queryByText(/background watch/i)).not.toBeInTheDocument()
   })

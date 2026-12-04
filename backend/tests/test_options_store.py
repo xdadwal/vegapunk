@@ -42,7 +42,7 @@ def test_creates_the_file_with_every_default_commented(path, clock):
     store = make(path, clock)
     assert path.exists()
     assert store.current() == Options.defaults()
-    assert "\n# daily_cap = 20\n" in path.read_text()
+    assert "\n# daily_cap = 100\n" in path.read_text()
     assert stat.S_IMODE(path.stat().st_mode) == 0o644
     s = store.status()
     assert s["path"] == str(path)
@@ -51,10 +51,10 @@ def test_creates_the_file_with_every_default_commented(path, clock):
     assert s["version"] == f"{st.st_mtime_ns}-{st.st_size}-{st.st_ino}"
     assert (s["error"], s["warnings"], s["locked"]) == (None, [], [])
     daily = next(o for o in s["options"] if o["key"] == "investigations.daily_cap")
-    assert daily["value"] == 20 and daily["default"] == 20 and daily["locked"] is False
+    assert daily["value"] == 100 and daily["default"] == 100 and daily["locked"] is False
     assert daily["min"] == 0 and daily["max"] == 500 and daily["hint"]
     cooldown = next(o for o in s["options"] if o["key"] == "investigations.cooldown")
-    assert (cooldown["value"], cooldown["type"], cooldown["unit"]) == (21600, "duration", "seconds")
+    assert (cooldown["value"], cooldown["type"], cooldown["unit"]) == (21600, "duration", None)
 
 
 def test_a_missing_file_is_rewritten_and_logged_once(path, clock, caplog):
@@ -75,14 +75,14 @@ def test_reads_an_existing_file(path, clock):
     o = make(path, clock).current()
     assert o.investigations.daily_cap == 0
     assert o.investigations.cooldown == timedelta(hours=1)
-    assert o.chat.max_steps == 8
+    assert o.chat.max_steps == 30
 
 
 def test_reloads_after_the_file_changes_but_checks_at_most_every_two_seconds(path, clock):
     store = make(path, clock)
     hand_edit(path, "[chat]\nmax_steps = 3\n")
     clock.now += 1.9
-    assert store.current().chat.max_steps == 8
+    assert store.current().chat.max_steps == 30
     clock.now += 0.2
     assert store.current().chat.max_steps == 3
 
@@ -119,9 +119,8 @@ def test_bad_toml_keeps_the_last_good_values_and_names_the_line(path, clock):
     [
         '[investigations]\ndaily_cap = "lots"\n',
         "[investigations]\ndaily_cap = 501\n",
-        "[rules]\ncoverage = 0.0\n",
+        "[rules]\nhigh_percent = 0\n",
         '[chat]\ntime_limit = "1s"\n',
-        "[rules]\nclean_exit_codes = [0, 999]\n",
         "[titles]\nenabled = 1\n",
     ],
 )
@@ -134,10 +133,10 @@ def test_a_wrong_value_in_the_file_keeps_the_defaults(path, clock, text):
 
 def test_bounds_themselves_are_accepted(path, clock):
     path.write_text(
-        '[investigations]\ndaily_cap = 0\n[rules]\ncoverage = 1.0\n[chat]\ntime_limit = "10s"\n'
+        '[investigations]\ndaily_cap = 0\n[rules]\nhigh_percent = 100\n[chat]\ntime_limit = "10s"\n'
     )
     o = make(path, clock).current()
-    assert (o.investigations.daily_cap, o.rules.coverage) == (0, 1.0)
+    assert (o.investigations.daily_cap, o.rules.high_percent) == (0, 100)
     assert o.chat.time_limit == timedelta(seconds=10)
 
 
@@ -156,23 +155,43 @@ def test_unknown_keys_are_warned_and_kept_on_save(path, clock):
     assert len(store.status()["warnings"]) == 2
 
 
+def test_a_removed_option_in_the_file_is_kept_and_reported(path, clock):
+    """Options that became fixed values in the code still load from an old file: each is a
+    warning, kept on save, and its value is not used."""
+    path.write_text(
+        '[fixes]\nverify_window = "5m"\n\n[rules]\ndisk_horizon = "2d"\n\n[chat]\nmax_steps = 9\n'
+    )
+    store = make(path, clock)
+    status = store.status()
+    assert status["error"] is None
+    assert store.current().chat.max_steps == 9
+    assert status["warnings"] == [
+        "Line 2: fixes.verify_window isn't a Vegapunk setting. It is kept but not used.",
+        "Line 5: rules.disk_horizon isn't a Vegapunk setting. It is kept but not used.",
+    ]
+    store.save({"chat.max_steps": 10}, status["version"])
+    text = path.read_text()
+    assert 'verify_window = "5m"' in text and 'disk_horizon = "2d"' in text
+    assert store.current().chat.max_steps == 10
+
+
 def test_save_writes_only_the_values_that_differ(path, clock):
     store = make(path, clock)
     new = store.save(
-        {"investigations.daily_cap": 5, "investigations.cooldown": "2h", "rules.coverage": 1},
+        {"investigations.daily_cap": 5, "investigations.cooldown": "2h", "rules.high_percent": 100},
         store.status()["version"],
     )
     assert new.investigations.daily_cap == 5
     assert new.investigations.cooldown == timedelta(hours=2)
-    assert new.rules.coverage == 1.0
+    assert new.rules.high_percent == 100
     assert store.current() == new
     text = path.read_text()
     assert "\ndaily_cap = 5\n" in text and '\ncooldown = "2h"\n' in text
-    assert "\ncoverage = 1.0\n" in text
+    assert "\nhigh_percent = 100\n" in text
     # back to the default: commented out again
-    store.save({"investigations.daily_cap": 20}, store.status()["version"])
+    store.save({"investigations.daily_cap": 100}, store.status()["version"])
     text = path.read_text()
-    assert "\n# daily_cap = 20\n" in text and "\ndaily_cap" not in text
+    assert "\n# daily_cap = 100\n" in text and "\ndaily_cap" not in text
     assert '\ncooldown = "2h"\n' in text
 
 
@@ -183,7 +202,7 @@ def test_save_rejects_wrong_values_and_writes_nothing(path, clock):
         store.save(
             {
                 "investigations.daily_cap": -1,
-                "rules.coverage": "most",
+                "rules.high_percent": "most",
                 "chat.max_steps": True,
                 "chat.nothing": 1,
                 "investigations.cooldown": "soon",
@@ -192,7 +211,7 @@ def test_save_rejects_wrong_values_and_writes_nothing(path, clock):
         )
     assert set(e.value.errors) == {
         "investigations.daily_cap",
-        "rules.coverage",
+        "rules.high_percent",
         "chat.max_steps",
         "chat.nothing",
         "investigations.cooldown",
@@ -276,7 +295,7 @@ def test_without_the_environment_the_file_sets_capture_interval(path, clock):
 
 def test_an_environment_value_that_is_not_a_number_is_ignored(path, clock):
     store = make(path, clock, env={"VEGAPUNK_CAPTURE_INTERVAL": "soon"})
-    assert store.current().capture.interval == timedelta(seconds=15)
+    assert store.current().capture.interval == timedelta(seconds=30)
     assert store.status()["locked"] == []
     assert store.status()["warnings"] == [
         "VEGAPUNK_CAPTURE_INTERVAL is ignored: it must be a whole number of seconds."
@@ -419,7 +438,7 @@ def test_a_read_error_clears_once_the_file_can_be_read(path, clock, monkeypatch)
     monkeypatch.setattr(module, "read", flaky)
     hand_edit(path, "[chat]\nmax_steps = 5\n")
     clock.now += 3
-    assert store.current().chat.max_steps == 8
+    assert store.current().chat.max_steps == 30
     assert store.status()["error"]
     failing[0] = False  # permissions fixed; the file itself did not change
     clock.now += 3
@@ -448,3 +467,55 @@ def test_an_edit_that_keeps_the_mtime_is_still_stale(path, clock):
     assert path.stat().st_mtime_ns == st.st_mtime_ns
     with pytest.raises(StaleFile):
         store.save({"chat.max_steps": 4}, opened)
+
+
+def test_compact_to_must_be_below_compact_at(path, clock):
+    store = make(path, clock)
+    with pytest.raises(InvalidOptions) as e:
+        store.save({"context.compact_to": 0.9}, store.status()["version"])
+    assert set(e.value.errors) == {"context.compact_at", "context.compact_to"}
+    assert store.current() == Options.defaults()
+
+
+def test_window_must_leave_room_for_max_tokens(path, clock):
+    store = make(path, clock)
+    with pytest.raises(InvalidOptions) as e:
+        store.save({"context.window": 16384}, store.status()["version"])
+    assert set(e.value.errors) == {
+        "context.window",
+        "chat.max_tokens",
+        "checks.max_tokens",
+        "fixes.max_tokens",
+    }
+    # Lowering max_tokens in the same save makes room.
+    store.save(
+        {
+            "context.window": 16384,
+            "chat.max_tokens": 4096,
+            "checks.max_tokens": 4096,
+            "fixes.max_tokens": 4096,
+        },
+        store.status()["version"],
+    )
+    assert store.current().context.window == 16384
+
+
+def test_a_file_breaking_the_context_rule_keeps_the_last_good_values(path, clock):
+    store = make(path, clock)
+    store.current()
+    hand_edit(path, "[context]\ncompact_at = 0.5\ncompact_to = 0.6\n")
+    clock.now += 3
+    assert store.current() == Options.defaults()
+    error = store.status()["error"]
+    assert "Line 3: context.compact_to" in error and "compact_to must be below compact_at." in error
+
+
+def test_a_max_tokens_that_leaves_no_room_in_the_window_is_named_too(path, clock):
+    store = make(path, clock)
+    store.save({"context.window": 20000}, store.status()["version"])
+    with pytest.raises(InvalidOptions) as e:
+        store.save({"chat.max_tokens": 30000}, store.status()["version"])
+    assert set(e.value.errors) == {"context.window", "chat.max_tokens"}
+    assert e.value.errors["chat.max_tokens"] == (
+        "Must be at least 2048 tokens below the context window (20000)."
+    )

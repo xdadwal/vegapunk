@@ -16,7 +16,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from vegapunk.options.schema import GROUPS, OPTIONS, Option, format_duration
+from vegapunk.options.schema import GROUPS, OPTIONS, Option, check_together, format_duration
 
 MAX_BYTES = 1_000_000
 
@@ -114,6 +114,11 @@ def _parse(data: dict[str, Any], text: str, options: tuple[Option, ...]) -> Pars
                 values[option.name] = option.coerce(value)
             except ValueError:
                 errors.append(_at(text, name, key, f"{option.name} {option.rule()}."))
+    if not errors:
+        together = check_together({o.name: o.default for o in options} | values)
+        for name, message in together.items():
+            group, key = name.split(".", 1)
+            errors.append(_at(text, group, key, f"{name}: {message}"))
     if errors:
         raise InvalidFile(" ".join(errors))
     return Parsed(values, warnings, extra)

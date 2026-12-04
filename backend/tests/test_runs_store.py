@@ -188,11 +188,11 @@ def test_the_app_ends_open_runs_at_startup(settings, db_path):
 
 
 def test_retention_prunes_runs_and_their_events(conn):
-    old = store.start_run(conn, "check", model="m", now=T - timedelta(days=15))
-    new = store.start_run(conn, "check", model="m", now=T - timedelta(days=13))
+    old = store.start_run(conn, "check", model="m", now=T - timedelta(days=8))
+    new = store.start_run(conn, "check", model="m", now=T - timedelta(days=6))
     store.add_events(conn, old, [ev(), ev()])
     store.add_events(conn, new, [ev()])
-    prune_all(conn, T)  # the default keeps 14 days
+    prune_all(conn, T)  # the default keeps 7 days
     assert [r["id"] for r in store.list_runs(conn)] == [new]
     left = conn.execute("SELECT DISTINCT run_id FROM agent_run_events").fetchall()
     assert [r[0] for r in left] == [new]

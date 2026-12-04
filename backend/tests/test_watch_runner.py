@@ -156,6 +156,8 @@ def world(settings, db_path):
 
 
 def runner(settings, investigator, clock, **kw) -> Runner:
+    # These cases were written for a daily cap of 20 (the default is 100).
+    kw.setdefault("options", FixedOptions({"investigations.daily_cap": 20}))
     return Runner(
         settings,
         FakeDocker(),

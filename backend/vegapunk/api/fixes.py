@@ -22,8 +22,9 @@ from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.db import connect
 from vegapunk.fixes import permissions, store
-from vegapunk.fixes.execute import ExecutorBusy
-from vegapunk.host.actions import KEPT_GONE, Outcome
+from vegapunk.fixes.execute import HOST_COMMAND_TIMEOUT, ROLLBACK_KEEP, ExecutorBusy
+from vegapunk.fixes.verify import VERIFY_WINDOW
+from vegapunk.host.actions import DOCKER_STOP_TIMEOUT, KEPT_GONE, Outcome
 from vegapunk.host.docker import DockerError
 from vegapunk.options import Options, app_options
 from vegapunk.watch import findings
@@ -131,9 +132,9 @@ def fix_payload(
     )
     keep = (options or Options.defaults()).fixes
     return {
-        "verify_minutes": int(keep.verify_window.total_seconds() // 60),
-        "rollback_keep_hours": int(keep.rollback_keep.total_seconds() // 3600),
-        "command_limit_seconds": int(keep.host_command_timeout.total_seconds()),
+        "verify_minutes": int(VERIFY_WINDOW.total_seconds() // 60),
+        "rollback_keep_hours": int(ROLLBACK_KEEP.total_seconds() // 3600),
+        "command_limit_seconds": HOST_COMMAND_TIMEOUT,
         "max_actions": keep.max_actions,
         **{k: fix[k] for k in _FIELDS},
         "can_approve": problem is None,
@@ -332,7 +333,7 @@ async def _kept_action(request: Request, conn, fid: int, *, rollback: bool) -> d
     executor = request.app.state.executor
     actions = request.app.state.actions
     own_id = await executor.refresh_own_id()
-    stop_timeout = int(app_options(request.app).fixes.docker_stop_timeout.total_seconds())
+    stop_timeout = DOCKER_STOP_TIMEOUT
 
     def act() -> tuple[bool, str]:
         fix = _get(conn, fid)  # read again under the lock: a fix may have ended or started

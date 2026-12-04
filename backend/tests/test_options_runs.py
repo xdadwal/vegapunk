@@ -106,9 +106,10 @@ def test_chat_limits_take_effect_on_the_next_answer(world, options):
     )
     asyncio.run(collect(op, "second"))
     first, second = calls
-    assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (8, 4096, 180)
+    assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (30, 16384, 300)
     assert (second["max_iterations"], second["max_tokens"], second["run_timeout"]) == (3, 1000, 42)
     assert gate_allows(second["on_tool_call"], "host_overview", 3) == [None, None, BUDGET_USED]
+    assert first["context_budget"] == 64000
 
 
 def test_the_log_label_follows_the_line_cap(world, options):
@@ -136,8 +137,7 @@ def test_titles_switched_off_ask_for_no_title(world, options):
     assert len(provider.requests) == 1
 
 
-def test_title_limits_come_from_the_options(world, options):
-    options.save({"titles.max_tokens": 99, "titles.time_limit": 7}, None)
+def test_a_title_has_fixed_limits(world, options):
     calls: list[dict] = []
     provider = FakeProvider([Turn.text("An answer."), Turn.text("A title")])
     op = make_operator(
@@ -151,7 +151,8 @@ def test_title_limits_come_from_the_options(world, options):
 
     asyncio.run(go())
     (naming,) = [c for c in calls if c["system"] == TITLE_RULES]
-    assert (naming["max_tokens"], naming["run_timeout"]) == (99, 7)
+    assert (naming["max_tokens"], naming["run_timeout"]) == (256, 30)
+    assert "context_budget" not in naming  # a title is one short request: logpose's defaults
 
 
 def test_the_test_switch_still_turns_titles_off(world, options):
@@ -186,6 +187,7 @@ def test_the_check_factory_takes_the_check_limits(world, tmp_path, options):
     kw = calls[0]
     assert (kw["max_iterations"], kw["max_tokens"], kw["run_timeout"]) == (4, 2000, 60)
     assert gate_allows(kw["on_tool_call"], "host_overview", 2) == [None, BUDGET_USED]
+    assert kw["context_budget"] == 64000
 
 
 def logs_call(name, id):
@@ -215,27 +217,6 @@ def run_check(settings, opts, docker, script, subjects):
             options=opts,
         )
         return asyncio.run(investigate(factory, focus=None, open_findings=[], subjects=subjects))
-
-
-def test_max_findings_and_the_shortest_evidence_line_come_from_the_options(world, options):
-    docker = FakeDocker({"a": [f"{T1} web broke"], "b": [f"{T1} db broke"]})
-    script = [
-        logs_call("web", "c1"),
-        logs_call("db", "c2"),
-        {"text": ["Both broke."]},
-        {
-            "text": [
-                json.dumps({"findings": [finding("web", "web broke"), finding("db", "db broke")]})
-            ]
-        },
-    ]
-    subjects = ("web", "db", "host")
-    # "web broke" is 9 characters: shorter than the default 12, so it is not evidence.
-    assert run_check(world, Options.defaults(), docker, script, subjects) == []
-    options.save({"checks.max_findings": 1, "checks.min_evidence_line": 5}, None)
-    drafts = run_check(world, options.current(), docker, script, subjects)
-    assert [d.subject for d in drafts] == ["web"]
-    assert docker.max_bytes and set(docker.max_bytes) == {1_000_000}
 
 
 def test_a_check_time_limit_spans_both_phases(world, options):
@@ -282,8 +263,8 @@ def test_the_runner_builds_each_factory_from_the_current_options(world, options)
         return await runner._factory(CONFIG)
 
     assert asyncio.run(go()).options == Options.defaults()
-    options.save({"checks.max_findings": 2}, None)
-    assert asyncio.run(go()).options.checks.max_findings == 2
+    options.save({"checks.max_lookups": 2}, None)
+    assert asyncio.run(go()).options.checks.max_lookups == 2
 
 
 # ---- fixes
@@ -347,36 +328,36 @@ def test_fix_limits_take_effect_on_the_next_fix(settings, db_path, options):
             "fixes.max_reads": 2,
             "fixes.max_tokens": 1500,
             "fixes.time_limit": 120,
-            "fixes.docker_stop_timeout": 12,
         },
         None,
     )
     run_fix(settings, options, FakeProvider([act, Turn.text("Done.")]), actions, calls)
     first, second = calls
-    assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (30, 4096, 600)
-    assert first["tool_timeout"] == 80  # the default, above 2 x 30 s + 20 s: no clamp
+    assert (first["max_iterations"], first["max_tokens"], first["run_timeout"]) == (50, 16384, 1200)
+    assert first["tool_timeout"] == 90  # the default, above 2 x 30 s + 20 s: no clamp
     assert (second["max_iterations"], second["max_tokens"], second["run_timeout"]) == (5, 1500, 120)
+    assert first["context_budget"] == 64000
     gate = second["on_tool_call"]
     # The run used its one action already: another is refused.
     assert gate_allows(gate, "container_action", 1) == [BUDGET_USED]
     assert gate_allows(gate, "host_overview", 3) == [None, None, BUDGET_USED]
-    assert [c[2] for c in actions.calls] == [30, 12]
+    assert [c[2] for c in actions.calls] == [30, 30]  # Docker's stop timeout is fixed
 
 
 def test_a_tool_time_limit_above_the_clamp_is_kept(settings, db_path, options):
-    options.save({"fixes.tool_time_limit": 300, "fixes.docker_stop_timeout": 60}, None)
+    options.save({"fixes.tool_time_limit": 300}, None)
     calls: list[dict] = []
     run_fix(settings, options, FakeProvider([Turn.text("Nothing to do.")]), FakeActions(), calls)
     assert calls[0]["tool_timeout"] == 300
 
 
 def test_the_tool_time_limit_outlasts_a_docker_stop(settings, db_path, options):
-    options.save({"fixes.tool_time_limit": 10, "fixes.docker_stop_timeout": 60}, None)
+    options.save({"fixes.tool_time_limit": 10}, None)
     calls: list[dict] = []
     provider = FakeProvider([Turn.text("Nothing to do.")])
     run_fix(settings, options, provider, FakeActions(), calls)
     # Docker may wait the stop timeout, then the client its own timeout (stop + 10 s) on top.
-    assert calls[0]["tool_timeout"] == 2 * 60 + 20
+    assert calls[0]["tool_timeout"] == 2 * 30 + 20
 
 
 # ---- tools
@@ -391,9 +372,3 @@ def test_tool_caps_come_from_the_options(db_path, world):
     text = tools["container_logs"]("web", lines=300)
     assert docker.calls == [("a", 20)] and docker.max_bytes == [20_000]
     assert len(text) <= 1000
-    opts = Options.defaults().replace({"tools.max_containers": 1})
-    tools = {
-        t.name: t for t in build_tools(db_path, docker, interval=15, started_at=now(), options=opts)
-    }
-    listed = tools["list_containers"]()
-    assert (listed["total"], listed["shown"]) == (2, 1)

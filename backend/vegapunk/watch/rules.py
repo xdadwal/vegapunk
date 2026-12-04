@@ -13,9 +13,13 @@ from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.options import Options
 from vegapunk.watch.findings import used_markers
 
+# Share of the expected samples needed before sustained high CPU or memory is trusted.
+COVERAGE = 0.8
+# Exit codes that count as a clean stop, not a crash: clean, Ctrl-C, killed, stopped.
+CLEAN_EXIT_CODES = (0, 130, 137, 143)
+
 # The thresholds are `rules.*` in the settings file, passed in by the runner each tick.
 MAX_GAP_INTERVALS = 2  # largest allowed gap between samples, in capture intervals
-ROLLUP_RES = 300
 
 Rule = Literal[
     "restart_loop",
@@ -160,7 +164,7 @@ def _containers_down(
     started_at: datetime | None,
     r: Any,
 ) -> list[Signal]:
-    clean = set(r.clean_exit_codes)  # by default: clean, Ctrl-C, killed, stopped
+    clean = set(CLEAN_EXIT_CODES)
     out = []
     for c in _current_containers(conn):
         # exit_code keeps the previous exit while running, so only read it once stopped.
@@ -213,7 +217,7 @@ def _sustained(
     first."""
     start = now - int(r.sustain.total_seconds())
     window = [(t, v) for t, v in samples if start <= t <= now]
-    if len(window) < r.coverage * (r.sustain.total_seconds() / interval):
+    if len(window) < COVERAGE * (r.sustain.total_seconds() / interval):
         return None
     if any(v is None or v < r.high_percent for _, v in window):
         return None
@@ -318,34 +322,4 @@ def _disk(conn: sqlite3.Connection, now: int, r: Any) -> list[Signal]:
         pct = latest["disk_used"] * 100 / latest["disk_total"]
         if pct >= r.disk_high_percent:
             return [_signal("disk_filling", "host", f"Storage at {pct:.0f}% used.")]
-    rows = conn.execute(
-        "SELECT ts, disk_used, disk_total FROM host_metrics WHERE host_id = ? AND res = ? "
-        "AND ts >= ? AND ts <= ? AND disk_used IS NOT NULL AND disk_total > 0 ORDER BY ts",
-        (LOCAL_HOST_ID, ROLLUP_RES, now - int(r.disk_trend_window.total_seconds()), now),
-    ).fetchall()
-    if len(rows) < 2 or rows[-1]["ts"] - rows[0]["ts"] < r.disk_min_history.total_seconds():
-        return []
-    xs = [(w["ts"] - now) / 3600 for w in rows]  # hours relative to now
-    ys = [w["disk_used"] * 100 / w["disk_total"] for w in rows]
-    n = len(xs)
-    mx, my = sum(xs) / n, sum(ys) / n
-    sxx = sum((x - mx) ** 2 for x in xs)
-    syy = sum((y - my) ** 2 for y in ys)
-    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True))
-    if sxx == 0 or syy == 0:
-        return []
-    slope = sxy / sxx
-    if slope < r.disk_min_slope - 1e-9 or sxy * sxy / (sxx * syy) < r.disk_min_r2:
-        return []
-    current = my - slope * mx  # the fitted line at now (x = 0)
-    hours = (100 - current) / slope
-    if hours > r.disk_horizon.total_seconds() / 3600:
-        return []
-    return [
-        _signal(
-            "disk_filling",
-            "host",
-            f"Storage at {current:.0f}% used, rising {slope:.1f} points an hour; "
-            f"full in about {max(hours, 0):.0f} h.",
-        )
-    ]
+    return []

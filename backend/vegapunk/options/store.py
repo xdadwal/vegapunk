@@ -16,7 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from vegapunk.options.schema import OPTIONS, Options
+from vegapunk.options.schema import OPTIONS, Options, check_together
 from vegapunk.options.toml_file import InvalidFile, read, write
 
 log = logging.getLogger(__name__)
@@ -173,6 +173,7 @@ class OptionStore:
                         "unit": o.unit,
                         "hint": o.hint,
                         "env": o.env,
+                        "logpose": o.logpose,
                         "locked": o.name in self._env,
                     }
                     for o in OPTIONS
@@ -215,6 +216,9 @@ class OptionStore:
                 )
             if expected_version is not None and expected_version != self._version:
                 raise StaleFile()
+            together = check_together(self._current.as_dict() | clean)
+            if together:
+                raise InvalidOptions(together)
             explicit = dict(self._explicit)
             for name, value in clean.items():
                 if value == by_name[name].default:

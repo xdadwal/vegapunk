@@ -22,7 +22,7 @@ def test_host_before_any_capture_is_empty_not_an_error(signed_in):
     body = signed_in.get("/api/host").json()
     assert body["latest"] is None and body["hostname"] is None
     assert body["containers"] == {"total": 0, "running": 0, "needs_attention": 0}
-    assert body["capture"]["interval_seconds"] == 15
+    assert body["capture"]["interval_seconds"] == 30
     for source in ("host", "docker"):
         assert body["capture"]["sources"][source] == {
             "ok": False,
@@ -84,10 +84,10 @@ def test_a_failing_source_keeps_its_last_success_time(signed_in, conn):
 
 
 def test_source_is_stale_after_three_intervals(signed_in, conn):
-    set_status(conn, "host", now() - timedelta(seconds=30))
-    set_status(conn, "docker", now() - timedelta(seconds=60))
+    set_status(conn, "host", now() - timedelta(seconds=60))
+    set_status(conn, "docker", now() - timedelta(seconds=120))
     sources = signed_in.get("/api/host").json()["capture"]["sources"]
-    assert sources["host"]["stale"] is False  # 30 s < 3 x 15 s
+    assert sources["host"]["stale"] is False  # 60 s < 3 x 30 s
     assert sources["docker"]["stale"] is True
 
 
@@ -102,7 +102,7 @@ def test_metrics_ranges_and_percentages(signed_in, conn):
     host_sample(conn, t - timedelta(minutes=30), cpu=10.04, mem_used=250, mem_total=1_000)
     host_sample(conn, t - timedelta(minutes=10), cpu=None, mem_used=500, mem_total=1_000)
     body = signed_in.get("/api/host/metrics?range=1h").json()
-    assert (body["range"], body["resolution_seconds"]) == ("1h", 15)
+    assert (body["range"], body["resolution_seconds"]) == ("1h", 30)
     assert [(p["cpu_pct"], p["mem_pct"], p["disk_pct"]) for p in body["points"]] == [
         (10.0, 25.0, 10.0),
         (None, 50.0, 10.0),

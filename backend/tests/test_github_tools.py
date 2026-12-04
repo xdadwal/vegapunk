@@ -237,14 +237,14 @@ def test_repo_info_names_the_repository_and_what_is_newer(env, hub):
     assert [r["tag"] for r in info["releases"]] == ["v2.1.0", "v2.0.0"]
     assert info["releases"][0]["notes"].endswith("… (cut)")
     assert "abcdef1234567890abcdef" not in json.dumps(info)  # redacted like a log
-    assert size(info) <= 8_000
+    assert size(info) <= 16_000
     assert hub.requests[-1].headers["authorization"] == f"Bearer {TOKEN}"
 
 
 def test_repo_issues_are_cut_and_redacted(env):
     issues = env["repo_issues"]("web")
     assert issues["shown"] == 2 and issues["issues"][0]["number"] == 7
-    assert len(issues["issues"][0]["body"]) < 700 and size(issues) <= 8_000
+    assert len(issues["issues"][0]["body"]) < 700 and size(issues) <= 16_000
 
 
 def test_repo_files_and_repo_file(env):
@@ -261,7 +261,7 @@ def test_repo_files_and_repo_file(env):
     assert text == "Lines 1 to 2 of 2.\n1: # Web\n2: The web app."
     long = env["repo_file"]("web", "src/main.py")
     assert long.startswith("Lines 1 to ") and "Ask for start_line=" in long
-    assert "hunter2secret" not in long and size(long) <= 8_000
+    assert "hunter2secret" not in long and size(long) <= 16_000
     last = int(long.split(" ")[3])
     more = env["repo_file"]("web", "src/main.py", last + 1)
     assert more.startswith(f"Lines {last + 1} to ") and f"{last + 1}: print({last + 1})" in more

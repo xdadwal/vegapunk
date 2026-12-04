@@ -277,7 +277,7 @@ def real_dir(tmp_path):
     save_prompts(conn, {"check": "Be brief."}, NOW)
     conn.close()
     save_config(settings)
-    (settings.data_dir / "vegapunk.toml").write_text("[checks]\nmax_findings = 3\n")
+    (settings.data_dir / "vegapunk.toml").write_text("[checks]\nmax_lookups = 7\n")
     return settings.data_dir
 
 
@@ -297,7 +297,7 @@ def test_seeding_reads_the_real_dir_and_never_changes_it(real_dir, tmp_path):
     src = read_source(real_dir, tmp_path / "scratch")
     assert src.config.api_key == API_KEY and src.config.model == "test-model"
     assert src.prompts.check == "Be brief."
-    assert "max_findings = 3" in src.options_text
+    assert "max_lookups = 7" in src.options_text
     seeded = seed(by_name("missing-config"), tmp_path / "run", src, NOW)
     assert snapshot(real_dir) == before
     # the throwaway directory has its own key, the provider and the edited prompts
@@ -311,7 +311,7 @@ def test_seeding_reads_the_real_dir_and_never_changes_it(real_dir, tmp_path):
         assert [tuple(r) for r in rows] == [("app", "exited", 1), ("db", "running", None)]
     finally:
         conn.close()
-    assert seeded.options.checks.max_findings == 3
+    assert seeded.options.checks.max_lookups == 7
     assert seeded.settings.host_root is None
 
 

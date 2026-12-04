@@ -54,12 +54,24 @@ from vegapunk.fixes.tools import (
 )
 from vegapunk.fixes.verify import expiry_text
 from vegapunk.github.access import RepoAccess
-from vegapunk.host.actions import CLIENT_MARGIN, KEPT_GONE, UP_TO_DATE, ContainerActions, Outcome
+from vegapunk.host.actions import (
+    CLIENT_MARGIN,
+    DOCKER_STOP_TIMEOUT,
+    KEPT_GONE,
+    UP_TO_DATE,
+    ContainerActions,
+    Outcome,
+)
 from vegapunk.host.docker import DockerError, DockerHost
 from vegapunk.host.shell import HostShell
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.findings import get_finding
+
+# How long a host command may run before it is killed with its process group.
+HOST_COMMAND_TIMEOUT = 60  # seconds
+# How long the copy an update kept stays, once the fix is verified (or needs no verifying).
+ROLLBACK_KEEP = timedelta(hours=24)
 
 log = logging.getLogger(__name__)
 
@@ -215,14 +227,14 @@ class Executor:
 
     # ---- copies updates kept
     async def discard_expired(self, now: datetime, opts: Options) -> int:
-        """Remove the copies updates kept once their time is up: `fixes.rollback_keep` after
+        """Remove the copies updates kept once their time is up: `ROLLBACK_KEEP` after
         the fix was verified, or after it ended when it cannot be verified (a daily-check
         finding). A pending or not verified fix keeps its copy until the administrator rolls
         back or discards it. Skipped while a fix or another action is at work, and tried
         again at the next tick. Returns how many were removed."""
         if self.busy():
             return 0
-        due = await self._db(lambda c: store.expired_rollbacks(c, now, opts.fixes.rollback_keep))
+        due = await self._db(lambda c: store.expired_rollbacks(c, now, ROLLBACK_KEEP))
         # One that failed is tried again an hour later, not every tick (each try is a step).
         due = [
             (fid, kept)
@@ -232,8 +244,8 @@ class Executor:
         if not due:
             return 0
         own_id = await self.refresh_own_id()
-        stop_timeout = int(opts.fixes.docker_stop_timeout.total_seconds())
-        keep = opts.fixes.rollback_keep
+        stop_timeout = DOCKER_STOP_TIMEOUT
+        keep = ROLLBACK_KEEP
 
         def discard(fix_id: int, kept: str) -> bool:
             try:
@@ -508,7 +520,7 @@ class Executor:
         own_id: str | None = None,
     ) -> Agent:
         limits = opts.fixes
-        stop_timeout = int(limits.docker_stop_timeout.total_seconds())
+        stop_timeout = DOCKER_STOP_TIMEOUT
         # Longer than the Docker client can wait, so an action finishes (or fails on Docker's
         # side) before logpose gives up on the tool and the agent retries it. docker-py adds the
         # stop timeout to the client's read timeout (stop + margin): a slow stop or restart can
@@ -523,7 +535,7 @@ class Executor:
         if may_take_long(fix):
             floor = max(floor, ACTION_TIME_LIMIT + TOOL_SLACK)
         # A host command has its own limit, and is killed with its group when it passes it.
-        command_timeout = int(limits.host_command_timeout.total_seconds())
+        command_timeout = HOST_COMMAND_TIMEOUT
         if fix["kind"] == "host":
             floor = max(floor, command_timeout + TOOL_SLACK)
         tool_timeout = max(limits.tool_time_limit.total_seconds(), floor)
@@ -569,6 +581,7 @@ class Executor:
             db_path=db_path,
             session_ttl=None,
             tool_timeout=tool_timeout,
+            context=opts.context,
         )
 
     def _before_update(self, fix_id: int, kept: str, policy: dict | None) -> None:

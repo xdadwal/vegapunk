@@ -13,10 +13,13 @@ from vegapunk.github.client import GitHub, GitHubError
 from vegapunk.options import Options, OptionStore
 from vegapunk.options import current as current_options
 
+# Repositories checked in one pass, so a long list never bursts at GitHub.
+PER_TICK = 10
+
 log = logging.getLogger(__name__)
 
 # How often each repository is checked (`github.refresh_every`) and how many are checked in
-# one pass (`github.per_tick`, so a long list never bursts at GitHub) are read at each pass.
+# one pass (`PER_TICK`, so a long list never bursts at GitHub) are read at each pass.
 TICK_SECONDS = 600
 
 
@@ -40,7 +43,7 @@ def check_due(
     options: Options | None = None,
 ) -> int:
     """Check the repositories not checked for `github.refresh_every`, oldest first, at most
-    `github.per_tick` of them (the defaults when `options` is None). Returns how many."""
+    `PER_TICK` of them (the defaults when `options` is None). Returns how many."""
     limits = (options or Options.defaults()).github
     conn = connect(db_path)
     try:
@@ -48,7 +51,7 @@ def check_due(
         due = conn.execute(
             "SELECT id FROM github_repos WHERE checked_at IS NULL OR checked_at < ? "
             "ORDER BY checked_at IS NOT NULL, checked_at LIMIT ?",
-            (cutoff, limits.per_tick),
+            (cutoff, PER_TICK),
         ).fetchall()
         if not due:
             return 0

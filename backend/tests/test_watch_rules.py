@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from vegapunk.capture.ingest import ingest
 from vegapunk.capture.records import ContainerList, ContainerObservation
+from vegapunk.options import Options
 from vegapunk.timefmt import z
 from vegapunk.watch.findings import record_investigation
 from vegapunk.watch.rules import RULE_TITLES, Signal, active_oom_keys, evaluate, rule_title
@@ -96,6 +97,17 @@ def keys(conn, **kw):
 
 
 # restart loop (fixtures go through the real ingest)
+# Three restarts in 15 minutes: wider than the default (2 in 5 minutes), for the older cases.
+WIDE = Options.defaults().replace(
+    {"rules.restarts": 3, "rules.restart_window": timedelta(minutes=15)}
+)
+
+
+def test_two_restarts_in_five_minutes_fire_by_default(conn):
+    for ago, count in [(6, 0), (4, 1), (1, 2)]:
+        see(conn, ago, count)
+    (s,) = evaluate(conn, NOW)
+    assert s == Signal("restart_loop:web", "restart_loop", "web", "Restarted 2 times in 4 min.")
 
 
 def see(conn, ago_min, count, cid="c1", name="web", state="running"):
@@ -108,7 +120,7 @@ def see(conn, ago_min, count, cid="c1", name="web", state="running"):
 def test_three_single_restarts_in_the_window_fire(conn):
     for ago, count in [(14, 0), (11, 1), (7, 2), (3, 3)]:
         see(conn, ago, count)
-    (s,) = evaluate(conn, NOW)
+    (s,) = evaluate(conn, NOW, options=WIDE)
     assert s == Signal("restart_loop:web", "restart_loop", "web", "Restarted 3 times in 11 min.")
 
 
@@ -134,9 +146,9 @@ def test_a_count_going_down_contributes_nothing(conn):
     see(conn, 12, 10)
     see(conn, 8, 2)  # recreated with a lower count
     see(conn, 4, 4)  # +2
-    assert keys(conn) == set()
+    assert keys(conn, options=WIDE) == set()
     see(conn, 2, 5)  # +1 makes three
-    assert keys(conn) == {"restart_loop:web"}
+    assert keys(conn, options=WIDE) == {"restart_loop:web"}
 
 
 def test_removed_container_restart_loop_is_ignored(conn):
@@ -368,51 +380,9 @@ def clear(conn):
     conn.commit()
 
 
-def test_disk_trend_crossing_in_14_hours_fires(conn):
-    trend(conn, 40.0, 3.0)  # 58% now, 42 points left at 3 a hour
-    (s,) = evaluate(conn, NOW)
-    assert s.key == "disk_filling:host"
-    assert s.summary == "Storage at 58% used, rising 3.0 points an hour; full in about 14 h."
-
-
-def test_disk_trend_horizon_both_sides(conn):
-    trend(conn, 50.0, 2.0)  # 62% now, 19 h to go
-    assert keys(conn) == {"disk_filling:host"}
-    clear(conn)
-    trend(conn, 30.0, 2.0)  # 42% now, 29 h to go
-    assert keys(conn) == set()
-
-
-def test_disk_trend_needs_two_hours_of_samples(conn):
-    trend(conn, 60.0, 10.0, hours=1.5)  # steep, but only 1.5 h of history
-    assert keys(conn) == set()
-    conn.execute("DELETE FROM host_metrics")
-    conn.commit()
-    trend(conn, 60.0, 10.0, hours=2.0)
-    assert keys(conn) == {"disk_filling:host"}
-
-
-def test_disk_slope_threshold_both_sides(conn):
-    trend(conn, 86.9, 0.49)  # 89.84% now, full in about 20.6 h, but under 0.5 an hour
-    assert keys(conn) == set()
-    clear(conn)
-    trend(conn, 86.9, 0.5)  # 89.9% now, full in about 20 h
-    assert keys(conn) == {"disk_filling:host"}
-
-
-def test_disk_noisy_flat_line_does_not_fire(conn):
-    trend(conn, 70.0, 0.0, noise=[0, 6, -6, 3, -3, 8, -8, 1])
-    assert keys(conn) == set()
-
-
-def test_disk_noisy_but_rising_line_has_low_r2(conn):
-    # slope ~0.6/h but swamped by noise: R2 under 0.8
-    trend(conn, 70.0, 0.6, noise=[0, 9, -9, 4, -4, 7, -7, 2, -2, 8, -8, 5])
-    assert keys(conn) == set()
-
-
-def test_disk_falling_line_does_not_fire(conn):
-    trend(conn, 80.0, -2.0)
+def test_a_rising_disk_below_the_threshold_raises_nothing(conn):
+    # 50% to 80% over 6 h, a steady 5 points an hour: storage warns only at its threshold.
+    trend(conn, 50.0, 5.0)
     assert keys(conn) == set()
 
 

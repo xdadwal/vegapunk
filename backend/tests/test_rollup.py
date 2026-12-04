@@ -218,14 +218,15 @@ def _z(t):
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def test_prune_trims_restart_history_after_thirty_days(conn):
+def test_prune_trims_restart_history_after_a_day(conn):
+    # Only the restart-loop rule reads these, no further back than its window (at most a day).
     container(conn, T, 10, cid="live")
-    for days in (31, 29):
+    for hours in (25, 23):
         conn.execute(
-            "INSERT INTO container_restarts VALUES ('live', ?, 1, 0)", (ts(T) - days * 86_400,)
+            "INSERT INTO container_restarts VALUES ('live', ?, 1, 0)", (ts(T) - hours * 3600,)
         )
     prune(conn, T)
-    assert conn.execute("SELECT ts FROM container_restarts").fetchall()[0][0] == ts(T) - 29 * 86_400
+    assert conn.execute("SELECT ts FROM container_restarts").fetchall()[0][0] == ts(T) - 23 * 3600
     assert conn.execute("SELECT count(*) FROM container_restarts").fetchone()[0] == 1
 
 
@@ -233,7 +234,7 @@ def test_prune_removes_a_removed_containers_restart_rows_with_it(conn):
     container(conn, T, 10, cid="gone")
     conn.execute("INSERT INTO container_restarts VALUES ('gone', ?, 1, 0)", (ts(T) + 100,))
     ingest(conn, T + timedelta(minutes=1), [ContainerList(())])
-    prune(conn, T + timedelta(days=29))
+    prune(conn, T + timedelta(hours=12))
     assert conn.execute("SELECT count(*) FROM container_restarts").fetchone()[0] == 1
     prune(conn, T + timedelta(days=32))
     assert conn.execute("SELECT count(*) FROM container_restarts").fetchone()[0] == 0
@@ -295,7 +296,7 @@ def test_prune_trims_closed_findings_after_ninety_days_and_keeps_open_ones(conn)
     assert conn.execute("SELECT count(*) FROM finding_evidence").fetchone()[0] == 3
 
 
-def test_prune_drops_fixes_90_days_after_they_end(conn):
+def test_prune_drops_fixes_30_days_after_they_end(conn):
     from vegapunk.fixes import store
     from vegapunk.watch.findings import FindingDraft, upsert_finding
 
@@ -307,11 +308,11 @@ def test_prune_drops_fixes_90_days_after_they_end(conn):
         ids[name] = store.propose(
             conn, f, store.FixDraft("container", "s", "p"), target_id=None, target_name="x", now=T
         )
-    for name, days in (("old", 91), ("recent", 89)):
+    for name, days in (("old", 31), ("recent", 29)):
         store.decide(conn, ids[name], "approved", T)
         store.finish(conn, ids[name], "done", "ok", T - timedelta(days=days))
-    store.decide(conn, ids["rejected"], "rejected", T - timedelta(days=91))
-    store.decide(conn, ids["rejected-recent"], "rejected", T - timedelta(days=89))
+    store.decide(conn, ids["rejected"], "rejected", T - timedelta(days=31))
+    store.decide(conn, ids["rejected-recent"], "rejected", T - timedelta(days=29))
     # A live fix is kept at any age, even created long before the cutoff.
     conn.execute(
         "UPDATE fixes SET created_at = ? WHERE id = ?", (_z(T - timedelta(days=400)), ids["live"])

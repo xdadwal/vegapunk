@@ -119,15 +119,15 @@ def test_payload_functions_return_what_the_routes_return(signed_in, conn):
     started = signed_in.app.state.started_at
 
     from_route = signed_in.get("/api/host").json()
-    built = host_payload(conn, interval=15, started_at=started, now=utcnow())
+    built = host_payload(conn, interval=30, started_at=started, now=utcnow())
     from_route.pop("now"), built.pop("now")
     assert built == from_route
 
     route_list = signed_in.get("/api/containers").json()
-    assert containers_payload(conn, interval=15, now=utcnow()) == route_list
+    assert containers_payload(conn, interval=30, now=utcnow()) == route_list
 
     route_one = signed_in.get("/api/containers/web").json()
-    built_one = container_payload(conn, "web", range_="1h", interval=15, now=utcnow())
+    built_one = container_payload(conn, "web", range_="1h", interval=30, now=utcnow())
     route_one.pop("now"), built_one.pop("now")
     # Only the route adds the link to the agent's conversation; the tools never see it.
     assert route_one.pop("conversation_id") is None
@@ -157,7 +157,7 @@ def test_list_containers_puts_problems_first_filters_and_caps_at_fifty(env):
     result = env["list_containers"]()
     assert result["total"] == 60
     assert result["shown"] == len(result["containers"]) <= 50  # fewer if 50 rows would be too big
-    assert size(result) <= 8_000
+    assert size(result) <= 16_000
     assert [c["name"] for c in result["containers"][:3]] == ["zz-broken", "zz-sick", "zz-new"]
     only_sick = env["list_containers"](status="degraded")
     assert [c["name"] for c in only_sick["containers"]] == ["zz-sick"]
@@ -182,10 +182,10 @@ def test_list_containers_rows_have_only_the_listed_fields(env):
 
 def test_a_long_list_drops_trailing_rows_to_fit_and_says_so(env):
     items = [obs("x1", "a" * 100, state="exited"), obs("x2", "b" * 100, state="exited")]
-    items += [obs(f"id{i:03d}", f"{i:03d}" + "n" * 120) for i in range(48)]
+    items += [obs(f"id{i:03d}", f"{i:03d}" + "n" * 300) for i in range(48)]
     listing(env.conn, now(), *items)
     result = env["list_containers"]()
-    assert size(result) <= 8_000
+    assert size(result) <= 16_000
     assert result["total"] == 50 and result["shown"] == len(result["containers"]) < 50
     assert [c["state"] for c in result["containers"][:2]] == ["exited", "exited"]
 
@@ -249,7 +249,7 @@ def test_container_metrics_are_summarised_and_small(env):
     # the first and last hourly buckets are partial, so the extremes can reach the pattern's own
     assert 0.0 <= cpu["min"] <= 4.5 <= cpu["max"] <= 9.0 and abs(cpu["avg"] - 4.5) < 0.2
     assert isinstance(result["summary"]["mem_used"]["avg"], int)
-    assert size(result) <= 8_000
+    assert size(result) <= 16_000
 
 
 def test_host_metrics_are_summarised_and_small(env):
@@ -259,7 +259,7 @@ def test_host_metrics_are_summarised_and_small(env):
     assert set(result["summary"]) == {"cpu_pct", "mem_pct", "disk_pct"}
     assert result["summary"]["disk_pct"] == {"min": 10.0, "avg": 10.0, "max": 10.0}
     assert result["resolution_seconds"] == 3600
-    assert size(result) <= 8_000
+    assert size(result) <= 16_000
 
 
 def test_a_short_history_is_returned_point_by_point(env):
@@ -291,17 +291,17 @@ def test_logs_are_redacted_clamped_and_limited(env):
     with_logs(env, ["2026-01-01 started", "2026-01-01 password=hunter2 ok"])
     out = env["container_logs"]("web", lines=9_999)
     assert "hunter2" not in out and "[redacted]" in out and "started" in out
-    assert env.docker.calls[-1] == ("a", 300)
+    assert env.docker.calls[-1] == ("a", 500)
     env["container_logs"]("web", lines=0)
     assert env.docker.calls[-1] == ("a", 1)
     env["container_logs"]("web")
     assert env.docker.calls[-1] == ("a", 100)
 
 
-def test_logs_are_limited_to_eight_thousand_characters_keeping_the_end(env):
+def test_logs_are_limited_to_sixteen_thousand_characters_keeping_the_end(env):
     with_logs(env, [f"line {i:05d} " + "x" * 90 for i in range(1_000)])
     out = env["container_logs"]("web", lines=300)
-    assert len(out) <= 8_000
+    assert len(out) <= 16_000
     assert out.startswith("[earlier output omitted: ") and out.endswith("x" * 90)
 
 
@@ -341,8 +341,8 @@ def test_logs_of_a_removed_container_say_so_and_do_not_call_docker(env):
 def test_tool_results_never_exceed_the_limit(env):
     listing(env.conn, now(), *[obs(f"i{i}", "n" * 120 + str(i)) for i in range(60)])
     with_logs(env, ["z" * 500] * 300, name="big", cid="big")
-    assert size(env["list_containers"]()) <= 8_000
-    assert len(env["container_logs"]("big", lines=300)) <= 8_000
+    assert size(env["list_containers"]()) <= 16_000
+    assert len(env["container_logs"]("big", lines=300)) <= 16_000
 
 
 # ---- the host in detail
@@ -394,7 +394,7 @@ def test_host_details_gives_the_newest_readings_and_stays_small(env):
     assert result["interfaces"] == [{"name": "eth0", "net_rx": 100.0, "net_tx": 50.0}]
     assert len(result["cores"]) == 24 and len(result["filesystems"]) == 24
     assert result["truncated"] == {"cores": 64, "filesystems": 40}
-    assert size(result) <= 8_000
+    assert size(result) <= 16_000
 
 
 def test_host_history_summarises_each_instance(env):
@@ -434,7 +434,7 @@ def test_host_history_of_many_instances_stays_small(env):
     t = now()
     _readings(env.conn, t, *[("cpu_core", str(i), float(i)) for i in range(64)])
     result = env["host_history"]("cpu_core", "1h")
-    assert len(result["instances"]) == 16 and size(result) <= 8_000
+    assert len(result["instances"]) == 16 and size(result) <= 16_000
 
 
 def test_host_history_takes_only_known_metrics_and_ranges(env):
