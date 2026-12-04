@@ -12,9 +12,13 @@ echo "$*" >>"$FAKE_LOG"
 case "$1" in
 inspect) echo healthy ;;
 volume) [ "${FAKE_VOLUME:-1}" = 1 ] || exit 1 ;;
+run) [ -z "${FAKE_FAIL_CHOWN:-}" ] || exit 1 ;;
 compose)
 	case "$2" in
-	config) echo vegapunk-vegapunk ;;
+	config)
+        if [ "${3:-}" = --images ]; then echo vegapunk-vegapunk
+        else echo "name: ${FAKE_PROJECT:-vegapunk}"; echo "services: {}"; fi
+		;;
 	esac
 	;;
 esac
@@ -22,7 +26,17 @@ exit 0
 """
 
 
-def run_setup(tmp_path, uid="1000", gid="1000", env_text=None, sudo=None, volume=True):
+def run_setup(
+    tmp_path,
+    uid="1000",
+    gid="1000",
+    env_text=None,
+    sudo=None,
+    volume=True,
+    project="vegapunk",
+    fail_chown=False,
+    check=True,
+):
     repo = tmp_path / "repo"
     if not repo.exists():
         (repo / "scripts").mkdir(parents=True)
@@ -48,12 +62,17 @@ def run_setup(tmp_path, uid="1000", gid="1000", env_text=None, sudo=None, volume
         "FAKE_LOG": str(log),
         "FAKE_VOLUME": "1" if volume else "0",
         "HOME": str(tmp_path),
+        "FAKE_PROJECT": project,
+        **({"FAKE_FAIL_CHOWN": "1"} if fail_chown else {}),
         **(sudo or {}),
     }
     result = subprocess.run(
         ["sh", "scripts/setup.sh"], cwd=repo, env=env, capture_output=True, text=True
     )
-    assert result.returncode == 0, result.stderr
+    if check:
+        assert result.returncode == 0, result.stderr
+    elif result.returncode == 0:
+        raise AssertionError("setup should have failed")
     calls = log.read_text().splitlines() if log.exists() else []
     env_file = repo / ".env"
     return (env_file.read_text() if env_file.exists() else ""), calls
@@ -80,6 +99,20 @@ def test_hands_the_data_volume_over_once(tmp_path):
     assert up and chown[0] < up[0]
     _, calls = run_setup(tmp_path)
     assert not any("chown" in c for c in calls)
+
+
+def test_failed_hand_over_is_retried(tmp_path):
+    text, _ = run_setup(tmp_path, fail_chown=True, check=False)
+    assert "VEGAPUNK_UID" not in text
+    text, calls = run_setup(tmp_path)
+    assert "VEGAPUNK_UID=1000\n" in text
+    assert any("chown -R 1000:1000 /data" in c for c in calls)
+
+
+def test_volume_is_named_after_the_project(tmp_path):
+    _, calls = run_setup(tmp_path, project="homelab")
+    assert any(c.startswith("run --rm --user 0 -v homelab_vegapunk-data:/data") for c in calls)
+    assert "volume inspect homelab_vegapunk-data" in calls
 
 
 def test_no_chown_without_a_volume(tmp_path):

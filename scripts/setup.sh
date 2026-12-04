@@ -42,16 +42,18 @@ if [ -z "${VEGAPUNK_UID:-}" ] && [ -z "$(env_value VEGAPUNK_UID)" ]; then
 		uid="$SUDO_UID"
 		gid="${SUDO_GID:-$gid}"
 	fi
-	printf 'VEGAPUNK_UID=%s\nVEGAPUNK_GID=%s\n' "$uid" "$gid" >>.env
-	say "Saved VEGAPUNK_UID=$uid and VEGAPUNK_GID=$gid (the user Vegapunk and its host commands run as) in .env."
-	if docker volume inspect vegapunk_vegapunk-data >/dev/null 2>&1; then
-		docker compose build >/dev/null 2>&1 || fail "Building the image failed. Run 'docker compose build' to see why."
+	project=$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -n 1 || true)
+	volume="${project:-vegapunk}_vegapunk-data"
+	if docker volume inspect "$volume" >/dev/null 2>&1; then
+		docker compose build >/dev/null 2>&1 || fail "Building the image failed. Run 'docker compose build' to see why. Nothing was saved; run setup again."
 		image=$(docker compose config --images 2>/dev/null | head -n 1)
 		if [ -n "$image" ]; then
-			docker run --rm --user 0 -v vegapunk_vegapunk-data:/data --entrypoint "" "$image" chown -R "$uid:$gid" /data >/dev/null ||
-				fail "Could not hand the data volume to user $uid. Run: docker run --rm --user 0 -v vegapunk_vegapunk-data:/data --entrypoint "" $image chown -R $uid:$gid /data"
+			docker run --rm --user 0 -v "$volume":/data --entrypoint "" "$image" chown -R "$uid:$gid" /data >/dev/null ||
+				fail "Could not hand the data volume to user $uid. Nothing was saved; run setup again, or run: docker run --rm --user 0 -v $volume:/data --entrypoint \"\" $image chown -R $uid:$gid /data"
 		fi
 	fi
+	printf 'VEGAPUNK_UID=%s\nVEGAPUNK_GID=%s\n' "$uid" "$gid" >>.env
+	say "Saved VEGAPUNK_UID=$uid and VEGAPUNK_GID=$gid (the user Vegapunk and its host commands run as) in .env."
 fi
 
 # A port taken by something other than Vegapunk stops the start with a clear message.
