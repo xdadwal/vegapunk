@@ -266,7 +266,7 @@ def test_a_gid_that_is_not_the_accounts_primary_group_is_refused(capsys):
     assert run(["--uid", "1000", "--gid", "20", "--", "id"], fake) == 125
     err = capsys.readouterr().err
     assert "gid 20 isn't uid 1000's group on the host" in err
-    assert "set VEGAPUNK_GID in .env" in err and "docker compose up -d" in err
+    assert "set VEGAPUNK_GID=1000 in .env" in err and "docker compose up -d" in err
     assert len(err.strip().splitlines()) == 1
     assert not {"setgroups", "setgid", "setuid", "execve"} & set(fake.names())
     # root requests don't use the gid

@@ -410,7 +410,7 @@ class HostShell:
             with contextlib.suppress(Exception):
                 container.reload()
                 if container.attrs["State"].get("Status") == "created":
-                    container.remove(force=True)
+                    container.remove(v=True, force=True)
 
     def stop_probes(self) -> None:
         """End a probe helper that is still running (shutdown). A fix's Stop (`kill`) never

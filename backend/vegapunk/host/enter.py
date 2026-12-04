@@ -179,8 +179,8 @@ def main(argv: list[str], *, os_=REAL_OS, prctl=_prctl) -> int:
             account = lookup(uid, os_.read_file("/etc/passwd"), os_.read_file("/etc/group"))
             if gid != account.gid:
                 raise Refused(
-                    f"gid {gid} isn't uid {uid}'s group on the host; set VEGAPUNK_GID in .env "
-                    f"to {uid}'s group (`id -g`) and run `docker compose up -d`"
+                    f"gid {gid} isn't uid {uid}'s group on the host; "
+                    f"set VEGAPUNK_GID={account.gid} in .env and run `docker compose up -d`"
                 )
             os_.setgroups(list(account.groups))
             os_.setgid(account.gid)

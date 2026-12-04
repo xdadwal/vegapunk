@@ -399,6 +399,7 @@ def test_kill_between_create_and_start_removes_the_helper_so_it_never_starts():
     assert result.stopped and result.exit_code is None
     assert c.removed and not c.started and not c.killed  # removed before it could start
     assert (c.name, True) in client.removed
+    assert client.remove_kwargs[0] == {"force": True, "v": True}  # its volume goes too
 
 
 def test_a_stop_before_run_starts_is_not_lost():
