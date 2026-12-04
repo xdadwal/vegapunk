@@ -314,7 +314,7 @@ def test_requests_are_in_the_payload_redacted(env):
     [r] = got
     assert set(r) == {
         "id", "command", "decided_command", "edited", "reason", "as_root", "source", "state",
-        "created_at", "decided_at", "timeout", "step_position",
+        "created_at", "decided_at", "timeout", "step_position", "folder",
     }  # fmt: skip
     assert r["edited"] is True and r["decided_command"] == "ls -l" and r["state"] == "ran"
     assert "hunter2hunter2" not in r["command"]

@@ -31,13 +31,31 @@ def _host_line(host: dict | None) -> str | None:
     return f"Host: {name} ({os_name})" if os_name else f"Host: {name}"
 
 
+_PLAIN_FOLDER = re.compile(r"/[A-Za-z0-9._@+/ -]{0,199}")
+PROJECT_FOLDER = "the project folder"
+
+
+def plain_folder(folder: str | None) -> str | None:
+    """`folder` when it is a plain path (letters, digits and . _ @ + / space -, at most 200
+    characters): a container's label is data, so anything else is never named to the agent
+    or shown as a path. Redacted as well."""
+    if folder is None or not _PLAIN_FOLDER.fullmatch(folder):
+        return None
+    return redact(folder)
+
+
 def host_line(tools: "HostTools | None", cwd: str | None) -> str:
     """The one fixed line about what the host has and where commands start, for the host
     executor and host proposals (about 40 tokens). It names only what the probe found and
     the folder Vegapunk read; at root it doesn't mention `request_root`."""
     if tools is None:
         return "The host's tools are unknown."
-    start = f"starting in {cwd}" if cwd else "starting in the home folder"
+    if cwd is None:
+        start = "starting in the home folder"
+    else:
+        named = plain_folder(cwd)
+        where = f"`{named}`" if named else PROJECT_FOLDER
+        start = f"starting in {where} (or the home folder if it isn't there)"
     if tools.user == "root":
         who = f"Commands run as root, {start}."
     else:

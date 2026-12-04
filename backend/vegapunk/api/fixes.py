@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, StrictInt, StrictStr
 
+from vegapunk.ai.prompt import PROJECT_FOLDER, plain_folder
 from vegapunk.ai.redact import redact
 from vegapunk.ai.store import AiConfig
 from vegapunk.api.findings import _CONFLICTS, NO_SUCH, ReasonIn, _finding_id
@@ -136,6 +137,7 @@ def fix_payload(
     busy: bool,
     options: Options | None = None,
     host_reason: str | None = HOST_UNAVAILABLE,
+    folder: str | None = None,
 ) -> dict:
     """The fix as the API shows it, with whether it can be approved now and, for a proposed
     fix that cannot, why not. Never probes the host: `host_reason` is the cached answer."""
@@ -146,7 +148,7 @@ def fix_payload(
     return {
         "verify_minutes": int(VERIFY_WINDOW.total_seconds() // 60),
         "rollback_keep_hours": int(ROLLBACK_KEEP.total_seconds() // 3600),
-        "requests": [_request_view(r) for r in fix["requests"]],
+        "requests": [_request_view(r, folder) for r in fix["requests"]],
         "command_limit_seconds": HOST_COMMAND_TIMEOUT,
         "max_actions": keep.max_actions,
         **{k: fix[k] for k in _FIELDS},
@@ -159,7 +161,7 @@ def fix_payload(
     }
 
 
-def _request_view(r: dict) -> dict:
+def _request_view(r: dict, folder: str | None = None) -> dict:
     """A command request as shown: the commands redacted as a step's input is, `edited` read
     from the stored text (which stays verbatim for running)."""
     decided = r["decided_command"]
@@ -176,6 +178,9 @@ def _request_view(r: dict) -> dict:
         "decided_at": r["decided_at"],
         "timeout": r["timeout"],
         "step_position": r["step_position"],
+        # Where the command will start (what Run uses): a plain path, else a phrase; None
+        # when unknown. A container's label is data, so it is never passed on as it is.
+        "folder": None if folder is None else plain_folder(folder) or PROJECT_FOLDER,
     }
 
 
@@ -260,6 +265,7 @@ def latest_payload(request: Request, conn, finding_id: int) -> dict | None:
 
 def _payload(request: Request, conn, fix: dict) -> dict:
     executor = request.app.state.executor
+    folder = executor.fix_folder(conn, fix["id"]) if fix.get("requests") else None
     return fix_payload(
         conn,
         fix,
@@ -268,6 +274,7 @@ def _payload(request: Request, conn, fix: dict) -> dict:
         busy=executor.busy(),
         options=app_options(request.app),
         host_reason=executor.host_reason,
+        folder=folder,
     )
 
 

@@ -90,7 +90,7 @@ HELPER_FAILED = "Vegapunk couldn't start a helper container: {why}. " + SEE_DOCS
 
 @dataclass(frozen=True)
 class HostTools:
-    """What the host has, as the probe found it (run as the configured user, never root)."""
+    """What the host has, as the probe found it (run as the configured user, not as root)."""
 
     os: str
     busybox: bool
@@ -334,8 +334,9 @@ class HostShell:
         return result.output or f"The helper exited with code {result.exit_code}. {SEE_DOCS}"
 
     def probe(self) -> HostTools | None:
-        """Which tools the host has: one fixed script, run as the configured user (never root)
-        through the same helper, at most PROBE_RUN_TIMEOUT seconds. It ignores the Stop flag.
+        """Which tools the host has: one fixed script, run as the configured user
+        (not as root) through the same helper, at most PROBE_RUN_TIMEOUT seconds. It ignores the
+        Stop flag.
         None when the output isn't the expected shape; raises RuntimeError when the helper
         couldn't run it (the caller keeps what it knew)."""
         reason = self._unfit()

@@ -2,7 +2,8 @@
 
 A container fix gets `container_action` (start, stop, restart or update the fix's own
 container); a Docker fix gets `docker_cleanup` (remove dangling images or the build cache);
-a host fix gets `host_command` (one shell command as root on the host, `host/shell.py`).
+a host fix gets `host_command` (one shell command on the host as the configured user,
+`host/shell.py`) and `request_root` (asks the administrator to run one as root).
 The container id is closed over, so the model can choose an action but never a container.
 Failures come back as a short sentence rather than an exception.
 

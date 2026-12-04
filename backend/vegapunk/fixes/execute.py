@@ -254,8 +254,11 @@ class Executor:
             secret = loaded.config.api_key if loaded and loaded.config else None
         except Exception as exc:
             log.error("Could not read the API key to scrub: %s", type(exc).__name__)
+        folder = self.fix_folder(conn, fix_id)  # the one value the decision and the run share
         try:
-            verdict = self._decider.decide(Check(used, as_root, None, fix_id, finding_id, "admin"))
+            verdict = self._decider.decide(
+                Check(used, as_root, folder, fix_id, finding_id, "admin")
+            )
             decision, why = verdict.decision, verdict.reason
         except Exception as exc:
             log.error("The decision point failed: %s", type(exc).__name__)
@@ -272,7 +275,7 @@ class Executor:
                         used,
                         timeout,
                         as_root=as_root,
-                        cwd=self._fix_folder(conn, fix_id),
+                        cwd=folder,
                         fix_id=fix_id,
                     ),
                     timeout,
@@ -438,7 +441,7 @@ class Executor:
             return ""
         return host_line(self._tools, cwd)
 
-    def _fix_folder(self, conn, fix_id: int) -> str | None:
+    def fix_folder(self, conn, fix_id: int) -> str | None:
         """Where a host fix's commands start: the Compose folder of its finding's container,
         read again from Docker (nothing is stored); None when it's about the host or gone."""
         row = conn.execute(
