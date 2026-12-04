@@ -596,7 +596,7 @@ def claim_request(
     with transaction(conn):
         cur = conn.execute(
             "UPDATE command_requests SET state = ?, decided_at = ?, decided_command = ?, "
-            "timeout = ? WHERE id = ? AND state = 'pending'",
+            "timeout = ?, skipped_by = 'admin' WHERE id = ? AND state = 'pending'",
             (state, z(now), command, timeout, request_id),
         )
         if cur.rowcount != 1:
@@ -657,8 +657,8 @@ def pending_count(conn: sqlite3.Connection, fix_id: int) -> int:
 
 def _skip(conn: sqlite3.Connection, fix_id: int, now: datetime) -> int:
     cur = conn.execute(
-        "UPDATE command_requests SET state = 'skipped', decided_at = ?, decided_command = NULL "
-        "WHERE fix_id = ? AND state = 'pending'",
+        "UPDATE command_requests SET state = 'skipped', decided_at = ?, decided_command = NULL, "
+        "skipped_by = 'auto' WHERE fix_id = ? AND state = 'pending'",
         (z(now), fix_id),
     )
     return cur.rowcount

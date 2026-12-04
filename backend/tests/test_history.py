@@ -9,6 +9,8 @@ from vegapunk.watch.findings import FindingDraft, resolve, review, upsert_findin
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 KEY = "sk-" + "k" * 30
+KEY2 = "vpk-" + "abcdefghij" * 3  # no redact pattern matches it: only the by-value scrub can
+FRAG = "defghijabc"  # a middle piece of KEY2: the first-six scrub cannot match it
 
 
 def finding(conn, subject="web", key=None, title="T", diagnosis="D", at=NOW, trigger="watch"):
@@ -114,7 +116,8 @@ def test_host_fix_failed_command_is_cut_redacted_and_stopped_has_no_exit_code(co
 
 def test_skipped_root_request_is_named(conn):
     fid = finding(conn, "host", key="disk_full:host")
-    host_fix(conn, fid, status="done", requests=[("rm -rf /var/cache/x", True, "skipped")])
+    xid = host_fix(conn, fid, status="done")
+    _skip_request(conn, xid, "admin", "rm -rf /var/cache/x")
     text = render(history.finding_fixes_section(conn, fid))
     assert "you skipped: `rm -rf /var/cache/x`" in text
 
@@ -410,3 +413,67 @@ def test_a_refused_step_is_not_named_as_an_action(conn):
     other = finding(conn, key="b:web")
     text = render(container(conn, exclude_finding_id=other))
     assert "Fix: container restart, " in text and "restart, stop" not in text
+
+
+def test_a_key_straddling_the_cut_leaves_no_fragment(conn):
+    fid = finding(conn, "host", key="disk_full:host")
+    command = "curl -H " + "a" * 45 + " " + KEY2 + " " + "z" * 60  # the key spans character 80
+    assert command.index(KEY2) < 80 < command.index(KEY2) + len(KEY2)
+    host_fix(conn, fid, steps=[("host_command", command, "Exit code 1.", False)])
+    text = history.fixes_text(conn, fid, "host", secret=KEY2)
+    assert "curl -H" in text and FRAG not in text
+    other = finding(conn, "host", key="x:host")
+    assert other
+    out = json.dumps(history.history_json(conn, "web", now=NOW, secret=KEY2))
+    assert FRAG not in out
+
+
+def test_a_key_straddling_the_cut_in_a_host_fix_of_a_container_finding(conn):
+    fid = finding(conn, "web")
+    conn.execute(
+        "INSERT INTO containers (id, name, image, state, restart_count, first_seen_at, "
+        "last_seen_at) VALUES ('c1', 'web', 'img', 'running', 0, 'x', 'y')"
+    )
+    command = "x" * 70 + " " + KEY
+    host_fix(conn, fid, steps=[("host_command", command, "Exit code 1.", False)])
+    out = json.dumps(history.history_json(conn, "web", now=NOW, secret=KEY2))
+    assert '"kind": "host"' in out and FRAG not in out
+    text = render(history.container_section(conn, "web", now=NOW, secret=KEY2), secret=KEY2)
+    assert FRAG not in text
+
+
+def _skip_request(conn, xid, how, command="rm -rf /tmp/x"):
+    rid = store.add_request(conn, xid, command, "why", as_root=True, source="agent", now=NOW)
+    if how == "admin":
+        assert store.claim_request(conn, rid, state="skipped", command=None, timeout=None, now=NOW)
+    elif how == "expired":
+        store.skip_pending(conn, xid, NOW, "expired")
+
+
+def test_an_admin_skip_says_you_skipped(conn):
+    fid = finding(conn, "host", key="disk_full:host")
+    xid = host_fix(conn, fid, status="done")
+    _skip_request(conn, xid, "admin")
+    text = render(history.finding_fixes_section(conn, fid))
+    assert "you skipped: `rm -rf /tmp/x`" in text
+
+
+def test_an_expired_skip_is_automatic(conn):
+    fid = finding(conn, "host", key="disk_full:host")
+    xid = host_fix(conn, fid, status="done")
+    _skip_request(conn, xid, "expired")
+    text = render(history.finding_fixes_section(conn, fid))
+    assert "not run: `rm -rf /tmp/x` (skipped automatically)" in text and "you skipped" not in text
+
+
+def test_a_skip_by_closing_the_fix_is_automatic(conn):
+    fid = finding(conn, "host", key="disk_full:host")
+    xid = store.propose(
+        conn, fid, FixDraft("host", "Clean", "clean"), target_id=None, target_name="Host", now=NOW
+    )
+    store.decide(conn, xid, "approved", NOW)
+    store.start(conn, xid, NOW)
+    store.add_request(conn, xid, "rm -rf /tmp/x", "why", as_root=True, source="agent", now=NOW)
+    store.finish(conn, xid, "failed", "closed", NOW)  # ending skips what still pends
+    text = render(history.finding_fixes_section(conn, fid))
+    assert "not run: `rm -rf /tmp/x` (skipped automatically)" in text and "you skipped" not in text

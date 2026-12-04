@@ -85,6 +85,7 @@ CREATE TABLE command_requests (
     decided_at TEXT,
     decided_command TEXT,
     timeout INTEGER,
-    step_position INTEGER
+    step_position INTEGER,
+    skipped_by TEXT CHECK (skipped_by IN ('admin', 'auto'))
 );
 CREATE INDEX command_requests_fix ON command_requests (fix_id, id);
