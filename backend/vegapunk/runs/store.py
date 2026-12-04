@@ -273,7 +273,25 @@ def usage_totals(conn: sqlite3.Connection, since: datetime) -> dict[str, dict[st
     return {r["kind"]: {k: int(r[k] or 0) for k in r.keys() if k != "kind"} for r in rows}
 
 
+# An open finding keeps its fix runs and this many of its newest other runs, however old: a
+# finding whose investigation keeps failing is retried every 30 minutes.
+KEEP_OPEN = 20
+
+
 def prune(conn: sqlite3.Connection, before: datetime) -> int:
-    """Delete the runs started before `before`; their events go by ON DELETE CASCADE."""
-    cur = conn.execute("DELETE FROM agent_runs WHERE started_at < ?", (z(before),))
+    """Delete the runs started before `before`, except the runs of a finding that is still
+    open (its fix runs and its newest KEEP_OPEN others) and of a finding closed since
+    `before`, so an issue keeps its record until it is resolved or reviewed and for as long
+    again after. Their events go by ON DELETE CASCADE."""
+    cutoff = z(before)
+    cur = conn.execute(
+        "DELETE FROM agent_runs WHERE started_at < ? AND NOT EXISTS ("
+        " SELECT 1 FROM findings f WHERE f.id = agent_runs.finding_id AND ("
+        "  (f.status = 'open' AND (agent_runs.kind = 'fix' OR agent_runs.id IN ("
+        "   SELECT r.id FROM agent_runs r WHERE r.finding_id = f.id AND r.kind != 'fix'"
+        "   ORDER BY r.started_at DESC, r.id DESC LIMIT ?)))"
+        "  OR (f.status != 'open'"
+        "   AND MAX(COALESCE(f.resolved_at, ''), COALESCE(f.reviewed_at, '')) >= ?)))",
+        (cutoff, KEEP_OPEN, cutoff),
+    )
     return cur.rowcount
