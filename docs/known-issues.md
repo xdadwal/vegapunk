@@ -76,7 +76,7 @@ Stop, the time limit and shutdown kill the helper container, which ends everythi
 
 ### 13. The line "Host commands run as ..." is empty until the first check
 
-Settings > Checks shows the user host commands run as, and the agent is told what the host has, only after the first tool probe has run (a few seconds after start). Until then the line is blank, not an error. The probe's 5 second availability check may be too short on a slow host, and then says the helper didn't answer.
+Settings > Checks shows the user host commands run as, and the agent is told what the host has, only after the first tool probe has run (a few seconds after start). Until then the line is blank, not an error. The probe's 10 second availability check (5 s until 2026-12-05) may still be too short on a very slow host, and then says the helper didn't answer.
 
 ### 14. Details of host commands that are known and not fixed
 

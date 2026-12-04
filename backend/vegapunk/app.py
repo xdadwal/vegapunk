@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import threading
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -61,17 +62,24 @@ def _default_shell(settings: Settings, actions: ContainerActions) -> HostShell:
     """The host shell: helpers start from Vegapunk's own image, found through its own
     container."""
     holder: dict[str, Any] = {}
+    lock = threading.Lock()  # probes, runs and the startup sweep call this from threads
 
     def client() -> Any:
-        if "client" not in holder:
-            holder["client"] = docker_sdk.DockerClient(base_url=settings.docker_url, timeout=120)
-        return holder["client"]
+        with lock:
+            if "client" not in holder:
+                holder["client"] = docker_sdk.DockerClient(
+                    base_url=settings.docker_url, timeout=120
+                )
+            return holder["client"]
 
     def own_image() -> str | None:
         own = actions.own_id()
         return client().containers.get(own).image.id if own else None
 
     return HostShell(client, own_image, own_id=actions.own_id)
+
+
+SWEEP_TIMEOUT = 10.0  # seconds startup waits for the leftover sweep when Docker hangs
 
 
 def _remove_leftovers(shell: Any) -> None:
@@ -150,7 +158,14 @@ def create_app(
         )
         app.state.executor.own_id = await asyncio.to_thread(actions.own_id)
         # Helpers a crash left behind; failures are logged by type only.
-        await asyncio.to_thread(_remove_leftovers, shell)  # before the probe makes a helper
+        try:  # before the probe makes a helper; a hung Docker can't hold startup up
+            await asyncio.wait_for(asyncio.to_thread(_remove_leftovers, shell), SWEEP_TIMEOUT)
+        except TimeoutError as exc:
+            log.warning(
+                "Removing leftover host-command helpers took over %g s (%s); going on.",
+                SWEEP_TIMEOUT,
+                type(exc).__name__,
+            )
         if await app.state.executor.check_host(force=True) is None:
             await app.state.executor.probe_tools(force=True)  # what the host has; in memory only
         app.state.setup_token = None
@@ -194,6 +209,9 @@ def create_app(
             await app.state.executor.shutdown()
             await app.state.operator.shutdown()
             await app.state.probes.shutdown()
+            stop_probes = getattr(shell, "stop_probes", None)
+            if stop_probes is not None:  # a probe's helper isn't a fix's: `kill` leaves it
+                await asyncio.to_thread(stop_probes)
             if app.state.runner is not None:
                 await app.state.runner.stop()
             if refresher is not None:

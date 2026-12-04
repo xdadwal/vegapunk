@@ -685,3 +685,79 @@ def test_the_probe_never_inherits_a_stop_but_shutdown_can_end_it():
 
 def test_the_probe_timeout_has_room_on_a_slow_host():
     assert shell_module.PROBE_TIMEOUT >= 10.0
+
+
+def test_the_docker_client_is_made_once_under_a_lock(settings, monkeypatch):
+    from vegapunk import app as app_module
+
+    made = []
+
+    def slow_client(**kwargs):
+        made.append(1)
+        time.sleep(0.2)
+        return object()
+
+    class Actions:
+        def own_id(self):
+            return None
+
+    monkeypatch.setattr(app_module.docker_sdk, "DockerClient", slow_client)
+    shell = app_module._default_shell(settings, Actions())
+    threads = [threading.Thread(target=shell._client_factory) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert len(made) == 1
+
+
+def test_a_hung_startup_sweep_is_bounded_and_logged_by_type(settings, monkeypatch, caplog):
+    from fastapi.testclient import TestClient
+
+    from vegapunk import app as app_module
+
+    release = threading.Event()
+    monkeypatch.setattr(app_module, "SWEEP_TIMEOUT", 0.2)
+
+    class Shell:
+        def remove_leftovers(self):
+            release.wait(10)
+            return 0
+
+        def available(self):
+            return None
+
+        def kill(self):
+            pass
+
+    started = time.monotonic()
+    with caplog.at_level("WARNING"):
+        with TestClient(app_module.create_app(settings, make_shell=lambda s: Shell())):
+            assert time.monotonic() - started < 5
+            release.set()
+    assert any("TimeoutError" in r.getMessage() for r in caplog.records)
+
+
+def test_shutdown_ends_a_running_probe(settings):
+    from fastapi.testclient import TestClient
+
+    from vegapunk.app import create_app
+
+    ended = []
+
+    class Shell:
+        def remove_leftovers(self):
+            return 0
+
+        def available(self):
+            return None
+
+        def kill(self):
+            pass
+
+        def stop_probes(self):
+            ended.append(1)
+
+    with TestClient(create_app(settings, make_shell=lambda s: Shell())):
+        pass
+    assert ended == [1]
