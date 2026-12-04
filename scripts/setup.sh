@@ -7,7 +7,7 @@
 #   VEGAPUNK_PORT=8080 sh scripts/setup.sh
 #
 # It changes nothing outside Docker and this folder's .env (which it only writes when it has
-# to remember DOCKER_GID on Linux). It never prints anything but the setup token.
+# to remember DOCKER_GID on Linux and the user Vegapunk runs as). It never prints anything but the setup token.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -30,6 +30,28 @@ if [ "$(uname -s)" = Linux ] && [ -S /var/run/docker.sock ] && [ -z "${DOCKER_GI
 	gid=$(stat -c %g /var/run/docker.sock)
 	printf 'DOCKER_GID=%s\n' "$gid" >>.env
 	say "Saved DOCKER_GID=$gid (the Docker socket's group) in .env."
+fi
+
+# Vegapunk, and the host commands it runs, run as the user who installs it (under sudo, the
+# user who ran sudo). The data volume was written by an older version as another user, so
+# it is handed over once, when the identity is first saved.
+if [ -z "${VEGAPUNK_UID:-}" ] && [ -z "$(env_value VEGAPUNK_UID)" ]; then
+	uid=$(id -u)
+	gid=$(id -g)
+	if [ "$uid" = 0 ] && [ -n "${SUDO_UID:-}" ]; then
+		uid="$SUDO_UID"
+		gid="${SUDO_GID:-$gid}"
+	fi
+	printf 'VEGAPUNK_UID=%s\nVEGAPUNK_GID=%s\n' "$uid" "$gid" >>.env
+	say "Saved VEGAPUNK_UID=$uid and VEGAPUNK_GID=$gid (the user Vegapunk and its host commands run as) in .env."
+	if docker volume inspect vegapunk_vegapunk-data >/dev/null 2>&1; then
+		docker compose build >/dev/null 2>&1 || fail "Building the image failed. Run 'docker compose build' to see why."
+		image=$(docker compose config --images 2>/dev/null | head -n 1)
+		if [ -n "$image" ]; then
+			docker run --rm --user 0 -v vegapunk_vegapunk-data:/data --entrypoint "" "$image" chown -R "$uid:$gid" /data >/dev/null ||
+				fail "Could not hand the data volume to user $uid. Run: docker run --rm --user 0 -v vegapunk_vegapunk-data:/data --entrypoint "" $image chown -R $uid:$gid /data"
+		fi
+	fi
 fi
 
 # A port taken by something other than Vegapunk stops the start with a clear message.
