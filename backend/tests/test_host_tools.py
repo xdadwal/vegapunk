@@ -11,6 +11,7 @@ from tests.agent_helpers import (
     Turn,
     agent_factory,
 )
+from tests.helpers import add_request
 from tests.test_fix_execute import FakeActions
 from tests.test_fix_host import NOW, FakeShell, make_host_fix, run_to_end
 from vegapunk.ai.prompt import build_fix_prompt, build_proposal_prompt, host_line
@@ -231,7 +232,7 @@ def test_an_admin_run_request_starts_in_the_same_folder(settings, db_path):
     shell = ProbeShell()
     ex = make_executor(settings, FakeProvider([]), shell, ListingDocker([attrs("/srv/web")]))
     conn = connect(db_path)
-    store.add_request(conn, fid, "apt-get update", "r", as_root=True, source="agent", now=NOW)
+    add_request(conn, fid, "apt-get update", "r", as_root=True, source="agent", now=NOW)
     conn.execute("UPDATE fixes SET status = 'waiting' WHERE id = ?", (fid,))
     conn.commit()
     conn.close()
@@ -317,7 +318,7 @@ def test_the_decision_point_sees_the_folder_the_admin_run_uses(settings, db_path
     ex = make_executor(settings, FakeProvider([]), shell, ListingDocker([attrs("/srv/web")]))
     ex._decider = decider
     conn = connect(db_path)
-    store.add_request(conn, fid, "ls", "r", as_root=True, source="agent", now=NOW)
+    add_request(conn, fid, "ls", "r", as_root=True, source="agent", now=NOW)
     conn.execute("UPDATE fixes SET status = 'waiting' WHERE id = ?", (fid,))
     conn.commit()
     [req] = store.requests(conn, fid)
@@ -337,7 +338,7 @@ def test_the_requests_in_the_payload_carry_the_folder(settings, db_path):
     set_subject(db_path, fid, "web")
     conn = connect(db_path)
     finding_id = store.get(conn, fid)["finding_id"]
-    store.add_request(conn, fid, "ls", "r", as_root=True, source="agent", now=NOW)
+    add_request(conn, fid, "ls", "r", as_root=True, source="agent", now=NOW)
     conn.execute("UPDATE fixes SET status = 'waiting' WHERE id = ?", (fid,))
     conn.commit()
     conn.close()

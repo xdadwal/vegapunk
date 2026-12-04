@@ -4,6 +4,7 @@ import asyncio
 import threading
 
 from tests.agent_helpers import FakeDocker, FakeProvider, Turn, agent_factory
+from tests.helpers import add_request
 from tests.test_fix_execute import CONFIG, KEY, NOW, FakeActions, read_fix
 from vegapunk.db import connect
 from vegapunk.fixes import store
@@ -741,7 +742,7 @@ def test_an_interrupted_command_leaves_a_fix_with_pending_requests_waiting(setti
     fid = waiting_fix(settings, db_path)
     running_request(db_path, fid)
     conn = connect(db_path)
-    store.add_request(conn, fid, "ls", "r", as_root=True, source="agent", now=NOW)
+    add_request(conn, fid, "ls", "r", as_root=True, source="agent", now=NOW)
     conn.close()
     assert restart(db_path) == []
     assert read_fix(db_path, fid)["status"] == "waiting"

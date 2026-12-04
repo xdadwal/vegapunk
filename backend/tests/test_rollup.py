@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+from tests.helpers import add_request
 from vegapunk.capture.collectors import SOURCES  # noqa: F401  (keeps import side effects honest)
 from vegapunk.capture.ingest import ingest
 from vegapunk.capture.records import (
@@ -360,7 +361,7 @@ def test_prune_keeps_a_waiting_fix_and_its_requests(conn):
     fix = store.propose(
         conn, f, store.FixDraft("host", "s", "p"), target_id=None, target_name="Host", now=T
     )
-    store.add_request(conn, fix, "ls", "r", as_root=True, source="agent", now=T)
+    add_request(conn, fix, "ls", "r", as_root=True, source="agent", now=T)
     conn.execute(
         "UPDATE fixes SET status = 'waiting', decided_at = ?, created_at = ? WHERE id = ?",
         (_z(T - timedelta(days=400)),) * 2 + (fix,),

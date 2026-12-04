@@ -252,7 +252,23 @@ def finish(
         )
         if cur.rowcount == 1 and not waiting:
             _skip(conn, fix_id, now)
+        elif cur.rowcount == 1 and not _finding_open(conn, fix_id):
+            # The finding closed while the fix ran: nothing is left to approve, and a closed
+            # finding is never verified.
+            _skip(conn, fix_id, now)
+            _settle_one(conn, fix_id, None, now)
         return cur.rowcount == 1
+
+
+def _finding_open(conn: sqlite3.Connection, fix_id: int) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM fixes JOIN findings ON findings.id = fixes.finding_id "
+            "WHERE fixes.id = ? AND findings.status = 'open'",
+            (fix_id,),
+        ).fetchone()
+        is not None
+    )
 
 
 def _settled_status(conn: sqlite3.Connection, fix_id: int) -> str:
@@ -414,14 +430,20 @@ def expired_rollbacks(
 
 
 def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:
-    """Running and approved fixes did not survive a restart: mark them failed."""
+    """Running and approved fixes did not survive a restart: mark them failed, and skip
+    their pending requests (nothing is left to decide for an ended fix)."""
     with transaction(conn):
-        cur = conn.execute(
-            "UPDATE fixes SET status = 'failed', report = ?, finished_at = ? "
-            "WHERE status IN ('running', 'approved')",
-            (INTERRUPTED, z(now)),
-        )
-        return cur.rowcount
+        ids = [
+            r["id"]
+            for r in conn.execute("SELECT id FROM fixes WHERE status IN ('running', 'approved')")
+        ]
+        for fix_id in ids:
+            conn.execute(
+                "UPDATE fixes SET status = 'failed', report = ?, finished_at = ? WHERE id = ?",
+                (INTERRUPTED, z(now), fix_id),
+            )
+            _skip(conn, fix_id, now)
+        return len(ids)
 
 
 INTERRUPTED_COMMAND = "Interrupted: Vegapunk stopped while this command ran."
@@ -557,15 +579,17 @@ def add_request(
     as_root: bool,
     source: Literal["agent", "decision"],
     now: datetime,
-) -> int:
-    """Store a pending command request for a fix; returns its id."""
+) -> int | None:
+    """Store a pending command request for a fix that is running; returns its id, or None
+    when the fix is no longer running (a late request after Stop leaves nothing pending)."""
     with transaction(conn):
         cur = conn.execute(
             "INSERT INTO command_requests (fix_id, command, reason, as_root, source, state, "
-            "created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
-            (fix_id, command, reason, int(as_root), source, z(now)),
+            "created_at) SELECT ?, ?, ?, ?, ?, 'pending', ? "
+            "WHERE EXISTS (SELECT 1 FROM fixes WHERE id = ? AND status = 'running')",
+            (fix_id, command, reason, int(as_root), source, z(now), fix_id),
         )
-        return cur.lastrowid
+        return cur.lastrowid if cur.rowcount == 1 else None
 
 
 def requests(conn: sqlite3.Connection, fix_id: int) -> list[dict]:

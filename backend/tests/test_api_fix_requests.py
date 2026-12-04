@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import CREDENTIALS
+from tests.helpers import add_request
 from vegapunk.app import create_app
 from vegapunk.db import connect
 from vegapunk.fixes import permissions, store
@@ -68,7 +69,7 @@ def waiting(env, *, as_root=True, n=1, key="disk"):
         conn, finding, FixDraft("host", "s", "p"), target_id=None, target_name="Host", now=NOW
     )
     ids = [
-        store.add_request(conn, fix, f"cmd{i}", "why", as_root=as_root, source="agent", now=NOW)
+        add_request(conn, fix, f"cmd{i}", "why", as_root=as_root, source="agent", now=NOW)
         for i in range(n)
     ]
     conn.execute("UPDATE fixes SET status = 'waiting', report = 'Waiting.' WHERE id = ?", (fix,))

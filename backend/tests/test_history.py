@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 
+from tests.helpers import add_request
 from vegapunk.ai import history
 from vegapunk.fixes import store
 from vegapunk.fixes.store import FixDraft
@@ -83,7 +84,7 @@ def host_fix(conn, fid, steps=(), requests=(), status="failed", at=NOW):
     )
     run_fix(conn, xid, status, "It did not work.", steps, at)
     for command, as_root, state in requests:
-        rid = store.add_request(conn, xid, command, "why", as_root=as_root, source="agent", now=at)
+        rid = add_request(conn, xid, command, "why", as_root=as_root, source="agent", now=at)
         conn.execute("UPDATE command_requests SET state = ? WHERE id = ?", (state, rid))
     conn.commit()
     return xid
@@ -443,7 +444,7 @@ def test_a_key_straddling_the_cut_in_a_host_fix_of_a_container_finding(conn):
 
 
 def _skip_request(conn, xid, how, command="rm -rf /tmp/x"):
-    rid = store.add_request(conn, xid, command, "why", as_root=True, source="agent", now=NOW)
+    rid = add_request(conn, xid, command, "why", as_root=True, source="agent", now=NOW)
     if how == "admin":
         assert store.claim_request(conn, rid, state="skipped", command=None, timeout=None, now=NOW)
     elif how == "expired":
@@ -473,7 +474,7 @@ def test_a_skip_by_closing_the_fix_is_automatic(conn):
     )
     store.decide(conn, xid, "approved", NOW)
     store.start(conn, xid, NOW)
-    store.add_request(conn, xid, "rm -rf /tmp/x", "why", as_root=True, source="agent", now=NOW)
+    add_request(conn, xid, "rm -rf /tmp/x", "why", as_root=True, source="agent", now=NOW)
     store.finish(conn, xid, "failed", "closed", NOW)  # ending skips what still pends
     text = render(history.finding_fixes_section(conn, fid))
     assert "not run: `rm -rf /tmp/x` (skipped automatically)" in text and "you skipped" not in text
