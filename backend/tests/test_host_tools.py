@@ -38,7 +38,14 @@ class ListingDocker(FakeDocker):
         self.containers = containers
 
     def list_containers(self):
+        self.listed = getattr(self, "listed", 0) + 1
         return self.containers
+
+    def inspect_container(self, name):
+        self.inspected = [*getattr(self, "inspected", []), name]
+        return next(
+            (a for a in self.containers if str(a.get("Name", "")).lstrip("/") == name), None
+        )
 
 
 class ProbeShell(FakeShell):
@@ -79,6 +86,14 @@ def test_folder_for_finds_the_container_by_name_and_never_fails():
     assert folder_for(docker, "gone") is None
     assert folder_for(docker, "host") is None and folder_for(docker, None) is None
     assert folder_for(FakeDocker(), "web") is None  # a docker that can't list
+    assert docker.inspected == ["web", "gone"] and not getattr(docker, "listed", 0)
+
+
+def test_folder_for_never_asks_docker_about_a_name_docker_would_not_give():
+    docker = ListingDocker([attrs("/srv/web", "/web")])
+    for bad in ("../web", "web/x", "-web", "a b", "x" * 300):
+        assert folder_for(docker, bad) is None
+    assert not getattr(docker, "inspected", [])
 
 
 # ---- the line

@@ -124,15 +124,19 @@ def compose_folder(attrs: dict) -> str | None:
     return folder
 
 
+_CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
+
+
 def folder_for(docker, subject: str | None) -> str | None:
-    """The Compose folder of the container named `subject` (a finding's subject), from
-    Docker's own listing; None for the host, a container that is gone, or any failure."""
-    if not subject or subject == "host":
+    """The Compose folder of the container named `subject` (a finding's subject), read from
+    Docker for that one container; None for the host, a name Docker would not give, a
+    container that is gone, or any failure."""
+    if not subject or subject == "host" or not _CONTAINER_NAME.fullmatch(subject):
         return None
     try:
-        for attrs in docker.list_containers():
-            if str(attrs.get("Name", "")).lstrip("/") == subject:
-                return compose_folder(attrs)
+        attrs = docker.inspect_container(subject)
+        if attrs and str(attrs.get("Name", "")).lstrip("/") == subject:
+            return compose_folder(attrs)
     except Exception as exc:
         log.warning("Could not read a container's Compose folder: %s", type(exc).__name__)
     return None

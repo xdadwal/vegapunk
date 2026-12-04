@@ -272,7 +272,11 @@ def latest_payload(request: Request, conn, finding_id: int) -> dict | None:
 
 def _payload(request: Request, conn, fix: dict) -> dict:
     executor = request.app.state.executor
-    folder = executor.fix_folder(conn, fix["id"]) if fix.get("requests") else None
+    # Read from Docker only while a request can still run (the Fix panel polls this).
+    deciding = fix["status"] == "waiting" and any(
+        r["state"] in ("pending", "running") for r in fix.get("requests") or ()
+    )
+    folder = executor.fix_folder(conn, fix["id"]) if deciding else None
     return fix_payload(
         conn,
         fix,

@@ -91,6 +91,17 @@ class DockerHost:
             lambda c: [x.attrs for x in c.containers.list(all=True, ignore_removed=True)]
         )
 
+    def inspect_container(self, name_or_id: str) -> dict | None:
+        """One container's inspected attributes, by name or id; None if it is gone."""
+
+        def inspect(c):
+            try:
+                return c.containers.get(name_or_id).attrs
+            except docker.errors.NotFound:
+                return None
+
+        return self._read(inspect)
+
     def container_stats(self, container_id: str) -> dict | None:
         def stats(c):
             try:

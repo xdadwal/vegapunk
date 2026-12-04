@@ -377,3 +377,49 @@ def test_a_cut_command_is_hidden_and_its_echo_is_refused(env):
     assert env.shell.calls == [] and shown["state"] == "pending"
     # Typed in full (a different text) it is accepted.
     assert env.post(url(fix, rid, "run"), json={"command": "echo ok"}).status_code == 200
+
+
+class CountingDocker:
+    """Records every call; answers like a container named web in /srv/web."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __getattr__(self, name):
+        def call(*args, **kwargs):
+            self.calls.append(name)
+            if name == "inspect_container":
+                return {"Name": "/web", "Config": {"Labels": {}}}
+            return []
+
+        return call
+
+
+def _subject(env, fix, subject="web"):
+    env.conn.execute(
+        "UPDATE findings SET subject = ? WHERE id = (SELECT finding_id FROM fixes WHERE id = ?)",
+        (subject, fix),
+    )
+
+
+def test_an_ended_fix_payload_makes_no_docker_call(env):
+    fix, [rid] = waiting(env)
+    _subject(env, fix)
+    env.post(url(fix, rid, "skip"))  # settles the fix
+    assert store.get(env.conn, fix)["status"] in ("done", "failed")
+    docker = CountingDocker()
+    env.app.state.executor._docker = docker
+    finding = store.get(env.conn, fix)["finding_id"]
+    for _ in range(3):
+        assert env.get(f"/api/findings/{finding}").json()["fix"]["requests"]
+    assert docker.calls == []
+
+
+def test_a_waiting_fix_payload_reads_its_one_container(env):
+    fix, _ = waiting(env)
+    _subject(env, fix)
+    docker = CountingDocker()
+    env.app.state.executor._docker = docker
+    finding = store.get(env.conn, fix)["finding_id"]
+    env.get(f"/api/findings/{finding}")
+    assert docker.calls == ["inspect_container"]

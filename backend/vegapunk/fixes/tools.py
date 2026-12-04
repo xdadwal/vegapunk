@@ -214,7 +214,9 @@ def build_action_tools(
         except CommandRefused as exc:
             return report("host_command", args, Outcome(str(exc), ok=False))
         try:
-            verdict = decider.decide(Check(command, user_is_root, cwd, fix_id or 0, finding_id, "agent"))
+            verdict = decider.decide(
+                Check(command, user_is_root, cwd, fix_id or 0, finding_id, "agent")
+            )
             decision, why = verdict.decision, verdict.reason
         except Exception as exc:
             log.error("The decision point failed: %s", type(exc).__name__)
