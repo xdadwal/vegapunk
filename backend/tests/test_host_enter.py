@@ -1,0 +1,193 @@
+"""The helper's entry point, tested with a recording fake: nothing here enters a namespace."""
+
+import pytest
+
+from vegapunk.host import enter
+
+PASSWD = "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000:Alice:/home/alice:/bin/zsh\nbad line\n"
+GROUP = "root:x:0:\nalice:x:1000:\ndocker:x:998:alice,bob\nother:x:5:bob\n"
+FILES = {"/etc/passwd": PASSWD, "/etc/group": GROUP}
+
+
+class FakeOS:
+    def __init__(self, existing=(), enterable=(), files=None, fail=None):
+        self.calls = []
+        self.existing = set(existing)
+        self.enterable = set(enterable)
+        self.files = FILES if files is None else files
+        self.fail = fail
+
+    def _rec(self, name, *args):
+        self.calls.append((name, *args))
+        if self.fail == name:
+            raise OSError("denied")
+
+    def open(self, path, flags):
+        self._rec("open", path)
+        return len(self.calls)
+
+    def close(self, fd):
+        pass
+
+    def setns(self, fd, nstype):
+        self._rec("setns", fd)
+
+    def chroot(self, path):
+        self._rec("chroot", path)
+
+    def chdir(self, path):
+        self._rec("chdir", path)
+
+    def setgroups(self, groups):
+        self._rec("setgroups", tuple(groups))
+
+    def setgid(self, gid):
+        self._rec("setgid", gid)
+
+    def setuid(self, uid):
+        self._rec("setuid", uid)
+
+    def execve(self, path, args, env):
+        self._rec("execve", path, list(args), env)
+
+    def path_exists(self, path):
+        return path in self.existing
+
+    def isdir(self, path):
+        return path in self.existing
+
+    def access(self, path, mode):
+        return path in self.enterable
+
+    def read_file(self, path):
+        self._rec("read", path)
+        return self.files[path]
+
+    def names(self):
+        return [c[0] for c in self.calls]
+
+
+class Prctl:
+    def __init__(self, log):
+        self.log = log
+
+    def __call__(self, *args):
+        self.log.append(("prctl", *args))
+        return 0
+
+
+def run(argv, os_):
+    prctl = Prctl(os_.calls)
+    return enter.main(argv, os_=os_, prctl=prctl)
+
+
+def test_lookup_reads_the_hosts_files():
+    account = enter.lookup(1000, PASSWD, GROUP)
+    assert (account.name, account.home, account.gid) == ("alice", "/home/alice", 1000)
+    assert account.groups == (1000, 998)
+
+
+def test_unknown_uid_is_refused(capsys):
+    fake = FakeOS()
+    assert run(["--uid", "501", "--gid", "501", "--", "id"], fake) == 125
+    assert "uid 501 doesn't exist on the host" in capsys.readouterr().err
+    assert "setuid" not in fake.names() and "execve" not in fake.names()
+
+
+def test_user_command_order():
+    fake = FakeOS(existing={"/srv"}, enterable={"/srv"})
+    assert run(["--uid", "1000", "--gid", "1000", "--cwd", "/srv", "--", "ls"], fake) == 0
+    names = fake.names()
+    opens = [c[1] for c in fake.calls if c[0] == "open"]
+    assert opens == [f"/proc/1/ns/{n}" for n in ("mnt", "uts", "ipc", "net", "pid", "cgroup")]
+    assert names[:6] == ["open"] * 6  # all opened before the first setns
+    assert names.count("setns") == 6
+    tail = names[names.index("chroot") :]
+    assert fake.calls[names.index("chroot")] == ("chroot", "/proc/1/root")
+    assert tail[:2] == ["chroot", "chdir"]
+    assert [
+        n for n in tail if n in ("read", "setgroups", "setgid", "setuid", "prctl", "execve")
+    ] == [
+        "read",
+        "read",
+        "setgroups",
+        "setgid",
+        "setuid",
+        "prctl",
+        "execve",
+    ]
+    assert ("setgroups", (1000, 998)) in fake.calls
+    assert ("prctl", 38, 1, 0, 0, 0) in fake.calls
+    assert names.index("prctl") < names.index("chdir", names.index("prctl"))
+    exe = fake.calls[-1]
+    assert exe[:3] == ("execve", "/bin/sh", ["sh", "-l", "-c", "ls"])
+    assert fake.calls[-2] == ("chdir", "/srv")
+    assert exe[3]["HOME"] == "/home/alice" and exe[3]["USER"] == "alice"
+
+
+def test_root_command_does_not_switch():
+    fake = FakeOS(existing={"/srv"})
+    assert run(["--uid", "0", "--gid", "0", "--root", "--cwd", "/srv", "--", "id"], fake) == 0
+    assert not {"setuid", "setgid", "setgroups", "prctl"} & set(fake.names())
+    exe = fake.calls[-1]
+    assert exe[3]["HOME"] == "/root" and fake.calls[-2] == ("chdir", "/srv")
+    fake = FakeOS()
+    run(["--uid", "0", "--gid", "0", "--root", "--cwd", "/gone", "--", "id"], fake)
+    assert fake.calls[-2] == ("chdir", "/")
+
+
+def test_environment():
+    account = enter.lookup(1000, PASSWD, GROUP)
+    env = enter.environment(account, False, False)
+    assert set(env) == {"HOME", "USER", "LOGNAME", "SHELL", "PATH"}
+    assert env["PATH"] == "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+    assert env["SHELL"] == "/bin/sh"
+    env = enter.environment(account, False, True)
+    assert env["XDG_RUNTIME_DIR"] == "/run/user/1000"
+    assert env["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/bus"
+    assert enter.environment(account, True, True)["HOME"] == "/root"
+
+
+def test_runtime_dir_only_when_present():
+    fake = FakeOS(existing={"/run/user/1000"})
+    run(["--uid", "1000", "--gid", "1000", "--", "x"], fake)
+    assert fake.calls[-1][3]["XDG_RUNTIME_DIR"] == "/run/user/1000"
+    fake = FakeOS()
+    run(["--uid", "1000", "--gid", "1000", "--", "x"], fake)
+    assert "XDG_RUNTIME_DIR" not in fake.calls[-1][3]
+
+
+def test_cwd_falls_back_to_home():
+    fake = FakeOS(existing={"/srv", "/home/alice"}, enterable={"/home/alice"})
+    run(["--uid", "1000", "--gid", "1000", "--cwd", "/srv", "--", "x"], fake)
+    assert fake.calls[-2] == ("chdir", "/home/alice")
+    fake = FakeOS()
+    run(["--uid", "1000", "--gid", "1000", "--cwd", "/nope", "--", "x"], fake)
+    assert fake.calls[-2] == ("chdir", "/")
+
+
+@pytest.mark.parametrize("step", ["setns", "chroot", "setuid", "setgid", "setgroups", "execve"])
+def test_a_failed_step_never_runs_the_command(step, capsys):
+    fake = FakeOS(fail=step)
+    assert run(["--uid", "1000", "--gid", "1000", "--", "id"], fake) == 125
+    assert "Couldn't enter the host" in capsys.readouterr().err
+    if step != "execve":
+        assert "execve" not in fake.names()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--uid", "x", "--gid", "1", "--", "id"],
+        ["--uid", "-1", "--gid", "1", "--", "id"],
+        ["--uid", "1", "--gid", "1", "--", ""],
+        ["--uid", "1", "--gid", "1"],
+        ["--uid", "1", "--", "id"],
+        ["--bogus", "--", "id"],
+    ],
+)
+def test_bad_arguments_are_refused(argv, capsys):
+    fake = FakeOS()
+    assert run(argv, fake) == 125
+    assert fake.calls == []
+    assert capsys.readouterr().err.count("\n") == 1
