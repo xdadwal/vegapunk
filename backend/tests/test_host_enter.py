@@ -203,3 +203,33 @@ def test_command_is_a_positional_argument_after_the_profile():
     for folder in ("/usr/local/sbin", "/usr/sbin", "/sbin", "/snap/bin"):
         assert folder in script
     assert script.rstrip().endswith('eval "$1"')
+
+
+def test_an_empty_name_or_a_trailing_comma_grants_no_member_less_group():
+    passwd = ":x:1000:1000::/home/nobody:/bin/sh\nalice:x:1001:1001::/home/alice:/bin/sh\n"
+    group = "root:x:0:\ndocker:x:998:\nsudo:x:27:bob,\nalice:x:1001:\nops:x:7:,alice\n"
+    with pytest.raises(enter.Refused):
+        enter.lookup(1000, passwd, group)  # a line with no name is skipped
+    account = enter.lookup(1001, passwd, group)
+    assert account.groups == (1001, 7)  # never root, docker or sudo
+
+
+def test_an_empty_path_after_the_profile_gets_no_leading_colon():
+    import subprocess
+
+    out = subprocess.run(
+        ["/bin/sh", "-c", enter.SCRIPT, "sh", 'printf %s "$PATH"'],
+        env={"PATH": ""},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out == enter.PATH
+    kept = subprocess.run(
+        ["/bin/sh", "-c", enter.SCRIPT, "sh", 'printf %s "$PATH"'],
+        env={"PATH": "/opt/x:/usr/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert kept.startswith("/opt/x:/usr/bin:/usr/local/sbin") and "::" not in kept

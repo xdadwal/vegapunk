@@ -24,7 +24,7 @@ REFUSED = 125
 # standard folders and /snap/bin it left out. The command is "$1", never part of the script.
 SCRIPT = (
     "for d in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin /snap/bin; do "
-    'case ":$PATH:" in *":$d:"*) ;; *) PATH="$PATH:$d";; esac; done; '
+    'case ":$PATH:" in *":$d:"*) ;; *) PATH="${PATH:+$PATH:}$d";; esac; done; '
     'export PATH; eval "$1"'
 )
 
@@ -73,7 +73,7 @@ def lookup(uid: int, passwd: str, group: str) -> Account:
     """The account with this uid, from the text of a passwd and a group file."""
     for line in passwd.splitlines():
         parts = line.split(":")
-        if len(parts) < 6 or not parts[2].isdigit() or not parts[3].isdigit():
+        if len(parts) < 6 or not parts[0] or not parts[2].isdigit() or not parts[3].isdigit():
             continue
         if int(parts[2]) != uid:
             continue
@@ -81,7 +81,8 @@ def lookup(uid: int, passwd: str, group: str) -> Account:
         groups = [gid]
         for row in group.splitlines():
             cols = row.split(":")
-            if len(cols) >= 4 and cols[2].isdigit() and name in cols[3].split(","):
+            members = [m for m in cols[3].split(",") if m] if len(cols) >= 4 else []
+            if cols[2:3] and cols[2].isdigit() and name in members:
                 if int(cols[2]) not in groups:
                     groups.append(int(cols[2]))
         return Account(name, home, gid, tuple(groups), uid)
