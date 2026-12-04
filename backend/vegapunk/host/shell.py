@@ -12,8 +12,8 @@ Docker keeps stdout and stderr apart: the output holds both, as Docker returns t
 64 KiB. stdin is never attached. If the helper can't enter or switch it exits 125 with one
 line, which is the reason; a command is never retried as root. On Docker Desktop the host is
 Docker's own Linux VM, where the user usually has no account: if a fixed `true` then runs as
-root, host fixes work in root-only mode (`root_only`), where only approved root requests run. The public methods are pinned by a test; adding one is a deliberate,
-reviewed step.
+root, host fixes work in root-only mode (`root_only`), where only approved root requests run.
+The public methods are pinned by a test; adding one is a deliberate, reviewed step.
 """
 
 import contextlib
