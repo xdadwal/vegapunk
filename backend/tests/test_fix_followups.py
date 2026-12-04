@@ -1,4 +1,4 @@
-"""Follow-ups to host commands as the user: the fix flow's edges (a fake shell, never a real one)."""
+"""Follow-ups to host commands as the user: the fix flow's edges (fake shell only)."""
 
 import asyncio
 import threading
