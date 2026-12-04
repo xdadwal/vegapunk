@@ -41,18 +41,21 @@ from vegapunk.ai.operator import RECALL_TOOL, Operator, build_agent, default_mak
 from vegapunk.ai.prompt import build_fix_prompt
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts
 from vegapunk.ai.reasoning import REFUSED_TEXT, refused
-from vegapunk.ai.redact import redact, scrub_secret
+from vegapunk.ai.redact import REDACTED, limit_text, redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.fixes import store, verify
-from vegapunk.fixes.decide import AllowAll, Decider
+from vegapunk.fixes.decide import AllowAll, Check, Decider
 from vegapunk.fixes.permissions import AUTO_ACTIONS, AUTO_APPROVED
 from vegapunk.fixes.tools import (
     ACTION_TIME_LIMIT,
     ACTION_TOOL_NAMES,
+    MAX_OUTPUT,
+    ROOT_TOOL,
     build_action_tools,
+    host_outcome,
     succeeded,
     tool_names,
 )
@@ -67,7 +70,7 @@ from vegapunk.host.actions import (
     Outcome,
 )
 from vegapunk.host.docker import DockerError, DockerHost
-from vegapunk.host.shell import HostShell
+from vegapunk.host.shell import HostShell, check_command
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.findings import get_finding
@@ -163,6 +166,97 @@ class Executor:
     async def _db(self, fn):
         return await asyncio.to_thread(self._with_db, fn)
 
+    async def run_request(
+        self, fix_id: int, request_id: int, command: str | None, timeout: int
+    ) -> dict:
+        """Run one command request the administrator approved (optionally edited, with a time
+        limit), through the decision point, under the one action lock, and record it as a
+        step. Settles the fix when nothing is left to decide. Raises ExecutorBusy when an
+        action is running, and ValueError when the request is no longer pending. Returns
+        {"ok", "output"}. The work happens on one thread that finishes even if the caller is
+        cancelled, so a started command is always recorded."""
+        if self._shell is None:
+            raise ValueError("Host commands can't run here.")
+        return await asyncio.to_thread(self._run_request, fix_id, request_id, command, timeout)
+
+    def _run_request(self, fix_id: int, request_id: int, command: str | None, timeout: int) -> dict:
+        if self.running() or not self._action_lock.acquire(blocking=False):
+            raise ExecutorBusy
+        try:
+            conn = connect(self._settings.db_path)
+            try:
+                return self._run_locked(conn, fix_id, request_id, command, timeout)
+            finally:
+                conn.close()
+        finally:
+            self._action_lock.release()
+
+    def _run_locked(self, conn, fix_id: int, request_id: int, command, timeout: int) -> dict:
+        assert self._shell is not None
+        now = datetime.now(UTC)
+        found = next((r for r in store.requests(conn, fix_id) if r["id"] == request_id), None)
+        if found is None:
+            raise ValueError("No such request.")
+        used = command if command is not None else found["command"]
+        claimed = store.start_request(conn, request_id, command=used, timeout=timeout, now=now)
+        if claimed is None:
+            raise ValueError("This request has already been decided.")
+        as_root = claimed["as_root"]
+        finding_id = conn.execute(
+            "SELECT finding_id FROM fixes WHERE id = ?", (fix_id,)
+        ).fetchone()["finding_id"]
+        secret = None
+        try:
+            loaded = ai_store.load_ai(conn, self._crypto_key)
+            secret = loaded.config.api_key if loaded and loaded.config else None
+        except Exception as exc:
+            log.error("Could not read the API key to scrub: %s", type(exc).__name__)
+        try:
+            verdict = self._decider.decide(Check(used, as_root, None, fix_id, finding_id, "admin"))
+            decision, why = verdict.decision, verdict.reason
+        except Exception as exc:
+            log.error("The decision point failed: %s", type(exc).__name__)
+            decision, why = "refuse", "the decision could not be made."
+        outcome: Outcome
+        try:
+            if decision != "allow":  # fail closed: only "allow" runs a command
+                why = why if decision == "refuse" else "unknown decision."
+                outcome = Outcome(f"Refused: {why}".strip(), ok=False)
+            else:
+                check_command(used)
+                outcome = host_outcome(
+                    self._shell.run(used, timeout, as_root=as_root, cwd=None, fix_id=fix_id),
+                    timeout,
+                )
+        except Exception as exc:
+            log.error("A requested command failed to run: %s", type(exc).__name__)
+            outcome = Outcome(str(exc) if str(exc) else "The command could not run.", ok=False)
+        text = str(outcome).replace(secret, REDACTED) if secret else str(outcome)
+        shown = limit_text(redact(text), MAX_OUTPUT)
+        position = None
+        try:
+            position = store.add_step(
+                conn,
+                fix_id,
+                tool=ROOT_TOOL if as_root else "host_command",
+                input=redact(json.dumps({"command": used}, separators=(",", ":"), sort_keys=True)),
+                output=shown,
+                ok=outcome.ok,
+                now=datetime.now(UTC),
+                running_only=False,
+            )
+        finally:  # a request is never left `running`
+            store.finish_request(conn, request_id, position)
+        if store.pending_count(conn, fix_id) == 0:
+            self._settle_write(conn, fix_id, None, datetime.now(UTC))
+        return {"ok": outcome.ok, "output": shown}
+
+    def _settle_write(self, conn, fix_id: int, note: str | None, now: datetime) -> str | None:
+        status = store.settle_waiting(conn, fix_id, now, note)
+        if status == "done":
+            verify.begin(conn, fix_id, now)
+        return status
+
     async def settle(self, fix_id: int, note: str | None = None) -> str | None:
         """End a waiting fix once its requests are decided: done if any command (as the user
         or as root) exited 0, else failed, with `note` (why the rest was skipped) first.
@@ -170,13 +264,7 @@ class Executor:
         fix was not waiting."""
         now = datetime.now(UTC)
 
-        def write(conn) -> str | None:
-            status = store.settle_waiting(conn, fix_id, now, note)
-            if status == "done":
-                verify.begin(conn, fix_id, now)
-            return status
-
-        return await self._db(write)
+        return await self._db(lambda conn: self._settle_write(conn, fix_id, note, now))
 
     async def maintain(self, now: datetime, opts: Options) -> None:
         """What the runner does each tick: skip the requests nobody decided within

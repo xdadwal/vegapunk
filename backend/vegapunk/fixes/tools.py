@@ -37,6 +37,8 @@ HOST_TOOLS = ("host_command", "request_root")
 # The tools that act. `request_root` runs nothing, so it is not one of them (no action budget).
 ACTION_TOOL_NAMES = CONTAINER_TOOLS + DOCKER_TOOLS + ("host_command",)
 MAX_REASON = 200
+# The time limits (seconds) the administrator may give a command they run as root.
+ROOT_TIMEOUTS = (60, 120, 300, 600)
 ASKED_ROOT = "Asked the administrator to run it as root."
 ASKED_DECISION = "That command was sent to the administrator, who has to approve it first."
 MAX_OUTPUT = 2_000

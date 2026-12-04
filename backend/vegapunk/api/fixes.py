@@ -13,7 +13,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, StrictStr
+from pydantic import BaseModel, StrictInt, StrictStr
 
 from vegapunk.ai.store import AiConfig
 from vegapunk.api.findings import _CONFLICTS, NO_SUCH, ReasonIn, _finding_id
@@ -23,9 +23,11 @@ from vegapunk.auth.routes import Db, require_admin
 from vegapunk.db import connect
 from vegapunk.fixes import permissions, store
 from vegapunk.fixes.execute import HOST_COMMAND_TIMEOUT, ROLLBACK_KEEP, ExecutorBusy
+from vegapunk.fixes.tools import ROOT_TIMEOUTS
 from vegapunk.fixes.verify import VERIFY_WINDOW
 from vegapunk.host.actions import DOCKER_STOP_TIMEOUT, KEPT_GONE, Outcome
 from vegapunk.host.docker import DockerError
+from vegapunk.host.shell import CommandRefused, check_command
 from vegapunk.options import Options, app_options
 from vegapunk.watch import findings
 from vegapunk.watch.runner import _provider
@@ -52,6 +54,10 @@ CHECK_BUSY = "Another check is running. Try again in a moment."
 NO_RUNNER = "Checks aren't running on this server."
 RACE_REPORT = "Another fix was running."
 COULD_NOT_START = "The fix couldn't start."
+NOT_WAITING = "This fix isn't waiting for a decision."
+REQUEST_DECIDED = "This request has already been decided."
+ACTION_RUNNING = "Another action is running."
+NO_SUCH_REQUEST = "No such request."
 NO_ROLLBACK = "This fix kept no copy to roll back to."
 OBSERVE_ONLY = "Agent permission level is Observe only."
 ALWAYS_ASK = "Stopping, updating and cleaning up always ask, at every agent permission level."
@@ -68,6 +74,11 @@ _FIELDS = (
 
 class PromptIn(BaseModel):
     prompt: StrictStr
+
+
+class RunIn(BaseModel):
+    command: StrictStr | None = None
+    timeout: StrictInt | None = None
 
 
 def _fix_id(raw: str) -> int:
@@ -440,3 +451,90 @@ async def propose(
     if status["running"] or not await runner.propose_fix_now(fid):
         raise HTTPException(409, CHECK_BUSY)
     return {"started": True}
+
+
+def _open_request(conn, fid: int, rid: str) -> dict:
+    """The pending request `rid` of a waiting fix, else the error that says why not."""
+    if len(rid) > 19 or not rid.isascii() or not rid.isdigit() or not 0 < int(rid) <= MAX_ID:
+        raise HTTPException(404, NO_SUCH_REQUEST)
+    fix = _get(conn, fid)
+    request = next((r for r in fix["requests"] if r["id"] == int(rid)), None)
+    if request is None:
+        raise HTTPException(404, NO_SUCH_REQUEST)
+    if fix["status"] != "waiting":
+        raise HTTPException(409, NOT_WAITING)
+    if request["state"] != "pending":
+        raise HTTPException(409, REQUEST_DECIDED)
+    return request
+
+
+@router.post("/{fix_id}/requests/{request_id}/run")
+async def run_request(
+    fix_id: str,
+    request_id: str,
+    request: Request,
+    conn: Db,
+    _: Admin_,
+    __: None = AppHeader,
+    body: RunIn | None = None,
+) -> dict:
+    """Run a command request as the administrator approved it: as written or edited, and for
+    a root command with the time limit they chose."""
+    fid = _fix_id(fix_id)
+    executor = request.app.state.executor
+    body = body or RunIn()
+
+    def check() -> tuple[str | None, int, int]:
+        req = _open_request(conn, fid, request_id)
+        command = body.command
+        if command is not None:
+            try:
+                check_command(command)
+            except CommandRefused as exc:
+                raise HTTPException(422, str(exc)) from None
+        if req["as_root"]:
+            timeout = 60 if body.timeout is None else body.timeout
+            if timeout not in ROOT_TIMEOUTS:
+                raise HTTPException(422, f"The time limit must be one of {list(ROOT_TIMEOUTS)}.")
+        else:
+            timeout = 60 if body.timeout is None else body.timeout
+            if timeout != 60:
+                raise HTTPException(422, "A command run as the user always has 60 seconds.")
+        if permissions.load_level(conn) == "observe_only":
+            raise HTTPException(403, OBSERVE_ONLY)
+        return command, timeout, req["id"]
+
+    command, timeout, rid = await run_in_threadpool(check)
+    if executor.busy():
+        raise HTTPException(409, ACTION_RUNNING)
+    try:
+        await executor.run_request(fid, rid, command, timeout)
+    except ExecutorBusy:
+        raise HTTPException(409, ACTION_RUNNING) from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return await run_in_threadpool(lambda: _payload(request, conn, _get(conn, fid)))
+
+
+@router.post("/{fix_id}/requests/{request_id}/skip")
+async def skip_request(
+    fix_id: str, request_id: str, request: Request, conn: Db, _: Admin_, __: None = AppHeader
+) -> dict:
+    """Skip a command request: nothing runs, and the fix settles when none are left."""
+    fid = _fix_id(fix_id)
+    executor = request.app.state.executor
+
+    def skip() -> bool:
+        req = _open_request(conn, fid, request_id)
+        if (
+            store.claim_request(
+                conn, req["id"], state="skipped", command=None, timeout=None, now=datetime.now(UTC)
+            )
+            is None
+        ):
+            raise HTTPException(409, REQUEST_DECIDED)
+        return store.pending_count(conn, fid) == 0
+
+    if await run_in_threadpool(skip):
+        await executor.settle(fid)
+    return await run_in_threadpool(lambda: _payload(request, conn, _get(conn, fid)))

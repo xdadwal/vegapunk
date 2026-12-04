@@ -1,0 +1,221 @@
+"""Run, edit and skip a fix's command requests from the API (a fake shell, never a real one)."""
+
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.conftest import CREDENTIALS
+from vegapunk.app import create_app
+from vegapunk.db import connect
+from vegapunk.fixes import permissions, store
+from vegapunk.fixes.decide import Verdict
+from vegapunk.fixes.store import FixDraft
+from vegapunk.host.shell import ShellResult
+from vegapunk.watch.findings import FindingDraft, upsert_finding
+
+NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+
+
+class FakeShell:
+    def __init__(self):
+        self.calls = []
+        self.result = ShellResult(0, "done")
+
+    def run(self, command, timeout, **kwargs):
+        self.calls.append((command, timeout, kwargs))
+        return self.result
+
+    def clear_stop(self):
+        pass
+
+    def kill(self):
+        pass
+
+    def available(self):
+        return None
+
+
+class FakeDecider:
+    def __init__(self):
+        self.verdict = Verdict("allow")
+        self.checks = []
+
+    def decide(self, check):
+        self.checks.append(check)
+        return self.verdict
+
+
+@pytest.fixture
+def env(settings):
+    shell, decider = FakeShell(), FakeDecider()
+    app = create_app(settings, make_shell=lambda s: shell, make_decider=lambda s: decider)
+    with TestClient(app) as c:
+        assert c.post("/api/setup/admin", json=CREDENTIALS).status_code == 201
+        c.headers["X-Requested-With"] = "vegapunk"
+        c.shell, c.decider = shell, decider
+        c.conn = connect(settings.db_path)
+        yield c
+        c.conn.close()
+
+
+def waiting(env, *, as_root=True, n=1, key="disk"):
+    conn = env.conn
+    finding = upsert_finding(
+        conn, FindingDraft(key, "t", "d", "f", ()), key=key, trigger="watch", now=NOW
+    )
+    fix = store.propose(
+        conn, finding, FixDraft("host", "s", "p"), target_id=None, target_name="Host", now=NOW
+    )
+    ids = [
+        store.add_request(conn, fix, f"cmd{i}", "why", as_root=as_root, source="agent", now=NOW)
+        for i in range(n)
+    ]
+    conn.execute("UPDATE fixes SET status = 'waiting', report = 'Waiting.' WHERE id = ?", (fix,))
+    return fix, ids
+
+
+def url(fix, rid, verb):
+    return f"/api/fixes/{fix}/requests/{rid}/{verb}"
+
+
+def req(env, fix, rid):
+    return next(r for r in store.requests(env.conn, fix) if r["id"] == rid)
+
+
+def test_routes_need_sign_in_and_the_header(client):
+    assert client.post("/api/fixes/1/requests/1/run").status_code == 401
+    assert client.post("/api/fixes/1/requests/1/skip").status_code == 401
+
+
+def test_the_header_is_required(env):
+    fix, [rid] = waiting(env)
+    del env.headers["X-Requested-With"]
+    assert env.post(url(fix, rid, "run")).status_code == 403
+    assert env.post(url(fix, rid, "skip")).status_code == 403
+    assert req(env, fix, rid)["state"] == "pending"
+
+
+def test_run_as_root_with_the_default_limit(env):
+    fix, [rid] = waiting(env)
+    r = env.post(url(fix, rid, "run"))
+    assert r.status_code == 200 and r.json()["id"] == fix
+    assert env.shell.calls[0][:2] == ("cmd0", 60)
+    assert env.shell.calls[0][2]["as_root"] is True
+    assert env.decider.checks[0].asked_by == "admin" and env.decider.checks[0].as_root is True
+    got = req(env, fix, rid)
+    assert got["state"] == "ran" and got["decided_command"] == "cmd0" and got["timeout"] == 60
+    [step] = store.get(env.conn, fix)["steps"]
+    assert step["tool"] == "root_command" and step["ok"] is True
+    assert got["step_position"] == step["position"]
+    assert r.json()["status"] == "done"  # nothing left pending: settled
+
+
+def test_run_as_root_with_600_seconds(env):
+    fix, [rid] = waiting(env)
+    assert env.post(url(fix, rid, "run"), json={"timeout": 600}).status_code == 200
+    assert env.shell.calls[0][1] == 600 and req(env, fix, rid)["timeout"] == 600
+
+
+def test_an_edited_command_is_stored_and_run(env):
+    fix, [rid] = waiting(env)
+    assert env.post(url(fix, rid, "run"), json={"command": "cmd0 --safe"}).status_code == 200
+    assert env.shell.calls[0][0] == "cmd0 --safe"
+    got = req(env, fix, rid)
+    assert got["command"] == "cmd0" and got["decided_command"] == "cmd0 --safe"
+
+
+def test_a_user_request_runs_as_the_user_for_60_seconds(env):
+    fix, [rid] = waiting(env, as_root=False)
+    assert env.post(url(fix, rid, "run"), json={"timeout": 120}).status_code == 422
+    assert req(env, fix, rid)["state"] == "pending"
+    assert env.post(url(fix, rid, "run"), json={"timeout": 60}).status_code == 200
+    assert env.shell.calls[0][2]["as_root"] is False
+    assert store.get(env.conn, fix)["steps"][0]["tool"] == "host_command"
+
+
+@pytest.mark.parametrize(
+    "body", [{"command": "  "}, {"command": "a\x00b"}, {"timeout": 900}, {"timeout": 0}]
+)
+def test_bad_input_is_422_and_the_request_stays_pending(env, body):
+    fix, [rid] = waiting(env)
+    assert env.post(url(fix, rid, "run"), json=body).status_code == 422
+    assert req(env, fix, rid)["state"] == "pending" and env.shell.calls == []
+
+
+def test_a_decided_request_is_409(env):
+    fix, [a, b] = waiting(env, n=2)
+    assert env.post(url(fix, a, "run")).status_code == 200
+    assert env.post(url(fix, a, "run")).status_code == 409
+    assert env.post(url(fix, a, "skip")).status_code == 409
+    assert len(env.shell.calls) == 1
+
+
+def test_a_fix_that_is_not_waiting_is_409(env):
+    fix, [rid] = waiting(env)
+    env.conn.execute("UPDATE fixes SET status = 'failed' WHERE id = ?", (fix,))
+    assert env.post(url(fix, rid, "run")).status_code == 409
+    assert env.post(url(fix, rid, "skip")).status_code == 409
+
+
+def test_unknown_fix_or_request_is_404(env):
+    fix, [rid] = waiting(env)
+    assert env.post(url(fix, rid + 99, "run")).status_code == 404
+    assert env.post(url(fix + 99, rid, "skip")).status_code == 404
+
+
+def test_observe_only_is_403(env):
+    fix, [rid] = waiting(env)
+    permissions.save_level(env.conn, "observe_only")
+    r = env.post(url(fix, rid, "run"))
+    assert r.status_code == 403 and r.json()["detail"] == "Agent permission level is Observe only."
+    assert req(env, fix, rid)["state"] == "pending" and env.shell.calls == []
+
+
+def test_a_refused_verdict_records_the_reason_and_runs_nothing(env):
+    fix, [rid] = waiting(env)
+    env.decider.verdict = Verdict("refuse", "Not on this host.")
+    r = env.post(url(fix, rid, "run"))
+    assert r.status_code == 200 and env.shell.calls == []
+    assert req(env, fix, rid)["state"] == "ran"
+    [step] = r.json()["steps"]
+    assert step["ok"] is False and step["output"] == "Refused: Not on this host."
+    assert r.json()["status"] == "failed"
+
+
+def test_an_ask_verdict_from_the_admin_is_refused_too(env):
+    fix, [rid] = waiting(env)
+    env.decider.verdict = Verdict("ask", "hm")
+    r = env.post(url(fix, rid, "run"))
+    assert env.shell.calls == [] and r.json()["steps"][0]["output"] == "Refused: unknown decision."
+
+
+def test_a_failing_command_fails_the_fix_and_output_is_redacted(env):
+    fix, [rid] = waiting(env)
+    env.shell.result = ShellResult(1, "boom password=hunter2hunter2")
+    r = env.post(url(fix, rid, "run"))
+    assert r.json()["status"] == "failed"
+    out = r.json()["steps"][0]["output"]
+    assert out.startswith("Exit code 1.") and "hunter2hunter2" not in out
+
+
+def test_the_fix_waits_while_requests_remain(env):
+    fix, [a, b] = waiting(env, n=2)
+    assert env.post(url(fix, a, "run")).json()["status"] == "waiting"
+    r = env.post(url(fix, b, "skip"))
+    assert r.json()["status"] == "done" and req(env, fix, b)["state"] == "skipped"
+
+
+def test_skip_runs_nothing_and_settles(env):
+    fix, [rid] = waiting(env)
+    r = env.post(url(fix, rid, "skip"))
+    assert r.status_code == 200 and r.json()["status"] == "failed"
+    assert env.shell.calls == []
+
+
+def test_run_is_409_while_an_action_runs(env):
+    fix, [rid] = waiting(env)
+    with env.app.state.executor.hold_action():
+        r = env.post(url(fix, rid, "run"))
+    assert r.status_code == 409 and r.json()["detail"] == "Another action is running."
+    assert req(env, fix, rid)["state"] == "pending"
