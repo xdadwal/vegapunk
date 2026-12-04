@@ -33,6 +33,10 @@ class FakeContainer:
         self.started = False
 
     def start(self):
+        if self.client.on_start:
+            self.client.on_start(self)
+        if self.killed:
+            raise APIError(409)
         self.started = True
 
     def wait(self, timeout=None, condition=None):
@@ -40,17 +44,28 @@ class FakeContainer:
             raise TimeoutError("read timeout")
         return {"StatusCode": 137 if self.killed else self.exit_code}
 
-    def logs(self, stdout=True, stderr=True, **kw):
-        self.client.log_calls.append({"stdout": stdout, "stderr": stderr})
-        return self.output
+    def logs(self, stdout=True, stderr=True, stream=False, follow=None, **kw):
+        self.client.log_calls.append(
+            {"stdout": stdout, "stderr": stderr, "stream": stream, "follow": follow}
+        )
+        if not stream:
+            return self.output
+
+        def chunks():
+            for i in range(0, len(self.output), 1000):
+                self.client.chunks_read += 1
+                yield self.output[i : i + 1000]
+
+        return chunks()
 
     def kill(self):
         self.killed = True
         self.release.set()
 
-    def remove(self, force=False, **kw):
+    def remove(self, force=False, v=False, **kw):
         self.removed = True
         self.client.removed.append((self.name, force))
+        self.client.remove_kwargs.append({"force": force, "v": v})
 
 
 class FakeContainers:
@@ -59,6 +74,8 @@ class FakeContainers:
         self.listed: list[FakeContainer] = []
 
     def create(self, image, command, **kwargs):
+        if self.client.on_create:
+            self.client.on_create()
         if self.client.create_error:
             raise self.client.create_error
         kwargs = {"image": image, "command": command, **kwargs}
@@ -79,6 +96,10 @@ class FakeClient:
         self.create_error = create_error
         self.created: list[FakeContainer] = []
         self.removed: list = []
+        self.remove_kwargs: list = []
+        self.chunks_read = 0
+        self.on_create = None
+        self.on_start = None
         self.log_calls: list = []
         self.list_calls: list = []
         self.containers = FakeContainers(self)
@@ -136,7 +157,7 @@ def test_output_and_exit_code():
     result = shell.run("x", 10)
     assert result.exit_code == 3 and result.output == "hello\noops\n"
     assert not result.timed_out and not result.stopped
-    assert client.log_calls == [{"stdout": True, "stderr": True}]
+    assert client.log_calls == [{"stdout": True, "stderr": True, "stream": True, "follow": False}]
 
 
 def test_helper_is_always_removed():
@@ -274,3 +295,100 @@ def test_the_app_removes_leftover_helpers_at_startup(settings):
     with TestClient(create_app(settings, make_shell=lambda s: Shell())):
         assert called.wait(5)
     assert where == [False]  # a thread, not the event loop's
+
+
+def test_every_removal_also_removes_the_volume():
+    # normal
+    shell, client = make()
+    shell.run("x", 10)
+    assert client.remove_kwargs == [{"force": True, "v": True}]
+    # timeout
+    shell, client = make(FakeClient(block=True))
+    shell.run("x", 0.2)
+    assert client.remove_kwargs == [{"force": True, "v": True}]
+    # kill
+    shell, client = make(FakeClient(block=True))
+    t = threading.Thread(target=lambda: shell.run("x", 30))
+    t.start()
+    while not client.created or not client.created[0].started:
+        time.sleep(0.01)
+    shell.kill()
+    t.join(5)
+    assert client.remove_kwargs == [{"force": True, "v": True}]
+    # start failure
+    shell, client = make()
+    client.on_start = lambda c: (_ for _ in ()).throw(OSError("no"))
+    shell.run("x", 10)
+    assert client.remove_kwargs == [{"force": True, "v": True}]
+    # leftovers
+    client = FakeClient()
+    client.containers.listed = [FakeContainer(client, {}, 0, b"", False, name="n")]
+    make(client)[0].remove_leftovers()
+    assert client.remove_kwargs == [{"force": True, "v": True}]
+
+
+def test_kill_during_create_is_not_lost():
+    client = FakeClient()
+    shell, _ = make(client)
+    client.on_create = shell.kill  # the Stop arrives while Docker is creating
+    result = shell.run("x", 10)
+    assert result.stopped and result.exit_code is None
+    (c,) = client.created
+    assert not c.started and c.removed
+
+
+def test_kill_between_create_and_start_means_the_command_never_runs():
+    client = FakeClient()
+    shell, _ = make(client)
+    client.on_start = lambda c: shell.kill()
+    result = shell.run("x", 10)
+    assert result.stopped and result.exit_code is None
+    assert not client.created[0].started and client.created[0].removed
+
+
+def test_a_new_run_resets_an_old_stop():
+    shell, client = make()
+    shell.kill()
+    assert shell.run("x", 10).exit_code == 0
+
+
+def test_output_is_read_as_a_stream_and_bounded():
+    data = b"".join(b"%07d\n" % i for i in range(100_000))  # 800 KB
+    client = FakeClient(output=data)
+    shell, _ = make(client)
+    out = shell.run("x", 10).output
+    assert out.encode() == data[-shell_module.MAX_OUTPUT_BYTES :]
+    assert client.chunks_read == 800
+    assert client.log_calls[0]["stream"] is True
+
+
+def test_the_helper_log_is_capped():
+    shell, client = make()
+    shell.run("x", 10)
+    cfg = client.created[0].kwargs["log_config"]
+    assert cfg["Type"] == "json-file" and cfg["Config"] == {"max-size": "1m", "max-file": "1"}
+
+
+def test_the_app_sweeps_leftovers_before_the_probe(settings):
+    from fastapi.testclient import TestClient
+
+    from vegapunk.app import create_app
+
+    order: list[str] = []
+
+    class Shell:
+        def remove_leftovers(self):
+            time.sleep(0.3)
+            order.append("swept")
+            return 0
+
+        def available(self):
+            order.append("probe")
+            return None
+
+        def kill(self):
+            pass
+
+    with TestClient(create_app(settings, make_shell=lambda s: Shell())):
+        pass
+    assert order[:2] == ["swept", "probe"]

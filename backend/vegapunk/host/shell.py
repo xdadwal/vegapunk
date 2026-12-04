@@ -127,7 +127,8 @@ class HostShell:
     def _run(
         self, command: str, timeout: float, as_root: bool, cwd: str | None, fix_id: int | None
     ) -> ShellResult:
-        container = None
+        with self._lock:
+            self._running, self._stopped = None, False  # only a new run resets a Stop
         try:
             client = self._client_factory()
             container = client.containers.create(
@@ -140,6 +141,11 @@ class HostShell:
                 network_mode="none",
                 userns_mode="host",
                 user="0",
+                # The helper's own log is capped; its output is read from it.
+                log_config={
+                    "Type": "json-file",
+                    "Config": {"max-size": "1m", "max-file": "1"},
+                },
             )
         except APIError as exc:
             if getattr(exc, "status_code", None) == 403:
@@ -148,54 +154,69 @@ class HostShell:
         except Exception as exc:
             return ShellResult(exit_code=None, output=HELPER_FAILED.format(why=type(exc).__name__))
         with self._lock:
-            self._running, self._stopped = container, False
+            self._running = container
         started = time.monotonic()
         code: int | None = None
         timed_out = False
         failed: str | None = None
+        stopped = False
+        kept = bytearray()
         try:
-            container.start()
-            try:
-                code = int(container.wait(timeout=timeout).get("StatusCode"))
-            except Exception as exc:
-                with self._lock:
-                    stopped_now = self._stopped
-                if not stopped_now:
-                    if time.monotonic() - started >= timeout * 0.9:
-                        timed_out = True
-                    else:
-                        failed = HELPER_FAILED.format(why=type(exc).__name__)
-            with self._lock:
-                stopped = self._stopped
+            if self._stop_requested():  # a Stop that came while Docker was creating it
+                stopped = True
+            else:
+                try:
+                    container.start()
+                except Exception:
+                    if not self._stop_requested():  # a Stop in between makes start refuse
+                        raise
+                if self._stop_requested():
+                    stopped = True
+            if not stopped:
+                try:
+                    code = int(container.wait(timeout=timeout).get("StatusCode"))
+                except Exception as exc:
+                    if not self._stop_requested():
+                        if time.monotonic() - started >= timeout * 0.9:
+                            timed_out = True
+                        else:
+                            failed = HELPER_FAILED.format(why=type(exc).__name__)
+                stopped = self._stop_requested()
             if timed_out or stopped or failed:
                 with contextlib.suppress(Exception):
                     container.kill()
-            data = b""
             with contextlib.suppress(Exception):
-                data = container.logs(stdout=True, stderr=True) or b""
+                # Streamed, keeping only the newest part, so a flood of output can't fill memory.
+                for chunk in container.logs(stdout=True, stderr=True, stream=True, follow=False):
+                    kept += chunk
+                    if len(kept) > 2 * MAX_OUTPUT_BYTES:
+                        del kept[:-MAX_OUTPUT_BYTES]
         except Exception as exc:
-            failed, data, stopped = HELPER_FAILED.format(why=type(exc).__name__), b"", False
+            failed, stopped = HELPER_FAILED.format(why=type(exc).__name__), False
         finally:
             with self._lock:
                 self._running = None
             with contextlib.suppress(Exception):
-                container.remove(force=True)
+                container.remove(v=True, force=True)  # v: its anonymous volume too
         if failed:
             return ShellResult(exit_code=None, output=failed)
         killed = timed_out or stopped
         return ShellResult(
             exit_code=None if killed else code,
-            output=data[-MAX_OUTPUT_BYTES:].decode("utf-8", errors="replace"),
+            output=bytes(kept[-MAX_OUTPUT_BYTES:]).decode("utf-8", errors="replace"),
             timed_out=timed_out,
             stopped=stopped and not timed_out,
         )
+
+    def _stop_requested(self) -> bool:
+        with self._lock:
+            return self._stopped
 
     def kill(self) -> None:
         """End the running command's helper (Stop, shutdown)."""
         with self._lock:
             container = self._running
-            if container is not None:
-                self._stopped = True
+            self._stopped = True  # seen by a run still creating or about to start its helper
         if container is not None:
             with contextlib.suppress(Exception):
                 container.kill()
@@ -224,6 +245,6 @@ class HostShell:
             all=True, filters={"label": f"{ROLE_LABEL}={ROLE}"}
         ):
             with contextlib.suppress(Exception):
-                container.remove(force=True)
+                container.remove(v=True, force=True)
                 removed += 1
         return removed

@@ -141,7 +141,7 @@ def create_app(
         )
         app.state.executor.own_id = await asyncio.to_thread(actions.own_id)
         # Helpers a crash left behind; failures are logged by type only.
-        asyncio.get_running_loop().run_in_executor(None, _remove_leftovers, shell)
+        await asyncio.to_thread(_remove_leftovers, shell)  # before the probe makes a helper
         await app.state.executor.check_host(force=True)
         app.state.setup_token = None
         if settings.setup_token and needs_admin:
