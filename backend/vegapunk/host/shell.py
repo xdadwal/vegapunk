@@ -28,6 +28,7 @@ from typing import Any
 
 from docker.errors import APIError
 from requests.exceptions import ReadTimeout
+from urllib3.exceptions import ReadTimeoutError
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +97,22 @@ PRIVILEGED_REFUSED = (
     "(compose.socket-proxy.yaml) host commands can't run. " + SEE_DOCS
 )
 HELPER_FAILED = "Vegapunk couldn't start a helper container: {why}. " + SEE_DOCS
+
+
+def _is_read_timeout(exc: BaseException) -> bool:
+    """A Docker read timeout, however requests wrapped it (a ConnectionError can carry a
+    urllib3 ReadTimeoutError as its cause or first argument)."""
+    seen: set[int] = set()
+    todo: list[Any] = [exc]
+    while todo:
+        e = todo.pop()
+        if id(e) in seen or not isinstance(e, BaseException):
+            continue
+        seen.add(id(e))
+        if isinstance(e, TimeoutError | ReadTimeout | ReadTimeoutError):
+            return True
+        todo += [e.__cause__, e.__context__, *e.args]
+    return False
 
 
 @dataclass(frozen=True)
@@ -184,7 +201,7 @@ class HostShell:
         self._gid = os.getgid() if gid is None else gid
         self._lock = threading.Lock()
         self._running: Any = None
-        self._probe_container: Any = None  # a probe helper: only `stop_probes` ends it
+        self._probe_containers: set[Any] = set()  # probe helpers: only `stop_probes` ends them
         self._stopped = False
 
     @property
@@ -296,7 +313,7 @@ class HostShell:
             if track:
                 self._running = container
             else:
-                self._probe_container = container
+                self._probe_containers.add(container)
         code: int | None = None
         timed_out = False
         failed: str | None = None
@@ -318,7 +335,7 @@ class HostShell:
                     code = int(container.wait(timeout=timeout).get("StatusCode"))
                 except Exception as exc:
                     if not stop_now():
-                        if isinstance(exc, TimeoutError | ReadTimeout):
+                        if _is_read_timeout(exc):
                             timed_out = True
                         else:
                             failed = HELPER_FAILED.format(why=type(exc).__name__)
@@ -347,7 +364,7 @@ class HostShell:
                 if track:
                     self._running = None
                 else:
-                    self._probe_container = None
+                    self._probe_containers.discard(container)
             with contextlib.suppress(Exception):
                 container.remove(v=True, force=True)  # v: its anonymous volume too
         if failed:
@@ -382,17 +399,26 @@ class HostShell:
             container = self._running
             self._stopped = True  # seen by a run still creating or about to start its helper
         if container is not None:
+            self._end(container)
+
+    def _end(self, container: Any) -> None:
+        """Kill a helper; one that is only created (Docker refuses to kill it) is removed so
+        it can never start."""
+        try:
+            container.kill()
+        except Exception:
             with contextlib.suppress(Exception):
-                container.kill()
+                container.reload()
+                if container.attrs["State"].get("Status") == "created":
+                    container.remove(force=True)
 
     def stop_probes(self) -> None:
         """End a probe helper that is still running (shutdown). A fix's Stop (`kill`) never
         does."""
         with self._lock:
-            container = self._probe_container
-        if container is not None:
-            with contextlib.suppress(Exception):
-                container.kill()
+            containers = list(self._probe_containers)
+        for container in containers:
+            self._end(container)
 
     def available(self) -> str | None:
         """None when host commands can run, else why not. Starts one helper that runs `true`

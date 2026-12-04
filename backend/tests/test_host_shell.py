@@ -46,6 +46,8 @@ class FakeContainer:
         # Real Docker starts it even if a Stop came in between: the run checks again after.
         if self.client.on_start:
             self.client.on_start(self)
+        if self.removed:  # real Docker: a removed container can't be started
+            raise APIError(404)
         self.started = True
 
     def reload(self):
@@ -54,7 +56,8 @@ class FakeContainer:
     @property
     def attrs(self):
         done = self.release.is_set() and self.started
-        return {"State": {"Status": "exited" if done else "running", "ExitCode": self.exit_code}}
+        status = "exited" if done else ("running" if self.started else "created")
+        return {"State": {"Status": status, "ExitCode": self.exit_code}}
 
     def wait(self, timeout=None, condition=None):
         if self.client.wait_error:
@@ -387,14 +390,15 @@ def test_kill_during_create_is_not_lost():
     assert not c.started and c.removed
 
 
-def test_kill_between_create_and_start_ends_the_helper_right_after_it_starts():
+def test_kill_between_create_and_start_removes_the_helper_so_it_never_starts():
     client = FakeClient(block=True)
     shell, _ = make(client)
     client.on_start = lambda c: shell.kill()  # kill of a created container is refused by Docker
     result = shell.run("x", 10)
     c = client.created[0]
     assert result.stopped and result.exit_code is None
-    assert c.started and c.killed and c.removed  # the post-start check killed it
+    assert c.removed and not c.started and not c.killed  # removed before it could start
+    assert (c.name, True) in client.removed
 
 
 def test_a_stop_before_run_starts_is_not_lost():
@@ -582,12 +586,6 @@ def test_without_its_own_container_the_sweep_falls_back_to_name_and_role(caplog)
 
 def test_a_kill_that_loses_the_race_with_a_natural_exit_reports_the_real_exit():
     # The helper had already exited when the Stop came: its own exit code is the result.
-    client = FakeClient(exit_code=3, output=b"done\n")
-    shell, _ = make(client)
-    client.on_start = lambda c: (shell.kill(), c.release.set())
-    result = shell.run("x", 10)
-    assert result.exit_code == 3 and not result.stopped and result.output == "done\n"
-    # Same when the wait returns the real code after the flag is set.
     client = FakeClient(exit_code=3, block=True)
     shell, _ = make(client)
     out = []
@@ -761,3 +759,41 @@ def test_shutdown_ends_a_running_probe(settings):
     with TestClient(create_app(settings, make_shell=lambda s: Shell())):
         pass
     assert ended == [1]
+
+
+def test_overlapping_probes_are_all_ended_by_stop_probes():
+    client = FakeClient(block=True)
+    shell, _ = make(client)
+    out = []
+    threads = [
+        threading.Thread(
+            target=lambda: out.append(shell._run("true", 30, False, None, None, True, "sha256:abc"))
+        )
+        for _ in range(2)
+    ]
+    for t in threads:
+        t.start()
+    while len(client.created) < 2 or not all(c.started for c in client.created):
+        time.sleep(0.01)
+    shell.stop_probes()
+    for t in threads:
+        t.join(5)
+    assert all(c.killed and c.removed for c in client.created)
+    assert not shell._probe_containers
+
+
+def test_a_connection_error_caused_by_a_read_timeout_is_a_timeout():
+    from requests.exceptions import ConnectionError as RequestsConnectionError
+    from urllib3.exceptions import ReadTimeoutError
+
+    client = FakeClient(block=True)
+    client.wait_error = RequestsConnectionError(ReadTimeoutError(None, None, "Read timed out."))
+    shell, _ = make(client)
+    result = shell.run("x", 600)
+    assert result.timed_out and result.exit_code is None
+    client = FakeClient(block=True)
+    err = RequestsConnectionError("wrapped")
+    err.__cause__ = ReadTimeoutError(None, None, "slow")
+    client.wait_error = err
+    shell, _ = make(client)
+    assert shell.run("x", 600).timed_out
