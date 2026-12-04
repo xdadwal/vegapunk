@@ -166,7 +166,7 @@ Vegapunk's limits (how long the agent may run, how much it reads, how often it i
 - **Two checks across values.** In Model context, "summarize to" must be below "summarize at", and the window must be at least 2,048 tokens above the largest `max_tokens` of chat, checks and fixes; a save that breaks either is refused, and a file that breaks either is treated as a mistake. Other values are checked on their own. An investigation `cooldown` longer than 7 days (how long investigation records are kept) works only for 7 days. A rule's `sustain` time longer than a day (how long every sample is kept) can never be met, because the samples it needs are already averaged.
 - **Lowering the capture interval** briefly delays the high CPU and memory rules: they wait until enough samples at the new interval exist.
 
-The file holds no secrets: the API key, the GitHub token and the admin account stay in the database. The agent's prompts are not in it either; they are on the Prompts page.
+The file holds no secrets: the API key, the GitHub token and the admin account stay in the database. The agent's prompts are not in it either; they are under Settings > Prompts.
 
 ## Data and backups
 

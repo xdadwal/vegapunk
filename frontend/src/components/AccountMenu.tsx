@@ -1,4 +1,4 @@
-import { ChevronDown, FileText, LogOut, Settings, User } from 'lucide-react'
+import { ChevronDown, LogOut, Settings, User } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { NavLink, useMatch } from 'react-router'
@@ -16,8 +16,7 @@ export function AccountMenu({ name, onSignOut }: Props) {
   const tip = (label: string) => (shell?.collapsed ? label : undefined)
   const onProfile = useMatch('/profile') !== null
   const onSettings = useMatch('/settings') !== null
-  const onPrompts = useMatch('/prompts') !== null
-  const onAdminPage = onProfile || onSettings || onPrompts
+  const onAdminPage = onProfile || onSettings
   const [open, setOpen] = useState(onAdminPage)
   const menuId = useId()
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -74,17 +73,6 @@ export function AccountMenu({ name, onSignOut }: Props) {
             >
               <Icon icon={Settings} />
               <span className="vp-sidenav-label">Settings</span>
-            </NavLink>
-          </li>
-          <li>
-            <NavLink
-              to="/prompts"
-              title={tip('Prompts')}
-              className={({ isActive }) => cx('vp-sidenav-item', isActive && 'vp-sidenav-item-on')}
-              onClick={() => shell?.close()}
-            >
-              <Icon icon={FileText} />
-              <span className="vp-sidenav-label">Prompts</span>
             </NavLink>
           </li>
           <li>
