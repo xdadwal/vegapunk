@@ -71,7 +71,7 @@ def _default_shell(settings: Settings, actions: ContainerActions) -> HostShell:
         own = actions.own_id()
         return client().containers.get(own).image.id if own else None
 
-    return HostShell(client, own_image)
+    return HostShell(client, own_image, own_id=actions.own_id)
 
 
 def _remove_leftovers(shell: Any) -> None:

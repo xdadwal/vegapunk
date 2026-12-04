@@ -20,6 +20,7 @@ from vegapunk.host.shell import (
 )
 
 UID, GID = 501, 20
+HELPER = "vegapunk-host-command-cccccccccccc"
 
 
 class APIError(Exception):
@@ -96,6 +97,11 @@ class FakeContainers:
     def list(self, all=False, filters=None):
         self.client.list_calls.append({"all": all, "filters": filters})
         return list(self.listed)
+
+    def get(self, container_id):
+        if container_id != "own123":
+            raise APIError(404)
+        return type("Own", (), {"name": "vegapunk"})()
 
 
 class FakeClient:
@@ -330,7 +336,7 @@ def test_every_removal_also_removes_the_volume():
     assert client.remove_kwargs == [{"force": True, "v": True}]
     # leftovers
     client = FakeClient()
-    client.containers.listed = [FakeContainer(client, {}, 0, b"", False, name="n")]
+    client.containers.listed = [FakeContainer(client, {}, 0, b"", False, name=HELPER)]
     make(client)[0].remove_leftovers()
     assert client.remove_kwargs == [{"force": True, "v": True}]
 
@@ -498,3 +504,37 @@ def test_probe_that_cannot_run_raises_and_unparseable_is_none():
     shell, _ = make(uid=10001)
     with pytest.raises(RuntimeError):
         shell.probe()
+
+
+def test_helpers_are_labelled_with_their_owner_and_only_its_own_are_swept(caplog):
+    client = FakeClient()
+    shell = HostShell(
+        lambda: client, lambda: "sha256:abc", uid=UID, gid=GID, own_id=lambda: "own123"
+    )
+    shell.run("echo hi", 10)
+    assert client.created[0].kwargs["labels"]["vegapunk.owner"] == "vegapunk"
+    mine = FakeContainer(client, {}, 0, b"", False, name="vegapunk-host-command-aaaaaaaaaaaa")
+    other = FakeContainer(client, {}, 0, b"", False, name="someone-else")
+    client.containers.listed = [mine, other]
+    client.list_calls.clear()
+    assert shell.remove_leftovers() == 1
+    assert client.list_calls == [
+        {
+            "all": True,
+            "filters": {"label": ["vegapunk.role=host-command", "vegapunk.owner=vegapunk"]},
+        }
+    ]
+    assert mine.removed and not other.removed
+
+
+def test_without_its_own_container_the_sweep_falls_back_to_name_and_role(caplog):
+    client = FakeClient()
+    shell = HostShell(lambda: client, lambda: "sha256:abc", uid=UID, gid=GID, own_id=lambda: None)
+    other = FakeContainer(client, {}, 0, b"", False, name="not-a-helper")
+    mine = FakeContainer(client, {}, 0, b"", False, name="vegapunk-host-command-bbbbbbbbbbbb")
+    client.containers.listed = [other, mine]
+    with caplog.at_level("WARNING"):
+        assert shell.remove_leftovers() == 1
+        shell.remove_leftovers()
+    assert not other.removed
+    assert sum("own container" in r.getMessage() for r in caplog.records) == 1

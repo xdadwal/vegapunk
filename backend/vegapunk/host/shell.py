@@ -37,6 +37,9 @@ HELPER_PREFIX = "vegapunk-host-command-"
 ROLE_LABEL = "vegapunk.role"
 ROLE = "host-command"
 FIX_LABEL = "vegapunk.fix"
+# The name of the Vegapunk container that started a helper: the startup sweep removes only
+# its own (a name, not an id, so a recreated Vegapunk still finds a crash's helpers).
+OWNER_LABEL = "vegapunk.owner"
 IMAGE_USER_UID = 10001  # the image's own user: compose ran without the owner's identity
 ENTER_REFUSED = 125  # the helper's exit code when it can't enter or switch
 
@@ -161,9 +164,13 @@ class HostShell:
         *,
         uid: int | None = None,
         gid: int | None = None,
+        own_id: Callable[[], str | None] | None = None,
     ) -> None:
         self._client_factory = client_factory
         self._own_image = own_image
+        self._own_id = own_id or (lambda: None)
+        self._owner_name: str | None = None
+        self._warned_owner = False
         # The identity is the one Vegapunk's own process runs as.
         self._uid = os.getuid() if uid is None else uid
         self._gid = os.getgid() if gid is None else gid
@@ -238,7 +245,11 @@ class HostShell:
                 self._own_image(),
                 self._command(command, as_root, cwd),
                 name=f"{HELPER_PREFIX}{secrets.token_hex(6)}",
-                labels={ROLE_LABEL: ROLE, FIX_LABEL: "" if fix_id is None else str(fix_id)},
+                labels={
+                    ROLE_LABEL: ROLE,
+                    FIX_LABEL: "" if fix_id is None else str(fix_id),
+                    OWNER_LABEL: self._owner() or "",
+                },
                 privileged=True,
                 pid_mode="host",
                 network_mode="none",
@@ -356,13 +367,38 @@ class HostShell:
             raise RuntimeError("the probe did not finish")
         return parse_probe(result.output)
 
+    def _owner(self) -> str | None:
+        """The name of the container Vegapunk runs in; None when it can't be found."""
+        if self._owner_name is None:
+            try:
+                own = self._own_id()
+                if own:
+                    self._owner_name = str(self._client_factory().containers.get(own).name)
+            except Exception:
+                self._owner_name = None
+        return self._owner_name or None
+
     def remove_leftovers(self) -> int:
-        """Remove helper containers a crash left behind (by label). Returns how many."""
+        """Remove the helper containers a crash of this Vegapunk left behind: named as a
+        helper and labelled with this container's name. When Vegapunk can't find its own
+        container, any helper by name and role (logged once). Returns how many."""
         client = self._client_factory()
+        labels = [f"{ROLE_LABEL}={ROLE}"]
+        owner = self._owner()
+        if owner:
+            labels.append(f"{OWNER_LABEL}={owner}")
+        elif not self._warned_owner:
+            self._warned_owner = True
+            log.warning(
+                "Vegapunk couldn't find its own container; leftover host-command helpers are "
+                "matched by name and role only."
+            )
         removed = 0
         for container in client.containers.list(
-            all=True, filters={"label": f"{ROLE_LABEL}={ROLE}"}
+            all=True, filters={"label": labels if owner else labels[0]}
         ):
+            if not str(getattr(container, "name", "")).startswith(HELPER_PREFIX):
+                continue
             with contextlib.suppress(Exception):
                 container.remove(v=True, force=True)
                 removed += 1
