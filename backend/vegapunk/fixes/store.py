@@ -264,6 +264,10 @@ def _settled_status(conn: sqlite3.Connection, fix_id: int) -> str:
     return "done" if ok else "failed"
 
 
+CLOSED_RESOLVED = "Closed: the finding was resolved."
+CLOSED_REVIEWED = "Closed: the finding was reviewed."
+
+
 def _settle_one(
     conn: sqlite3.Connection, fix_id: int, note: str | None, now: datetime
 ) -> str | None:
@@ -275,6 +279,15 @@ def _settle_one(
     if _running(conn, fix_id):
         return None  # an approved command is still running: its end settles the fix
     status = _settled_status(conn, fix_id)
+    if not note:  # the finding may have been closed while a command ran
+        closed = conn.execute(
+            "SELECT findings.status FROM fixes JOIN findings ON findings.id = fixes.finding_id "
+            "WHERE fixes.id = ?",
+            (fix_id,),
+        ).fetchone()
+        note = {"resolved": CLOSED_RESOLVED, "reviewed": CLOSED_REVIEWED}.get(
+            closed["status"] if closed else ""
+        )
     report = f"{note}\n\n{row['report']}" if note and row["report"] else note or row["report"]
     conn.execute(
         "UPDATE fixes SET status = ?, report = ?, finished_at = ? WHERE id = ?",
@@ -428,8 +441,8 @@ def interrupt_requests(conn: sqlite3.Connection, now: datetime) -> list[int]:
             conn,
             r["fix_id"],
             tool=ROOT_TOOL if r["as_root"] else "host_command",
-            input=json.dumps(
-                {"command": r["decided_command"] or r["command"]}, separators=(",", ":")
+            input=redact(
+                json.dumps({"command": r["decided_command"] or r["command"]}, separators=(",", ":"))
             ),
             output=INTERRUPTED_COMMAND,
             ok=False,

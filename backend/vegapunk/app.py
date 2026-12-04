@@ -120,7 +120,10 @@ def create_app(
             # A fix that was running (or about to) did not survive the restart.
             fixes_store.interrupt_all(conn, app.state.started_at)
             # A command that was running when it stopped: interrupted, and its fix settled.
-            verify.settle_interrupted(conn, app.state.started_at)
+            try:
+                verify.settle_interrupted(conn, app.state.started_at)
+            except Exception as exc:  # never stop startup for this
+                log.error("Could not settle interrupted commands: %s", type(exc).__name__)
             # Likewise an agent run that was still going.
             runs_store.interrupt_all(conn, app.state.started_at)
             needs_admin = admin_store.get_admin(conn) is None

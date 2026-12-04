@@ -275,8 +275,8 @@ def get_finding(conn: sqlite3.Connection, finding_id: int) -> dict | None:
     return {**dict(row), "evidence": [dict(e) for e in evidence]}
 
 
-FIX_CLOSED_RESOLVED = "Closed: the finding was resolved."
-FIX_CLOSED_REVIEWED = "Closed: the finding was reviewed."
+FIX_CLOSED_RESOLVED = fixes_store.CLOSED_RESOLVED
+FIX_CLOSED_REVIEWED = fixes_store.CLOSED_REVIEWED
 
 # A proposed fix goes with its finding; one already approved or running is left to finish.
 _CLOSE_FIXES = (

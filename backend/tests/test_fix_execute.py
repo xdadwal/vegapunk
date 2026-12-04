@@ -1026,3 +1026,20 @@ def test_a_docker_fix_for_a_container_finding_gets_the_history_too(settings, db_
         conn.close()
     assert "Finding: oom_kill, resolved" in sections.get("history", "")
     assert "It did not come back." in sections.get("fixes", "")
+
+
+def test_a_recovery_that_raises_does_not_stop_startup(settings, db_path, monkeypatch):
+    from vegapunk.fixes import verify as verify_mod
+    from vegapunk.runs import store as runs_mod
+
+    def boom(*a, **k):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(verify_mod, "settle_interrupted", boom)
+    seen = []
+    real = runs_mod.interrupt_all
+    monkeypatch.setattr(runs_mod, "interrupt_all", lambda *a, **k: seen.append(1) or real(*a, **k))
+    app = create_app(settings, make_actions=lambda s: FakeActions())
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+    assert seen

@@ -693,6 +693,8 @@ def test_a_running_request_is_not_settled_under_its_command(settings, db_path):
 
 # ---- fix round 2: a command interrupted by a restart settles its fix
 
+import pytest  # noqa: E402
+
 from vegapunk.fixes import verify as verify_mod  # noqa: E402
 
 
@@ -752,3 +754,43 @@ def test_an_interrupted_user_command_is_a_host_command_step(settings, db_path):
     assert steps(db_path, fid)[-1]["tool"] == "host_command"
     fix = read_fix(db_path, fid)
     assert fix["status"] == "done" and fix["verification"] == "pending"
+
+
+# ---- fix round 3: recovery is redacted, contained; closed findings are never verified
+
+
+def test_an_interrupted_command_is_stored_redacted(settings, db_path):
+    fid = waiting_fix(settings, db_path, step_ok=False)
+    rid = running_request(db_path, fid)
+    conn = connect(db_path)
+    conn.execute(
+        "UPDATE command_requests SET decided_command = ? WHERE id = ?",
+        ("curl -H 'Authorization: Bearer sk-abcdefghijklmnop123456' x", rid),
+    )
+    conn.commit()
+    conn.close()
+    restart(db_path)
+    last = steps(db_path, fid)[-1]
+    assert "curl" in last["input"] and "abcdefghijklmnop123456" not in last["input"]
+
+
+@pytest.mark.parametrize(
+    "closed,note", [("resolved", "was resolved"), ("reviewed", "was reviewed")]
+)
+def test_a_fix_whose_finding_closed_during_its_command_is_not_verified(
+    settings, db_path, closed, note
+):
+    fid = waiting_fix(settings, db_path, step_ok=True)
+    running_request(db_path, fid)
+    conn = connect(db_path)
+    conn.execute(
+        "UPDATE findings SET status = ?, key = 'restart_loop:web' "
+        "WHERE id = (SELECT finding_id FROM fixes WHERE id = ?)",
+        (closed, fid),
+    )
+    conn.commit()
+    conn.close()
+    restart(db_path)
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "done" and fix["verification"] == "not_applicable"
+    assert f"Closed: the finding {note}." in fix["report"]
