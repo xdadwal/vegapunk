@@ -38,7 +38,7 @@ from vegapunk.ai import history
 from vegapunk.ai import store as ai_store
 from vegapunk.ai.gate import make_split_gate
 from vegapunk.ai.operator import RECALL_TOOL, Operator, build_agent, default_make_agent
-from vegapunk.ai.prompt import build_fix_prompt
+from vegapunk.ai.prompt import build_fix_prompt, host_line
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts
 from vegapunk.ai.reasoning import REFUSED_TEXT, refused
 from vegapunk.ai.redact import REDACTED, limit_text, redact, scrub_secret
@@ -70,7 +70,7 @@ from vegapunk.host.actions import (
     Outcome,
 )
 from vegapunk.host.docker import DockerError, DockerHost
-from vegapunk.host.shell import HostShell, check_command
+from vegapunk.host.shell import HostShell, HostTools, check_command
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.findings import get_finding
@@ -103,6 +103,41 @@ NOTHING_CHANGED = "Nothing was changed: the container already runs the newest im
 NO_COMMAND_WORKED = "No command exited successfully."
 
 
+COMPOSE_LABEL = "com.docker.compose.project.working_dir"
+MAX_FOLDER = 4_096
+PROBE_EVERY = timedelta(days=1)  # how often the host's tools are looked at again
+
+
+def compose_folder(attrs: dict) -> str | None:
+    """The Compose project folder a container was started from, read from the label in its
+    inspected `Config.Labels`: an absolute path of printable characters, at most 4,096; else
+    None. Where commands start; the helper falls back to the home folder if it isn't there."""
+    labels = ((attrs or {}).get("Config") or {}).get("Labels") or {}
+    folder = labels.get(COMPOSE_LABEL)
+    if (
+        not isinstance(folder, str)
+        or not folder.startswith("/")
+        or len(folder) > MAX_FOLDER
+        or not folder.isprintable()
+    ):
+        return None
+    return folder
+
+
+def folder_for(docker, subject: str | None) -> str | None:
+    """The Compose folder of the container named `subject` (a finding's subject), from
+    Docker's own listing; None for the host, a container that is gone, or any failure."""
+    if not subject or subject == "host":
+        return None
+    try:
+        for attrs in docker.list_containers():
+            if str(attrs.get("Name", "")).lstrip("/") == subject:
+                return compose_folder(attrs)
+    except Exception as exc:
+        log.warning("Could not read a container's Compose folder: %s", type(exc).__name__)
+    return None
+
+
 DISCARD_RETRY = timedelta(hours=1)  # after an automatic discard of a kept copy failed
 
 
@@ -133,6 +168,9 @@ class Executor:
         self._shell = shell
         self._host_reason: str | None = None if shell is not None else "Host fixes can't run here."
         self._host_checked: datetime | None = None
+        self._tools: HostTools | None = None  # what the host has, in memory only
+        self._probed_at: datetime | None = None
+        self._cwd: str | None = None  # where the running fix's commands start
         self._crypto_key = crypto_key
         self._started_at = started_at
         self._make_agent = make_agent or default_make_agent
@@ -230,7 +268,13 @@ class Executor:
             else:
                 check_command(used)
                 outcome = host_outcome(
-                    self._shell.run(used, timeout, as_root=as_root, cwd=None, fix_id=fix_id),
+                    self._shell.run(
+                        used,
+                        timeout,
+                        as_root=as_root,
+                        cwd=self._fix_folder(conn, fix_id),
+                        fix_id=fix_id,
+                    ),
                     timeout,
                 )
         except Exception as exc:
@@ -289,6 +333,10 @@ class Executor:
                     await self.settle(fix_id, SKIPPED_EXPIRED)
         except Exception as exc:
             log.error("Could not expire command requests: %s", type(exc).__name__)
+        try:
+            await self.probe_tools()  # at most once a day
+        except Exception as exc:
+            log.error("Could not probe the host's tools: %s", type(exc).__name__)
         try:
             await self.discard_expired(now, opts)
         except Exception as exc:
@@ -362,6 +410,42 @@ class Executor:
                 log.error("Could not check host commands: %s", type(exc).__name__)
                 self._host_reason = "Vegapunk couldn't check whether it can run host commands."
         return self._host_reason
+
+    async def probe_tools(self, *, force: bool = False) -> HostTools | None:
+        """Look at what the host has, as the configured user: at startup and once a day. A
+        failure is logged by type only and keeps the earlier answer; output that doesn't
+        parse makes it unknown. Kept in memory, never stored."""
+        if self._shell is None or self._host_reason is not None:
+            return self._tools
+        now = datetime.now(UTC)
+        if not force and self._probed_at and now - self._probed_at < PROBE_EVERY:
+            return self._tools
+        self._probed_at = now
+        try:
+            self._tools = await asyncio.to_thread(self._shell.probe)
+        except Exception as exc:
+            log.error("Could not probe the host's tools: %s", type(exc).__name__)
+        return self._tools
+
+    @property
+    def host_tools(self) -> HostTools | None:
+        return self._tools
+
+    def host_line(self, cwd: str | None) -> str:
+        """The line about the host's tools for a host fix's prompts; empty when host commands
+        can't run here."""
+        if self._shell is None or self._host_reason is not None:
+            return ""
+        return host_line(self._tools, cwd)
+
+    def _fix_folder(self, conn, fix_id: int) -> str | None:
+        """Where a host fix's commands start: the Compose folder of its finding's container,
+        read again from Docker (nothing is stored); None when it's about the host or gone."""
+        row = conn.execute(
+            "SELECT f.subject FROM fixes x JOIN findings f ON f.id = x.finding_id WHERE x.id = ?",
+            (fix_id,),
+        ).fetchone()
+        return folder_for(self._docker, row["subject"] if row else None)
 
     @property
     def host_reason(self) -> str | None:
@@ -592,10 +676,13 @@ class Executor:
             own_id = await self.refresh_own_id()
             if own_id is not None and fix["target_id"] == own_id:
                 return "failed", OWN_CONTAINER
+        self._cwd = None
         if fix["kind"] == "host":
             reason = await self.check_host()
             if reason is not None:
                 return "failed", reason
+            self._cwd = await asyncio.to_thread(folder_for, self._docker, finding.get("subject"))
+            sections = {**sections, "host_tools": self.host_line(self._cwd)}
         recorder = RunRecorder(
             self._settings.db_path,
             "fix",
@@ -766,7 +853,7 @@ class Executor:
             command_timeout=command_timeout,
             secret=config.api_key,
             decider=self._decider,
-            cwd=None,
+            cwd=self._cwd,
             on_request=lambda *request: self._on_request(fix_id, *request),
             fix_id=fix_id,
             finding_id=fix.get("finding_id"),

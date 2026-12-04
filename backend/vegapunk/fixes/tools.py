@@ -192,12 +192,12 @@ def build_action_tools(
 
     @tool
     def host_command(command: str) -> str:
-        """Run one shell command on the host, as the user Vegapunk runs as (not root), and
-        report its exit code and output (the end of it, if long). Each command runs on its
-        own in /bin/sh, starting in the user's home folder or the project's folder, so
-        nothing (cd, variables) carries over to the next one. It has no input: never run
-        anything that asks a question or opens a pager. It is stopped, with everything it
-        started, after the fix's command time limit.
+        """Run one shell command on the host, as the user Vegapunk runs as (root only if
+        Vegapunk itself runs as root), and report its exit code and output (the end of it,
+        if long). Each command runs on its own in /bin/sh, starting in the folder your
+        instructions name, so nothing (cd, variables) carries over to the next one. It has no
+        input: never run anything that asks a question or opens a pager. It is stopped, with
+        everything it started, after the fix's command time limit.
 
         Args:
             command: The shell command to run.

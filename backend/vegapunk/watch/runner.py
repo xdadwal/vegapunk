@@ -28,6 +28,7 @@ from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.fixes import permissions
 from vegapunk.fixes import store as fixes
+from vegapunk.fixes.execute import folder_for
 from vegapunk.fixes.propose import propose_fix
 from vegapunk.fixes.store import FixDraft
 from vegapunk.fixes.verify import Verifier
@@ -153,7 +154,11 @@ class Runner:
         options: OptionStore | None = None,
         maintain: Callable[[datetime, Options], Awaitable[None]] | None = None,
         on_proposed: Callable[[int], Awaitable[None]] | None = None,
+        host_line: Callable[[str | None], str] | None = None,
     ) -> None:
+        # The line about the host's tools for a proposal (the executor's), given the folder
+        # commands would start in; none in most tests.
+        self._host_line = host_line
         # Told of each fix a run stores, after it is stored: Auto-fix may approve it.
         self._on_proposed = on_proposed
         self._repos = repos
@@ -786,6 +791,9 @@ class Runner:
         if wanted_now is None:
             return  # it closed, or got a fix, since it was asked for
         finding, sections = wanted_now
+        if self._host_line is not None:  # any finding may be given a host fix
+            cwd = await asyncio.to_thread(folder_for, self._docker, finding.get("subject"))
+            sections["host_tools"] = self._host_line(cwd)
         recorder = RunRecorder(
             self._settings.db_path,
             "proposal",

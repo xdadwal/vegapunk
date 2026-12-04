@@ -151,7 +151,8 @@ def create_app(
         app.state.executor.own_id = await asyncio.to_thread(actions.own_id)
         # Helpers a crash left behind; failures are logged by type only.
         await asyncio.to_thread(_remove_leftovers, shell)  # before the probe makes a helper
-        await app.state.executor.check_host(force=True)
+        if await app.state.executor.check_host(force=True) is None:
+            await app.state.executor.probe_tools(force=True)  # what the host has; in memory only
         app.state.setup_token = None
         if settings.setup_token and needs_admin:
             app.state.setup_token = setup_token.new_token()
@@ -176,6 +177,7 @@ def create_app(
                 options=app.state.options,
                 maintain=app.state.executor.maintain,
                 on_proposed=lambda fix_id: auto_approve(app, fix_id),
+                host_line=app.state.executor.host_line,
             )
             app.state.runner.start()
             refresher = Refresher(

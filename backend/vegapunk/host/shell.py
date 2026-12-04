@@ -18,6 +18,7 @@ reviewed step.
 import contextlib
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -39,6 +40,44 @@ FIX_LABEL = "vegapunk.fix"
 IMAGE_USER_UID = 10001  # the image's own user: compose ran without the owner's identity
 ENTER_REFUSED = 125  # the helper's exit code when it can't enter or switch
 
+PROBE_RUN_TIMEOUT = 15.0  # the tool probe runs a handful of `command -v`
+# The tools the probe looks for; its output is checked against this list, so nothing the host
+# prints can add a name the agent is told about.
+TOOL_NAMES = (
+    "docker",
+    "podman",
+    "systemctl",
+    "journalctl",
+    "apt",
+    "dnf",
+    "apk",
+    "pacman",
+    "perl",
+    "python3",
+    "curl",
+    "du",
+    "df",
+    "find",
+    "logrotate",
+    "crontab",
+    "snap",
+    "nix",
+    "brew",
+)
+# The one fixed script of the tool probe (never built from input). One `key=value` line each.
+PROBE_SCRIPT = (
+    "([ -r /etc/os-release ] && . /etc/os-release; printf 'os=%s\\n' \"${PRETTY_NAME:-$NAME}\"); "
+    "printf 'user=%s\\n' \"$(id -un 2>/dev/null)\"; "
+    'case "$(readlink -f /bin/sh 2>/dev/null)" in *busybox*) b=1;; *) b=0;; esac; '
+    "printf 'busybox=%s\\n' $b; "
+    "h=; for t in " + " ".join(TOOL_NAMES) + "; do "
+    'command -v "$t" >/dev/null 2>&1 && h="$h $t"; done; '
+    "printf 'have=%s\\n' \"$h\"; "
+    'if [ -S "/run/user/$(id -u)/docker.sock" ]; then r=1; else r=0; fi; '
+    "printf 'rootless=%s\\n' $r"
+)
+_USER = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]{0,31}")
+
 SEE_DOCS = "See docs/host-fixes.md."
 NO_IDENTITY = "Set VEGAPUNK_UID and VEGAPUNK_GID: run scripts/setup.sh again."
 NO_IMAGE = "Vegapunk can't find its own image to start a helper from. " + SEE_DOCS
@@ -47,6 +86,45 @@ PRIVILEGED_REFUSED = (
     "(compose.socket-proxy.yaml) host commands can't run. " + SEE_DOCS
 )
 HELPER_FAILED = "Vegapunk couldn't start a helper container: {why}. " + SEE_DOCS
+
+
+@dataclass(frozen=True)
+class HostTools:
+    """What the host has, as the probe found it (run as the configured user, never root)."""
+
+    os: str
+    busybox: bool
+    user: str
+    available: tuple[str, ...]
+    missing: tuple[str, ...]
+    rootless_docker: bool
+
+
+def parse_probe(output: str) -> HostTools | None:
+    """The probe's output as `HostTools`, or None when it isn't the shape the script prints.
+    Only names in TOOL_NAMES are kept; the OS name is one short printable line."""
+    found: dict[str, str] = {}
+    for line in output.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key in ("os", "user", "busybox", "have", "rootless"):
+            found[key] = value.strip()
+    if set(found) != {"os", "user", "busybox", "have", "rootless"}:
+        return None
+    user = found["user"]
+    name = " ".join(found["os"].split())[:60]
+    if not _USER.fullmatch(user) or not name.isprintable():
+        return None
+    if found["busybox"] not in ("0", "1") or found["rootless"] not in ("0", "1"):
+        return None
+    have = {w for w in found["have"].split() if w in TOOL_NAMES}
+    return HostTools(
+        os=name or "unknown",
+        busybox=found["busybox"] == "1",
+        user=user,
+        available=tuple(t for t in TOOL_NAMES if t in have),
+        missing=tuple(t for t in TOOL_NAMES if t not in have),
+        rootless_docker=found["rootless"] == "1",
+    )
 
 
 class CommandRefused(ValueError):
@@ -254,6 +332,19 @@ class HostShell:
         if result.timed_out:
             return f"The helper container didn't answer within {PROBE_TIMEOUT:g} s. {SEE_DOCS}"
         return result.output or f"The helper exited with code {result.exit_code}. {SEE_DOCS}"
+
+    def probe(self) -> HostTools | None:
+        """Which tools the host has: one fixed script, run as the configured user (never root)
+        through the same helper, at most PROBE_RUN_TIMEOUT seconds. It ignores the Stop flag.
+        None when the output isn't the expected shape; raises RuntimeError when the helper
+        couldn't run it (the caller keeps what it knew)."""
+        reason = self._unfit()
+        if reason:
+            raise RuntimeError("the helper is not set up")
+        result = self._run(PROBE_SCRIPT, PROBE_RUN_TIMEOUT, False, None, None, probe=True)
+        if result.exit_code != 0:
+            raise RuntimeError("the probe did not finish")
+        return parse_probe(result.output)
 
     def remove_leftovers(self) -> int:
         """Remove helper containers a crash left behind (by label). Returns how many."""

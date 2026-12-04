@@ -329,3 +329,27 @@ def test_the_proposal_shows_the_evidence_facts_first_within_the_cap():
 
 def test_a_finding_without_evidence_has_no_evidence_heading():
     assert "Evidence:" not in build_proposal_prompt(None, Prompts.defaults(), FINDING)
+
+
+def test_a_proposal_is_told_what_the_host_has_and_where_commands_start(world):
+    finding_id = add_finding(world)
+    calls: list[dict] = []
+    seen: list = []
+
+    def line(cwd):
+        seen.append(cwd)
+        return "Host: Test. Commands run as alice."
+
+    r = Runner(
+        world,
+        FakeDocker(),
+        CRYPTO_KEY,
+        T,
+        make_agent=agent_factory(FakeProvider([*proposal(FIX)]), calls),
+        clock=lambda: T,
+        start=False,
+        host_line=line,
+    )
+    asyncio.run(propose_and_wait(r, finding_id))
+    assert "Host: Test. Commands run as alice." in calls[0]["system"]
+    assert seen == [None]  # FakeDocker can't list containers: no folder

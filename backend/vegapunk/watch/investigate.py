@@ -149,6 +149,7 @@ class InvestigationAgentFactory:
         history: str = "",
         fixes: str = "",
         approvable: str = "",
+        host_tools: str = "",
     ) -> Agent:
         """With `finding`, the agent is asked for a fix to that finding instead of a check."""
         checks = self.options.checks
@@ -160,6 +161,7 @@ class InvestigationAgentFactory:
                 history=history,
                 fixes=fixes,
                 approvable=approvable,
+                host_tools=host_tools,
             )
             if finding is not None
             else build_investigation_prompt(

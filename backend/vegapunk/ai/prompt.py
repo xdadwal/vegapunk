@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts
 from vegapunk.ai.redact import redact
 from vegapunk.fixes.store import MAX_REASON
+from vegapunk.host.shell import HostTools
 
 FINDING_CAP = 4_000
 FIX_EVIDENCE_CAP = 1_000
@@ -28,6 +29,25 @@ def _host_line(host: dict | None) -> str | None:
     if not name:
         return None
     return f"Host: {name} ({os_name})" if os_name else f"Host: {name}"
+
+
+def host_line(tools: "HostTools | None", cwd: str | None) -> str:
+    """The one fixed line about what the host has and where commands start, for the host
+    executor and host proposals (about 40 tokens). It names only what the probe found and
+    the folder Vegapunk read; at root it doesn't mention `request_root`."""
+    if tools is None:
+        return "The host's tools are unknown."
+    start = f"starting in {cwd}" if cwd else "starting in the home folder"
+    if tools.user == "root":
+        who = f"Commands run as root, {start}."
+    else:
+        who = f"Commands run as {tools.user}, {start}; root only through request_root."
+    notes = (" BusyBox sh." if tools.busybox else "") + (
+        " Rootless Docker." if tools.rootless_docker else ""
+    )
+    have = ", ".join(tools.available) or "none"
+    line = f"Host: {tools.os}. {who}{notes} Available: {have}."
+    return f"{line} Missing: {', '.join(tools.missing)}." if tools.missing else line
 
 
 def _instructions(prompts: Prompts) -> str | None:
@@ -354,6 +374,7 @@ def build_fix_prompt(
     history: str = "",
     fixes: str = "",
     approvable: str = "",
+    host_tools: str = "",
 ) -> str:
     """What the executor is told: the `fix` prompt (by default the rules for acting), the
     host and the administrator's instructions, the finding (title, subject and diagnosis)
@@ -382,7 +403,7 @@ def build_fix_prompt(
     else:
         target = f"The task, for the container `{_one_line(fix.get('target_name'))}`:"
     task = target + "\n" + _text(fix.get("prompt")).strip()
-    parts = [prompts.fix, _host_line(host), _instructions(prompts), section]
+    parts = [prompts.fix, _host_line(host), host_tools, _instructions(prompts), section]
     parts += [fixes, history, approvable, task]
     return "\n\n".join(p for p in parts if p)
 
@@ -401,6 +422,7 @@ def build_proposal_prompt(
     history: str = "",
     fixes: str = "",
     approvable: str = "",
+    host_tools: str = "",
 ) -> str:
     """What the agent is told when the administrator asks for a fix to a finding: the
     `propose` prompt (by default the same data rules as a check, and the answer's shape),
@@ -425,6 +447,6 @@ def build_proposal_prompt(
             end,
         ]
     )
-    parts = [prompts.propose, _host_line(host), _instructions(prompts), section]
+    parts = [prompts.propose, _host_line(host), host_tools, _instructions(prompts), section]
     parts += [fixes, history, approvable]
     return "\n\n".join(p for p in parts if p)

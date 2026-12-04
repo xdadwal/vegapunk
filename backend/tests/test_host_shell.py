@@ -9,7 +9,15 @@ import pytest
 
 from vegapunk.host import shell as shell_module
 from vegapunk.host.actions import is_helper
-from vegapunk.host.shell import CommandRefused, HostShell, check_command
+from vegapunk.host.shell import (
+    PROBE_SCRIPT,
+    TOOL_NAMES,
+    CommandRefused,
+    HostShell,
+    HostTools,
+    check_command,
+    parse_probe,
+)
 
 UID, GID = 501, 20
 
@@ -115,7 +123,7 @@ def test_public_methods_are_pinned():
     public = {
         n for n, _ in inspect.getmembers(HostShell, inspect.isfunction) if not n.startswith("_")
     }
-    assert public == {"run", "kill", "available", "remove_leftovers", "clear_stop"}
+    assert public == {"run", "kill", "available", "remove_leftovers", "clear_stop", "probe"}
 
 
 def test_helper_config_is_fixed():
@@ -410,3 +418,68 @@ def test_the_app_sweeps_leftovers_before_the_probe(settings):
     with TestClient(create_app(settings, make_shell=lambda s: Shell())):
         pass
     assert order[:2] == ["swept", "probe"]
+
+
+PROBE_OUT = (
+    "os=Ubuntu 24.04.1 LTS\nuser=alice\nbusybox=0\n"
+    "have= docker systemctl apt perl evil-tool curl\nrootless=1\n"
+)
+
+
+def test_probe_parses_only_names_in_the_list():
+    tools = parse_probe(PROBE_OUT)
+    assert tools == HostTools(
+        os="Ubuntu 24.04.1 LTS",
+        busybox=False,
+        user="alice",
+        available=("docker", "systemctl", "apt", "perl", "curl"),
+        missing=tuple(
+            t for t in TOOL_NAMES if t not in ("docker", "systemctl", "apt", "perl", "curl")
+        ),
+        rootless_docker=True,
+    )
+    assert "evil-tool" not in tools.available + tools.missing
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "hello",
+        "os=x\nuser=a\nbusybox=0\nhave=\n",  # rootless missing
+        "os=x\nuser=a b\nbusybox=0\nhave=\nrootless=0\n",  # not a user name
+        "os=x\nuser=a\nbusybox=2\nhave=\nrootless=0\n",
+        "os=x\x07\nuser=a\nbusybox=0\nhave=\nrootless=0\n",
+    ],
+)
+def test_probe_output_that_does_not_parse_is_unknown(bad):
+    assert parse_probe(bad) is None
+
+
+def test_probe_runs_one_fixed_script_as_the_user_and_ignores_stop():
+    shell, client = make(FakeClient(output=PROBE_OUT.encode()))
+    shell.kill()  # a Stop held for the next fix does not stop a probe
+    tools = shell.probe()
+    assert tools.user == "alice" and tools.rootless_docker
+    (c,) = client.created
+    argv = c.kwargs["command"]
+    assert "--root" not in argv and argv[-1] == PROBE_SCRIPT and "--cwd" not in argv
+    assert c.removed
+    assert shell._running is None
+
+
+def test_probe_script_names_exactly_the_listed_tools():
+    for name in TOOL_NAMES:
+        assert f" {name}" in PROBE_SCRIPT
+    assert len(TOOL_NAMES) == 19
+
+
+def test_probe_that_cannot_run_raises_and_unparseable_is_none():
+    shell, _ = make(FakeClient(exit_code=1))
+    with pytest.raises(RuntimeError):
+        shell.probe()
+    shell, _ = make(FakeClient(output=b"garbage"))
+    assert shell.probe() is None
+    shell, _ = make(uid=10001)
+    with pytest.raises(RuntimeError):
+        shell.probe()
