@@ -81,10 +81,17 @@ Settings > Checks shows the user host commands run as, and the agent is told wha
 ### 14. Details of host commands that are known and not fixed
 
 - **A root request left pending when a run fails is skipped,** not kept for you: a failed, timed-out or step-limited run skips its requests, so root commands it asked for before failing are lost.
-- **Rootless Docker is not refused up front.** The probe tells the agent about it, but host commands there fail with the helper's own error.
 - **A missing or unenterable Compose folder falls back to your home folder silently,** while the agent was told the folder's name.
-- **The Fix panel's polling lists Docker once per read** to find a request's folder while a fix has requests.
+- **The Fix panel's polling reads one container from Docker per read** to find a request's folder, only while the fix waits with a pending or running request (fixed 2026-12-04: it used to list every container whenever a fix had ever had requests).
 - **A stop that lands between two steps of a root command's start can be lost,** and a Stop at the instant a fix starts can answer "not running". The next command is stopped normally.
+
+### 15. A helper can outlive a Vegapunk that crashed mid-command
+
+The helper is killed and removed by the Vegapunk that started it, on its time limit, Stop or shutdown. If Vegapunk itself crashes (or its container is killed) while a command runs, nothing is left to enforce the time limit: the helper, and a root command in it, keeps running until it ends on its own or Vegapunk starts again, whose startup sweep removes it. A deadline inside the helper would close this; it was deferred (2026-12-04).
+
+### 16. Rootless Docker isn't detected up front
+
+With rootless Docker as the daemon the helper can't enter the real host. Vegapunk doesn't check for this before offering host fixes: the tool probe's note ("Rootless Docker.") tells the agent, and a command fails with the helper's error. Decided 2026-12-04 not to add a `docker info` check for now.
 
 ## Deliberate limits (decided, not bugs)
 
