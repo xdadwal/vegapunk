@@ -153,6 +153,7 @@ class Executor:
         # or timed-out fix's update may still be recreating the container.
         self._action_lock = threading.Lock()
         self._recorder: RunRecorder | None = None  # the record of the running fix's agent run
+        self._request: tuple[int, int] | None = None  # the (fix, request) an admin run is at
         self._discard_failed: dict[int, datetime] = {}  # fix id -> last failed automatic discard
 
     # ---- database access from async code
@@ -182,6 +183,7 @@ class Executor:
     def _run_request(self, fix_id: int, request_id: int, command: str | None, timeout: int) -> dict:
         if self.running() or not self._action_lock.acquire(blocking=False):
             raise ExecutorBusy
+        self._request = (fix_id, request_id)
         try:
             conn = connect(self._settings.db_path)
             try:
@@ -189,10 +191,13 @@ class Executor:
             finally:
                 conn.close()
         finally:
+            self._request = None
             self._action_lock.release()
 
     def _run_locked(self, conn, fix_id: int, request_id: int, command, timeout: int) -> dict:
         assert self._shell is not None
+        # An earlier Stop (of any fix) must not end this command at once.
+        self._shell.clear_stop()
         now = datetime.now(UTC)
         found = next((r for r in store.requests(conn, fix_id) if r["id"] == request_id), None)
         if found is None:
@@ -245,10 +250,15 @@ class Executor:
                 now=datetime.now(UTC),
                 running_only=False,
             )
-        finally:  # a request is never left `running`
-            store.finish_request(conn, request_id, position)
-        if store.pending_count(conn, fix_id) == 0:
-            self._settle_write(conn, fix_id, None, datetime.now(UTC))
+        except Exception as exc:  # the command ran: say so, and still settle below
+            log.error("Could not record a requested command's step: %s", type(exc).__name__)
+        finally:  # a request is never left `running`, nor its fix left waiting for nothing
+            try:
+                store.finish_request(conn, request_id, position)
+                if store.pending_count(conn, fix_id) == 0:
+                    self._settle_write(conn, fix_id, None, datetime.now(UTC))
+            except Exception as exc:
+                log.error("Could not settle a requested command: %s", type(exc).__name__)
         return {"ok": outcome.ok, "output": shown}
 
     def _settle_write(self, conn, fix_id: int, note: str | None, now: datetime) -> str | None:
@@ -484,6 +494,12 @@ class Executor:
     async def stop(self, fix_id: int) -> bool:
         """Stop the fix if it is the one running here. False when it is not, or when it
         ended on its own before the stop could be recorded."""
+        if self._request is not None and self._request[0] == fix_id:
+            # An administrator-run command: end its helper; the step says it was stopped
+            # and the fix settles as usual.
+            if self._shell is not None:
+                self._shell.kill()
+            return True
         task = self._task
         if self._fix_id != fix_id or task is None or task.done():
             return False
@@ -503,6 +519,12 @@ class Executor:
     async def shutdown(self) -> None:
         """Cancel the running fix, if any, and wait for its cleanup. It is marked failed as
         interrupted, as startup would have marked it."""
+        if self._request is not None and self._shell is not None:
+            self._shell.kill()  # an administrator-run command, on a thread
+            for _ in range(int(STOP_WAIT * 10)):
+                if self._request is None:
+                    break
+                await asyncio.sleep(0.1)
         task = self._task
         if task is None or task.done():
             return

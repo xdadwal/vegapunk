@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, StrictInt, StrictStr
 
+from vegapunk.ai.redact import redact
 from vegapunk.ai.store import AiConfig
 from vegapunk.api.findings import _CONFLICTS, NO_SUCH, ReasonIn, _finding_id
 from vegapunk.api.security import AppHeader
@@ -145,6 +146,7 @@ def fix_payload(
     return {
         "verify_minutes": int(VERIFY_WINDOW.total_seconds() // 60),
         "rollback_keep_hours": int(ROLLBACK_KEEP.total_seconds() // 3600),
+        "requests": [_request_view(r) for r in fix["requests"]],
         "command_limit_seconds": HOST_COMMAND_TIMEOUT,
         "max_actions": keep.max_actions,
         **{k: fix[k] for k in _FIELDS},
@@ -154,6 +156,26 @@ def fix_payload(
         "repeats": store.repeats(conn, fix) if fix["status"] == "proposed" else None,
         "can_rollback": _kept_problem(fix, busy, rollback=True) is None,
         "can_discard_rollback": _kept_problem(fix, busy, rollback=False) is None,
+    }
+
+
+def _request_view(r: dict) -> dict:
+    """A command request as shown: the commands redacted as a step's input is, `edited` read
+    from the stored text (which stays verbatim for running)."""
+    decided = r["decided_command"]
+    return {
+        "id": r["id"],
+        "command": redact(r["command"]),
+        "decided_command": None if decided is None else redact(decided),
+        "edited": decided is not None and decided != r["command"],
+        "reason": r["reason"],
+        "as_root": r["as_root"],
+        "source": r["source"],
+        "state": r["state"],
+        "created_at": r["created_at"],
+        "decided_at": r["decided_at"],
+        "timeout": r["timeout"],
+        "step_position": r["step_position"],
     }
 
 

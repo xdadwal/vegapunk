@@ -219,3 +219,120 @@ def test_run_is_409_while_an_action_runs(env):
         r = env.post(url(fix, rid, "run"))
     assert r.status_code == 409 and r.json()["detail"] == "Another action is running."
     assert req(env, fix, rid)["state"] == "pending"
+
+
+class FlagShell(FakeShell):
+    """Honours the stop flag as HostShell does; can hold a command until killed."""
+
+    def __init__(self):
+        super().__init__()
+        self.flag = False
+        self.hold = None
+        self.started = None
+
+    def clear_stop(self):
+        self.flag = False
+
+    def kill(self):
+        self.flag = True
+        if self.hold is not None:
+            self.hold.set()
+
+    def run(self, command, timeout, **kwargs):
+        self.calls.append((command, timeout, kwargs))
+        if self.flag:
+            return ShellResult(None, "", stopped=True)
+        if self.hold is not None:
+            self.started.set()
+            self.hold.wait(10)
+            return ShellResult(None, "", stopped=True)
+        return self.result
+
+
+@pytest.fixture
+def flagged(settings):
+    shell = FlagShell()
+    app = create_app(settings, make_shell=lambda s: shell, make_decider=lambda s: FakeDecider())
+    with TestClient(app) as c:
+        assert c.post("/api/setup/admin", json=CREDENTIALS).status_code == 201
+        c.headers["X-Requested-With"] = "vegapunk"
+        c.shell = shell
+        c.conn = connect(settings.db_path)
+        yield c
+        c.conn.close()
+
+
+def test_an_earlier_stop_does_not_end_a_later_run(flagged):
+    fix, [rid] = waiting(flagged)
+    flagged.shell.kill()  # the administrator stopped some other fix
+    r = flagged.post(url(fix, rid, "run"))
+    assert r.status_code == 200 and r.json()["status"] == "done"
+    assert r.json()["steps"][0]["output"].startswith("Exit code 0.")
+
+
+def test_stop_ends_a_running_request_and_the_fix_settles(flagged):
+    import threading
+
+    shell = flagged.shell
+    shell.hold, shell.started = threading.Event(), threading.Event()
+    fix, [rid] = waiting(flagged)
+    out = {}
+    t = threading.Thread(target=lambda: out.update(r=flagged.post(url(fix, rid, "run"))))
+    t.start()
+    assert shell.started.wait(5)
+    assert flagged.post(f"/api/fixes/{fix}/stop").status_code == 204
+    t.join(10)
+    r = out["r"]
+    assert r.status_code == 200 and r.json()["status"] == "failed"
+    assert r.json()["steps"][0]["output"] == "Stopped by the administrator."
+    assert req(flagged, fix, rid)["state"] == "ran"
+
+
+def test_shutdown_kills_a_running_request(flagged):
+    import asyncio
+    import threading
+
+    shell = flagged.shell
+    shell.hold, shell.started = threading.Event(), threading.Event()
+    fix, [rid] = waiting(flagged)
+    t = threading.Thread(target=lambda: flagged.post(url(fix, rid, "run")))
+    t.start()
+    assert shell.started.wait(5)
+    asyncio.run(flagged.app.state.executor.shutdown())
+    assert shell.flag is True
+    t.join(10)
+    assert not t.is_alive()
+
+
+def test_requests_are_in_the_payload_redacted(env):
+    fix, [rid] = waiting(env)
+    env.conn.execute(
+        "UPDATE command_requests SET command = 'curl -H password=hunter2hunter2 x' WHERE id = ?",
+        (rid,),
+    )
+    got = env.post(url(fix, rid, "run"), json={"command": "ls -l"}).json()["requests"]
+    [r] = got
+    assert set(r) == {
+        "id", "command", "decided_command", "edited", "reason", "as_root", "source", "state",
+        "created_at", "decided_at", "timeout", "step_position",
+    }  # fmt: skip
+    assert r["edited"] is True and r["decided_command"] == "ls -l" and r["state"] == "ran"
+    assert "hunter2hunter2" not in r["command"]
+    fix2, [rid2] = waiting(env, key="other")
+    skipped = env.post(url(fix2, rid2, "skip")).json()["requests"][0]
+    assert skipped["state"] == "skipped" and skipped["edited"] is False
+    finding = store.get(env.conn, fix2)["finding_id"]
+    assert env.get(f"/api/findings/{finding}").json()["fix"]["requests"][0]["state"] == "skipped"
+
+
+def test_a_failed_step_write_still_settles_the_fix(env, monkeypatch):
+    fix, [rid] = waiting(env)
+
+    def boom(*a, **k):
+        raise RuntimeError("disk")
+
+    monkeypatch.setattr(store, "add_step", boom)
+    r = env.post(url(fix, rid, "run"))
+    assert r.status_code == 200
+    assert req(env, fix, rid)["state"] == "ran"
+    assert store.get(env.conn, fix)["status"] != "waiting"

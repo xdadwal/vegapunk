@@ -218,6 +218,7 @@ def test_finding_detail_has_its_fix(api):
         "rollback_keep_hours",
         "repeats",
         "reject_reason",
+        "requests",
     }
     assert "new_container_id" not in fix and "rollback_policy" not in fix
     assert (fix["verify_minutes"], fix["rollback_keep_hours"]) == (5, 24)
