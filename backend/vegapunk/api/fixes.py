@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, StrictInt, StrictStr
 
 from vegapunk.ai.prompt import PROJECT_FOLDER, plain_folder
-from vegapunk.ai.redact import redact
+from vegapunk.ai.redact import REDACTED, redact
 from vegapunk.ai.store import AiConfig
 from vegapunk.api.findings import _CONFLICTS, NO_SUCH, ReasonIn, _finding_id
 from vegapunk.api.security import AppHeader
@@ -56,6 +56,7 @@ CHECK_BUSY = "Another check is running. Try again in a moment."
 NO_RUNNER = "Checks aren't running on this server."
 RACE_REPORT = "Another fix was running."
 COULD_NOT_START = "The fix couldn't start."
+HIDDEN_PART = "The command still has a hidden part; type it in full."
 NOT_WAITING = "This fix isn't waiting for a decision."
 REQUEST_DECIDED = "This request has already been decided."
 ACTION_RUNNING = "Another action is running."
@@ -517,6 +518,8 @@ async def run_request(
         req = _open_request(conn, fid, request_id)
         command = body.command
         if command is not None:
+            if REDACTED in command:
+                raise HTTPException(422, HIDDEN_PART)
             try:
                 check_command(command)
             except CommandRefused as exc:

@@ -450,6 +450,15 @@ class Executor:
         ).fetchone()
         return folder_for(self._docker, row["subject"] if row else None)
 
+    def host_identity(self) -> dict | None:
+        """Who host commands run as, for Settings; None while unknown (no shell, not probed,
+        or Vegapunk runs as the image's own user)."""
+        tools = self._tools
+        if self._shell is None or tools is None or self._host_reason is not None:
+            return None
+        uid, gid = self._shell.identity
+        return {"user": tools.user, "uid": uid, "gid": gid, "home": tools.home or None}
+
     @property
     def host_reason(self) -> str | None:
         """The last known reason host commands can't run (None: they can), without probing."""

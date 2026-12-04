@@ -385,8 +385,13 @@ class AgentIn(BaseModel):
 
 
 @router.get("/agent")
-def get_agent(conn: Db, _: Admin_) -> dict:
-    return {"permission_level": permissions.load_level(conn)}
+def get_agent(request: Request, conn: Db, _: Admin_) -> dict:
+    executor = request.app.state.executor
+    return {
+        "permission_level": permissions.load_level(conn),
+        "host_identity": executor.host_identity(),
+        "host_reason": executor.host_reason,
+    }
 
 
 @router.put("/agent")

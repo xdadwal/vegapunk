@@ -44,6 +44,9 @@ class FakeExecutor:
         self.host_reason = "Vegapunk isn't running as root. See docs/host-fixes.md."
         self.host_checks = 0
 
+    def host_identity(self):
+        return None
+
     async def check_host(self, *, force=False):
         self.host_checks += 1
         return self.host_reason
@@ -750,9 +753,11 @@ def set_level(api, level):
 
 
 def test_the_level_setting(api):
-    assert api.get("/api/settings/agent").json() == {"permission_level": "ask_first"}
+    got = api.get("/api/settings/agent").json()
+    assert got["permission_level"] == "ask_first"
+    assert got["host_identity"] is None and isinstance(got["host_reason"], str)
     set_level(api, "auto_fix")
-    assert api.get("/api/settings/agent").json() == {"permission_level": "auto_fix"}
+    assert api.get("/api/settings/agent").json()["permission_level"] == "auto_fix"
     r = api.put("/api/settings/agent", json={"permission_level": "anything"})
     assert r.status_code == 422
 

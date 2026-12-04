@@ -33,7 +33,12 @@ export default function FindingDetail() {
   const { request } = useAuth()
   const [proposing, setProposing] = useState(false)
   const [fetched, setFetched] = useState<Detail['fix']>(null)
-  const fastPoll = proposing || fetched?.status === 'approved' || fetched?.status === 'running'
+  const fastPoll =
+    proposing ||
+    fetched?.status === 'approved' ||
+    fetched?.status === 'running' ||
+    // Waiting on the administrator: no polling needed, until a command is running.
+    (fetched?.status === 'waiting' && (fetched.requests ?? []).some((r) => r.state === 'running'))
   const { data, error, loading, reload } = usePolling<Detail>(`/findings/${encodeURIComponent(id)}`, {
     intervalMs: fastPoll ? 2_000 : 30_000,
   })

@@ -11,7 +11,7 @@ from vegapunk.db import connect
 from vegapunk.fixes import permissions, store
 from vegapunk.fixes.decide import Verdict
 from vegapunk.fixes.store import FixDraft
-from vegapunk.host.shell import ShellResult
+from vegapunk.host.shell import HostTools, ShellResult
 from vegapunk.watch.findings import FindingDraft, upsert_finding
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
@@ -336,3 +336,26 @@ def test_a_failed_step_write_still_settles_the_fix(env, monkeypatch):
     assert r.status_code == 200
     assert req(env, fix, rid)["state"] == "ran"
     assert store.get(env.conn, fix)["status"] != "waiting"
+
+
+def test_a_command_with_a_hidden_part_is_refused(env):
+    fix, [rid] = waiting(env)
+    r = env.post(url(fix, rid, "run"), json={"command": "echo [redacted]"})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "The command still has a hidden part; type it in full."
+    assert env.shell.calls == [] and req(env, fix, rid)["state"] == "pending"
+
+
+def test_settings_say_who_host_commands_run_as(env):
+    executor = env.app.state.executor
+    executor._tools = HostTools("x", False, "alice", (), (), False, "/home/alice")
+    executor._host_reason = None
+    executor._shell.identity = (1000, 1000)
+    got = env.get("/api/settings/agent").json()
+    assert got["host_identity"] == {
+        "user": "alice",
+        "uid": 1000,
+        "gid": 1000,
+        "home": "/home/alice",
+    }
+    assert got["host_reason"] is None

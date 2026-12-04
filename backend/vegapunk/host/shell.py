@@ -74,8 +74,10 @@ PROBE_SCRIPT = (
     'command -v "$t" >/dev/null 2>&1 && h="$h $t"; done; '
     "printf 'have=%s\\n' \"$h\"; "
     'if [ -S "/run/user/$(id -u)/docker.sock" ]; then r=1; else r=0; fi; '
-    "printf 'rootless=%s\\n' $r"
+    "printf 'rootless=%s\\n' $r; "
+    "printf 'home=%s\\n' \"$HOME\""
 )
+_HOME = re.compile(r"/[\x21-\x7e]{0,255}")  # an absolute path of printable characters
 _USER = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]{0,31}")
 
 SEE_DOCS = "See docs/host-fixes.md."
@@ -98,6 +100,7 @@ class HostTools:
     available: tuple[str, ...]
     missing: tuple[str, ...]
     rootless_docker: bool
+    home: str = ""
 
 
 def parse_probe(output: str) -> HostTools | None:
@@ -106,9 +109,9 @@ def parse_probe(output: str) -> HostTools | None:
     found: dict[str, str] = {}
     for line in output.splitlines():
         key, sep, value = line.partition("=")
-        if sep and key in ("os", "user", "busybox", "have", "rootless"):
+        if sep and key in ("os", "user", "busybox", "have", "rootless", "home"):
             found[key] = value.strip()
-    if set(found) != {"os", "user", "busybox", "have", "rootless"}:
+    if not {"os", "user", "busybox", "have", "rootless"} <= set(found):
         return None
     user = found["user"]
     name = " ".join(found["os"].split())[:60]
@@ -124,6 +127,7 @@ def parse_probe(output: str) -> HostTools | None:
         available=tuple(t for t in TOOL_NAMES if t in have),
         missing=tuple(t for t in TOOL_NAMES if t not in have),
         rootless_docker=found["rootless"] == "1",
+        home=found["home"] if _HOME.fullmatch(found.get("home", "")) else "",
     )
 
 
@@ -166,6 +170,11 @@ class HostShell:
         self._lock = threading.Lock()
         self._running: Any = None
         self._stopped = False
+
+    @property
+    def identity(self) -> tuple[int, int]:
+        """The uid and gid host commands run as."""
+        return self._uid, self._gid
 
     def run(
         self,

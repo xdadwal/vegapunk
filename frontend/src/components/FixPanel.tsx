@@ -4,12 +4,13 @@ import type { ReactNode } from 'react'
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
 import { formatDayTime, zoneLabel } from '../format'
-import type { Fix, FixStatus, FixStep, Status, Verification } from '../types'
+import type { AgentSettings, Fix, FixRequest, FixStatus, FixStep, Host, Status, Verification } from '../types'
 import { ActionApproval } from './ActionApproval'
 import { Alert } from './Alert'
 import { Button } from './Button'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Input } from './Input'
+import { Select } from './Select'
 import { LogView } from './LogView'
 import type { LogLine } from './LogView'
 import { StatusBadge } from './StatusBadge'
@@ -20,6 +21,7 @@ const BADGE: Record<FixStatus, { status: Status; label: string }> = {
   proposed: { status: 'unknown', label: 'Waiting for you' },
   approved: { status: 'degraded', label: 'Running' },
   running: { status: 'degraded', label: 'Running' },
+  waiting: { status: 'unknown', label: 'Waiting for you' },
   done: { status: 'online', label: 'Done' },
   failed: { status: 'offline', label: 'Failed' },
   rejected: { status: 'unknown', label: 'Rejected' },
@@ -30,6 +32,7 @@ const APPROVAL = {
   proposed: 'pending',
   approved: 'running',
   running: 'running',
+  waiting: 'pending',
   done: 'done',
   failed: 'failed',
   stopped: 'failed',
@@ -52,8 +55,16 @@ const REPEATED = {
 
 const UPDATES = /\b(updat|upgrad|pull|recreat)/i
 
-const LIVE: FixStatus[] = ['proposed', 'approved', 'running']
+const LIVE: FixStatus[] = ['proposed', 'approved', 'running', 'waiting']
 const UNDER_WAY: FixStatus[] = ['approved', 'running']
+/** What Redact leaves in place of a secret. */
+const REDACTED = '[redacted]'
+const LIMITS = [
+  { value: '60', label: '1 minute' },
+  { value: '120', label: '2 minutes' },
+  { value: '300', label: '5 minutes' },
+  { value: '600', label: '10 minutes' },
+]
 
 const name = (fix: Fix) => <span className="vp-mono">{fix.target_name}</span>
 
@@ -74,7 +85,7 @@ function question(fix: Fix): ReactNode {
 
 /** "restart → Restarted." (or "$ df -h / → Exit code 0. …") from the step's JSON arguments
  * and what the tool said. */
-function stepText(step: FixStep): string {
+function stepText(step: FixStep, approved = false): string {
   let args = step.input
   try {
     const parsed: unknown = JSON.parse(step.input)
@@ -87,18 +98,28 @@ function stepText(step: FixStep): string {
   } catch {
     // Not JSON: shown as stored.
   }
-  return `${args} → ${step.output}`
+  return `${args} → ${step.output}${approved ? ' (approved by you)' : ''}`
 }
 
 function Steps({ fix }: { fix: Fix }) {
-  if (fix.steps.length === 0) return null
-  const tools = [...new Set(fix.steps.map((s) => s.tool))].join(', ')
+  const requests = fix.requests ?? []
+  const skipped = requests.filter((r) => r.state === 'skipped' && r.decided_at)
+  if (fix.steps.length === 0 && skipped.length === 0) return null
+  const tools = [...new Set(fix.steps.map((s) => s.tool))].join(', ') || 'host commands'
   const where = target(fix)
-  const lines: LogLine[] = fix.steps.map((s) => ({
-    time: s.at,
-    level: s.ok ? 'info' : 'error',
-    text: stepText(s),
-  }))
+  const ran = new Set(requests.filter((r) => r.state === 'ran' && r.step_position !== null).map((r) => r.step_position))
+  const lines: LogLine[] = [
+    ...fix.steps.map((s) => ({
+      time: s.at,
+      level: s.ok ? ('info' as const) : ('error' as const),
+      text: stepText(s, ran.has(s.position)),
+    })),
+    ...skipped.map((r) => ({
+      time: r.decided_at as string,
+      level: 'info' as const,
+      text: `Skipped by you: $ ${r.command}`,
+    })),
+  ].sort((a, b) => a.time.localeCompare(b.time))
   return <LogView title={`${tools} on ${where} · times in ${zoneLabel()}`} lines={lines} height={200} />
 }
 
@@ -166,6 +187,120 @@ function Action({
   )
 }
 
+/** The host's own name and who commands run as: read only while a request waits. */
+function useWaitingContext(wanted: boolean, request: ReturnType<typeof useAuth>['request']) {
+  const [info, setInfo] = useState<{ host: string | null; user: string | null }>({ host: null, user: null })
+  useEffect(() => {
+    if (!wanted) return
+    let live = true
+    void request<Host>('/hosts/local')
+      .then((h) => live && setInfo((i) => ({ ...i, host: h.name || h.hostname })))
+      .catch(() => undefined)
+    void request<AgentSettings>('/settings/agent')
+      .then((a) => live && setInfo((i) => ({ ...i, user: a.host_identity?.user ?? null })))
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [wanted, request])
+  return info
+}
+
+type RequestCardProps = {
+  req: FixRequest
+  host: string | null
+  user: string | null
+  busy: boolean
+  onRun: (body: { command?: string; timeout?: number } | undefined) => void
+  onSkip: () => void
+}
+
+/** One command the agent asks to run: what, as whom, why; Run, Edit or Skip. */
+function RequestCard({ req, host, user, busy, onRun, onSkip }: RequestCardProps) {
+  const [text, setText] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [limit, setLimit] = useState('60')
+  const shown = text ?? req.command
+  // Only a command the administrator really changed is sent: otherwise the server runs the
+  // stored one, which this redacted copy is not.
+  const changed = text !== null && text !== req.command
+  const body = (timeout?: number) => {
+    const sent = { ...(changed ? { command: text } : {}), ...(timeout ? { timeout } : {}) }
+    return Object.keys(sent).length > 0 ? sent : undefined
+  }
+  return (
+    <div className="fix-request" role="group" aria-label={shown}>
+      <div className="fix-request-head">
+        <span className="vp-badge vp-mono">{req.as_root ? 'as root' : `as ${user ?? 'the user'}`}</span>
+      </div>
+      {text === null ? (
+        <pre className="fix-request-command vp-mono">{req.command}</pre>
+      ) : (
+        <Textarea
+          label="Command"
+          mono
+          value={text}
+          rows={3}
+          hint={`Runs exactly what you type.${req.command.includes(REDACTED) ? ' Part of this command is hidden. Editing replaces the hidden part with what you type.' : ''}`}
+          onChange={(e) => setText(e.target.value)}
+        />
+      )}
+      {req.as_root && req.folder && (
+        <p className="page-note">
+          Starts in <span className="vp-mono">{req.folder}</span>
+        </p>
+      )}
+      <p className="finding-text">{req.reason}</p>
+      <div className="fix-actions">
+        {req.as_root ? (
+          <Button variant="danger" disabled={busy} onClick={() => setAsking(true)}>
+            Run as root
+          </Button>
+        ) : (
+          <Button variant="primary" disabled={busy} onClick={() => onRun(body())}>
+            Run
+          </Button>
+        )}
+        {text === null ? (
+          <Button disabled={busy} onClick={() => setText(req.command)}>
+            Edit
+          </Button>
+        ) : (
+          <Button variant="quiet" disabled={busy} onClick={() => setText(null)}>
+            Undo edits
+          </Button>
+        )}
+        <Button variant="quiet" disabled={busy} onClick={onSkip}>
+          Skip
+        </Button>
+      </div>
+      {req.as_root && (
+        <ConfirmDialog
+          open={asking}
+          title={`Run as root on ${host ?? 'the host'}?`}
+          confirmLabel="Run as root"
+          tone="danger"
+          busy={busy}
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false)
+            onRun(body(Number(limit)))
+          }}
+        >
+          <pre className="fix-request-command vp-mono">{shown}</pre>
+          <Select
+            label="Time limit"
+            options={LIMITS}
+            value={limit}
+            hint="The command and everything it started are stopped then."
+            onChange={(e) => setLimit(e.target.value)}
+          />
+        </ConfirmDialog>
+      )}
+    </div>
+  )
+}
+
 type Props = {
   findingId: string
   findingOpen: boolean
@@ -186,6 +321,8 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   // Tied to the fix it was typed for, like `draft`: a later fix starts with an empty field.
   const [whyDraft, setWhy] = useState<{ id: number; text: string } | null>(null)
   const [kept, setKept] = useState<'rollback' | 'discard' | null>(null)
+  const waitingNow = fix?.status === 'waiting' && (fix.requests ?? []).some((r) => r.state === 'pending')
+  const context = useWaitingContext(waitingNow, request)
 
   // A fix this page saw under way that has now ended is announced, wherever the reader is.
   const seen = useRef<{ id: number; status: FixStatus } | null>(null)
@@ -250,9 +387,14 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
     )
   }
 
-  const badge = BADGE[fix.status]
+  const pending = (fix.requests ?? []).filter((r) => r.state === 'pending')
+  const waitingFix = fix.status === 'waiting'
+  const badge = waitingFix
+    ? { ...BADGE.waiting, label: `Waiting for you: ${pending.length} ${pending.length === 1 ? 'command' : 'commands'}` }
+    : BADGE[fix.status]
   const proposed = fix.status === 'proposed'
-  const live = UNDER_WAY.includes(fix.status)
+  const running = (fix.requests ?? []).some((r) => r.state === 'running')
+  const live = UNDER_WAY.includes(fix.status) || (waitingFix && running)
   const state = busy === 'approve' ? 'running' : APPROVAL[fix.status]
   const asks = state === 'pending' || state === 'running'
   const text = draft && draft.id === fix.id ? draft.text : fix.prompt
@@ -271,7 +413,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         <h3 className="fix-heading">Fix</h3>
         <StatusBadge status={badge.status} label={badge.label} />
       </div>
-      {!asks && <p className="finding-text">{fix.summary}</p>}
+      {(!asks || waitingFix) && <p className="finding-text">{fix.summary}</p>}
       {proposed && fix.repeats && (
         <Alert tone="warning" title={`Same as an earlier fix ${REPEATED[fix.repeats.outcome]}`}>
           That fix ended on {formatDayTime(fix.repeats.at)} ({zoneLabel()}). Check what is different before you apply
@@ -287,54 +429,81 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           onChange={(e) => setWhy({ id: fix.id, text: e.target.value })}
         />
       )}
-      <ActionApproval
-        state={state}
-        title={question(fix)}
-        reason={fix.approval_reason ?? 'Vegapunk asks before every fix.'}
-        actionLabel={`Apply fix to ${where}`}
-        runningLabel="Applying…"
-        approveDisabled={busy !== null || !fix.can_approve || unsaved}
-        dismissDisabled={busy !== null}
-        hint={
-          proposed
-            ? (fix.cannot_approve ??
-              (unsaved ? 'Save the prompt first, so the agent follows what you see.' : approveHint(fix)))
-            : undefined
-        }
-        onApprove={asks ? () => void run('approve', `${base}/approve`, { method: 'POST' }) : undefined}
-        onDismiss={() =>
-          void run(
-            'reject',
-            `${base}/reject`,
-            why.trim() ? { method: 'POST', body: { reason: why.trim() } } : { method: 'POST' },
-          )
-        }
-        result={fix.kind === 'container' ? <>Applied the fix to {name(fix)}.</> : <>Applied the fix to {where}.</>}
-        resultDetail={
-          <>
-            {report}
-            <Steps fix={fix} />
-          </>
-        }
-        error={
-          fix.status === 'stopped' ? (
-            'Stopped by you.'
-          ) : fix.kind === 'container' ? (
-            <>The fix on {name(fix)} failed.</>
-          ) : (
-            <>The fix on {where} failed.</>
-          )
-        }
-        errorDetail={
-          <>
-            {report}
-            <Steps fix={fix} />
-          </>
-        }
-        dismissedText="Not applied. Nothing ran."
-      >
-        {fix.summary}
-      </ActionApproval>
+      {waitingFix && pending.length > 0 && (
+        <section className="fix-requests" aria-labelledby={`fix-requests-${fix.id}`}>
+          <h4 id={`fix-requests-${fix.id}`} className="fix-heading">
+            Needs your approval
+          </h4>
+          {pending.map((r) => (
+            <RequestCard
+              key={r.id}
+              req={r}
+              host={context.host}
+              user={context.user}
+              busy={busy !== null}
+              onRun={(body) =>
+                void run(
+                  `request-${r.id}`,
+                  `${base}/requests/${r.id}/run`,
+                  body ? { method: 'POST', body } : { method: 'POST' },
+                )
+              }
+              onSkip={() => void run(`request-${r.id}`, `${base}/requests/${r.id}/skip`, { method: 'POST' })}
+            />
+          ))}
+        </section>
+      )}
+      {waitingFix && !live && <Steps fix={fix} />}
+      {!waitingFix && (
+        <ActionApproval
+          state={state}
+          title={question(fix)}
+          reason={fix.approval_reason ?? 'Vegapunk asks before every fix.'}
+          actionLabel={`Apply fix to ${where}`}
+          runningLabel="Applying…"
+          approveDisabled={busy !== null || !fix.can_approve || unsaved}
+          dismissDisabled={busy !== null}
+          hint={
+            proposed
+              ? (fix.cannot_approve ??
+                (unsaved ? 'Save the prompt first, so the agent follows what you see.' : approveHint(fix)))
+              : undefined
+          }
+          onApprove={asks ? () => void run('approve', `${base}/approve`, { method: 'POST' }) : undefined}
+          onDismiss={() =>
+            void run(
+              'reject',
+              `${base}/reject`,
+              why.trim() ? { method: 'POST', body: { reason: why.trim() } } : { method: 'POST' },
+            )
+          }
+          result={fix.kind === 'container' ? <>Applied the fix to {name(fix)}.</> : <>Applied the fix to {where}.</>}
+          resultDetail={
+            <>
+              {report}
+              <Steps fix={fix} />
+            </>
+          }
+          error={
+            fix.status === 'stopped' ? (
+              'Stopped by you.'
+            ) : fix.kind === 'container' ? (
+              <>The fix on {name(fix)} failed.</>
+            ) : (
+              <>The fix on {where} failed.</>
+            )
+          }
+          errorDetail={
+            <>
+              {report}
+              <Steps fix={fix} />
+            </>
+          }
+          dismissedText="Not applied. Nothing ran."
+        >
+          {fix.summary}
+        </ActionApproval>
+      )}
       {fix.status === 'rejected' && fix.reject_reason && <p className="page-note">Your reason: {fix.reject_reason}</p>}
       {approvedBy && !proposed && <p className="page-note">{approvedBy}</p>}
       <Verified fix={fix} />
