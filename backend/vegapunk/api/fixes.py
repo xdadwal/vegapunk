@@ -24,7 +24,12 @@ from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.db import connect
 from vegapunk.fixes import permissions, store
-from vegapunk.fixes.execute import HOST_COMMAND_TIMEOUT, ROLLBACK_KEEP, ExecutorBusy
+from vegapunk.fixes.execute import (
+    HOST_COMMAND_TIMEOUT,
+    ROLLBACK_KEEP,
+    ExecutorBusy,
+    RequestConflict,
+)
 from vegapunk.fixes.tools import ROOT_TIMEOUTS
 from vegapunk.fixes.verify import VERIFY_WINDOW
 from vegapunk.host.actions import DOCKER_STOP_TIMEOUT, KEPT_GONE, Outcome
@@ -562,7 +567,7 @@ async def run_request(
         await executor.run_request(fid, rid, command, timeout)
     except ExecutorBusy:
         raise HTTPException(409, ACTION_RUNNING) from None
-    except ValueError as exc:
+    except RequestConflict as exc:
         raise HTTPException(409, str(exc)) from None
     return await run_in_threadpool(lambda: _payload(request, conn, _get(conn, fid)))
 

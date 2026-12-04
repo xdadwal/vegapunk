@@ -59,6 +59,7 @@ def test_a_request_runs_only_through_start_and_finish(conn):
     rid = store.add_request(conn, fix, "ls", "r", as_root=True, source="agent", now=NOW)
     with pytest.raises(ValueError):
         store.claim_request(conn, rid, state="ran", command="x", timeout=None, now=NOW)
+    conn.execute("UPDATE fixes SET status = 'waiting' WHERE id = ?", (fix,))
     first = store.start_request(conn, rid, command="ls -l", timeout=60, now=NOW)
     assert first["state"] == "running" and first["decided_command"] == "ls -l"
     assert first["timeout"] == 60
@@ -86,6 +87,7 @@ def test_skip_pending_returns_the_count(conn):
     fix, _ = make_fix(conn)
     a = store.add_request(conn, fix, "a", "r", as_root=True, source="agent", now=NOW)
     store.add_request(conn, fix, "b", "r", as_root=True, source="agent", now=NOW)
+    conn.execute("UPDATE fixes SET status = 'waiting' WHERE id = ?", (fix,))
     store.start_request(conn, a, command="a", timeout=None, now=NOW)
     store.finish_request(conn, a, None)
     assert store.skip_pending(conn, fix, NOW) == 1

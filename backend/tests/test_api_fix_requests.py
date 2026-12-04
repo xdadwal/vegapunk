@@ -423,3 +423,60 @@ def test_a_waiting_fix_payload_reads_its_one_container(env):
     finding = store.get(env.conn, fix)["finding_id"]
     env.get(f"/api/findings/{finding}")
     assert docker.calls == ["inspect_container"]
+
+
+def test_a_value_error_from_a_run_is_not_a_409(env, monkeypatch):
+    from vegapunk.fixes.execute import RequestConflict
+
+    fix, [rid] = waiting(env)
+    ex = env.app.state.executor
+
+    async def conflict(*a):
+        raise RequestConflict("Nope.")
+
+    async def bug(*a):
+        raise ValueError("a bug")
+
+    monkeypatch.setattr(ex, "run_request", conflict)
+    r = env.post(url(fix, rid, "run"))
+    assert r.status_code == 409 and r.json()["detail"] == "Nope."
+    monkeypatch.setattr(ex, "run_request", bug)
+    with pytest.raises(ValueError):
+        env.post(url(fix, rid, "run"))
+
+
+def test_skipping_while_another_command_runs_leaves_the_fix_waiting(env):
+    fix, [a, b] = waiting(env, n=2)
+    assert store.start_request(env.conn, a, command="cmd0", timeout=60, now=NOW)
+    r = env.post(url(fix, b, "skip"))
+    assert r.status_code == 200 and r.json()["status"] == "waiting"
+    assert req(env, fix, b)["state"] == "skipped"
+    store.finish_request(env.conn, a, None)
+    assert env.app.state.executor._settle_write(env.conn, fix, None, NOW) == "failed"
+
+
+def test_the_api_key_is_scrubbed_by_value_from_a_runs_output(env):
+    from vegapunk.ai.store import save_ai
+
+    key = "zzqq-plain-secret-value-1234"  # nothing a pattern would catch
+    save_ai(
+        env.conn,
+        env.app.state.crypto_key,
+        base_url="https://api.example.com/v1",
+        model="m",
+        instructions="",
+        api_key=key,
+        now=NOW,
+    )
+    env.shell.result = ShellResult(0, f"token is {key} ok")
+    fix, [rid] = waiting(env)
+    r = env.post(url(fix, rid, "run"))
+    assert key not in str(r.json())
+    assert "[redacted]" in r.json()["steps"][0]["output"]
+
+
+def test_extra_body_fields_are_ignored(env):
+    fix, [rid] = waiting(env, as_root=False)
+    r = env.post(url(fix, rid, "run"), json={"as_root": True, "source": "agent"})
+    assert r.status_code == 200
+    assert env.shell.calls[0][2]["as_root"] is False
