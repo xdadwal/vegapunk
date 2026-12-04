@@ -760,6 +760,23 @@ def test_hold_action_shares_the_one_lock_and_makes_the_executor_busy(settings, d
     assert read_fix(db_path, fid)["status"] == "approved"
 
 
+def test_wait_for_action_returns_when_a_short_action_ends(settings, db_path):
+    ex = executor(settings, FakeProvider([]))
+
+    async def go():
+        assert ex._action_lock.acquire(blocking=False)
+        threading.Timer(0.2, ex._action_lock.release).start()
+        await ex.wait_for_action(5)
+        assert not ex.busy()
+        # and gives up after the timeout while it is still held
+        assert ex._action_lock.acquire(blocking=False)
+        await ex.wait_for_action(0.1)
+        assert ex.busy()
+        ex._action_lock.release()
+
+    asyncio.run(go())
+
+
 class CutOffUpdate(FakeActions):
     """An update that records its kept copy and then never reports back (Vegapunk stopped)."""
 

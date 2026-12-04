@@ -16,6 +16,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
@@ -96,6 +97,7 @@ PROBLEM = "The fix hit a problem."
 NO_REPORT = "The agent ended without a report."
 NO_ACTION = "No action was carried out."
 NOT_SUPPORTED = "Only fixes to a container, to Docker or to the host can be carried out."
+ACTION_SETTLE = 20.0  # at most the host probe's own limit (PROBE_RUN_TIMEOUT 15 s) plus a margin
 HOST_RECHECK = timedelta(minutes=1)  # how often an unavailable host shell is probed again
 OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
 STILL_ACTING = "An action was still in progress and may have completed."
@@ -596,6 +598,14 @@ class Executor:
         """A fix is starting or running, or an action (a fix's, even one that has ended, or
         a rollback) is still at work."""
         return self.running() or self._action_lock.locked()
+
+    async def wait_for_action(self, timeout: float = ACTION_SETTLE) -> None:
+        """Wait, at most `timeout` seconds, while only a short action (the host probe, a
+        rollback) holds the action lock and no fix is running, so an approval doesn't lose
+        a race to it. Returns at once when idle or when a fix is running."""
+        end = time.monotonic() + timeout
+        while not self.running() and self._action_lock.locked() and time.monotonic() < end:
+            await asyncio.sleep(0.05)
 
     @contextlib.contextmanager
     def hold_action(self) -> Iterator[None]:
