@@ -33,8 +33,10 @@ if [ "$(uname -s)" = Linux ] && [ -S /var/run/docker.sock ] && [ -z "${DOCKER_GI
 fi
 
 # Vegapunk, and the host commands it runs, run as the user who installs it (under sudo, the
-# user who ran sudo). The data volume was written by an older version as another user, so
-# it is handed over once, when the identity is first saved.
+# user who ran sudo). The data volume is handed to that user once, when the identity is first
+# saved: one an older version wrote as another user, or a new one, created here (labelled as
+# Compose labels its own, so Compose adopts it) because Docker would otherwise give it the
+# image's own user on the first start.
 if [ -z "${VEGAPUNK_UID:-}" ] && [ -z "$(env_value VEGAPUNK_UID)" ]; then
 	uid=$(id -u)
 	gid=$(id -g)
@@ -42,18 +44,29 @@ if [ -z "${VEGAPUNK_UID:-}" ] && [ -z "$(env_value VEGAPUNK_UID)" ]; then
 		uid="$SUDO_UID"
 		gid="${SUDO_GID:-$gid}"
 	fi
+	case "$uid:$gid" in
+	*[!0-9:]* | :* | *:) fail "The user id or group id is not a number ($uid:$gid). Nothing was saved." ;;
+	esac
 	project=$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -n 1 || true)
-	volume="${project:-vegapunk}_vegapunk-data"
-	if docker volume inspect "$volume" >/dev/null 2>&1; then
-		docker compose build >/dev/null 2>&1 || fail "Building the image failed. Run 'docker compose build' to see why. Nothing was saved; run setup again."
-		image=$(docker compose config --images 2>/dev/null | head -n 1)
-		if [ -n "$image" ]; then
-			docker run --rm --user 0 -v "$volume":/data --entrypoint "" "$image" chown -R "$uid:$gid" /data >/dev/null ||
-				fail "Could not hand the data volume to user $uid. Nothing was saved; run setup again, or run: docker run --rm --user 0 -v $volume:/data --entrypoint \"\" $image chown -R $uid:$gid /data"
-		fi
+	project="${project:-vegapunk}"
+	volume="${project}_vegapunk-data"
+	docker compose build >/dev/null 2>&1 || fail "Building the image failed. Run 'docker compose build' to see why. Nothing was saved; run setup again."
+	image=$(docker compose config --images 2>/dev/null | head -n 1)
+	[ -n "$image" ] || fail "Could not find the image Compose built. Nothing was saved; run setup again."
+	if ! docker volume inspect "$volume" >/dev/null 2>&1; then
+		docker volume create --label "com.docker.compose.project=$project" --label com.docker.compose.volume=vegapunk-data "$volume" >/dev/null ||
+			fail "Could not create the data volume $volume. Nothing was saved; run setup again."
 	fi
+	# Docker gives an empty volume the image's owner again on every start, so a file is left
+	# in it: the hand-over then sticks.
+	hand="touch /data/.vegapunk-owner && chown -R $uid:$gid /data"
+	docker run --rm --user 0 -v "$volume":/data --entrypoint "" "$image" sh -c "$hand" >/dev/null ||
+		fail "Could not hand the data volume to user $uid. Nothing was saved; run setup again, or run: docker run --rm --user 0 -v $volume:/data --entrypoint \"\" $image sh -c '$hand'"
 	printf 'VEGAPUNK_UID=%s\nVEGAPUNK_GID=%s\n' "$uid" "$gid" >>.env
 	say "Saved VEGAPUNK_UID=$uid and VEGAPUNK_GID=$gid (the user Vegapunk and its host commands run as) in .env."
+	if [ "$uid" = 0 ]; then
+		say "Warning: Vegapunk will run as root. Once you approve a host fix, the agent's commands run as root on the host, with no per-command approval. To avoid that, run setup as your own user (or with sudo from it): remove VEGAPUNK_UID and VEGAPUNK_GID from .env and run it again."
+	fi
 fi
 
 # A port taken by something other than Vegapunk stops the start with a clear message.

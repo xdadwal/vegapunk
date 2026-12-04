@@ -6,12 +6,17 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+LAST: dict = {}  # the last run's CompletedProcess, for its output
 
 FAKE_DOCKER = """#!/bin/sh
 echo "$*" >>"$FAKE_LOG"
 case "$1" in
 inspect) echo healthy ;;
-volume) [ "${FAKE_VOLUME:-1}" = 1 ] || exit 1 ;;
+volume)
+	case "$2" in
+	inspect) [ "${FAKE_VOLUME:-1}" = 1 ] || exit 1 ;;
+	esac
+	;;
 run) [ -z "${FAKE_FAIL_CHOWN:-}" ] || exit 1 ;;
 compose)
 	case "$2" in
@@ -69,6 +74,7 @@ def run_setup(
     result = subprocess.run(
         ["sh", "scripts/setup.sh"], cwd=repo, env=env, capture_output=True, text=True
     )
+    LAST["result"] = result
     if check:
         assert result.returncode == 0, result.stderr
     elif result.returncode == 0:
@@ -115,9 +121,43 @@ def test_volume_is_named_after_the_project(tmp_path):
     assert "volume inspect homelab_vegapunk-data" in calls
 
 
-def test_no_chown_without_a_volume(tmp_path):
-    _, calls = run_setup(tmp_path, volume=False)
-    assert not any("chown" in c for c in calls)
+def test_a_fresh_install_creates_the_volume_and_hands_it_over(tmp_path):
+    _, calls = run_setup(tmp_path, volume=False, project="homelab")
+    create = [i for i, c in enumerate(calls) if c.startswith("volume create")]
+    assert len(create) == 1
+    # Labelled as Compose labels its own, so compose adopts it without a warning.
+    assert calls[create[0]] == (
+        "volume create --label com.docker.compose.project=homelab "
+        "--label com.docker.compose.volume=vegapunk-data homelab_vegapunk-data"
+    )
+    chown = [i for i, c in enumerate(calls) if "chown -R 1000:1000 /data" in c]
+    up = [i for i, c in enumerate(calls) if c.startswith("compose up")]
+    assert len(chown) == 1 and create[0] < chown[0] < up[0]
+    assert calls[chown[0]].startswith("run --rm --user 0 -v homelab_vegapunk-data:/data")
+    # Docker gives an empty volume the image's owner again on every start: a file keeps it
+    # from being empty, so the hand-over sticks.
+    assert "touch /data/.vegapunk-owner && chown -R 1000:1000 /data" in calls[chown[0]]
+
+
+def test_a_uid_that_is_not_a_number_is_refused(tmp_path):
+    text, calls = run_setup(
+        tmp_path, uid="0", gid="0", sudo={"SUDO_UID": "1000;x", "SUDO_GID": "1"}, check=False
+    )
+    assert "VEGAPUNK_UID" not in text and not any("chown" in c for c in calls)
+
+
+def test_an_existing_volume_is_not_created_again(tmp_path):
+    _, calls = run_setup(tmp_path)
+    assert not any(c.startswith("volume create") for c in calls)
+
+
+def test_root_identity_is_warned_about(tmp_path):
+    text, _ = run_setup(tmp_path, uid="0", gid="0")
+    assert "VEGAPUNK_UID=0\n" in text
+    out = LAST["result"].stdout + LAST["result"].stderr
+    assert "root" in out and "no per-command" in out
+    run_setup(tmp_path / "other", uid="1000", gid="1000")
+    assert "no per-command" not in LAST["result"].stdout + LAST["result"].stderr
 
 
 def test_existing_identity_is_kept(tmp_path):
