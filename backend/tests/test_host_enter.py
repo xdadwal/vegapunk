@@ -120,7 +120,7 @@ def test_user_command_order():
     assert ("prctl", 38, 1, 0, 0, 0) in fake.calls
     assert names.index("prctl") < names.index("chdir", names.index("prctl"))
     exe = fake.calls[-1]
-    assert exe[:3] == ("execve", "/bin/sh", ["sh", "-l", "-c", "ls"])
+    assert exe[:3] == ("execve", "/bin/sh", ["sh", "-l", "-c", enter.SCRIPT, "sh", "ls"])
     assert fake.calls[-2] == ("chdir", "/srv")
     assert exe[3]["HOME"] == "/home/alice" and exe[3]["USER"] == "alice"
 
@@ -191,3 +191,15 @@ def test_bad_arguments_are_refused(argv, capsys):
     assert run(argv, fake) == 125
     assert fake.calls == []
     assert capsys.readouterr().err.count("\n") == 1
+
+
+def test_command_is_a_positional_argument_after_the_profile():
+    fake = FakeOS()
+    run(["--uid", "1000", "--gid", "1000", "--", "echo $HOME; rm 'x'"], fake)
+    argv = fake.calls[-1][2]
+    assert argv[:3] == ["sh", "-l", "-c"] and argv[4:] == ["sh", "echo $HOME; rm 'x'"]
+    script = argv[3]
+    assert "echo $HOME" not in script
+    for folder in ("/usr/local/sbin", "/usr/sbin", "/sbin", "/snap/bin"):
+        assert folder in script
+    assert script.rstrip().endswith('eval "$1"')

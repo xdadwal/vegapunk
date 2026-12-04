@@ -20,6 +20,13 @@ NAMESPACES = ("mnt", "uts", "ipc", "net", "pid", "cgroup")
 PR_SET_NO_NEW_PRIVS = 38
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 REFUSED = 125
+# Run after the login shell has read the profile (which may set PATH outright): add the
+# standard folders and /snap/bin it left out. The command is "$1", never part of the script.
+SCRIPT = (
+    "for d in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin /snap/bin; do "
+    'case ":$PATH:" in *":$d:"*) ;; *) PATH="$PATH:$d";; esac; done; '
+    'export PATH; eval "$1"'
+)
 
 
 @dataclass(frozen=True)
@@ -169,7 +176,7 @@ def main(argv: list[str], *, os_=REAL_OS, prctl=_prctl) -> int:
             prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
         env = environment(account, root, os_.path_exists(f"/run/user/{uid}"))
         os_.chdir(_folder(os_, cwd, account.home, root))
-        os_.execve("/bin/sh", ["sh", "-l", "-c", command], env)
+        os_.execve("/bin/sh", ["sh", "-l", "-c", SCRIPT, "sh", command], env)
         return 0  # only a fake returns; the real execve replaces this process
     except Refused as e:
         print(e, file=sys.stderr)
