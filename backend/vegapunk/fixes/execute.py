@@ -837,7 +837,8 @@ class Executor:
         command_timeout = HOST_COMMAND_TIMEOUT
         if fix["kind"] == "host":
             floor = max(floor, command_timeout + TOOL_SLACK)
-        can_request = not running_as_root()  # as root already, there is nothing to ask for
+        as_root = running_as_root()
+        can_request = not as_root  # as root already, there is nothing to ask for
         tool_timeout = max(limits.tool_time_limit.total_seconds(), floor)
         reads = build_tools(
             self._settings.db_path,
@@ -870,6 +871,7 @@ class Executor:
             fix_id=fix_id,
             finding_id=fix.get("finding_id"),
             can_request_root=can_request,
+            user_is_root=as_root,
         )
         return build_agent(
             self._make_agent,

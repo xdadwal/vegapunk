@@ -356,3 +356,20 @@ def test_the_requests_in_the_payload_carry_the_folder(settings, db_path):
         docker.containers = []
         got = c.get(f"/api/findings/{finding_id}").json()["fix"]["requests"][0]
         assert got["folder"] is None
+
+
+@pytest.mark.parametrize("root", [False, True])
+def test_the_decision_point_is_told_whether_an_agent_command_runs_as_root(
+    settings, db_path, monkeypatch, root
+):
+    from vegapunk.fixes import execute
+
+    monkeypatch.setattr(execute, "running_as_root", lambda: root)
+    fid = make_host_fix(db_path)
+    shell, decider = ProbeShell(), RecordingDecider()
+    provider = FakeProvider([Turn.tool("host_command", {"command": "df"}), Turn.text("ok")])
+    ex = make_executor(settings, provider, shell)
+    ex._decider = decider
+    asyncio.run(run_to_end(ex, fid))
+    [check] = decider.checks
+    assert check.as_root is root and check.asked_by == "agent"

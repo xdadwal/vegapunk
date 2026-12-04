@@ -97,6 +97,7 @@ def build_action_tools(
     fix_id: int | None = None,
     finding_id: int | None = None,
     can_request_root: bool = True,
+    user_is_root: bool = False,
 ) -> list[ToolDef]:
     """`stop_timeout`: seconds Docker waits for the container to stop before killing it.
     `token` (the fix's id) names the copy an update keeps; `own_id` is Vegapunk's own
@@ -108,7 +109,8 @@ def build_action_tools(
     carries out (an Auto-fix approval: start and restart); others are refused unrun.
     A host command passes `decider` first: refused, it is not run and the step says so;
     asked about, it goes to `on_request(command, reason, as_root, source)` instead of
-    running. `request_root` stores a request the same way and runs nothing."""
+    running. `request_root` stores a request the same way and runs nothing. `user_is_root`:
+    the user commands run as is root, which the decision point is told."""
     decider = decider or AllowAll()
     guard = lock or threading.Lock()
 
@@ -212,7 +214,7 @@ def build_action_tools(
         except CommandRefused as exc:
             return report("host_command", args, Outcome(str(exc), ok=False))
         try:
-            verdict = decider.decide(Check(command, False, cwd, fix_id or 0, finding_id, "agent"))
+            verdict = decider.decide(Check(command, user_is_root, cwd, fix_id or 0, finding_id, "agent"))
             decision, why = verdict.decision, verdict.reason
         except Exception as exc:
             log.error("The decision point failed: %s", type(exc).__name__)
