@@ -688,9 +688,9 @@ def _skip(conn: sqlite3.Connection, fix_id: int, now: datetime) -> int:
     return cur.rowcount
 
 
-def skip_pending(conn: sqlite3.Connection, fix_id: int, now: datetime, reason: str) -> int:
-    """Skip every pending request of a fix; returns how many. `reason` says why (the caller
-    records it in the fix's report); requests keep no text of their own for it."""
+def skip_pending(conn: sqlite3.Connection, fix_id: int, now: datetime) -> int:
+    """Skip every pending request of a fix; returns how many. Why is for the caller to put in
+    the fix's report: requests keep no text of their own for it."""
     with transaction(conn):
         return _skip(conn, fix_id, now)
 

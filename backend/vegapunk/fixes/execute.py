@@ -335,9 +335,7 @@ class Executor:
             if not self.busy():  # a command may be running: settle nothing under it
                 due = await self._db(lambda c: store.expired_waiting(c, now))
                 for fix_id in due:
-                    await self._db(
-                        lambda c, fid=fix_id: store.skip_pending(c, fid, now, SKIPPED_EXPIRED)
-                    )
+                    await self._db(lambda c, fid=fix_id: store.skip_pending(c, fid, now))
                     await self.settle(fix_id, SKIPPED_EXPIRED)
         except Exception as exc:
             log.error("Could not expire command requests: %s", type(exc).__name__)

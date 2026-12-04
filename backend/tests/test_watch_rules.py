@@ -595,3 +595,31 @@ def test_helpers_raise_no_signal(conn):
         marker=finished(300),
     )
     assert keys(conn) == set()
+
+
+def test_helpers_raise_no_signal_from_any_rule(conn):
+    # A helper that would trip every container rule if it had a normal name.
+    helper = "vegapunk-host-command-abc123def456"
+    for ago, count in [(6, 0), (4, 1), (1, 2)]:
+        see(conn, ago, count, cid="h1", name=helper)
+    conn.execute(
+        "UPDATE containers SET state = 'exited', exit_code = 1, exit_marker = ?, oom_killed = 1, "
+        "health = 'unhealthy' WHERE id = 'h1'",
+        (finished(300),),
+    )
+    cont_rows(conn, "h1", full(94))
+    conn.commit()
+    assert keys(conn) == set()
+    # Running and unhealthy, with high memory: still nothing.
+    conn.execute("UPDATE containers SET state = 'running' WHERE id = 'h1'")
+    conn.commit()
+    assert keys(conn) == set()
+    # The control: the same container under a normal name fires the container rules.
+    conn.execute("UPDATE containers SET name = 'web' WHERE id = 'h1'")
+    conn.commit()
+    assert {k.split(":")[0] for k in keys(conn)} >= {
+        "restart_loop",
+        "oom_kill",
+        "high_memory",
+        "container_unhealthy",
+    }

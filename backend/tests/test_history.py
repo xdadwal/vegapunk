@@ -448,7 +448,7 @@ def _skip_request(conn, xid, how, command="rm -rf /tmp/x"):
     if how == "admin":
         assert store.claim_request(conn, rid, state="skipped", command=None, timeout=None, now=NOW)
     elif how == "expired":
-        store.skip_pending(conn, xid, NOW, "expired")
+        store.skip_pending(conn, xid, NOW)
 
 
 def test_an_admin_skip_says_you_skipped(conn):
