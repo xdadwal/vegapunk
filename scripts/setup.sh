@@ -13,6 +13,16 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
+stopped=0
+# Once setup has stopped a running Vegapunk, any later failure leaves it stopped: say so.
+on_exit() {
+	code=$?
+	if [ "$code" != 0 ] && [ "$stopped" = 1 ]; then
+		printf 'setup: Vegapunk was stopped and is still stopped. `docker compose start` brings back the old version, or run setup again.\n' >&2
+	fi
+}
+trap on_exit EXIT
+
 say() { printf '%s\n' "$*"; }
 fail() { printf 'setup: %s\n' "$*" >&2; exit 1; }
 
@@ -48,6 +58,14 @@ if [ -z "${VEGAPUNK_UID:-}" ] && [ -z "$(env_value VEGAPUNK_UID)" ]; then
 		uid="$SUDO_UID"
 		gid="${SUDO_GID:-$gid}"
 	fi
+	# The host commands' helper only accepts the account's primary group (the one in passwd), and
+	# the process's own group differs in a newgrp or sg shell: save the account's.
+	name=""
+	case "$uid$gid" in '' | *[!0-9]*) ;; *) name=$(id -un "$uid" 2>/dev/null || true) ;; esac
+	if [ -n "$name" ]; then
+		primary=$(id -g "$name" 2>/dev/null || true)
+		case "$primary" in '' | *[!0-9]*) ;; *) gid="$primary" ;; esac
+	fi
 	case "$uid" in '' | *[!0-9]*) uid_ok=0 ;; *) uid_ok=1 ;; esac
 	case "$gid" in '' | *[!0-9]*) uid_ok=0 ;; esac
 	[ "$uid_ok" = 1 ] || fail "The user id or group id is not a number ($uid:$gid). Nothing was saved."
@@ -65,6 +83,7 @@ if [ -z "${VEGAPUNK_UID:-}" ] && [ -z "$(env_value VEGAPUNK_UID)" ]; then
 	if [ -n "$(docker ps --filter name='^vegapunk$' --format '{{.Names}}' 2>/dev/null || true)" ]; then
 		docker compose stop >/dev/null ||
 			fail "Could not stop the running Vegapunk. Nothing was saved; run setup again."
+		stopped=1
 	fi
 	# Docker gives an empty volume the image's owner again on every start, so a file is left
 	# in it: the hand-over then sticks.
@@ -86,6 +105,7 @@ fi
 
 say "Starting Vegapunk on port $port..."
 VEGAPUNK_PORT="$port" docker compose up -d
+stopped=0
 
 say "Waiting for it to become healthy..."
 status=""

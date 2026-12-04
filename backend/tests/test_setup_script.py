@@ -22,6 +22,7 @@ ps) [ -z "${FAKE_RUNNING:-}" ] || echo vegapunk ;;
 compose)
 	case "$2" in
 	build) [ -z "${FAKE_FAIL_BUILD:-}" ] || exit 1 ;;
+	up) [ -z "${FAKE_FAIL_UP:-}" ] || exit 1 ;;
 	config)
         if [ "${3:-}" = --images ]; then echo vegapunk-vegapunk
         else echo "name: ${FAKE_PROJECT:-vegapunk}"; echo "services: {}"; fi
@@ -37,12 +38,14 @@ def run_setup(
     tmp_path,
     uid="1000",
     gid="1000",
+    primary_gid=None,
     env_text=None,
     sudo=None,
     volume=True,
     project="vegapunk",
     fail_chown=False,
     fail_build=False,
+    fail_up=False,
     running=False,
     check=True,
 ):
@@ -56,7 +59,12 @@ def run_setup(
     bin_dir.mkdir(exist_ok=True)
     scripts = {
         "docker": FAKE_DOCKER,
-        "id": f'#!/bin/sh\n[ "$1" = -u ] && echo {uid} || echo {gid}\n',
+        "id": (
+            "#!/bin/sh\n"
+            f'case "$1" in -u) echo {uid} ;; -un) echo user{uid} ;; '
+            f'-g) if [ -n "${{2:-}}" ]; then echo {primary_gid or gid}; else echo {gid}; fi ;; '
+            f"*) echo {gid} ;; esac\n"
+        ),
         "uname": "#!/bin/sh\necho Darwin\n",
         "sleep": "#!/bin/sh\nexit 0\n",
         "nc": "#!/bin/sh\nexit 1\n",
@@ -73,6 +81,7 @@ def run_setup(
         "HOME": str(tmp_path),
         "FAKE_PROJECT": project,
         **({"FAKE_FAIL_CHOWN": "1"} if fail_chown else {}),
+        **({"FAKE_FAIL_UP": "1"} if fail_up else {}),
         **({"FAKE_FAIL_BUILD": "1"} if fail_build else {}),
         **({"FAKE_RUNNING": "1"} if running else {}),
         **(sudo or {}),
@@ -98,8 +107,38 @@ def test_writes_the_identity_once(tmp_path):
 
 
 def test_uses_sudo_uid_under_sudo(tmp_path):
-    text, _ = run_setup(tmp_path, uid="0", gid="0", sudo={"SUDO_UID": "1000", "SUDO_GID": "1001"})
+    text, _ = run_setup(
+        tmp_path,
+        uid="0",
+        gid="0",
+        primary_gid="1001",
+        sudo={"SUDO_UID": "1000", "SUDO_GID": "1001"},
+    )
     assert "VEGAPUNK_UID=1000\n" in text and "VEGAPUNK_GID=1001\n" in text
+
+
+def test_saves_the_accounts_primary_group_not_the_process_group(tmp_path):
+    # a newgrp or sg shell: the process's gid (20) is not the account's group (1000)
+    text, calls = run_setup(tmp_path, uid="1000", gid="20", primary_gid="1000")
+    assert "VEGAPUNK_GID=1000\n" in text
+    assert any("chown -R 1000:1000 /data" in c for c in calls)
+
+
+def test_a_failure_after_stopping_says_it_is_still_stopped(tmp_path):
+    run_setup(tmp_path, running=True, fail_chown=True, check=False)
+    err = LAST["result"].stderr
+    assert "Vegapunk was stopped and is still stopped" in err
+    assert "docker compose start" in err
+
+
+def test_no_stopped_message_when_nothing_was_stopped(tmp_path):
+    run_setup(tmp_path, fail_chown=True, check=False)
+    assert "still stopped" not in LAST["result"].stderr
+
+
+def test_a_failed_start_after_stopping_says_it_is_still_stopped(tmp_path):
+    run_setup(tmp_path, running=True, fail_up=True, check=False)
+    assert "is still stopped" in LAST["result"].stderr
 
 
 def test_hands_the_data_volume_over_once(tmp_path):

@@ -264,7 +264,10 @@ def test_odd_or_huge_numbers_are_refused_with_one_line(bad, capsys):
 def test_a_gid_that_is_not_the_accounts_primary_group_is_refused(capsys):
     fake = FakeOS()
     assert run(["--uid", "1000", "--gid", "20", "--", "id"], fake) == 125
-    assert "gid 20 isn't uid 1000's group on the host" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "gid 20 isn't uid 1000's group on the host" in err
+    assert "set VEGAPUNK_GID in .env" in err and "docker compose up -d" in err
+    assert len(err.strip().splitlines()) == 1
     assert not {"setgroups", "setgid", "setuid", "execve"} & set(fake.names())
     # root requests don't use the gid
     assert run(["--uid", "0", "--gid", "20", "--root", "--", "id"], FakeOS()) == 0
