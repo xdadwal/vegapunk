@@ -556,12 +556,13 @@ describe('FixPanel', () => {
       show(hostFix([asked(), asked({ id: 4, command: 'df -h', as_root: false, reason: 'see space' })]))
       expect(screen.getByText('Waiting for you: 2 commands')).toBeVisible()
       expect(screen.getByRole('heading', { name: 'Needs your approval' })).toBeVisible()
-      const root = screen.getByRole('group', { name: 'systemctl restart nginx' })
+      const [root, user] = screen.getAllByRole('group', { name: 'Command request' })
       expect(within(root).getByText('systemctl restart nginx')).toHaveClass('vp-mono')
-      expect(within(root).getByText('as root')).toBeVisible()
+      expect(within(root).getByText('as root')).not.toHaveClass('vp-mono')
       expect(within(root).getByText('nginx is stuck')).toBeVisible()
-      const user = screen.getByRole('group', { name: 'df -h' })
-      expect(await within(user).findByText('as alice')).toBeVisible()
+      expect(root).toHaveAccessibleDescription('systemctl restart nginx')
+      expect(await within(user).findByText('alice')).toHaveClass('vp-mono')
+      expect(user).toHaveTextContent('as alice')
       expect(within(user).getByRole('button', { name: 'Run' })).toBeVisible()
       expect(within(root).getByRole('button', { name: 'Run as root' })).toBeVisible()
     })
@@ -624,7 +625,7 @@ describe('FixPanel', () => {
 
     it('never sends the redacted text back', async () => {
       const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/4/run': { body: hostFix([]) } })
-      show(hostFix([asked({ id: 4, command: 'curl -u me:[redacted] x', as_root: false })]))
+      show(hostFix([asked({ id: 4, command: 'curl -u me:[redacted] x', as_root: false, hidden: true })]))
       await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
       expect(screen.getByLabelText('Command')).toHaveAccessibleDescription(/Part of this command is hidden/)
       await userEvent.click(screen.getByRole('button', { name: 'Run' }))
@@ -665,8 +666,21 @@ describe('FixPanel', () => {
       show(
         hostFix(
           [
-            asked({ state: 'ran', step_position: 2, decided_at: '2026-11-26T15:02:00Z' }),
-            asked({ id: 5, command: 'rm -rf /tmp/x', state: 'skipped', decided_at: '2026-11-26T15:03:00Z' }),
+            asked({ state: 'ran', step_position: 2, edited: true, decided_at: '2026-11-26T15:02:00Z' }),
+            asked({
+              id: 5,
+              command: 'rm -rf /tmp/x',
+              state: 'skipped',
+              skipped_by: 'admin',
+              decided_at: '2026-11-26T15:03:00Z',
+            }),
+            asked({
+              id: 8,
+              command: 'ls /nope',
+              state: 'skipped',
+              skipped_by: 'auto',
+              decided_at: '2026-11-26T15:04:00Z',
+            }),
             asked({ id: 6, command: 'df -h', as_root: false }),
           ],
           { steps: [step] },
@@ -674,6 +688,7 @@ describe('FixPanel', () => {
       )
       expect(screen.getByText(/\$ systemctl restart nginx → Exit code 0\. \(approved by you\)/)).toBeVisible()
       expect(screen.getByText(/Skipped by you: \$ rm -rf \/tmp\/x/)).toBeVisible()
+      expect(screen.getByText(/Skipped automatically: \$ ls \/nope/)).toBeVisible()
       expect(screen.getByText('Waiting for you: 1 command')).toBeVisible()
     })
 
@@ -682,6 +697,62 @@ describe('FixPanel', () => {
       show(hostFix([asked({ state: 'running' })]))
       expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible()
       expect(screen.queryByRole('button', { name: 'Run as root' })).not.toBeInTheDocument()
+    })
+
+    it('keeps Stop available while a command the administrator ran is still running', async () => {
+      const never = new Promise<never>(() => undefined)
+      const { sent } = stubApi({
+        ...context,
+        'POST /fixes/7/requests/4/run': () => never,
+        'POST /fixes/7/stop': { status: 204 },
+      })
+      const waitingFix = hostFix([asked({ id: 4, command: 'df -h', as_root: false })])
+      const view = (fix: Fix) =>
+        frame(<FixPanel findingId="f1" findingOpen={true} fix={fix} onChange={vi.fn()} proposing={false} />)
+      const { rerender } = render(view(waitingFix))
+      await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+      rerender(view(hostFix([asked({ id: 4, command: 'df -h', as_root: false, state: 'running' })])))
+      const stop = screen.getByRole('button', { name: 'Stop' })
+      expect(stop).toBeEnabled()
+      await userEvent.click(stop)
+      const confirm = within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Stop the fix/ })
+      expect(confirm).toBeEnabled()
+      await userEvent.click(confirm)
+      await vi.waitFor(() => expect(sent('POST /fixes/7/stop')).toHaveLength(1))
+    })
+
+    it('says what Run as root, Run, Edit and Skip do', () => {
+      stubApi(context)
+      show(hostFix([asked(), asked({ id: 4, command: 'df -h', as_root: false })]))
+      const [root, user] = screen.getAllByRole('group', { name: 'Command request' })
+      const hint = (card: HTMLElement, name: string) => within(card).getByRole('button', { name })
+      expect(hint(root, 'Run as root')).toHaveAccessibleDescription(/confirm.*as root/i)
+      expect(hint(user, 'Run')).toHaveAccessibleDescription(/60 seconds/)
+      expect(hint(root, 'Edit')).toHaveAccessibleDescription(/exactly what you type/)
+      expect(hint(root, 'Skip')).toHaveAccessibleDescription(/Nothing runs/)
+    })
+
+    it('warns in the dialog that part of the command is hidden', async () => {
+      stubApi(context)
+      show(hostFix([asked({ hidden: true, command: 'echo [redacted]' })]))
+      await userEvent.click(screen.getByRole('button', { name: 'Run as root' }))
+      const dialog = await screen.findByRole('alertdialog')
+      expect(within(dialog).getByText('Part of this command is hidden; the full stored command runs.')).toBeVisible()
+    })
+
+    it('uses the hidden flag, not the text, for a cut command', async () => {
+      stubApi(context)
+      show(hostFix([asked({ id: 4, command: 'echo xxxx', as_root: false, hidden: true })]))
+      await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      expect(screen.getByLabelText('Command')).toHaveAccessibleDescription(/Part of this command is hidden/)
+    })
+
+    it('disables the other requests while one is running', () => {
+      stubApi(context)
+      show(hostFix([asked({ state: 'running' }), asked({ id: 4, command: 'df -h', as_root: false })]))
+      expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Skip' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled()
     })
   })
 })

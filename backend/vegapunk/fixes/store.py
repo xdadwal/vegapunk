@@ -538,7 +538,7 @@ def ended_badly_since(conn: sqlite3.Connection, since: datetime) -> list[dict]:
 
 _REQUEST_COLUMNS = (
     "id, fix_id, command, reason, as_root, source, state, created_at, decided_at, "
-    "decided_command, timeout, step_position"
+    "decided_command, timeout, step_position, skipped_by"
 )
 
 

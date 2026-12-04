@@ -426,6 +426,21 @@ PROBE_OUT = (
 )
 
 
+@pytest.mark.parametrize(
+    ("line", "home"),
+    [
+        ("home=/home/alice\n", "/home/alice"),
+        ("home=relative/dir\n", ""),
+        ("home=/home/a\x01b\n", ""),
+        ("home=/home/with space\n", ""),
+        ("", ""),
+    ],
+)
+def test_probe_home_is_an_absolute_printable_path_or_empty(line, home):
+    tools = parse_probe(PROBE_OUT + line)
+    assert tools is not None and tools.home == home
+
+
 def test_probe_parses_only_names_in_the_list():
     tools = parse_probe(PROBE_OUT)
     assert tools == HostTools(

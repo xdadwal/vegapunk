@@ -314,13 +314,15 @@ def test_requests_are_in_the_payload_redacted(env):
     [r] = got
     assert set(r) == {
         "id", "command", "decided_command", "edited", "reason", "as_root", "source", "state",
-        "created_at", "decided_at", "timeout", "step_position", "folder",
+        "created_at", "decided_at", "timeout", "step_position", "folder", "hidden", "skipped_by",
     }  # fmt: skip
     assert r["edited"] is True and r["decided_command"] == "ls -l" and r["state"] == "ran"
     assert "hunter2hunter2" not in r["command"]
     fix2, [rid2] = waiting(env, key="other")
     skipped = env.post(url(fix2, rid2, "skip")).json()["requests"][0]
     assert skipped["state"] == "skipped" and skipped["edited"] is False
+    assert skipped["skipped_by"] == "admin" and skipped["hidden"] is False
+    assert r["hidden"] is True and r["skipped_by"] is None
     finding = store.get(env.conn, fix2)["finding_id"]
     assert env.get(f"/api/findings/{finding}").json()["fix"]["requests"][0]["state"] == "skipped"
 
@@ -359,3 +361,18 @@ def test_settings_say_who_host_commands_run_as(env):
         "home": "/home/alice",
     }
     assert got["host_reason"] is None
+
+
+def test_a_cut_command_is_hidden_and_its_echo_is_refused(env):
+    fix, [rid] = waiting(env)
+    long = "echo " + "x" * 2_500
+    env.conn.execute("UPDATE command_requests SET command = ? WHERE id = ?", (long, rid))
+    shown = next(r for r in store.requests(env.conn, fix) if r["id"] == rid)
+    got = env.get(f"/api/findings/{store.get(env.conn, fix)['finding_id']}").json()
+    view = got["fix"]["requests"][0]
+    assert view["hidden"] is True and view["command"] != long
+    r = env.post(url(fix, rid, "run"), json={"command": view["command"]})
+    assert r.status_code == 422 and "hidden part" in r.json()["detail"]
+    assert env.shell.calls == [] and shown["state"] == "pending"
+    # Typed in full (a different text) it is accepted.
+    assert env.post(url(fix, rid, "run"), json={"command": "echo ok"}).status_code == 200

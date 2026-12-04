@@ -333,6 +333,9 @@ export type FixRequest = {
   timeout: number | null
   step_position: number | null
   folder: string | null
+  /** The command shown is not the stored one: a secret was hidden or a long line cut. */
+  hidden?: boolean
+  skipped_by?: 'admin' | 'auto' | null
 }
 
 export type Verification = 'pending' | 'verified' | 'not_verified' | 'not_applicable'

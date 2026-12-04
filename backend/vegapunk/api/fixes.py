@@ -166,9 +166,13 @@ def _request_view(r: dict, folder: str | None = None) -> dict:
     """A command request as shown: the commands redacted as a step's input is, `edited` read
     from the stored text (which stays verbatim for running)."""
     decided = r["decided_command"]
+    shown = redact(r["command"])
     return {
         "id": r["id"],
-        "command": redact(r["command"]),
+        # The command shown is not the stored one (a secret was hidden, or a long line cut).
+        "hidden": shown != r["command"],
+        "skipped_by": r.get("skipped_by"),
+        "command": shown,
         "decided_command": None if decided is None else redact(decided),
         "edited": decided is not None and decided != r["command"],
         "reason": r["reason"],
@@ -518,7 +522,9 @@ async def run_request(
         req = _open_request(conn, fid, request_id)
         command = body.command
         if command is not None:
-            if REDACTED in command:
+            shown = redact(req["command"])
+            hidden_echo = shown != req["command"] and command == shown
+            if REDACTED in command or hidden_echo:
                 raise HTTPException(422, HIDDEN_PART)
             try:
                 check_command(command)

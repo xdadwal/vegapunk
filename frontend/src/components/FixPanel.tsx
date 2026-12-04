@@ -57,8 +57,6 @@ const UPDATES = /\b(updat|upgrad|pull|recreat)/i
 
 const LIVE: FixStatus[] = ['proposed', 'approved', 'running', 'waiting']
 const UNDER_WAY: FixStatus[] = ['approved', 'running']
-/** What Redact leaves in place of a secret. */
-const REDACTED = '[redacted]'
 const LIMITS = [
   { value: '60', label: '1 minute' },
   { value: '120', label: '2 minutes' },
@@ -85,7 +83,7 @@ function question(fix: Fix): ReactNode {
 
 /** "restart → Restarted." (or "$ df -h / → Exit code 0. …") from the step's JSON arguments
  * and what the tool said. */
-function stepText(step: FixStep, approved = false): string {
+function stepText(step: FixStep, approved = false, edited = false): string {
   let args = step.input
   try {
     const parsed: unknown = JSON.parse(step.input)
@@ -98,7 +96,7 @@ function stepText(step: FixStep, approved = false): string {
   } catch {
     // Not JSON: shown as stored.
   }
-  return `${args} → ${step.output}${approved ? ' (approved by you)' : ''}`
+  return `${args} → ${step.output}${approved ? ' (approved by you)' : ''}${edited ? ' (edited)' : ''}`
 }
 
 function Steps({ fix }: { fix: Fix }) {
@@ -107,17 +105,19 @@ function Steps({ fix }: { fix: Fix }) {
   if (fix.steps.length === 0 && skipped.length === 0) return null
   const tools = [...new Set(fix.steps.map((s) => s.tool))].join(', ') || 'host commands'
   const where = target(fix)
-  const ran = new Set(requests.filter((r) => r.state === 'ran' && r.step_position !== null).map((r) => r.step_position))
+  const ran = new Map(
+    requests.filter((r) => r.state === 'ran' && r.step_position !== null).map((r) => [r.step_position, r]),
+  )
   const lines: LogLine[] = [
     ...fix.steps.map((s) => ({
       time: s.at,
       level: s.ok ? ('info' as const) : ('error' as const),
-      text: stepText(s, ran.has(s.position)),
+      text: stepText(s, ran.has(s.position), ran.get(s.position)?.edited ?? false),
     })),
     ...skipped.map((r) => ({
       time: r.decided_at as string,
       level: 'info' as const,
-      text: `Skipped by you: $ ${r.command}`,
+      text: `${r.skipped_by === 'admin' ? 'Skipped by you' : 'Skipped automatically'}: $ ${r.command}`,
     })),
   ].sort((a, b) => a.time.localeCompare(b.time))
   return <LogView title={`${tools} on ${where} · times in ${zoneLabel()}`} lines={lines} height={200} />
@@ -167,17 +167,19 @@ function Action({
   onClick,
   disabled,
   loading,
+  variant,
 }: {
   hint: string
   children: ReactNode
   onClick: () => void
   disabled?: boolean
   loading?: boolean
+  variant?: 'primary' | 'secondary' | 'quiet' | 'danger'
 }) {
   const hintId = useId()
   return (
     <div className="fix-action">
-      <Button disabled={disabled} loading={loading} onClick={onClick} aria-describedby={hintId}>
+      <Button variant={variant} disabled={disabled} loading={loading} onClick={onClick} aria-describedby={hintId}>
         {children}
       </Button>
       <div id={hintId} className="vp-hint">
@@ -228,22 +230,39 @@ function RequestCard({ req, host, user, busy, onRun, onSkip }: RequestCardProps)
     const sent = { ...(changed ? { command: text } : {}), ...(timeout ? { timeout } : {}) }
     return Object.keys(sent).length > 0 ? sent : undefined
   }
+  const commandId = useId()
+  const hiddenNote = 'Part of this command is hidden. Editing replaces the hidden part with what you type.'
   return (
-    <div className="fix-request" role="group" aria-label={shown}>
-      <div className="fix-request-head">
-        <span className="vp-badge vp-mono">{req.as_root ? 'as root' : `as ${user ?? 'the user'}`}</span>
-      </div>
+    <div className="fix-request" role="group" aria-label="Command request" aria-describedby={commandId}>
+      <p className="vp-hint">
+        {req.as_root ? (
+          'as root'
+        ) : user ? (
+          <>
+            as <span className="vp-mono">{user}</span>
+          </>
+        ) : (
+          'as the user'
+        )}
+      </p>
       {text === null ? (
-        <pre className="fix-request-command vp-mono">{req.command}</pre>
+        <pre id={commandId} className="fix-request-command vp-mono">
+          {req.command}
+        </pre>
       ) : (
-        <Textarea
-          label="Command"
-          mono
-          value={text}
-          rows={3}
-          hint={`Runs exactly what you type.${req.command.includes(REDACTED) ? ' Part of this command is hidden. Editing replaces the hidden part with what you type.' : ''}`}
-          onChange={(e) => setText(e.target.value)}
-        />
+        <>
+          <span id={commandId} hidden>
+            {req.command}
+          </span>
+          <Textarea
+            label="Command"
+            mono
+            value={text}
+            rows={3}
+            hint={`Runs exactly what you type.${req.hidden ? ` ${hiddenNote}` : ''}`}
+            onChange={(e) => setText(e.target.value)}
+          />
+        </>
       )}
       {req.as_root && req.folder && (
         <p className="page-note">
@@ -253,26 +272,45 @@ function RequestCard({ req, host, user, busy, onRun, onSkip }: RequestCardProps)
       <p className="finding-text">{req.reason}</p>
       <div className="fix-actions">
         {req.as_root ? (
-          <Button variant="danger" disabled={busy} onClick={() => setAsking(true)}>
+          <Action
+            variant="danger"
+            hint="Asks you to confirm and pick a time limit. The command then runs as root on the host."
+            disabled={busy}
+            onClick={() => setAsking(true)}
+          >
             Run as root
-          </Button>
+          </Action>
         ) : (
-          <Button variant="primary" disabled={busy} onClick={() => onRun(body())}>
+          <Action
+            variant="primary"
+            hint="Runs the command now on the host, for at most 60 seconds."
+            disabled={busy}
+            onClick={() => onRun(body())}
+          >
             Run
-          </Button>
+          </Action>
         )}
         {text === null ? (
-          <Button disabled={busy} onClick={() => setText(req.command)}>
+          <Action
+            hint="Change the command first. It runs exactly what you type."
+            disabled={busy}
+            onClick={() => setText(req.command)}
+          >
             Edit
-          </Button>
+          </Action>
         ) : (
-          <Button variant="quiet" disabled={busy} onClick={() => setText(null)}>
+          <Action
+            variant="quiet"
+            hint="Goes back to the command the agent asked for."
+            disabled={busy}
+            onClick={() => setText(null)}
+          >
             Undo edits
-          </Button>
+          </Action>
         )}
-        <Button variant="quiet" disabled={busy} onClick={onSkip}>
+        <Action variant="quiet" hint="Nothing runs for this request." disabled={busy} onClick={onSkip}>
           Skip
-        </Button>
+        </Action>
       </div>
       {req.as_root && (
         <ConfirmDialog
@@ -288,6 +326,9 @@ function RequestCard({ req, host, user, busy, onRun, onSkip }: RequestCardProps)
           }}
         >
           <pre className="fix-request-command vp-mono">{shown}</pre>
+          {req.hidden && !changed && (
+            <p className="vp-hint">Part of this command is hidden; the full stored command runs.</p>
+          )}
           <Select
             label="Time limit"
             options={LIMITS}
@@ -315,6 +356,8 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const { request } = useAuth()
   const toast = useToast()
   const [busy, setBusy] = useState<string | null>(null)
+  // A command the administrator runs holds its request open until it ends, and Stop must work meanwhile.
+  const [requestBusy, setRequestBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null)
   const [asking, setAsking] = useState(false)
@@ -339,7 +382,10 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   }, [fixId, fixStatus, fixTarget, toast])
 
   async function run(key: string, path: string, options: { method: string; body?: unknown }, after?: () => void) {
-    setBusy(key)
+    const setHeld = key.startsWith('request-')
+      ? (on: boolean) => setRequestBusy(on)
+      : (on: boolean) => setBusy(on ? key : null)
+    setHeld(true)
     setFailure(null)
     try {
       await request(path, options)
@@ -347,7 +393,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
     } catch (e) {
       setFailure(e instanceof ApiError ? e.detail : "Couldn't reach the server.")
     }
-    setBusy(null)
+    setHeld(false)
     onChange()
   }
 
@@ -440,7 +486,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
               req={r}
               host={context.host}
               user={context.user}
-              busy={busy !== null}
+              busy={busy !== null || requestBusy || running}
               onRun={(body) =>
                 void run(
                   `request-${r.id}`,
