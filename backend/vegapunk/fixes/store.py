@@ -17,7 +17,8 @@ Verification = Literal["pending", "verified", "not_verified", "not_applicable"]
 ApprovedBy = Literal["you", "auto-fix"]
 VERIFICATIONS = ("pending", "verified", "not_verified", "not_applicable")
 APPROVERS = ("you", "auto-fix")
-LIVE = ("proposed", "approved", "running")
+LIVE = ("proposed", "approved", "running", "waiting")
+REQUEST_KEEP = timedelta(hours=24)  # a pending command request waits this long for a decision
 DOCKER_TARGET = "Docker"  # the target of a `docker` fix: Docker itself, not one container
 HOST_TARGET = "Host"  # the target of a `host` fix: the host itself
 
@@ -30,7 +31,7 @@ MAX_STEP_INPUT = 300
 MAX_STEP_OUTPUT = 2_000
 INTERRUPTED = "Interrupted: Vegapunk restarted while this fix ran."
 
-_LIVE_SQL = "('proposed', 'approved', 'running')"
+_LIVE_SQL = "('proposed', 'approved', 'running', 'waiting')"
 _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
     "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
@@ -135,6 +136,7 @@ def _payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
             (out["id"],),
         )
     ]
+    out["requests"] = requests(conn, out["id"])
     return out
 
 
@@ -413,3 +415,102 @@ def ended_badly_since(conn: sqlite3.Connection, since: datetime) -> list[dict]:
             }
         )
     return out
+
+
+_REQUEST_COLUMNS = (
+    "id, fix_id, command, reason, as_root, source, state, created_at, decided_at, "
+    "decided_command, timeout, step_position"
+)
+
+
+def _request(row: sqlite3.Row) -> dict:
+    out = dict(row)
+    out["as_root"] = bool(out["as_root"])
+    return out
+
+
+def add_request(
+    conn: sqlite3.Connection,
+    fix_id: int,
+    command: str,
+    reason: str,
+    *,
+    as_root: bool,
+    source: Literal["agent", "decision"],
+    now: datetime,
+) -> int:
+    """Store a pending command request for a fix; returns its id."""
+    with transaction(conn):
+        cur = conn.execute(
+            "INSERT INTO command_requests (fix_id, command, reason, as_root, source, state, "
+            "created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+            (fix_id, command, reason, int(as_root), source, z(now)),
+        )
+        return cur.lastrowid
+
+
+def requests(conn: sqlite3.Connection, fix_id: int) -> list[dict]:
+    """A fix's command requests, oldest first."""
+    return [
+        _request(r)
+        for r in conn.execute(
+            f"SELECT {_REQUEST_COLUMNS} FROM command_requests WHERE fix_id = ? ORDER BY id",
+            (fix_id,),
+        )
+    ]
+
+
+def claim_request(
+    conn: sqlite3.Connection,
+    request_id: int,
+    *,
+    state: Literal["ran", "skipped"],
+    command: str | None,
+    timeout: int | None,
+    now: datetime,
+) -> dict | None:
+    """Decide a pending request. Atomic: only the caller that moves it out of pending gets
+    it back (with the new state); a second decision gets None."""
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE command_requests SET state = ?, decided_at = ?, decided_command = ?, "
+            "timeout = ? WHERE id = ? AND state = 'pending'",
+            (state, z(now), command, timeout, request_id),
+        )
+        if cur.rowcount != 1:
+            return None
+        row = conn.execute(
+            f"SELECT {_REQUEST_COLUMNS} FROM command_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        return _request(row)
+
+
+def pending_count(conn: sqlite3.Connection, fix_id: int) -> int:
+    return conn.execute(
+        "SELECT count(*) FROM command_requests WHERE fix_id = ? AND state = 'pending'",
+        (fix_id,),
+    ).fetchone()[0]
+
+
+def skip_pending(conn: sqlite3.Connection, fix_id: int, now: datetime, reason: str) -> int:
+    """Skip every pending request of a fix; returns how many. `reason` says why (the caller
+    records it in the fix's report); requests keep no text of their own for it."""
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE command_requests SET state = 'skipped', decided_at = ?, decided_command = NULL "
+            "WHERE fix_id = ? AND state = 'pending'",
+            (z(now), fix_id),
+        )
+        return cur.rowcount
+
+
+def expired_waiting(conn: sqlite3.Connection, now: datetime) -> list[int]:
+    """Ids of waiting fixes whose oldest pending request is `REQUEST_KEEP` old or older."""
+    cutoff = z(now - REQUEST_KEEP)
+    rows = conn.execute(
+        "SELECT f.id FROM fixes f JOIN command_requests r ON r.fix_id = f.id "
+        "WHERE f.status = 'waiting' AND r.state = 'pending' "
+        "GROUP BY f.id HAVING min(r.created_at) <= ? ORDER BY f.id",
+        (cutoff,),
+    ).fetchall()
+    return [r["id"] for r in rows]
