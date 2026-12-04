@@ -27,6 +27,10 @@ stopped saying host fixes run as root.
 
 Regenerated on purpose on 2026-12-04 (host commands as the configured user) for check_bare,
 check_daily and check_focus, when the `check` default stopped saying host fixes run as root.
+
+Regenerated on purpose on 2026-12-05 for check_bare, check_daily, check_focus, propose and
+propose_bare, when the `check` and `propose` defaults said that host commands run as root when
+Vegapunk itself does (what needs root is asked for only otherwise).
 """
 
 import dataclasses

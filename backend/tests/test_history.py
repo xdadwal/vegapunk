@@ -478,3 +478,30 @@ def test_a_skip_by_closing_the_fix_is_automatic(conn):
     store.finish(conn, xid, "failed", "closed", NOW)  # ending skips what still pends
     text = render(history.finding_fixes_section(conn, fid))
     assert "not run: `rm -rf /tmp/x` (skipped automatically)" in text and "you skipped" not in text
+
+
+def test_the_permission_line_is_for_a_container_name_or_the_host_only(conn):
+    assert "Agent permission level" in history.approvable_text(conn, "web")
+    assert "Agent permission level" in history.approvable_text(conn, "host")
+    for bad in (5, ["x"], {"a": 1}, None, ""):
+        assert history.approvable_text(conn, bad) == ""
+
+
+def test_a_host_findings_retry_gets_its_failed_runs_notes_and_no_container_history(conn):
+    from vegapunk.watch.rules import Signal
+    from vegapunk.watch.runner import Runner
+
+    fid = finding(conn, "host", key="disk_filling:host")
+    add_run(conn, fid, "investigation", notes="NOTES-HOST the disk fills from /var")
+    conn.execute("UPDATE findings SET agent_state = 'failed' WHERE id = ?", (fid,))
+    conn.commit()
+    row = conn.execute("SELECT id, agent_state FROM findings WHERE id = ?", (fid,)).fetchone()
+    signal = Signal("disk_filling:host", "disk_filling", "host", "s")
+    got = Runner._history_for(conn, signal, row, NOW, None)
+    assert "NOTES-HOST" in got["fixes"] and "history" not in got
+    assert "Agent permission level" in got["approvable"]
+    # A first run (not a retry) gets none.
+    conn.execute("UPDATE findings SET agent_state = 'waiting' WHERE id = ?", (fid,))
+    conn.commit()
+    row = conn.execute("SELECT id, agent_state FROM findings WHERE id = ?", (fid,)).fetchone()
+    assert "fixes" not in Runner._history_for(conn, signal, row, NOW, None)

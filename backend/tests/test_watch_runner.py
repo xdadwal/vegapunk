@@ -2143,3 +2143,54 @@ def test_a_rollback_copy_is_not_a_subject_a_finding_may_be_about(world, signals)
     run(runner(world, inv, Clock()).tick())
     assert "web.vegapunk-rollback-a1b2" not in inv.calls[0]["subjects"]
     assert "web" in inv.calls[0]["subjects"]
+
+
+# ---- a check or investigation that may propose a fix is told what the host has
+
+
+def test_investigations_and_checks_are_given_the_host_line(world, signals):
+    seen: list = []
+    sections: list = []
+
+    class Looking(Investigator):
+        async def __call__(self, config, focus, open_findings, subjects):
+            sections.append(dict(r._run_sections))
+            return await super().__call__(config, focus, open_findings, subjects)
+
+    def line(cwd):
+        seen.append(cwd)
+        return "Host: Test. Commands run as alice."
+
+    clock, inv = Clock(), Looking([])
+    signals.now = [RESTART]
+
+    async def go():
+        global r
+        r = runner(world, inv, clock, host_line=line)
+        await r.tick()
+        assert await r.run_check_now() is True
+        await r._check_task
+
+    run(go())
+    assert [s.get("host_tools") for s in sections] == ["Host: Test. Commands run as alice."] * 2
+    assert seen[0] is None  # FakeDocker can't list containers: no folder
+
+
+def test_no_host_line_when_host_commands_cannot_run(world, signals):
+    sections: list = []
+
+    class Looking(Investigator):
+        async def __call__(self, config, focus, open_findings, subjects):
+            sections.append(dict(r._run_sections))
+            return await super().__call__(config, focus, open_findings, subjects)
+
+    clock = Clock()
+    signals.now = [RESTART]
+
+    async def go():
+        global r
+        r = runner(world, Looking([]), clock, host_line=lambda cwd: "")
+        await r.tick()
+
+    run(go())
+    assert "host_tools" not in sections[0]

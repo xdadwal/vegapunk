@@ -232,7 +232,7 @@ def build_action_tools(
         if decision == "ask":
             if on_request is None:
                 return report("host_command", args, NOT_AVAILABLE)
-            on_request(command, why, False, "decision")
+            on_request(command, why, user_is_root, "decision")  # runs where the user's commands do
             return ASKED_DECISION  # a request, not a step: nothing ran
         return guarded(
             "host_command",

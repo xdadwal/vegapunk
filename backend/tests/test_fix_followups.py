@@ -374,3 +374,24 @@ def test_a_lost_step_is_said_in_the_fix_report(settings, db_path, monkeypatch):
     report = read_fix(db_path, fid)["report"]
     assert "A command ran but its record couldn't be saved." in report
     assert "Waiting." in report
+
+
+# ---- item 23: at uid 0 a decision request is a root request
+
+
+def test_a_decision_request_at_uid_0_is_stored_as_root(settings, db_path, monkeypatch):
+    from vegapunk.fixes import execute
+
+    monkeypatch.setattr(execute, "running_as_root", lambda: True)
+    fid = make_host_fix(db_path)
+    decider = FakeDecider("ask", "Looks risky.")
+    provider = FakeProvider([Turn.tool("host_command", {"command": "rm -rf /x"}), Turn.text("ok")])
+    asyncio.run(run_to_end(root_executor(settings, provider, FakeShell(), decider), fid))
+    [req] = requests_of(db_path, fid)
+    assert req["source"] == "decision" and req["as_root"] is True
+    # The administrator's Run says root too, and the decision point is told so.
+    shell = FakeShell()
+    ex = root_executor(settings, FakeProvider([]), shell, FakeDecider("allow"))
+    asyncio.run(ex.run_request(fid, req["id"], None, 60))
+    assert shell.kwargs["as_root"] is True
+    assert ex._decider.checks[0].as_root is True

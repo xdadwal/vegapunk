@@ -172,6 +172,7 @@ class InvestigationAgentFactory:
                 history=history,
                 fixes=fixes,
                 approvable=approvable,
+                host_tools=host_tools,
             )
         )
         return build_agent(
@@ -279,6 +280,7 @@ async def investigate(
     history: str = "",
     fixes: str = "",
     approvable: str = "",
+    host_tools: str = "",
 ) -> list[FindingDraft]:
     """Run one check and return its verified drafts (an empty list when nothing is wrong).
 
@@ -311,6 +313,7 @@ async def investigate(
         history=history,
         fixes=fixes,
         approvable=approvable,
+        host_tools=host_tools,
     )
     if not isinstance(output, CheckReport):
         raise InvestigationError("error", "The check ended without an answer.")

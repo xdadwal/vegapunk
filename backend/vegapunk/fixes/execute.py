@@ -452,10 +452,23 @@ class Executor:
         now = datetime.now(UTC)
         if not force and self._probed_at and now - self._probed_at < PROBE_EVERY:
             return self._tools
-        self._probed_at = now
+        if self.busy():
+            return self._tools  # not while a fix or a command is at work: the next tick tries
+        shell = self._shell
+
+        def probe() -> tuple[bool, HostTools | None]:
+            try:
+                with self.hold_action():  # no fix starts, and no command runs, meanwhile
+                    return True, shell.probe()
+            except ExecutorBusy:
+                return False, None
+
         try:
-            self._tools = await asyncio.to_thread(self._shell.probe)
+            ran, tools = await asyncio.to_thread(probe)
+            if ran:
+                self._probed_at, self._tools = now, tools
         except Exception as exc:
+            self._probed_at = now
             log.error("Could not probe the host's tools: %s", type(exc).__name__)
         return self._tools
 
