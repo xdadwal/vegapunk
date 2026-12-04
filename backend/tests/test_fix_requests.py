@@ -49,24 +49,40 @@ def test_add_and_list_requests_oldest_first(conn):
     assert store.pending_count(conn, fix) == 2
 
 
-def test_claim_request_is_atomic(conn):
+def test_a_request_runs_only_through_start_and_finish(conn):
     fix, _ = make_fix(conn)
     rid = store.add_request(conn, fix, "ls", "r", as_root=True, source="agent", now=NOW)
-    first = store.claim_request(conn, rid, state="ran", command="ls -l", timeout=30, now=NOW)
-    assert first["state"] == "ran" and first["decided_command"] == "ls -l"
+    with pytest.raises(ValueError):
+        store.claim_request(conn, rid, state="ran", command="x", timeout=None, now=NOW)
+    first = store.start_request(conn, rid, command="ls -l", timeout=30, now=NOW)
+    assert first["state"] == "running" and first["decided_command"] == "ls -l"
     assert first["timeout"] == 30
+    assert store.start_request(conn, rid, command=None, timeout=None, now=NOW) is None
     assert (
         store.claim_request(conn, rid, state="skipped", command=None, timeout=None, now=NOW) is None
     )
-    assert store.requests(conn, fix)[0]["state"] == "ran"
     assert store.pending_count(conn, fix) == 0
+    store.finish_request(conn, rid, 3)
+    assert store.requests(conn, fix)[0]["state"] == "ran"
+    assert store.requests(conn, fix)[0]["step_position"] == 3
+
+
+def test_claim_request_skips_once(conn):
+    fix, _ = make_fix(conn)
+    rid = store.add_request(conn, fix, "ls", "r", as_root=True, source="agent", now=NOW)
+    first = store.claim_request(conn, rid, state="skipped", command=None, timeout=None, now=NOW)
+    assert first["state"] == "skipped"
+    assert (
+        store.claim_request(conn, rid, state="skipped", command=None, timeout=None, now=NOW) is None
+    )
 
 
 def test_skip_pending_returns_the_count(conn):
     fix, _ = make_fix(conn)
     a = store.add_request(conn, fix, "a", "r", as_root=True, source="agent", now=NOW)
     store.add_request(conn, fix, "b", "r", as_root=True, source="agent", now=NOW)
-    store.claim_request(conn, a, state="ran", command="a", timeout=None, now=NOW)
+    store.start_request(conn, a, command="a", timeout=None, now=NOW)
+    store.finish_request(conn, a, None)
     assert store.skip_pending(conn, fix, NOW, "gone") == 1
     assert [r["state"] for r in store.requests(conn, fix)] == ["ran", "skipped"]
     assert store.skip_pending(conn, fix, NOW, "gone") == 0

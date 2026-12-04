@@ -689,3 +689,66 @@ def test_a_running_request_is_not_settled_under_its_command(settings, db_path):
     finally:
         conn.close()
     assert asyncio.run(ex.settle(fid)) == "done"
+
+
+# ---- fix round 2: a command interrupted by a restart settles its fix
+
+from vegapunk.fixes import verify as verify_mod  # noqa: E402
+
+
+def running_request(db_path, fid, as_root=True):
+    [req] = requests_of(db_path, fid)
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "UPDATE command_requests SET as_root = ? WHERE id = ?", (int(as_root), req["id"])
+        )
+        conn.commit()
+        assert store.start_request(
+            conn, req["id"], command="apt-get -y upgrade", timeout=60, now=NOW
+        )
+    finally:
+        conn.close()
+    return req["id"]
+
+
+def restart(db_path):
+    conn = connect(db_path)
+    try:
+        store.interrupt_all(conn, NOW)
+        return verify_mod.settle_interrupted(conn, NOW)
+    finally:
+        conn.close()
+
+
+def test_a_command_interrupted_by_a_restart_settles_its_fix(settings, db_path):
+    fid = waiting_fix(settings, db_path, step_ok=False)  # the user's command failed
+    rid = running_request(db_path, fid)
+    assert restart(db_path) == [fid]
+    [req] = requests_of(db_path, fid)
+    assert req["id"] == rid and req["state"] == "ran" and req["step_position"] is not None
+    last = steps(db_path, fid)[-1]
+    assert last["tool"] == ROOT_TOOL and last["ok"] == 0
+    assert last["output"] == "Interrupted: Vegapunk stopped while this command ran."
+    assert "apt-get -y upgrade" in last["input"]
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "failed" and fix["verification"] == "not_applicable"
+
+
+def test_an_interrupted_command_leaves_a_fix_with_pending_requests_waiting(settings, db_path):
+    fid = waiting_fix(settings, db_path)
+    running_request(db_path, fid)
+    conn = connect(db_path)
+    store.add_request(conn, fid, "ls", "r", as_root=True, source="agent", now=NOW)
+    conn.close()
+    assert restart(db_path) == []
+    assert read_fix(db_path, fid)["status"] == "waiting"
+
+
+def test_an_interrupted_user_command_is_a_host_command_step(settings, db_path):
+    fid = waiting_fix(settings, db_path, step_ok=True)  # an earlier command exited 0
+    running_request(db_path, fid, as_root=False)
+    restart(db_path)
+    assert steps(db_path, fid)[-1]["tool"] == "host_command"
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "done" and fix["verification"] == "pending"

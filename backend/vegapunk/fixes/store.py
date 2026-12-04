@@ -411,6 +411,37 @@ def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:
         return cur.rowcount
 
 
+INTERRUPTED_COMMAND = "Interrupted: Vegapunk stopped while this command ran."
+
+
+def interrupt_requests(conn: sqlite3.Connection, now: datetime) -> list[int]:
+    """At startup: a command that was running did not survive. Each `running` request becomes
+    `ran`, with a failed step saying so. Returns the ids of the fixes affected (the caller
+    settles those with nothing pending)."""
+    rows = conn.execute(
+        "SELECT id, fix_id, command, decided_command, as_root FROM command_requests "
+        "WHERE state = 'running' ORDER BY id"
+    ).fetchall()
+    fixes: list[int] = []
+    for r in rows:
+        position = add_step(
+            conn,
+            r["fix_id"],
+            tool=ROOT_TOOL if r["as_root"] else "host_command",
+            input=json.dumps(
+                {"command": r["decided_command"] or r["command"]}, separators=(",", ":")
+            ),
+            output=INTERRUPTED_COMMAND,
+            ok=False,
+            now=now,
+            running_only=False,
+        )
+        finish_request(conn, r["id"], position)
+        if r["fix_id"] not in fixes:
+            fixes.append(r["fix_id"])
+    return fixes
+
+
 def running_id(conn: sqlite3.Connection) -> int | None:
     row = conn.execute("SELECT id FROM fixes WHERE status = 'running' LIMIT 1").fetchone()
     return row["id"] if row else None
@@ -539,13 +570,16 @@ def claim_request(
     conn: sqlite3.Connection,
     request_id: int,
     *,
-    state: Literal["ran", "skipped"],
+    state: Literal["skipped"],
     command: str | None,
     timeout: int | None,
     now: datetime,
 ) -> dict | None:
-    """Decide a pending request. Atomic: only the caller that moves it out of pending gets
-    it back (with the new state); a second decision gets None."""
+    """Skip a pending request. Atomic: only the caller that moves it out of pending gets
+    it back (with the new state); a second decision gets None. A request runs only through
+    `start_request` and `finish_request`, so a command in flight is always marked."""
+    if state != "skipped":
+        raise ValueError("A request runs through start_request and finish_request.")
     with transaction(conn):
         cur = conn.execute(
             "UPDATE command_requests SET state = ?, decided_at = ?, decided_command = ?, "

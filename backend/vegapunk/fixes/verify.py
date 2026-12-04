@@ -84,6 +84,20 @@ def begin(conn: sqlite3.Connection, fix_id: int, now: datetime) -> str:
     return verification
 
 
+def settle_interrupted(conn: sqlite3.Connection, now: datetime) -> list[int]:
+    """At startup, after commands that were running are marked interrupted: settle each
+    affected waiting fix that has no request left pending (verification begins as for any
+    settled fix). Returns the ids settled."""
+    settled = []
+    for fix_id in store.interrupt_requests(conn, now):
+        if store.pending_count(conn, fix_id):
+            continue
+        if store.settle_waiting(conn, fix_id, now) == "done":
+            begin(conn, fix_id, now)
+        settled.append(fix_id)
+    return settled
+
+
 class Verifier:
     def __init__(self) -> None:
         self._clear_since: dict[int, datetime] = {}  # fix id -> first tick its signal was clear

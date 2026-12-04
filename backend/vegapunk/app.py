@@ -35,6 +35,7 @@ from vegapunk.config import Settings
 from vegapunk.crypto import load_or_create_key
 from vegapunk.db import connect, migrate, prepare_data_dir
 from vegapunk.fixes import store as fixes_store
+from vegapunk.fixes import verify
 from vegapunk.fixes.decide import AllowAll
 from vegapunk.fixes.execute import Executor
 from vegapunk.github.access import RepoAccess
@@ -118,6 +119,8 @@ def create_app(
             migrate(conn)
             # A fix that was running (or about to) did not survive the restart.
             fixes_store.interrupt_all(conn, app.state.started_at)
+            # A command that was running when it stopped: interrupted, and its fix settled.
+            verify.settle_interrupted(conn, app.state.started_at)
             # Likewise an agent run that was still going.
             runs_store.interrupt_all(conn, app.state.started_at)
             needs_admin = admin_store.get_admin(conn) is None
