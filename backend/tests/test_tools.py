@@ -543,6 +543,14 @@ def test_container_details_says_how_it_stopped(env):
     assert "rollback_copy" not in result
 
 
+def test_container_list_tool_skips_helpers(env):
+    helper = "vegapunk-host-command-abc123def456"
+    listing(env.conn, now(), obs("a", "web"), obs("h", helper))
+    result = env["list_containers"]()
+    assert [r["name"] for r in result["containers"]] == ["web"]
+    assert result["total"] == 1
+
+
 def test_a_rollback_copy_is_labelled_in_both_tools(env):
     listing(env.conn, now(), obs("a", "web"), obs("b", "web.vegapunk-rollback-a1b2"))
     details = env["container_details"]("web.vegapunk-rollback-a1b2")

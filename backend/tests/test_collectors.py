@@ -285,3 +285,14 @@ def test_exit_code_is_carried_only_for_containers_that_exited():
     docker = FakeDocker([dead, never, plain], {"b": stats(1, 1), "c": stats(1, 1)})
     a, b, c = split(DockerCollector(docker).collect(NOW))[1][0].items
     assert (a.exit_code, b.exit_code, c.exit_code) == (137, None, None)
+
+
+def test_helper_containers_are_not_captured():
+    helper = "vegapunk-host-command-abc123def456"
+    docker = FakeDocker(
+        [attrs("a", "web"), attrs("h", helper)], {"a": stats(1, 1), "h": stats(1, 1)}
+    )
+    _, lists, samples = split(DockerCollector(docker).collect(NOW))
+    assert [c.name for c in lists[0].items] == ["web"]
+    assert set(samples) == {"a"}
+    assert "h" not in docker.stats_calls

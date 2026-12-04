@@ -2126,6 +2126,16 @@ def test_an_investigation_has_neither_list(world, signals):
     assert "Recent decisions" not in system and "backup job" not in system
 
 
+def test_helpers_are_not_subjects(world, signals):
+    helper = "vegapunk-host-command-abc123def456"
+    db(world, lambda c: listing(c, T0, obs("a", "web"), obs("h", helper)))
+    inv = Investigator([])
+    signals.now = [RESTART]
+    run(runner(world, inv, Clock()).tick())
+    assert helper not in inv.calls[0]["subjects"]
+    assert "web" in inv.calls[0]["subjects"]
+
+
 def test_a_rollback_copy_is_not_a_subject_a_finding_may_be_about(world, signals):
     db(world, lambda c: listing(c, T0, obs("a", "web"), obs("r", "web.vegapunk-rollback-a1b2")))
     inv = Investigator([])

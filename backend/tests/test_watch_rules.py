@@ -583,3 +583,15 @@ def test_a_rollback_copy_raises_no_signal(conn):
     assert keys(conn) == set()
     container(conn, cid="c1", name="web", state="exited", code=1, marker=finished(300))
     assert keys(conn) == {"container_down:web"}
+
+
+def test_helpers_raise_no_signal(conn):
+    container(
+        conn,
+        cid="h1",
+        name="vegapunk-host-command-abc123def456",
+        state="exited",
+        code=1,
+        marker=finished(300),
+    )
+    assert keys(conn) == set()

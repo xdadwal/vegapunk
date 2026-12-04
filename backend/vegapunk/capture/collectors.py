@@ -20,6 +20,7 @@ from vegapunk.capture.records import (
     Record,
 )
 from vegapunk.config import Settings
+from vegapunk.host.actions import is_helper
 from vegapunk.host.docker import DockerError, DockerHost
 from vegapunk.host.files import HostFiles
 from vegapunk.host.system import SystemHost
@@ -137,6 +138,9 @@ class DockerCollector:
         samples = []
         seen: set[str] = set()
         for a in listed:
+            # A host-command helper is short-lived and never a service: no row, no sample.
+            if is_helper(a["Name"].lstrip("/")):
+                continue
             state = a["State"]
             observations.append(
                 ContainerObservation(

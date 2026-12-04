@@ -32,7 +32,7 @@ from vegapunk.fixes.propose import propose_fix
 from vegapunk.fixes.store import FixDraft
 from vegapunk.fixes.verify import Verifier
 from vegapunk.github.access import RepoAccess
-from vegapunk.host.actions import is_rollback_copy
+from vegapunk.host.actions import is_helper, is_rollback_copy
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval
 from vegapunk.options import current as current_options
@@ -132,7 +132,10 @@ def _model(config: AiConfig) -> str:
 def _subjects(conn: sqlite3.Connection) -> list[str]:
     rows = conn.execute("SELECT DISTINCT name FROM containers WHERE removed_at IS NULL")
     # Not a rollback copy Vegapunk kept: a draft about one is dropped as about an unknown name.
-    return sorted({r["name"] for r in rows if not is_rollback_copy(r["name"])} | {HOST})
+    return sorted(
+        {r["name"] for r in rows if not is_rollback_copy(r["name"]) and not is_helper(r["name"])}
+        | {HOST}
+    )
 
 
 class Runner:
