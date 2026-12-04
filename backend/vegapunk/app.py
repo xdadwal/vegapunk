@@ -35,6 +35,7 @@ from vegapunk.config import Settings
 from vegapunk.crypto import load_or_create_key
 from vegapunk.db import connect, migrate, prepare_data_dir
 from vegapunk.fixes import store as fixes_store
+from vegapunk.fixes.decide import AllowAll
 from vegapunk.fixes.execute import Executor
 from vegapunk.github.access import RepoAccess
 from vegapunk.github.client import GitHub
@@ -89,6 +90,7 @@ def create_app(
     make_actions=None,
     options: OptionStore | None = None,
     make_shell=None,
+    make_decider=None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -138,6 +140,7 @@ def create_app(
             # host fix, through a short-lived helper container. Whether it can is probed
             # once here.
             shell=shell,
+            decider=make_decider(settings) if make_decider else AllowAll(),
         )
         app.state.executor.own_id = await asyncio.to_thread(actions.own_id)
         # Helpers a crash left behind; failures are logged by type only.
@@ -165,7 +168,7 @@ def create_app(
                 make_agent,
                 repos=repos,
                 options=app.state.options,
-                maintain=app.state.executor.discard_expired,
+                maintain=app.state.executor.maintain,
                 on_proposed=lambda fix_id: auto_approve(app, fix_id),
             )
             app.state.runner.start()

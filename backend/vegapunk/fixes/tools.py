@@ -22,17 +22,22 @@ from typing import Literal
 from logpose import ToolDef, tool
 
 from vegapunk.ai.redact import REDACTED, limit_text, redact
+from vegapunk.fixes.decide import AllowAll, Check, Decider
 from vegapunk.fixes.permissions import AUTO_ONLY, BUSY, NOT_AVAILABLE
 from vegapunk.host.actions import SUCCESS_SENTENCES, UP_TO_DATE, ContainerActions, Outcome
 from vegapunk.host.docker import DockerError
-from vegapunk.host.shell import CommandRefused, HostShell, ShellResult
+from vegapunk.host.shell import CommandRefused, HostShell, ShellResult, check_command
 
 log = logging.getLogger(__name__)
 
 CONTAINER_TOOLS = ("container_action",)
 DOCKER_TOOLS = ("docker_cleanup",)
-HOST_TOOLS = ("host_command",)
-ACTION_TOOL_NAMES = CONTAINER_TOOLS + DOCKER_TOOLS + HOST_TOOLS
+HOST_TOOLS = ("host_command", "request_root")
+# The tools that act. `request_root` runs nothing, so it is not one of them (no action budget).
+ACTION_TOOL_NAMES = CONTAINER_TOOLS + DOCKER_TOOLS + ("host_command",)
+MAX_REASON = 200
+ASKED_ROOT = "Asked the administrator to run it as root."
+ASKED_DECISION = "That command was sent to the administrator, who has to approve it first."
 MAX_OUTPUT = 2_000
 # Seconds an update (pull and recreate) or a clean-up may take: the tool's own deadline, and
 # the read timeout of a prune, which answers only when it is done.
@@ -41,8 +46,11 @@ ACTION_TIME_LIMIT = 15 * 60
 _RECLAIMED = re.compile(r"Reclaimed \d+(?:\.\d)? [kMGT]?B\.")
 
 
-def tool_names(kind: str) -> tuple[str, ...]:
-    """The action tools a fix of `kind` gets: none for a kind that can't be carried out."""
+def tool_names(kind: str, *, request_root: bool = True) -> tuple[str, ...]:
+    """The action tools a fix of `kind` gets: none for a kind that can't be carried out.
+    A host fix gets `request_root` too, unless Vegapunk already runs as root."""
+    if kind == "host" and not request_root:
+        return ("host_command",)
     return {"container": CONTAINER_TOOLS, "docker": DOCKER_TOOLS, "host": HOST_TOOLS}.get(kind, ())
 
 
@@ -79,6 +87,12 @@ def build_action_tools(
     shell: HostShell | None = None,
     command_timeout: int = 60,
     secret: str | None = None,
+    decider: Decider | None = None,
+    cwd: str | None = None,
+    on_request: Callable[[str, str, bool, str], None] | None = None,
+    fix_id: int | None = None,
+    finding_id: int | None = None,
+    can_request_root: bool = True,
 ) -> list[ToolDef]:
     """`stop_timeout`: seconds Docker waits for the container to stop before killing it.
     `token` (the fix's id) names the copy an update keeps; `own_id` is Vegapunk's own
@@ -87,7 +101,11 @@ def build_action_tools(
     is shown), on the action's own thread, before the tool answers: the one place an
     action is recorded and counted. `before_update` is passed to an update (see
     `ContainerActions.run`). `allowed`, when given, is the only container actions the tool
-    carries out (an Auto-fix approval: start and restart); others are refused unrun."""
+    carries out (an Auto-fix approval: start and restart); others are refused unrun.
+    A host command passes `decider` first: refused, it is not run and the step says so;
+    asked about, it goes to `on_request(command, reason, as_root, source)` instead of
+    running. `request_root` stores a request the same way and runs nothing."""
+    decider = decider or AllowAll()
     guard = lock or threading.Lock()
 
     def report(name: str, args: dict, text: str) -> str:
@@ -168,8 +186,9 @@ def build_action_tools(
 
     @tool
     def host_command(command: str) -> str:
-        """Run one shell command as root on the host and report its exit code and output
-        (the end of it, if long). Each command runs on its own in /bin/sh, starting in /, so
+        """Run one shell command on the host, as the user Vegapunk runs as (not root), and
+        report its exit code and output (the end of it, if long). Each command runs on its
+        own in /bin/sh, starting in the user's home folder or the project's folder, so
         nothing (cd, variables) carries over to the next one. It has no input: never run
         anything that asks a question or opens a pager. It is stopped, with everything it
         started, after the fix's command time limit.
@@ -180,15 +199,56 @@ def build_action_tools(
         args = {"command": command}
         if shell is None:
             return report("host_command", args, NOT_AVAILABLE)
+
+        try:
+            check_command(command)
+        except CommandRefused as exc:
+            return report("host_command", args, Outcome(str(exc), ok=False))
+        verdict = decider.decide(Check(command, False, cwd, fix_id or 0, finding_id, "agent"))
+        if verdict.decision == "refuse":
+            return report(
+                "host_command", args, Outcome(f"Refused: {verdict.reason}".strip(), ok=False)
+            )
+        if verdict.decision == "ask":
+            if on_request is None:
+                return report("host_command", args, NOT_AVAILABLE)
+            on_request(command, verdict.reason, False, "decision")
+            return ASKED_DECISION  # a request, not a step: nothing ran
         return guarded(
             "host_command",
             args,
-            lambda: host_outcome(shell.run(command, command_timeout), command_timeout),
+            lambda: host_outcome(
+                shell.run(command, command_timeout, cwd=cwd, fix_id=fix_id), command_timeout
+            ),
         )
+
+    @tool
+    def request_root(command: str, reason: str) -> str:
+        """Ask the administrator to run one shell command as root on the host. It runs
+        nothing now: the administrator sees the exact command and your reason and decides.
+        If the fix has requests when you finish, it waits for the decision. Use it only for
+        what needs root, and never write sudo.
+
+        Args:
+            command: The exact shell command to run as root.
+            reason: One line, up to 200 characters, on why root is needed.
+        """
+        if shell is None or on_request is None:
+            return NOT_AVAILABLE
+        try:
+            check_command(command)
+        except CommandRefused as exc:
+            return str(exc)
+        reason = " ".join(str(reason or "").split())
+        if not reason or len(reason) > MAX_REASON or not reason.isprintable():
+            return f"Give a reason of one line, up to {MAX_REASON} characters."
+        on_request(command, reason, True, "agent")
+        return ASKED_ROOT
 
     tools = {
         "container_action": container_action,
         "docker_cleanup": docker_cleanup,
         "host_command": host_command,
+        "request_root": request_root,
     }
-    return [tools[name] for name in tool_names(kind)]
+    return [tools[name] for name in tool_names(kind, request_root=can_request_root)]

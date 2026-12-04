@@ -64,7 +64,7 @@ def test_action_tool_names_are_pinned():
     [
         ("container", ("container_action",)),
         ("docker", ("docker_cleanup",)),
-        ("host", ("host_command",)),
+        ("host", ("host_command", "request_root")),
         ("repository", ()),
     ],
 )

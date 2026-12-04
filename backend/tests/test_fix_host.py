@@ -24,7 +24,8 @@ class FakeShell:
         self.probes = 0
         self.events: list[str] = []
 
-    def run(self, command, timeout):
+    def run(self, command, timeout, **kwargs):
+        self.kwargs = kwargs
         check_command(command)
         self.events.append("run")
         self.commands.append((command, timeout))
@@ -98,7 +99,7 @@ def steps(db_path, fid):
 
 
 def test_the_host_tool_belongs_to_host_fixes_only():
-    assert tool_names("host") == ("host_command",)
+    assert tool_names("host") == ("host_command", "request_root")
     for kind in ("container", "docker", "repository"):
         assert "host_command" not in tool_names(kind)
 
@@ -264,3 +265,265 @@ def test_a_new_fix_run_clears_an_old_stop_before_any_tool_runs(settings, db_path
     provider = FakeProvider([Turn.tool("host_command", {"command": "df"}), Turn.text("ok")])
     asyncio.run(run_to_end(make_executor(settings, provider, shell), fid))
     assert shell.events == ["clear_stop", "run"]
+
+
+# ---- root requests, the decision point and waiting
+
+from datetime import timedelta  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from vegapunk.fixes import execute  # noqa: E402
+from vegapunk.fixes.decide import Verdict  # noqa: E402
+from vegapunk.options import Options  # noqa: E402
+from vegapunk.watch import findings as findings_mod  # noqa: E402
+
+
+class FakeDecider:
+    def __init__(self, decision, reason=""):
+        self.verdict = Verdict(decision, reason)
+        self.checks = []
+
+    def decide(self, check):
+        self.checks.append(check)
+        return self.verdict
+
+
+def requests_of(db_path, fid):
+    conn = connect(db_path)
+    try:
+        return store.requests(conn, fid)
+    finally:
+        conn.close()
+
+
+def root_executor(settings, provider, shell, decider=None, calls=None) -> Executor:
+    ex = make_executor(settings, provider, shell, calls)
+    if decider is not None:
+        ex._decider = decider
+    return ex
+
+
+ASK_ROOT = {"command": "apt-get install -y perl", "reason": "Needs root to install."}
+
+
+def test_request_root_runs_nothing_and_is_recorded(settings, db_path):
+    fid = make_host_fix(db_path)
+    shell = FakeShell()
+    provider = FakeProvider([Turn.tool("request_root", ASK_ROOT), Turn.text("Waiting on you.")])
+    asyncio.run(run_to_end(make_executor(settings, provider, shell), fid))
+    assert shell.commands == []
+    shown = provider.requests[1].messages[-1].content[0].content
+    assert "Asked the administrator to run it as root." in str(shown)
+    [req] = requests_of(db_path, fid)
+    assert req["as_root"] is True and req["source"] == "agent" and req["state"] == "pending"
+    assert req["command"] == ASK_ROOT["command"] and req["reason"] == ASK_ROOT["reason"]
+    assert steps(db_path, fid) == []  # a request is not a step
+
+
+def test_request_root_checks_its_command_and_reason(settings, db_path):
+    fid = make_host_fix(db_path)
+    provider = FakeProvider(
+        [
+            Turn.tool("request_root", {"command": " ", "reason": "x"}),
+            Turn.tool("request_root", {"command": "ls", "reason": "x" * 201}),
+            Turn.tool("request_root", {"command": "ls", "reason": "two\nlines"}),
+            Turn.text("ok"),
+        ]
+    )
+    asyncio.run(run_to_end(make_executor(settings, provider, FakeShell()), fid))
+    # "two\nlines" is folded to one line, so it is the only valid one
+    assert [r["reason"] for r in requests_of(db_path, fid)] == ["two lines"]
+
+
+def test_a_fix_with_pending_requests_ends_waiting(settings, db_path):
+    fid = make_host_fix(db_path)
+    provider = FakeProvider(
+        [
+            Turn.tool("host_command", {"command": "df -h /"}),
+            Turn.tool("request_root", ASK_ROOT),
+            Turn.text("I need root for the rest."),
+        ]
+    )
+    asyncio.run(run_to_end(make_executor(settings, provider, FakeShell()), fid))
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "waiting" and fix["report"] == "I need root for the rest."
+    assert fix["finished_at"] is None and fix["verification"] == "not_applicable"
+
+
+def test_one_without_ends_as_before(settings, db_path):
+    fid = make_host_fix(db_path)
+    provider = FakeProvider([Turn.tool("host_command", {"command": "df"}), Turn.text("ok")])
+    asyncio.run(run_to_end(make_executor(settings, provider, FakeShell()), fid))
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "done" and fix["verification"] == "pending"
+
+
+def test_ask_verdict_turns_a_command_into_a_request(settings, db_path):
+    fid = make_host_fix(db_path)
+    shell = FakeShell()
+    decider = FakeDecider("ask", "Looks risky.")
+    provider = FakeProvider([Turn.tool("host_command", {"command": "rm -rf /x"}), Turn.text("ok")])
+    asyncio.run(run_to_end(root_executor(settings, provider, shell, decider), fid))
+    assert shell.commands == []
+    [req] = requests_of(db_path, fid)
+    assert (req["source"], req["as_root"], req["command"]) == ("decision", False, "rm -rf /x")
+    assert steps(db_path, fid) == []
+    assert read_fix(db_path, fid)["status"] == "waiting"
+    [check] = decider.checks
+    assert (check.command, check.as_root, check.asked_by) == ("rm -rf /x", False, "agent")
+    assert check.fix_id == fid and check.finding_id is not None
+    shown = provider.requests[1].messages[-1].content[0].content
+    assert "administrator" in str(shown)
+
+
+def test_refuse_verdict_records_a_refused_step(settings, db_path):
+    fid = make_host_fix(db_path)
+    shell = FakeShell()
+    provider = FakeProvider([Turn.tool("host_command", {"command": "rm -rf /"}), Turn.text("no")])
+    asyncio.run(
+        run_to_end(root_executor(settings, provider, shell, FakeDecider("refuse", "No.")), fid)
+    )
+    assert shell.commands == []
+    [step] = steps(db_path, fid)
+    assert step["output"] == "Refused: No." and step["ok"] == 0
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "failed" and requests_of(db_path, fid) == []
+
+
+def test_commands_get_the_fix_id_for_the_helper_label(settings, db_path):
+    fid = make_host_fix(db_path)
+    shell = FakeShell()
+    provider = FakeProvider([Turn.tool("host_command", {"command": "df"}), Turn.text("ok")])
+    asyncio.run(run_to_end(make_executor(settings, provider, shell), fid))
+    assert shell.kwargs["fix_id"] == fid
+
+
+def waiting_fix(settings, db_path, step_ok=None):
+    """A host fix left waiting with one pending root request (and a user step, if asked)."""
+    fid = make_host_fix(db_path)
+    turns = [Turn.tool("request_root", ASK_ROOT), Turn.text("Waiting.")]
+    if step_ok is not None:
+        turns.insert(0, Turn.tool("host_command", {"command": "df"}))
+    shell = FakeShell([ShellResult(0 if step_ok else 1, "out")])
+    asyncio.run(run_to_end(make_executor(settings, FakeProvider(turns), shell), fid))
+    assert read_fix(db_path, fid)["status"] == "waiting"
+    return fid
+
+
+def test_settle_ends_done_if_any_command_exited_0(settings, db_path):
+    fid = waiting_fix(settings, db_path, step_ok=False)
+    conn = connect(db_path)
+    try:  # the user's command failed; the root request's command later exited 0
+        store.add_step(
+            conn,
+            fid,
+            tool="root_command",
+            input="x",
+            output="Exit code 0.",
+            ok=True,
+            now=NOW,
+            running_only=False,
+        )
+    finally:
+        conn.close()
+    ex = make_executor(settings, FakeProvider([]), FakeShell())
+    assert asyncio.run(ex.settle(fid)) == "done"
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "done" and fix["finished_at"] and fix["verification"] == "pending"
+    assert asyncio.run(ex.settle(fid)) is None  # settled once
+
+
+def test_settle_ends_failed_when_no_command_worked(settings, db_path):
+    fid = waiting_fix(settings, db_path, step_ok=False)
+    ex = make_executor(settings, FakeProvider([]), FakeShell())
+    assert asyncio.run(ex.settle(fid)) == "failed"
+    assert read_fix(db_path, fid)["verification"] == "not_applicable"
+
+
+def test_resolving_the_finding_skips_pending_requests(settings, db_path):
+    fid = waiting_fix(settings, db_path, step_ok=True)
+    conn = connect(db_path)
+    try:
+        findings_mod.resolve(conn, "disk:host", NOW + timedelta(minutes=5))
+    finally:
+        conn.close()
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "done" and fix["report"].startswith("Closed: the finding was resolved.")
+    assert fix["verification"] == "not_applicable"
+    assert [r["state"] for r in requests_of(db_path, fid)] == ["skipped"]
+
+
+def test_reviewing_the_finding_skips_pending_requests(settings, db_path):
+    fid = waiting_fix(settings, db_path)
+    conn = connect(db_path)
+    try:
+        finding_id = conn.execute("SELECT finding_id FROM fixes WHERE id = ?", (fid,)).fetchone()[0]
+        assert findings_mod.review(conn, finding_id, NOW + timedelta(minutes=5))
+    finally:
+        conn.close()
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "failed" and fix["report"].startswith(
+        "Closed: the finding was reviewed."
+    )
+    assert [r["state"] for r in requests_of(db_path, fid)] == ["skipped"]
+
+
+def test_requests_expire_after_24h(settings, db_path):
+    fid = waiting_fix(settings, db_path, step_ok=True)
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "UPDATE command_requests SET created_at = ?", (NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    ex = make_executor(settings, FakeProvider([]), FakeShell())
+    opts = Options.defaults()
+    asyncio.run(ex.maintain(NOW + timedelta(hours=23), opts))
+    assert read_fix(db_path, fid)["status"] == "waiting"
+    asyncio.run(ex.maintain(NOW + timedelta(hours=24), opts))
+    fix = read_fix(db_path, fid)
+    assert fix["status"] == "done" and fix["report"].startswith("Skipped: no decision within 24")
+    assert fix["verification"] == "pending"
+    assert [r["state"] for r in requests_of(db_path, fid)] == ["skipped"]
+
+
+def test_requests_do_not_count_against_the_action_budget(settings, db_path):
+    fid = make_host_fix(db_path)
+    calls: list[dict] = []
+    provider = FakeProvider([Turn.tool("request_root", ASK_ROOT), Turn.text("ok")])
+    asyncio.run(run_to_end(make_executor(settings, provider, FakeShell(), calls=calls), fid))
+    gate = calls[0]["on_tool_call"]
+    for _ in range(Options.defaults().fixes.max_actions + 20):
+        assert gate(SimpleNamespace(name="request_root", input={})) is None
+    assert gate(SimpleNamespace(name="host_command", input={})) is None  # budget untouched
+
+
+def test_uid_0_gets_no_request_root(settings, db_path, monkeypatch):
+    monkeypatch.setattr(execute, "running_as_root", lambda: True)
+    fid = make_host_fix(db_path)
+    calls: list[dict] = []
+    provider = FakeProvider([Turn.tool("host_command", {"command": "df"}), Turn.text("ok")])
+    asyncio.run(run_to_end(make_executor(settings, provider, FakeShell(), calls=calls), fid))
+    names = [t.name for t in calls[0]["tools"]]
+    assert "host_command" in names and "request_root" not in names
+
+
+def test_a_stopped_fix_keeps_no_pending_request(settings, db_path):
+    fid = waiting_fix(settings, db_path)
+    conn = connect(db_path)
+    try:
+        assert store.finish(conn, fid, "stopped", "x", NOW) is False  # not running: untouched
+    finally:
+        conn.close()
+
+
+def test_a_waiting_fix_survives_a_restart(settings, db_path):
+    fid = waiting_fix(settings, db_path)
+    conn = connect(db_path)
+    try:
+        store.interrupt_all(conn, NOW)
+    finally:
+        conn.close()
+    assert read_fix(db_path, fid)["status"] == "waiting"
