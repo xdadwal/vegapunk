@@ -7,7 +7,8 @@ for an approved root command) with no new privileges, and replaces itself with
 runs the command; an unknown uid never falls back to root.
 
 The user comes from the host's own /etc/passwd and /etc/group, read after the change of root
-and parsed here (no NSS), so it works on hosts without util-linux. Everything that touches
+and parsed here (no NSS; each at most 4 MiB, the first line for a uid wins), so it works on
+hosts without util-linux. `--gid` must be the account's primary group there, else it refuses. Everything that touches
 the operating system goes through `os_`, so tests never enter anything.
 """
 
@@ -20,6 +21,8 @@ NAMESPACES = ("mnt", "uts", "ipc", "net", "pid", "cgroup")
 PR_SET_NO_NEW_PRIVS = 38
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 REFUSED = 125
+MAX_ACCOUNT_FILE = 4 * 1024 * 1024  # bytes read from /etc/passwd or /etc/group
+MAX_ID = 2**32 - 2  # the largest uid or gid the kernel accepts (4294967295 means "none")
 # Run after the login shell has read the profile (which may set PATH outright): add the
 # standard folders and /snap/bin it left out. The command is "$1", never part of the script.
 SCRIPT = (
@@ -58,8 +61,11 @@ class RealOS:
 
     @staticmethod
     def read_file(path: str) -> str:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read()
+        with open(path, "rb") as f:
+            data = f.read(MAX_ACCOUNT_FILE + 1)
+        if len(data) > MAX_ACCOUNT_FILE:
+            raise Refused(f"{path} is too large")
+        return data.decode("utf-8", errors="replace")
 
 
 def _prctl(*args: int) -> int:
@@ -106,7 +112,7 @@ def environment(account: Account, root: bool, runtime_dir_exists: bool) -> dict[
 
 
 def _number(text: str, what: str) -> int:
-    if not text.isascii() or not text.isdigit():
+    if not text.isascii() or not text.isdigit() or len(text) > 10 or int(text) > MAX_ID:
         raise Refused(f"{what} must be a non-negative number")
     return int(text)
 
@@ -171,11 +177,13 @@ def main(argv: list[str], *, os_=REAL_OS, prctl=_prctl) -> int:
             account = Account("root", "/root", 0, (0,), 0)
         else:
             account = lookup(uid, os_.read_file("/etc/passwd"), os_.read_file("/etc/group"))
+            if gid != account.gid:
+                raise Refused(f"gid {gid} isn't uid {uid}'s group on the host")
             os_.setgroups(list(account.groups))
             os_.setgid(account.gid)
             os_.setuid(uid)
             prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
-        env = environment(account, root, os_.path_exists(f"/run/user/{uid}"))
+        env = environment(account, root, os_.path_exists(f"/run/user/{account.uid}"))
         os_.chdir(_folder(os_, cwd, account.home, root))
         os_.execve("/bin/sh", ["sh", "-l", "-c", SCRIPT, "sh", command], env)
         return 0  # only a fake returns; the real execve replaces this process

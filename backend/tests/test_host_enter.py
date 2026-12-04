@@ -233,3 +233,73 @@ def test_an_empty_path_after_the_profile_gets_no_leading_colon():
         check=True,
     ).stdout
     assert kept.startswith("/opt/x:/usr/bin:/usr/local/sbin") and "::" not in kept
+
+
+def test_root_gets_root_s_runtime_folder_not_the_uids():
+    argv = ["--uid", "1000", "--gid", "1000", "--root", "--", "x"]
+    fake = FakeOS(existing={"/run/user/1000"})
+    run(argv, fake)
+    env = fake.calls[-1][3]
+    assert "XDG_RUNTIME_DIR" not in env and "DBUS_SESSION_BUS_ADDRESS" not in env
+    fake = FakeOS(existing={"/run/user/0", "/run/user/1000"})
+    run(argv, fake)
+    env = fake.calls[-1][3]
+    assert env["XDG_RUNTIME_DIR"] == "/run/user/0"
+    assert env["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/0/bus"
+    assert env["USER"] == "root" and env["LOGNAME"] == "root" and env["HOME"] == "/root"
+
+
+@pytest.mark.parametrize("bad", ["٣", "１２", "9" * 5000, "4294967296", "1" * 11])
+def test_odd_or_huge_numbers_are_refused_with_one_line(bad, capsys):
+    for argv in (
+        ["--uid", bad, "--gid", "1", "--", "id"],
+        ["--uid", "1", "--gid", bad, "--", "id"],
+    ):
+        fake = FakeOS()
+        assert run(argv, fake) == 125
+        assert fake.calls == []
+    assert capsys.readouterr().err.count("\n") == 2
+
+
+def test_a_gid_that_is_not_the_accounts_primary_group_is_refused(capsys):
+    fake = FakeOS()
+    assert run(["--uid", "1000", "--gid", "20", "--", "id"], fake) == 125
+    assert "gid 20 isn't uid 1000's group on the host" in capsys.readouterr().err
+    assert not {"setgroups", "setgid", "setuid", "execve"} & set(fake.names())
+    # root requests don't use the gid
+    assert run(["--uid", "0", "--gid", "20", "--root", "--", "id"], FakeOS()) == 0
+
+
+def test_a_huge_passwd_or_group_is_refused(tmp_path, capsys):
+    big = tmp_path / "passwd"
+    big.write_bytes(b"#" * (enter.MAX_ACCOUNT_FILE + 1))
+    with pytest.raises(enter.Refused, match="too large"):
+        enter.RealOS.read_file(str(big))
+    ok = tmp_path / "ok"
+    ok.write_bytes(b"#" * enter.MAX_ACCOUNT_FILE)
+    assert len(enter.RealOS.read_file(str(ok))) == enter.MAX_ACCOUNT_FILE
+    fake = FakeOS(files={"/etc/passwd": PASSWD, "/etc/group": GROUP})
+
+    def too_big(path):
+        raise enter.Refused(f"{path} is too large")
+
+    fake.read_file = too_big
+    assert run(["--uid", "1000", "--gid", "1000", "--", "id"], fake) == 125
+    assert "too large" in capsys.readouterr().err
+    assert "execve" not in fake.names()
+
+
+def test_a_failed_prctl_never_runs_the_command(capsys):
+    fake = FakeOS()
+
+    def boom(*args):
+        raise OSError("prctl failed")
+
+    assert enter.main(["--uid", "1000", "--gid", "1000", "--", "id"], os_=fake, prctl=boom) == 125
+    assert "Couldn't enter the host" in capsys.readouterr().err
+    assert "execve" not in fake.names()
+
+
+def test_the_first_of_two_passwd_lines_for_a_uid_wins():
+    passwd = "first:x:1000:1000::/home/first:/bin/sh\nsecond:x:1000:1000::/home/second:/bin/sh\n"
+    assert enter.lookup(1000, passwd, "").name == "first"
