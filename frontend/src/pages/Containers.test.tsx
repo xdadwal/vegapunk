@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { containerItem, hostPayload } from '../test-fixtures'
@@ -54,12 +54,14 @@ const rowOf = (name: string) => screen.getByRole('rowheader', { name }).closest(
 
 describe('Containers', () => {
   it('shows placeholder rows before the first list arrives, then the list', async () => {
-    let answer: (reply: { body: unknown }) => void = () => {}
-    list(undefined, { 'GET /containers': () => new Promise((resolve) => (answer = resolve)) })
+    // Every request waits until the test answers; the test answers only once one was made.
+    const pending: ((reply: { body: unknown }) => void)[] = []
+    list(undefined, { 'GET /containers': () => new Promise((resolve) => pending.push(resolve)) })
     const { container } = renderApp('/containers')
     expect(await screen.findByText('Loading containers')).toHaveClass('vp-sr-only')
     expect(container.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
-    answer({ body: { total: 1, items: [WEB] } })
+    await waitFor(() => expect(pending.length).toBeGreaterThan(0))
+    for (const answer of pending) answer({ body: { total: 1, items: [WEB] } })
     expect(await screen.findByRole('table', { name: 'Containers' })).toBeVisible()
     expect(screen.queryByText('Loading containers')).not.toBeInTheDocument()
   })
