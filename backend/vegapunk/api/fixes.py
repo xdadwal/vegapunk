@@ -65,7 +65,9 @@ NO_ROLLBACK = "This fix kept no copy to roll back to."
 OBSERVE_ONLY = "Agent permission level is Observe only."
 ALWAYS_ASK = "Stopping, updating and cleaning up always ask, at every agent permission level."
 HOST_ASKS = (
-    "Host fixes run commands as root on the host. They always ask, at every agent permission level."
+    "Host fixes run commands on the host as the user Vegapunk runs as (as root only if that "
+    "user is root); anything that needs root asks you again, one command at a time. They "
+    "always ask, at every agent permission level."
 )
 
 _FIELDS = (

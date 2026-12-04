@@ -262,7 +262,10 @@ def test_a_host_fix_can_be_approved_when_the_host_can_run_commands(api):
     fix = api.get(f"/api/findings/{finding_of(api, fix_id)}").json()["fix"]
     assert fix["can_approve"] is False
     assert fix["cannot_approve"].startswith("Vegapunk isn't running as root.")
-    assert fix["approval_reason"].startswith("Host fixes run commands as root on the host.")
+    assert fix["approval_reason"].startswith(
+        "Host fixes run commands on the host as the user Vegapunk runs as"
+    )
+    assert "asks you again, one command at a time" in fix["approval_reason"]
     assert fix["command_limit_seconds"] == 60 and fix["max_actions"] == 15
     api.executor.host_reason = None
     assert api.get(f"/api/findings/{finding_of(api, fix_id)}").json()["fix"]["can_approve"]

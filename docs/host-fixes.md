@@ -44,7 +44,7 @@ One host command is one helper container, started through Docker, run with the i
 - **Where a command starts.** If the finding's container was started by Docker Compose, in that project's folder (the container's `com.docker.compose.project.working_dir` label, if it is a plain absolute path), else in your home folder (root: `/`). If the folder doesn't exist on the host or you can't enter it, it is your home folder. The agent is told which folder.
 - A command's output is the newest 64 KiB. On the time limit, Stop or shutdown the helper is killed, which ends everything inside it, and removed. The result is redacted and scrubbed of the API key before it is stored or sent to the AI provider.
 - Helpers never show up as services: they are left out of the container list, the rules and findings. At startup Vegapunk removes any a crash left behind.
-- Starting a helper takes about half a second to a second per command.
+- Starting a helper adds some delay to every command; it hasn't been measured.
 
 ## What the agent is told about the host
 

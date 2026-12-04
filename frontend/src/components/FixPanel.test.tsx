@@ -71,14 +71,15 @@ describe('FixPanel', () => {
       target_name: 'Host',
       command_limit_seconds: 60,
       max_actions: 15,
-      approval_reason: 'Host fixes run commands as root on the host. They always ask, at every agent permission level.',
+      approval_reason:
+        'Host fixes run commands on the host as the user Vegapunk runs as. They always ask, at every agent permission level.',
     }
     show(fixFixture(host))
     const apply = screen.getByRole('button', { name: /^Apply fix to / })
     expect(apply).toHaveAccessibleDescription(
       "The agent will run shell commands as root on the host (on Docker Desktop, in Docker's Linux VM), one at a time: at most 15, each stopped after 60 seconds. There is no rollback.",
     )
-    expect(screen.getByText(/Host fixes run commands as root on the host/)).toBeVisible()
+    expect(screen.getByText(/Host fixes run commands on the host as the user/)).toBeVisible()
   })
 
   it('holds a host fix the host cannot run, with the reason', () => {

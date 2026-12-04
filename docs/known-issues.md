@@ -84,7 +84,6 @@ Settings > Checks shows the user host commands run as, and the agent is told wha
 - **Rootless Docker is not refused up front.** The probe tells the agent about it, but host commands there fail with the helper's own error.
 - **A missing or unenterable Compose folder falls back to your home folder silently,** while the agent was told the folder's name.
 - **The Fix panel's polling lists Docker once per read** to find a request's folder while a fix has requests.
-- **The fix card's approval reason still says host fixes run as root.** The wording is out of date; what runs is described in [host-fixes.md](host-fixes.md).
 - **A stop that lands between two steps of a root command's start can be lost,** and a Stop at the instant a fix starts can answer "not running". The next command is stopped normally.
 
 ## Deliberate limits (decided, not bugs)
