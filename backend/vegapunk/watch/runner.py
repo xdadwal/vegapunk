@@ -465,6 +465,13 @@ class Runner:
         # only one is ever set (the options, and the run's record).
         self._run_options = opts
 
+        # Asked of Docker here, so a Docker call never holds the database closure below.
+        cwd = None
+        if self._host_line is not None:
+            cwd = await asyncio.to_thread(
+                folder_for, self._docker, focus.subject if focus else None
+            )
+
         def begin(conn):
             if focus is None:
                 findings.set_check_last_run(conn, now)
@@ -496,7 +503,6 @@ class Runner:
                     conn, focus, row, now, getattr(config, "api_key", None)
                 )
             if self._host_line is not None:  # a check or investigation may propose a host fix
-                cwd = folder_for(self._docker, focus.subject if focus else None)
                 line = self._host_line(cwd)
                 if line:
                     sections["host_tools"] = line

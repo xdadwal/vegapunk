@@ -2176,6 +2176,30 @@ def test_investigations_and_checks_are_given_the_host_line(world, signals):
     assert seen[0] is None  # FakeDocker can't list containers: no folder
 
 
+def test_the_docker_folder_lookup_runs_outside_the_database_closure(world, signals, monkeypatch):
+    import inspect
+
+    from vegapunk.watch import runner as runner_module
+
+    inside: list[bool] = []
+
+    def looking(docker, subject):
+        # `begin` is the closure that runs on the database thread with the connection open
+        inside.append(any(f.function in ("begin", "_with_db") for f in inspect.stack()))
+        return None
+
+    monkeypatch.setattr(runner_module, "folder_for", looking)
+    signals.now = [RESTART]
+
+    async def go():
+        global r
+        r = runner(world, Investigator([]), Clock(), host_line=lambda cwd: "")
+        await r.tick()
+
+    run(go())
+    assert inside and not any(inside)
+
+
 def test_no_host_line_when_host_commands_cannot_run(world, signals):
     sections: list = []
 
