@@ -181,11 +181,20 @@ class Executor:
     async def maintain(self, now: datetime, opts: Options) -> None:
         """What the runner does each tick: skip the requests nobody decided within
         `REQUEST_KEEP` and settle their fixes, then remove the copies updates kept."""
-        due = await self._db(lambda c: store.expired_waiting(c, now))
-        for fix_id in due:
-            await self._db(lambda c, fid=fix_id: store.skip_pending(c, fid, now, SKIPPED_EXPIRED))
-            await self.settle(fix_id, SKIPPED_EXPIRED)
-        await self.discard_expired(now, opts)
+        try:
+            if not self.busy():  # a command may be running: settle nothing under it
+                due = await self._db(lambda c: store.expired_waiting(c, now))
+                for fix_id in due:
+                    await self._db(
+                        lambda c, fid=fix_id: store.skip_pending(c, fid, now, SKIPPED_EXPIRED)
+                    )
+                    await self.settle(fix_id, SKIPPED_EXPIRED)
+        except Exception as exc:
+            log.error("Could not expire command requests: %s", type(exc).__name__)
+        try:
+            await self.discard_expired(now, opts)
+        except Exception as exc:
+            log.error("Could not remove kept copies: %s", type(exc).__name__)
 
     def _on_request(
         self, fix_id: int, command: str, reason: str, as_root: bool, source: str

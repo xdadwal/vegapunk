@@ -24,6 +24,7 @@ from logpose import ToolDef, tool
 from vegapunk.ai.redact import REDACTED, limit_text, redact
 from vegapunk.fixes.decide import AllowAll, Check, Decider
 from vegapunk.fixes.permissions import AUTO_ONLY, BUSY, NOT_AVAILABLE
+from vegapunk.fixes.store import ROOT_TOOL  # noqa: F401  (re-exported for the executor)
 from vegapunk.host.actions import SUCCESS_SENTENCES, UP_TO_DATE, ContainerActions, Outcome
 from vegapunk.host.docker import DockerError
 from vegapunk.host.shell import CommandRefused, HostShell, ShellResult, check_command
@@ -109,6 +110,9 @@ def build_action_tools(
     guard = lock or threading.Lock()
 
     def report(name: str, args: dict, text: str) -> str:
+        if name == "host_command" and not hasattr(text, "ok"):
+            # Only a command's own result says it worked: a refusal, BUSY or an error does not.
+            text = Outcome(str(text), ok=False)
         # The API key is scrubbed by value too: a host command, as root, can read anything.
         safe = text.replace(secret, REDACTED) if secret else str(text)
         shown = limit_text(redact(safe), MAX_OUTPUT)
@@ -204,15 +208,19 @@ def build_action_tools(
             check_command(command)
         except CommandRefused as exc:
             return report("host_command", args, Outcome(str(exc), ok=False))
-        verdict = decider.decide(Check(command, False, cwd, fix_id or 0, finding_id, "agent"))
-        if verdict.decision == "refuse":
-            return report(
-                "host_command", args, Outcome(f"Refused: {verdict.reason}".strip(), ok=False)
-            )
-        if verdict.decision == "ask":
+        try:
+            verdict = decider.decide(Check(command, False, cwd, fix_id or 0, finding_id, "agent"))
+            decision, why = verdict.decision, verdict.reason
+        except Exception as exc:
+            log.error("The decision point failed: %s", type(exc).__name__)
+            decision, why = "refuse", "the decision could not be made."
+        if decision not in ("allow", "ask"):  # fail closed: only "allow" runs a command
+            why = why if decision == "refuse" else "unknown decision."
+            return report("host_command", args, Outcome(f"Refused: {why}".strip(), ok=False))
+        if decision == "ask":
             if on_request is None:
                 return report("host_command", args, NOT_AVAILABLE)
-            on_request(command, verdict.reason, False, "decision")
+            on_request(command, why, False, "decision")
             return ASKED_DECISION  # a request, not a step: nothing ran
         return guarded(
             "host_command",

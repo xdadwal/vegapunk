@@ -18,6 +18,8 @@ ApprovedBy = Literal["you", "auto-fix"]
 VERIFICATIONS = ("pending", "verified", "not_verified", "not_applicable")
 APPROVERS = ("you", "auto-fix")
 LIVE = ("proposed", "approved", "running", "waiting")
+ROOT_TOOL = "root_command"  # the step of a command the administrator approved
+COMMAND_TOOLS = ("host_command", ROOT_TOOL)  # the steps that say whether a command worked
 REQUEST_KEEP = timedelta(hours=24)  # a pending command request waits this long for a decision
 DOCKER_TARGET = "Docker"  # the target of a `docker` fix: Docker itself, not one container
 HOST_TARGET = "Host"  # the target of a `host` fix: the host itself
@@ -256,8 +258,8 @@ def finish(
 def _settled_status(conn: sqlite3.Connection, fix_id: int) -> str:
     """`done` if any command step (as the user or as root) exited 0, else `failed`."""
     ok = conn.execute(
-        "SELECT 1 FROM fix_steps WHERE fix_id = ? AND ok = 1 AND tool != 'verify' LIMIT 1",
-        (fix_id,),
+        "SELECT 1 FROM fix_steps WHERE fix_id = ? AND ok = 1 AND tool IN (?, ?) LIMIT 1",
+        (fix_id, *COMMAND_TOOLS),
     ).fetchone()
     return "done" if ok else "failed"
 
@@ -270,6 +272,8 @@ def _settle_one(
     ).fetchone()
     if row is None:
         return None
+    if _running(conn, fix_id):
+        return None  # an approved command is still running: its end settles the fix
     status = _settled_status(conn, fix_id)
     report = f"{note}\n\n{row['report']}" if note and row["report"] else note or row["report"]
     conn.execute(
@@ -304,7 +308,7 @@ def close_waiting(
         )
     ]
     for fix_id in ids:
-        _skip(conn, fix_id, now)
+        _skip(conn, fix_id, now)  # only pending ones; a running command is left to finish
         _settle_one(conn, fix_id, note, now)
     return len(ids)
 
@@ -554,6 +558,47 @@ def claim_request(
             f"SELECT {_REQUEST_COLUMNS} FROM command_requests WHERE id = ?", (request_id,)
         ).fetchone()
         return _request(row)
+
+
+def _running(conn: sqlite3.Connection, fix_id: int) -> int:
+    return conn.execute(
+        "SELECT count(*) FROM command_requests WHERE fix_id = ? AND state = 'running'",
+        (fix_id,),
+    ).fetchone()[0]
+
+
+def start_request(
+    conn: sqlite3.Connection,
+    request_id: int,
+    *,
+    command: str | None,
+    timeout: int | None,
+    now: datetime,
+) -> dict | None:
+    """Claim a pending request to run its command: pending to `running`, which no expiry,
+    close or settle touches until `finish_request`. Only one caller gets it."""
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE command_requests SET state = 'running', decided_at = ?, decided_command = ?, "
+            "timeout = ? WHERE id = ? AND state = 'pending'",
+            (z(now), command, timeout, request_id),
+        )
+        if cur.rowcount != 1:
+            return None
+        row = conn.execute(
+            f"SELECT {_REQUEST_COLUMNS} FROM command_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        return _request(row)
+
+
+def finish_request(conn: sqlite3.Connection, request_id: int, position: int | None) -> None:
+    """A running request's command ended: `ran`, with the step it produced."""
+    with transaction(conn):
+        conn.execute(
+            "UPDATE command_requests SET state = 'ran', step_position = ? "
+            "WHERE id = ? AND state = 'running'",
+            (position, request_id),
+        )
 
 
 def pending_count(conn: sqlite3.Connection, fix_id: int) -> int:

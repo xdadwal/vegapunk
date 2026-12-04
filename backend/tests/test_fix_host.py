@@ -527,3 +527,165 @@ def test_a_waiting_fix_survives_a_restart(settings, db_path):
     finally:
         conn.close()
     assert read_fix(db_path, fid)["status"] == "waiting"
+
+
+# ---- fix round 1: only commands that ran count; never settle mid-command; fail closed
+
+from vegapunk.fixes.store import ROOT_TOOL  # noqa: E402
+from vegapunk.fixes.tools import BUSY, build_action_tools  # noqa: E402
+
+
+def host_tools(shell, **kwargs):
+    recorded = []
+    tools = build_action_tools(
+        FakeActions(),
+        kind="host",
+        stop_timeout=30,
+        shell=shell,
+        on_outcome=lambda name, args, outcome, shown: recorded.append(
+            (name, bool(getattr(outcome, "ok", True)))
+        ),
+        on_request=lambda *r: recorded.append(("request", r)),
+        **kwargs,
+    )
+    return {t.name: t for t in tools}, recorded
+
+
+def invoke(tool, **args):
+    return tool.handler(**args)
+
+
+def test_a_busy_host_command_is_not_a_success(settings, db_path):
+    lock = threading.Lock()
+    lock.acquire()
+    tools, recorded = host_tools(FakeShell(), lock=lock)
+    out = invoke(tools["host_command"], command="df")
+    assert out == BUSY
+    assert recorded == [("host_command", False)]
+
+
+def test_two_concurrent_host_commands_count_one_success(settings, db_path):
+    inside = threading.Event()
+    block = threading.Event()
+
+    class Slow(FakeShell):
+        def run(self, command, timeout, **kwargs):
+            inside.set()
+            block.wait(5)
+            return ShellResult(0, "ok")
+
+    tools, recorded = host_tools(Slow())
+    first = threading.Thread(target=lambda: invoke(tools["host_command"], command="a"))
+    first.start()
+    assert inside.wait(5)  # the first holds the action lock
+    assert invoke(tools["host_command"], command="b") == BUSY
+    block.set()
+    first.join()
+    assert sorted(recorded) == [("host_command", False), ("host_command", True)]
+
+
+def add_steps(db_path, fid, *steps_):
+    conn = connect(db_path)
+    try:
+        for tool, ok in steps_:
+            store.add_step(
+                conn, fid, tool=tool, input="x", output="o", ok=ok, now=NOW, running_only=False
+            )
+    finally:
+        conn.close()
+
+
+def test_only_command_steps_count_for_settle(settings, db_path):
+    fid = waiting_fix(settings, db_path)
+    add_steps(db_path, fid, ("host_command", False), ("verify", True), ("container_action", True))
+    ex = make_executor(settings, FakeProvider([]), FakeShell())
+    assert asyncio.run(ex.settle(fid)) == "failed"
+
+
+def test_a_root_step_counts_for_settle(settings, db_path):
+    fid = waiting_fix(settings, db_path)
+    add_steps(db_path, fid, ("host_command", False), (ROOT_TOOL, True))
+    ex = make_executor(settings, FakeProvider([]), FakeShell())
+    assert asyncio.run(ex.settle(fid)) == "done"
+
+
+def test_an_unknown_verdict_refuses(settings, db_path):
+    fid = make_host_fix(db_path)
+    shell = FakeShell()
+    for decision in ("alow", None):
+        decider = FakeDecider(decision)
+        provider = FakeProvider([Turn.tool("host_command", {"command": "df"}), Turn.text("x")])
+        fid = fid if decision == "alow" else make_host_fix(db_path, "Free space again.")
+        asyncio.run(run_to_end(root_executor(settings, provider, shell, decider), fid))
+        [step] = steps(db_path, fid)
+        assert step["output"] == "Refused: unknown decision." and step["ok"] == 0
+        conn = connect(db_path)
+        conn.execute("UPDATE fixes SET status = 'failed' WHERE id = ?", (fid,))
+        conn.commit()
+        conn.close()
+    assert shell.commands == []
+
+
+def test_a_failing_decider_refuses(settings, db_path):
+    class Broken:
+        def decide(self, check):
+            raise RuntimeError("boom")
+
+    fid = make_host_fix(db_path)
+    shell = FakeShell()
+    provider = FakeProvider([Turn.tool("host_command", {"command": "df"}), Turn.text("x")])
+    asyncio.run(run_to_end(root_executor(settings, provider, shell, Broken()), fid))
+    [step] = steps(db_path, fid)
+    assert step["ok"] == 0 and step["output"].startswith("Refused:") and shell.commands == []
+
+
+def test_maintain_does_nothing_while_busy(settings, db_path):
+    fid = waiting_fix(settings, db_path, step_ok=True)
+    conn = connect(db_path)
+    conn.execute("UPDATE command_requests SET created_at = '2026-01-01T00:00:00Z'")
+    conn.commit()
+    conn.close()
+    ex = make_executor(settings, FakeProvider([]), FakeShell())
+    with ex.hold_action():
+        asyncio.run(ex.maintain(NOW + timedelta(days=3), Options.defaults()))
+    assert read_fix(db_path, fid)["status"] == "waiting"
+    asyncio.run(ex.maintain(NOW + timedelta(days=3), Options.defaults()))
+    assert read_fix(db_path, fid)["status"] == "done"
+
+
+def test_an_error_in_expiry_does_not_skip_the_discard(settings, db_path, monkeypatch):
+    ex = make_executor(settings, FakeProvider([]), FakeShell())
+    called = []
+
+    async def discard(now, opts):
+        called.append(1)
+
+    def boom(*a):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(store, "expired_waiting", boom)
+    monkeypatch.setattr(ex, "discard_expired", discard)
+    asyncio.run(ex.maintain(NOW, Options.defaults()))
+    assert called == [1]
+
+
+def test_a_running_request_is_not_settled_under_its_command(settings, db_path):
+    fid = waiting_fix(settings, db_path, step_ok=True)
+    [req] = requests_of(db_path, fid)
+    conn = connect(db_path)
+    try:
+        assert store.start_request(conn, req["id"], command=None, timeout=60, now=NOW)
+        # resolving the finding skips only pending requests and leaves the fix waiting
+        findings_mod.resolve(conn, "disk:host", NOW + timedelta(minutes=5))
+        assert store.get(conn, fid)["status"] == "waiting"
+        assert store.requests(conn, fid)[0]["state"] == "running"
+    finally:
+        conn.close()
+    ex = make_executor(settings, FakeProvider([]), FakeShell())
+    assert asyncio.run(ex.settle(fid)) is None  # still running
+    conn = connect(db_path)
+    try:
+        store.finish_request(conn, req["id"], None)
+    finally:
+        conn.close()
+    assert asyncio.run(ex.settle(fid)) == "done"
