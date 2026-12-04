@@ -115,7 +115,7 @@ def test_public_methods_are_pinned():
     public = {
         n for n, _ in inspect.getmembers(HostShell, inspect.isfunction) if not n.startswith("_")
     }
-    assert public == {"run", "kill", "available", "remove_leftovers"}
+    assert public == {"run", "kill", "available", "remove_leftovers", "clear_stop"}
 
 
 def test_helper_config_is_fixed():
@@ -346,10 +346,28 @@ def test_kill_between_create_and_start_means_the_command_never_runs():
     assert not client.created[0].started and client.created[0].removed
 
 
-def test_a_new_run_resets_an_old_stop():
+def test_a_stop_before_run_starts_is_not_lost():
     shell, client = make()
     shell.kill()
-    assert shell.run("x", 10).exit_code == 0
+    result = shell.run("x", 10)
+    assert result.stopped and result.exit_code is None
+    assert not client.created
+
+
+def test_clear_stop_lets_the_next_fix_run():
+    shell, client = make()
+    shell.kill()
+    shell.clear_stop()
+    assert shell.run("x", 10).exit_code == 0 and len(client.created) == 1
+
+
+def test_available_ignores_an_old_stop():
+    shell, client = make()
+    shell.kill()
+    assert shell.available() is None
+    assert len(client.created) == 1
+    shell.kill()  # and a kill never touches the probe's helper
+    assert not client.created[0].killed
 
 
 def test_output_is_read_as_a_stream_and_bounded():

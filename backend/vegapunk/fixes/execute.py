@@ -324,6 +324,8 @@ class Executor:
                 return
             self._fix_id = fix_id
             self._stopping = False
+            if self._shell is not None:
+                self._shell.clear_stop()  # a Stop holds until the next fix starts
             self._pending = []
             self._acted = 0
             self._changed = 0

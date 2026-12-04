@@ -22,14 +22,19 @@ class FakeShell:
         self.commands: list[tuple[str, float]] = []
         self.killed = 0
         self.probes = 0
+        self.events: list[str] = []
 
     def run(self, command, timeout):
         check_command(command)
+        self.events.append("run")
         self.commands.append((command, timeout))
         if self.block is not None:
             self.block.wait(5)
             return ShellResult(None, "", stopped=True)
         return self.results.pop(0) if len(self.results) > 1 else self.results[0]
+
+    def clear_stop(self):
+        self.events.append("clear_stop")
 
     def kill(self):
         self.killed += 1
@@ -251,3 +256,11 @@ def test_the_host_check_is_cached_and_rechecked_only_while_unavailable(settings,
 def test_without_a_shell_host_fixes_cannot_run(settings):
     ex = Executor(settings, FakeDocker(), FakeActions(), b"k", NOW)
     assert asyncio.run(ex.check_host()) == "Host fixes can't run here."
+
+
+def test_a_new_fix_run_clears_an_old_stop_before_any_tool_runs(settings, db_path):
+    fid = make_host_fix(db_path)
+    shell = FakeShell()
+    provider = FakeProvider([Turn.tool("host_command", {"command": "df"}), Turn.text("ok")])
+    asyncio.run(run_to_end(make_executor(settings, provider, shell), fid))
+    assert shell.events == ["clear_stop", "run"]

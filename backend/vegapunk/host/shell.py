@@ -104,6 +104,8 @@ class HostShell:
         reason = self._unfit()
         if reason:
             return ShellResult(exit_code=None, output=reason)
+        if self._stop_requested():  # Stop held until the next fix starts (`clear_stop`)
+            return ShellResult(exit_code=None, output="", stopped=True)
         return self._run(command, timeout, as_root, cwd, fix_id)
 
     def _unfit(self) -> str | None:
@@ -124,11 +126,25 @@ class HostShell:
             argv += ["--cwd", cwd]
         return [*argv, "--", command]
 
-    def _run(
-        self, command: str, timeout: float, as_root: bool, cwd: str | None, fix_id: int | None
-    ) -> ShellResult:
+    def clear_stop(self) -> None:
+        """Forget an earlier Stop. The executor calls it when a new fix starts, before the
+        agent can call a tool; until then every `run` answers `stopped`."""
         with self._lock:
-            self._running, self._stopped = None, False  # only a new run resets a Stop
+            self._stopped = False
+
+    def _run(
+        self,
+        command: str,
+        timeout: float,
+        as_root: bool,
+        cwd: str | None,
+        fix_id: int | None,
+        probe: bool = False,
+    ) -> ShellResult:
+        # A probe (`available`) is not a fix run: it ignores the stop flag and is never
+        # registered as running, so `kill()` leaves it alone.
+        track = not probe
+        stop_now = self._stop_requested if track else (lambda: False)
         try:
             client = self._client_factory()
             container = client.containers.create(
@@ -153,8 +169,9 @@ class HostShell:
             return ShellResult(exit_code=None, output=HELPER_FAILED.format(why=type(exc).__name__))
         except Exception as exc:
             return ShellResult(exit_code=None, output=HELPER_FAILED.format(why=type(exc).__name__))
-        with self._lock:
-            self._running = container
+        if track:
+            with self._lock:
+                self._running = container
         started = time.monotonic()
         code: int | None = None
         timed_out = False
@@ -162,26 +179,26 @@ class HostShell:
         stopped = False
         kept = bytearray()
         try:
-            if self._stop_requested():  # a Stop that came while Docker was creating it
+            if stop_now():  # a Stop that came while Docker was creating it
                 stopped = True
             else:
                 try:
                     container.start()
                 except Exception:
-                    if not self._stop_requested():  # a Stop in between makes start refuse
+                    if not stop_now():  # a Stop in between makes start refuse
                         raise
-                if self._stop_requested():
+                if stop_now():
                     stopped = True
             if not stopped:
                 try:
                     code = int(container.wait(timeout=timeout).get("StatusCode"))
                 except Exception as exc:
-                    if not self._stop_requested():
+                    if not stop_now():
                         if time.monotonic() - started >= timeout * 0.9:
                             timed_out = True
                         else:
                             failed = HELPER_FAILED.format(why=type(exc).__name__)
-                stopped = self._stop_requested()
+                stopped = stop_now()
             if timed_out or stopped or failed:
                 with contextlib.suppress(Exception):
                     container.kill()
@@ -194,8 +211,9 @@ class HostShell:
         except Exception as exc:
             failed, stopped = HELPER_FAILED.format(why=type(exc).__name__), False
         finally:
-            with self._lock:
-                self._running = None
+            if track:
+                with self._lock:
+                    self._running = None
             with contextlib.suppress(Exception):
                 container.remove(v=True, force=True)  # v: its anonymous volume too
         if failed:
@@ -227,7 +245,7 @@ class HostShell:
         reason = self._unfit()
         if reason:
             return reason
-        result = self._run("true", PROBE_TIMEOUT, False, None, None)
+        result = self._run("true", PROBE_TIMEOUT, False, None, None, probe=True)
         if result.exit_code == 0:
             return None
         if result.exit_code == ENTER_REFUSED:
