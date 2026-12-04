@@ -8,8 +8,8 @@ runs the command; an unknown uid never falls back to root.
 
 The user comes from the host's own /etc/passwd and /etc/group, read after the change of root
 and parsed here (no NSS; each at most 4 MiB, the first line for a uid wins), so it works on
-hosts without util-linux. `--gid` must be the account's primary group there, else it refuses. Everything that touches
-the operating system goes through `os_`, so tests never enter anything.
+hosts without util-linux. `--gid` must be the account's primary group there, else it refuses.
+Everything that touches the operating system goes through `os_`, so tests never enter anything.
 """
 
 import ctypes

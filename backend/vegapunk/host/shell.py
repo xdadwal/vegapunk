@@ -22,18 +22,18 @@ import os
 import re
 import secrets
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from docker.errors import APIError
+from requests.exceptions import ReadTimeout
 
 log = logging.getLogger(__name__)
 
 MAX_OUTPUT_BYTES = 64 * 1024  # the newest part of a command's output is kept
 MAX_COMMAND = 4_000  # characters
-PROBE_TIMEOUT = 5.0
+PROBE_TIMEOUT = 10.0  # a privileged helper can be slow to start on a small host
 HELPER_PREFIX = "vegapunk-host-command-"
 ROLE_LABEL = "vegapunk.role"
 ROLE = "host-command"
@@ -42,6 +42,7 @@ FIX_LABEL = "vegapunk.fix"
 # its own (a name, not an id, so a recreated Vegapunk still finds a crash's helpers).
 OWNER_LABEL = "vegapunk.owner"
 IMAGE_USER_UID = 10001  # the image's own user: compose ran without the owner's identity
+KILLED = 137  # exit code of a process ended by SIGKILL (a kill, or the command itself)
 ENTER_REFUSED = 125  # the helper's exit code when it can't enter or switch
 
 PROBE_RUN_TIMEOUT = 15.0  # the tool probe runs a handful of `command -v`
@@ -183,6 +184,7 @@ class HostShell:
         self._gid = os.getgid() if gid is None else gid
         self._lock = threading.Lock()
         self._running: Any = None
+        self._probe_container: Any = None  # a probe helper: only `stop_probes` ends it
         self._stopped = False
 
     @property
@@ -208,7 +210,7 @@ class HostShell:
         """Run one command in a helper and wait for it, at most `timeout` seconds. Raises
         CommandRefused for a command it won't run."""
         check_command(command)
-        reason = self._unfit()
+        image, reason = self._image()
         if reason:
             return ShellResult(exit_code=None, output=reason)
         if self._root_only and not as_root:  # never run as root in the user's place
@@ -217,16 +219,18 @@ class HostShell:
             )
         if self._stop_requested():  # Stop held until the next fix starts (`clear_stop`)
             return ShellResult(exit_code=None, output="", stopped=True)
-        return self._run(command, timeout, as_root, cwd, fix_id)
+        return self._run(command, timeout, as_root, cwd, fix_id, image=image)
 
-    def _unfit(self) -> str | None:
+    def _image(self) -> tuple[str | None, str | None]:
+        """Vegapunk's own image (looked up once per run) and, when the helper can't run,
+        why not."""
         if self._uid == IMAGE_USER_UID:
-            return NO_IDENTITY
+            return None, NO_IDENTITY
         try:
             image = self._own_image()
         except Exception:
             image = None
-        return None if image else NO_IMAGE
+        return (image, None) if image else (None, NO_IMAGE)
 
     def _command(self, command: str, as_root: bool, cwd: str | None) -> list[str]:
         argv = ["python", "-m", "vegapunk.host.enter", "--uid", str(self._uid)]
@@ -251,15 +255,18 @@ class HostShell:
         cwd: str | None,
         fix_id: int | None,
         probe: bool = False,
+        image: str | None = None,
     ) -> ShellResult:
         # A probe (`available`) is not a fix run: it ignores the stop flag and is never
         # registered as running, so `kill()` leaves it alone.
         track = not probe
         stop_now = self._stop_requested if track else (lambda: False)
         try:
+            if not image:
+                return ShellResult(exit_code=None, output=NO_IMAGE)
             client = self._client_factory()
             container = client.containers.create(
-                self._own_image(),
+                image,
                 self._command(command, as_root, cwd),
                 name=f"{HELPER_PREFIX}{secrets.token_hex(6)}",
                 labels={
@@ -272,6 +279,7 @@ class HostShell:
                 network_mode="none",
                 userns_mode="host",
                 user="0",
+                healthcheck={"test": ["NONE"]},  # not the image's own HEALTHCHECK
                 # The helper's own log is capped; its output is read from it.
                 log_config={
                     "Type": "json-file",
@@ -284,10 +292,11 @@ class HostShell:
             return ShellResult(exit_code=None, output=HELPER_FAILED.format(why=type(exc).__name__))
         except Exception as exc:
             return ShellResult(exit_code=None, output=HELPER_FAILED.format(why=type(exc).__name__))
-        if track:
-            with self._lock:
+        with self._lock:
+            if track:
                 self._running = container
-        started = time.monotonic()
+            else:
+                self._probe_container = container
         code: int | None = None
         timed_out = False
         failed: str | None = None
@@ -309,11 +318,15 @@ class HostShell:
                     code = int(container.wait(timeout=timeout).get("StatusCode"))
                 except Exception as exc:
                     if not stop_now():
-                        if time.monotonic() - started >= timeout * 0.9:
+                        if isinstance(exc, TimeoutError | ReadTimeout):
                             timed_out = True
                         else:
                             failed = HELPER_FAILED.format(why=type(exc).__name__)
                 stopped = stop_now()
+            if (timed_out or stopped) and code is None:
+                code = self._exited_by_itself(container)  # a kill that lost the race
+            if code is not None and code != KILLED and not failed:
+                timed_out = stopped = False
             if timed_out or stopped or failed:
                 with contextlib.suppress(Exception):
                     container.kill()
@@ -324,11 +337,17 @@ class HostShell:
                     if len(kept) > 2 * MAX_OUTPUT_BYTES:
                         del kept[:-MAX_OUTPUT_BYTES]
         except Exception as exc:
-            failed, stopped = HELPER_FAILED.format(why=type(exc).__name__), False
+            stopped = stop_now()  # a Stop makes whatever broke a stop, not a failure
+            failed = None if stopped else HELPER_FAILED.format(why=type(exc).__name__)
+            if stopped:
+                with contextlib.suppress(Exception):
+                    container.kill()
         finally:
-            if track:
-                with self._lock:
+            with self._lock:
+                if track:
                     self._running = None
+                else:
+                    self._probe_container = None
             with contextlib.suppress(Exception):
                 container.remove(v=True, force=True)  # v: its anonymous volume too
         if failed:
@@ -340,6 +359,18 @@ class HostShell:
             timed_out=timed_out,
             stopped=stopped and not timed_out,
         )
+
+    @staticmethod
+    def _exited_by_itself(container: Any) -> int | None:
+        """The exit code of a helper that has already exited, else None."""
+        try:
+            container.reload()
+            state = container.attrs["State"]
+            if state.get("Status") == "exited" and state.get("ExitCode") not in (None, KILLED):
+                return int(state["ExitCode"])
+        except Exception:
+            pass
+        return None
 
     def _stop_requested(self) -> bool:
         with self._lock:
@@ -354,6 +385,15 @@ class HostShell:
             with contextlib.suppress(Exception):
                 container.kill()
 
+    def stop_probes(self) -> None:
+        """End a probe helper that is still running (shutdown). A fix's Stop (`kill`) never
+        does."""
+        with self._lock:
+            container = self._probe_container
+        if container is not None:
+            with contextlib.suppress(Exception):
+                container.kill()
+
     def available(self) -> str | None:
         """None when host commands can run, else why not. Starts one helper that runs `true`
         as the user, at most PROBE_TIMEOUT seconds; the helper's own 125 line is the reason.
@@ -361,17 +401,17 @@ class HostShell:
         root-only mode (`root_only` says why) and this answers None: only approved root
         requests run."""
         self._root_only = None
-        reason = self._unfit()
+        image, reason = self._image()
         if reason:
             return reason
-        result = self._run("true", PROBE_TIMEOUT, False, None, None, probe=True)
+        result = self._run("true", PROBE_TIMEOUT, False, None, None, probe=True, image=image)
         if result.exit_code == 0:
             return None
         if result.exit_code == ENTER_REFUSED:
             line = result.output.strip().splitlines()
             why = line[-1] if line else "The helper couldn't enter the host."
             if _UNKNOWN_UID.fullmatch(why):
-                root = self._run("true", PROBE_TIMEOUT, True, None, None, probe=True)
+                root = self._run("true", PROBE_TIMEOUT, True, None, None, probe=True, image=image)
                 if root.exit_code == 0:
                     self._root_only = why
                     return None
@@ -386,11 +426,13 @@ class HostShell:
         most PROBE_RUN_TIMEOUT seconds. It ignores the Stop flag.
         None when the output isn't the expected shape; raises RuntimeError when the helper
         couldn't run it (the caller keeps what it knew)."""
-        reason = self._unfit()
+        image, reason = self._image()
         if reason:
             raise RuntimeError("the helper is not set up")
         as_root = self._root_only is not None
-        result = self._run(PROBE_SCRIPT, PROBE_RUN_TIMEOUT, as_root, None, None, probe=True)
+        result = self._run(
+            PROBE_SCRIPT, PROBE_RUN_TIMEOUT, as_root, None, None, probe=True, image=image
+        )
         if result.exit_code != 0:
             raise RuntimeError("the probe did not finish")
         return parse_probe(result.output)
@@ -426,6 +468,10 @@ class HostShell:
             all=True, filters={"label": labels if owner else labels[0]}
         ):
             if not str(getattr(container, "name", "")).startswith(HELPER_PREFIX):
+                continue
+            # Maybe another Vegapunk's helper, mid-command: without an owner, only a helper
+            # that is no longer running is removed.
+            if not owner and getattr(container, "status", "") not in ("exited", "created", "dead"):
                 continue
             with contextlib.suppress(Exception):
                 container.remove(v=True, force=True)
