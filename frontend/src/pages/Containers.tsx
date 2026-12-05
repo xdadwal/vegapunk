@@ -197,7 +197,6 @@ export default function Containers() {
             <Input
               label="Search containers"
               placeholder="name or image"
-              mono
               autoComplete="off"
               spellCheck={false}
               value={query}

@@ -145,6 +145,11 @@ export default function FindingDetail() {
           <h2 id="diagnosis-h">Diagnosis</h2>
           <AgentStateNote state={data.agent_state} />
           <p className="finding-text">{data.diagnosis}</p>
+          {data.agent_state === 'done' && (
+            <p className="page-note">
+              Written by the agent, which can be wrong. Check the diagnosis and the suggested fix against the evidence.
+            </p>
+          )}
         </section>
         <section className="page-section" aria-labelledby="evidence-h">
           <h2 id="evidence-h">Evidence</h2>
@@ -165,7 +170,6 @@ export default function FindingDetail() {
         <section className="page-section" aria-labelledby="fix-h">
           <h2 id="fix-h">Suggested fix</h2>
           <p className="finding-text">{data.suggested_fix || "The agent didn't suggest a fix."}</p>
-          <p className="page-note">Written by the agent from the logs. Check it before acting on it.</p>
           <p className="page-note">Vegapunk changes nothing unless you approve a fix below.</p>
           <FixPanel
             findingId={data.id}

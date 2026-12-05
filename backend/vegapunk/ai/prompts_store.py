@@ -241,7 +241,7 @@ PROMPT_HINTS: dict[str, str] = {
     ),
     "chat": (
         "The system prompt of every chat answer. The host, these instructions and, when the "
-        "conversation is about one, the finding, container or host are added after it."
+        "chat is about one, the finding, container or host are added after it."
     ),
     "check": (
         "The system prompt of the daily check and of every investigation. The host, these "
@@ -270,7 +270,7 @@ PROMPT_HINTS: dict[str, str] = {
     ),
     "fix_request": "The message that starts carrying out an approved fix.",
     "title": (
-        "The system prompt used to name a new conversation after its first answer. The "
+        "The system prompt used to name a new chat after its first answer. The "
         "question and the answer are sent as its message."
     ),
 }

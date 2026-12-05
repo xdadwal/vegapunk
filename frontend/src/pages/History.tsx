@@ -1,4 +1,4 @@
-import { Bot, FilterX, History as HistoryIcon, RefreshCw } from 'lucide-react'
+import { ArrowLeft, FilterX, History as HistoryIcon, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
@@ -89,10 +89,10 @@ export default function History() {
   const header = (
     <PageHeader
       title="History"
-      description="Past conversations with the agent, newest first"
+      description="List of old chats with agent."
       actions={
-        <Link className="vp-btn vp-btn-quiet" to="/agent">
-          <Icon icon={Bot} />
+        <Link className="vp-btn vp-btn-secondary" to="/agent">
+          <Icon icon={ArrowLeft} />
           Back to the agent
         </Link>
       }
@@ -103,7 +103,7 @@ export default function History() {
     return (
       <div className="page-stack">
         {header}
-        <Skeleton variant="service" count={5} label="Loading conversations" />
+        <Skeleton variant="service" count={5} label="Loading chats" />
       </div>
     )
   }
@@ -114,7 +114,7 @@ export default function History() {
         {header}
         <EmptyState
           kind="error"
-          title="Couldn't load conversations"
+          title="Couldn't load chats"
           action={
             <Button onClick={() => void list.reload()}>
               <Icon icon={RefreshCw} />
@@ -122,7 +122,7 @@ export default function History() {
             </Button>
           }
         >
-          {errorText(list.error?.detail, 'Your conversations are not affected.')}
+          {errorText(list.error?.detail, 'Your chats are not affected.')}
         </EmptyState>
       </div>
     )
@@ -146,12 +146,11 @@ export default function History() {
     setPage(0)
   }
   const columns: Column<Conversation>[] = [
-    { key: 'title', header: 'Conversation', sortable: true, width: '45%', truncate: (c) => c.title },
+    { key: 'title', header: 'Title', sortable: true, width: '45%', truncate: (c) => c.title },
     { key: 'about', header: 'About', render: about, width: '30%', truncate: aboutText },
     {
       key: 'updated_at',
       header: 'Last message',
-      align: 'right',
       sortable: true,
       defaultDir: 'desc',
       sortValue: (c) => timeValue(c.updated_at),
@@ -172,10 +171,12 @@ export default function History() {
           variant="ghost"
           loading={busy === c.id}
           disabled={busy !== null}
+          className="row-delete"
           aria-label={`Delete “${c.title}”`}
+          title="Delete chat"
           onClick={() => setConfirming(c.id)}
         >
-          Delete
+          <Icon icon={Trash2} />
         </Button>
       ),
     },
@@ -191,7 +192,7 @@ export default function History() {
 
       {all.length === 0 ? (
         <EmptyState
-          title="No conversations yet"
+          title="No chats yet"
           icon={HistoryIcon}
           action={
             <Link className="vp-btn vp-btn-primary" to="/agent">
@@ -199,7 +200,7 @@ export default function History() {
             </Link>
           }
         >
-          Conversations with the agent are kept here so you can pick one up again.
+          Chats with the agent are kept here so you can pick one up again.
         </EmptyState>
       ) : (
         <>
@@ -210,8 +211,8 @@ export default function History() {
             status={<FilterCount shown={shown.length} total={all.length} />}
           >
             <Input
-              label="Search conversations"
-              placeholder="words from the title"
+              label="Search chats"
+              placeholder="Search by chat title"
               autoComplete="off"
               spellCheck={false}
               value={query}
@@ -236,7 +237,7 @@ export default function History() {
             <EmptyState
               kind="no-results"
               compact
-              title={text ? `No conversations match “${text}”` : 'No conversations match'}
+              title={text ? `No chats match “${text}”` : 'No chats match'}
               action={
                 <Button size="sm" onClick={reset}>
                   <Icon icon={FilterX} />
@@ -247,7 +248,7 @@ export default function History() {
           ) : (
             <>
               <DataTable
-                caption="Conversations"
+                caption="Chats"
                 columns={columns}
                 rows={sorted.slice(current * PAGE, (current + 1) * PAGE)}
                 rowKey={(c) => c.id}
@@ -264,15 +265,15 @@ export default function History() {
                 pageSize={PAGE}
                 page={current}
                 onPageChange={setPage}
-                label="Conversation pages"
-                itemLabel="conversations"
+                label="Chat pages"
+                itemLabel="chats"
               />
             </>
           )}
           <ConfirmDialog
             open={asking !== undefined}
             title={`Delete “${asking?.title ?? ''}”?`}
-            confirmLabel="Delete conversation"
+            confirmLabel="Delete chat"
             tone="danger"
             busy={busy !== null}
             onCancel={() => setConfirming(null)}

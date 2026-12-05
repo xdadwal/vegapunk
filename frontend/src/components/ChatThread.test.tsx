@@ -21,13 +21,13 @@ function geometry(el: HTMLElement, { scrollHeight, clientHeight, scrollTop }: Re
 describe('ChatThread', () => {
   it('is a log region with a name and shows its composer', () => {
     render(<ChatThread composer={<input aria-label="Message" />}>content</ChatThread>)
-    expect(screen.getByRole('log', { name: 'Agent conversation' })).toHaveTextContent('content')
+    expect(screen.getByRole('log', { name: 'Agent chat' })).toHaveTextContent('content')
     expect(screen.getByLabelText('Message')).toBeInTheDocument()
   })
 
   it('accepts another name', () => {
-    render(<ChatThread label="Conversation">x</ChatThread>)
-    expect(screen.getByRole('log', { name: 'Conversation' })).toBeInTheDocument()
+    render(<ChatThread label="Chat">x</ChatThread>)
+    expect(screen.getByRole('log', { name: 'Chat' })).toBeInTheDocument()
   })
 
   it('scrolls to the newest content when already at the bottom', async () => {

@@ -252,8 +252,8 @@ OPTIONS: tuple[Option, ...] = (
         "agent can follow.", logpose="pointer_min_chars"),
     # Titles: naming a new conversation.
     Option("enabled", "titles", "bool", True,
-        "Ask the provider for a short title after the first answer of a new conversation. "
-        "Off, a conversation keeps its first question as its title."),
+        "Ask the provider for a short title after the first answer of a new chat. "
+        "Off, a chat keeps its first question as its title."),
     # Capture: how often the host is read, and how long data is kept.
     _dur("capture", "interval", _s(30), _s(1), _h(1),
         "How often the host and its containers are read. Applied at the next capture cycle."

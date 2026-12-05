@@ -37,7 +37,7 @@ describe('Finding detail', () => {
     }
     expect(screen.getByText('The web container exits with code 137 every few minutes.')).toBeVisible()
     expect(screen.getByText('Raise the memory limit to 1 GiB.')).toBeVisible()
-    expect(screen.getByText('Written by the agent from the logs. Check it before acting on it.')).toBeVisible()
+    expect(screen.getByText(/^Written by the agent, which can be wrong\./)).toBeVisible()
     expect(screen.getByText('Vegapunk changes nothing unless you approve a fix below.')).toBeVisible()
     expect(screen.getByText('docker logs web · times in UTC')).toBeVisible()
     expect(screen.getByText('fatal: out of memory')).toBeVisible()
@@ -219,6 +219,7 @@ describe('Finding detail', () => {
     page({ 'GET /findings/f1': { body: findingDetail({ agent_state }) } })
     renderApp('/findings/f1')
     expect(await screen.findByText(label)).toBeInTheDocument()
+    expect(screen.queryByText(/^Written by the agent/)).not.toBeInTheDocument()
   })
 
   it('says nothing about the agent once it has a diagnosis', async () => {

@@ -4,7 +4,7 @@ import { MemoryRouter, useNavigate } from 'react-router'
 
 import App from '../App'
 
-import { CONFIGURED, agentRun, aiSettings, detailPayload, findingDetail, hostPayload } from '../test-fixtures'
+import { CONFIGURED, aiSettings, detailPayload, findingDetail, hostPayload } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 import { LocationProbe } from '../test-probe'
 import type { AiSettings, ChatEvent } from '../types'
@@ -64,38 +64,44 @@ function chatCall(fetchMock: ReturnType<typeof stubApi>['fetchMock']) {
 }
 
 describe('Agent page', () => {
-  it('names the agent permission level in the header', async () => {
-    agentPage({ extra: { 'GET /settings/agent': { body: { permission_level: 'ask_first' } } } })
+  it('says what the chat is for, and that it only reads', async () => {
+    agentPage()
     expect(
       await screen.findByText(
-        "Reads this host's containers, logs and metrics and answers questions · fixes only within the agent permission level, Ask first · the agent gives times in UTC",
+        "Chat about this host's containers, logs and metrics · read-only: changes only through fixes you approve",
       ),
     ).toBeVisible()
   })
 
   it('offers starter questions while the conversation is empty, and sends the one picked', async () => {
     const { fetchMock } = agentPage()
-    const starters = await screen.findByRole('group', { name: 'Questions to start with' })
+    const starters = await screen.findByRole('group', { name: 'Suggested' })
     expect(
       within(starters)
         .getAllByRole('button')
         .map((b) => b.textContent),
-    ).toEqual(['Is anything wrong right now?', 'Which containers restarted today?', 'Anything new in the last hour?'])
-    await userEvent.click(within(starters).getByRole('button', { name: 'Which containers restarted today?' }))
+    ).toEqual([
+      'Is anything wrong right now?',
+      'What restarted or crashed today?',
+      'What uses the most CPU and memory?',
+      'How much disk space is left?',
+    ])
+    await userEvent.click(within(starters).getByRole('button', { name: 'What restarted or crashed today?' }))
     await vi.waitFor(() => expect(chatCall(fetchMock)).toBeDefined())
     expect(JSON.parse(chatCall(fetchMock)![1].body as string)).toMatchObject({
-      message: 'Which containers restarted today?',
+      message: 'What restarted or crashed today?',
     })
-    expect(screen.queryByRole('group', { name: 'Questions to start with' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Suggested' })).not.toBeInTheDocument()
   })
 
-  it('shows the header, the read-only note and the empty thread prompt', async () => {
+  it('shows the header and the empty thread prompt', async () => {
     agentPage()
     expect(await screen.findByRole('heading', { level: 1, name: 'Agent' })).toBeVisible()
-    expect(await screen.findByText("The agent only reads. It can't start, stop or change anything.")).toBeVisible()
-    expect(await screen.findByText('Ask about this host')).toBeVisible()
-    expect(screen.getByText('Its containers, their logs and metrics, and what the agent has found.')).toBeVisible()
-    expect(await composer()).toHaveAccessibleDescription('Enter sends. Shift+Enter adds a line.')
+    expect(screen.queryByText(/The agent only reads/)).not.toBeInTheDocument()
+    expect(await screen.findByText('Start a chat')).toBeVisible()
+    expect(screen.getByText('Pick a question below, or write your own.')).toBeVisible()
+    await composer()
+    expect(screen.getByText('Vegapunk is powered by an LLM and can make mistakes.')).toBeVisible()
     expect(screen.getByRole('link', { name: 'History' })).toHaveAttribute('href', '/agent/history')
     expect(screen.getByRole('link', { name: 'History' })).toHaveClass('vp-btn-quiet') // the design's secondary header link
   })
@@ -112,6 +118,7 @@ describe('Agent page', () => {
     expect(answer).not.toHaveAttribute('aria-busy')
     expect(sent('POST /agent/chat')).toEqual([{ message: 'Is anything wrong?', conversation_id: null }])
     expect(await composer()).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Send' })).not.toHaveTextContent('Send') // the icon alone
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
   })
 
@@ -326,49 +333,67 @@ describe('Agent page: conversations', () => {
     ],
   }
 
-  it("shows the conversation's token total under the thread, from its finished chat runs", async () => {
-    agentPage(
-      {
-        conversation: { body: STORED },
-        extra: {
-          [`GET /agent-runs?kind=chat&conversation_id=${CID}&limit=100`]: {
-            body: {
-              runs: [
-                agentRun({
-                  id: 3,
-                  kind: 'chat',
-                  input_tokens: 100,
-                  output_tokens: 5,
-                  finished_at: null,
-                  outcome: null,
-                }),
-                agentRun({ id: 2, kind: 'chat', input_tokens: 1200, output_tokens: 80, cost: 0.01 }),
-                agentRun({ id: 1, kind: 'chat', input_tokens: 300, output_tokens: 20, cost: 0.002 }),
-              ],
+  it("shows the chat's details beside it, and remembers when they are closed", async () => {
+    localStorage.setItem('vegapunk.chatDetails', 'open')
+    try {
+      agentPage(
+        {
+          conversation: { body: STORED },
+          extra: {
+            [`GET /agent/conversations/${CID}/details`]: {
+              body: {
+                answers: 2,
+                failed: 0,
+                model: 'glm-5.3-flash',
+                thinking: null,
+                effort: null,
+                tokens: { input: 1200, cached: 300, output: 100, reasoning: 0 },
+                cost: 0.012,
+                priced: true,
+                context: { used: 1500, budget: 64000, compact_at: 0.85 },
+                average_seconds: 4,
+                first_at: '2026-11-26T15:00:00Z',
+                last_at: '2026-11-26T15:05:00Z',
+                keep_days: 7,
+              },
             },
           },
         },
-      },
-      `/agent?c=${CID}`,
-    )
-    expect(
-      await screen.findByText('This conversation (recent answers): 2 answers · 1,500 in · 100 out tokens · $0.0120'),
-    ).toBeVisible()
+        `/agent?c=${CID}`,
+      )
+      const panel = await screen.findByRole('complementary', { name: 'Chat details' })
+      expect(await within(panel).findByText('glm-5.3-flash')).toBeVisible()
+      expect(within(panel).getByText('$0.0120')).toBeVisible()
+      expect(within(panel).getByRole('meter', { name: 'Used' })).toHaveAttribute('aria-valuetext', '1.5k of 64k tokens')
+      expect(within(panel).getByText('Answers from the last 7 days.')).toBeVisible()
+      const hide = screen.getByRole('button', { name: 'Hide chat details' })
+      expect(hide).toHaveAttribute('aria-expanded', 'true')
+      expect(within(panel).queryByRole('button')).not.toBeInTheDocument()
+      await userEvent.click(hide)
+      // Still in the page so it can slide out, but hidden from everyone and out of the tab order.
+      expect(screen.queryByRole('complementary', { name: 'Chat details' })).not.toBeInTheDocument()
+      expect(document.getElementById('agent-panel')).toHaveAttribute('inert')
+      const show = screen.getByRole('button', { name: 'Show chat details' })
+      expect(show).toHaveAttribute('aria-expanded', 'false')
+      expect(localStorage.getItem('vegapunk.chatDetails')).toBe('closed')
+      await userEvent.click(show)
+      expect(screen.getByRole('complementary', { name: 'Chat details' })).toBeVisible()
+      expect(document.getElementById('agent-panel')).not.toHaveAttribute('inert')
+    } finally {
+      localStorage.removeItem('vegapunk.chatDetails')
+    }
   })
 
-  it('leaves the cost out of the total when prices are not set', async () => {
-    agentPage(
-      {
-        conversation: { body: STORED },
-        extra: {
-          [`GET /agent-runs?kind=chat&conversation_id=${CID}&limit=100`]: {
-            body: { runs: [agentRun({ kind: 'chat', input_tokens: 10, output_tokens: 2 })] },
-          },
-        },
-      },
-      `/agent?c=${CID}`,
-    )
-    expect(await screen.findByText('This conversation (recent answers): 1 answer · 10 in · 2 out tokens')).toBeVisible()
+  it('names the configured model in the details of a new chat', async () => {
+    localStorage.setItem('vegapunk.chatDetails', 'open')
+    try {
+      agentPage()
+      const panel = await screen.findByRole('complementary', { name: 'Chat details' })
+      expect(within(panel).getByText(CONFIGURED.model)).toBeVisible()
+      expect(within(panel).getByText('Shown after the next answer.')).toBeVisible()
+    } finally {
+      localStorage.removeItem('vegapunk.chatDetails')
+    }
   })
 
   it('loads and shows a stored conversation from ?c=, and continues it', async () => {
@@ -382,20 +407,17 @@ describe('Agent page: conversations', () => {
   })
 
   it('says when a conversation is gone', async () => {
-    agentPage(
-      { conversation: { status: 404, body: { detail: 'That conversation no longer exists.' } } },
-      `/agent?c=${CID}`,
-    )
-    expect(await screen.findByText('That conversation no longer exists.')).toBeVisible()
+    agentPage({ conversation: { status: 404, body: { detail: 'That chat no longer exists.' } } }, `/agent?c=${CID}`)
+    expect(await screen.findByText('That chat no longer exists.')).toBeVisible()
     expect(await composer()).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'New conversation' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeVisible()
   })
 
   it('says when a conversation is no longer available, and starts a new one on request', async () => {
     agentPage({ conversation: { body: { ...STORED, available: false, messages: [] } } }, `/agent?c=${CID}`)
-    expect(await screen.findByText('This conversation is no longer available. Start a new one.')).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'New conversation' }))
-    expect(await screen.findByText('Ask about this host')).toBeVisible()
+    expect(await screen.findByText('This chat is no longer available. Start a new one.')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    expect(await screen.findByText('Start a chat')).toBeVisible()
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent$/)
     expect(await composer()).toBeEnabled()
   })
@@ -411,7 +433,7 @@ describe('Agent page: conversations', () => {
       },
       `/agent?c=${CID}`,
     )
-    expect(await screen.findByText("Couldn't load this conversation")).toBeVisible()
+    expect(await screen.findByText("Couldn't load this chat")).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('article', { name: 'Agent' })).toBeVisible()
   })
@@ -420,8 +442,8 @@ describe('Agent page: conversations', () => {
     agentPage()
     const user = await ask()
     await screen.findByText(/stopped\./)
-    await user.click(screen.getByRole('button', { name: 'New conversation' }))
-    expect(await screen.findByText('Ask about this host')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'New chat' }))
+    expect(await screen.findByText('Start a chat')).toBeVisible()
     expect(screen.queryByRole('article')).not.toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent$/)
   })
@@ -447,7 +469,7 @@ describe('Agent page: failures before streaming', () => {
   it('handles a conversation that no longer exists', async () => {
     agentPage(
       {
-        chat: { status: 404, body: { detail: 'That conversation no longer exists.' } },
+        chat: { status: 404, body: { detail: 'That chat no longer exists.' } },
         conversation: {
           body: {
             id: CID,
@@ -462,8 +484,8 @@ describe('Agent page: failures before streaming', () => {
     )
     await screen.findByRole('article', { name: 'You' })
     await ask('another')
-    expect(await screen.findByText('That conversation no longer exists.')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'New conversation' })).toBeVisible()
+    expect(await screen.findByText('That chat no longer exists.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeVisible()
   })
 
   it('shows a network failure and keeps the text', async () => {
@@ -547,7 +569,7 @@ describe('Agent page: review fixes', () => {
     expect(await screen.findByText('old question')).toBeVisible()
     const nav = await screen.findByRole('navigation', { name: 'Main' })
     await userEvent.click(within(nav).getByRole('link', { name: 'Agent' }))
-    expect(await screen.findByText('Ask about this host')).toBeVisible()
+    expect(await screen.findByText('Start a chat')).toBeVisible()
     expect(screen.queryByText('old question')).not.toBeInTheDocument()
     await userEvent.type(await composer(), 'fresh{Enter}')
     await vi.waitFor(() => expect(sent('POST /agent/chat')).toHaveLength(1))
@@ -583,7 +605,7 @@ describe('Agent page: about a host', () => {
     await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
     await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent$/))
     const banner = screen.getByTestId('agent-host')
-    expect(banner).toHaveTextContent('This conversation is about the host: Mac mini')
+    expect(banner).toHaveTextContent('About the host Mac mini')
     expect(within(banner).getByRole('link', { name: 'View host' })).toHaveAttribute('href', '/hosts/local')
     expect(sent('POST /agent/chat')).toHaveLength(0)
   })
@@ -610,7 +632,7 @@ describe('Agent page: about a host', () => {
       '/agent?host=local',
     )
     expect(await screen.findByText('Is the disk filling up?')).toBeVisible()
-    expect(screen.getByTestId('agent-host')).toHaveTextContent('This conversation is about the host.')
+    expect(screen.getByTestId('agent-host')).toHaveTextContent('About the host')
   })
 
   it('starts the conversation with the host, then continues it like any other', async () => {
@@ -649,7 +671,7 @@ describe('Agent page: about a host', () => {
 
   it('does nothing for a host that does not exist', async () => {
     agentPage({ extra: { 'GET /hosts/nope': { status: 404, body: { detail: 'No such host.' } } } }, '/agent?host=nope')
-    expect(await screen.findByText('Ask about this host')).toBeVisible()
+    expect(await screen.findByText('Start a chat')).toBeVisible()
     expect(await composer()).toHaveValue('')
     expect(screen.queryByTestId('agent-host')).not.toBeInTheDocument()
   })
@@ -671,16 +693,16 @@ describe('Agent page: about a container', () => {
     const slow = new Promise<typeof WEB>((resolve) => (answer = resolve))
     agentPage({ extra: { 'GET /containers/web': () => slow } }, '/agent?container=web')
     expect(await screen.findByRole('heading', { level: 1, name: 'Agent' })).toBeVisible()
-    expect(screen.queryByRole('group', { name: 'Questions to start with' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Suggested' })).not.toBeInTheDocument()
     answer(WEB)
     await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
-    expect(screen.queryByRole('group', { name: 'Questions to start with' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Suggested' })).not.toBeInTheDocument()
   })
 
   it('shows which container the conversation is about, with a link to it', async () => {
     agentPage({ extra: { 'GET /containers/web': WEB } }, '/agent?container=web')
     const banner = await screen.findByTestId('agent-container')
-    expect(banner).toHaveTextContent('This conversation is about a container: web')
+    expect(banner).toHaveTextContent('About the container web')
     expect(within(banner).getByRole('link', { name: 'View container' })).toHaveAttribute('href', '/containers/web')
     expect(screen.queryByTestId('agent-finding')).not.toBeInTheDocument()
   })
@@ -742,7 +764,7 @@ describe('Agent page: about a container', () => {
       { extra: { 'GET /containers/nope': { status: 404, body: { detail: 'No container named nope' } } } },
       '/agent?container=nope',
     )
-    expect(await screen.findByText('Ask about this host')).toBeVisible()
+    expect(await screen.findByText('Start a chat')).toBeVisible()
     expect(await composer()).toHaveValue('')
     expect(screen.queryByTestId('agent-container')).not.toBeInTheDocument()
   })
@@ -777,7 +799,7 @@ describe('Agent page: about a finding', () => {
     const banner = await screen.findByTestId('agent-finding')
     expect(banner.tagName).toBe('DIV')
     expect(banner).not.toHaveAttribute('role')
-    expect(banner).toHaveTextContent('This conversation is about a finding: web keeps restarting')
+    expect(banner).toHaveTextContent('About the finding: web keeps restarting')
     expect(within(banner).getByRole('link', { name: 'View finding' })).toHaveAttribute('href', '/findings/f1')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
@@ -826,9 +848,7 @@ describe('Agent page: about a finding', () => {
     expect(sent('POST /agent/chat')[0]).toEqual({ message: QUESTION, conversation_id: null, finding_id: 7 })
     expect(await screen.findByText('Look at its memory.')).toBeVisible()
     await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(`/agent?c=${CID}`))
-    expect(screen.getByTestId('agent-finding')).toHaveTextContent(
-      'This conversation is about a finding: web keeps restarting',
-    )
+    expect(screen.getByTestId('agent-finding')).toHaveTextContent('About the finding: web keeps restarting')
     await userEvent.type(await composer(), 'And then?{Enter}')
     await vi.waitFor(() => expect(sent('POST /agent/chat')).toHaveLength(2))
     expect(sent('POST /agent/chat')[1]).toEqual({ message: 'And then?', conversation_id: CID })
@@ -861,7 +881,7 @@ describe('Agent page: about a finding', () => {
     }
     agentPage({ conversation: { body: stored } }, `/agent?c=${CID}`)
     const banner = await screen.findByTestId('agent-finding')
-    expect(banner).toHaveTextContent('This conversation is about a finding: <b>web</b> keeps restarting')
+    expect(banner).toHaveTextContent('About the finding: <b>web</b> keeps restarting')
     expect(within(banner).getByRole('link', { name: 'View finding' })).toHaveAttribute('href', '/findings/7')
   })
 
@@ -877,7 +897,7 @@ describe('Agent page: about a finding', () => {
     }
     agentPage({ conversation: { body: stored } }, `/agent?c=${CID}`)
     const banner = await screen.findByTestId('agent-finding')
-    expect(banner).toHaveTextContent(/^This conversation is about a finding\.\s*View finding$/)
+    expect(banner).toHaveTextContent(/^About a finding\s*View finding$/)
     expect(within(banner).getByRole('link', { name: 'View finding' })).toHaveAttribute('href', '/findings/7')
   })
 
@@ -899,7 +919,7 @@ describe('Agent page: about a finding', () => {
   it('drops the finding on New conversation', async () => {
     const { sent } = agentPage({ extra: { 'GET /findings/7': { body: findingDetail({ id: '7' }) } } }, '/agent?about=7')
     await screen.findByTestId('agent-finding')
-    await userEvent.click(screen.getByRole('button', { name: 'New conversation' }))
+    await userEvent.click(screen.getByRole('button', { name: 'New chat' }))
     expect(screen.queryByTestId('agent-finding')).not.toBeInTheDocument()
     await userEvent.clear(await composer())
     await userEvent.type(await composer(), 'hello{Enter}')
@@ -1180,8 +1200,8 @@ describe('Agent page: answers that keep running', () => {
     await ask()
     await screen.findByRole('button', { name: 'Stop' })
     await later()
-    await userEvent.click(screen.getByRole('button', { name: 'New conversation' }))
-    expect(await screen.findByText('Ask about this host')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    expect(await screen.findByText('Start a chat')).toBeVisible()
     expect(chatCall(fetchMock)![1].signal!.aborted).toBe(true)
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/stop'))).toBe(false)

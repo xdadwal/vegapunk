@@ -25,7 +25,7 @@ def _run_id(raw: str) -> int:
     return int(raw)
 
 
-def _prices(conn) -> tuple[float | None, float | None]:
+def prices_of(conn) -> tuple[float | None, float | None]:
     row = conn.execute("SELECT price_in, price_out FROM ai_settings WHERE id = 1").fetchone()
     return (row["price_in"], row["price_out"]) if row else (None, None)
 
@@ -46,7 +46,7 @@ def cost_of(
 
 
 def _with_extras(conn, rows: list[dict]) -> list[dict]:
-    prices = _prices(conn)
+    prices = prices_of(conn)
     items = []
     for row in rows:
         counts = conn.execute(
@@ -125,7 +125,7 @@ async def usage(conn: Db, _: Admin_) -> dict:
         now = datetime.now(UTC)
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
         week_start = midnight - timedelta(days=6)
-        prices = _prices(conn)
+        prices = prices_of(conn)
         by_kind = store.usage_totals(conn, week_start)
         return {
             "days_in": "UTC",

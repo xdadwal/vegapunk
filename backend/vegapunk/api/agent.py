@@ -19,10 +19,13 @@ from vegapunk.ai.operator import (
     UnknownFinding,
     UnknownHost,
 )
+from vegapunk.api.runs import prices_of
 from vegapunk.api.security import AppHeader
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.db import connect
+from vegapunk.options import current
+from vegapunk.runs.chat import chat_details
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +66,7 @@ def _line(event: dict) -> bytes:
 
 
 def _gone() -> JSONResponse:
-    return JSONResponse({"detail": "That conversation no longer exists."}, status_code=404)
+    return JSONResponse({"detail": "That chat no longer exists."}, status_code=404)
 
 
 def _busy(detail: str) -> JSONResponse:
@@ -187,6 +190,23 @@ async def conversation(conversation_id: str, request: Request, _: Admin_):
         "available": bool(messages),
         "messages": messages,
     }
+
+
+@router.get("/conversations/{conversation_id}/details")
+def conversation_details(conversation_id: str, conn: Db, request: Request, _: Admin_):
+    """The chat's side panel: its model, how full the context is, and its answers' token
+    use and cost (`runs/chat.py`)."""
+    if store.get_conversation(conn, conversation_id) is None:
+        return _gone()
+    options = current(request.app.state.options)
+    return chat_details(
+        conn,
+        conversation_id,
+        prices=prices_of(conn),
+        budget=options.context.budget,
+        compact_at=options.context.compact_at,
+        keep_days=options.capture.run_keep.total_seconds() / 86400,
+    )
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204)

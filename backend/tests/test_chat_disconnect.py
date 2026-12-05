@@ -32,7 +32,7 @@ KEY = "sk-disconnect-0001"
 APP = {"X-Requested-With": "vegapunk"}
 STOPPED = {"type": "error", "code": "stopped", "message": "Stopped."}
 IDLE = {"detail": "No answer is running.", "code": "idle"}
-GONE = {"detail": "That conversation no longer exists."}
+GONE = {"detail": "That chat no longer exists."}
 WITHIN = 2.0  # seconds
 ROOT = Path(__file__).resolve().parents[2]
 

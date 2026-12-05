@@ -357,7 +357,7 @@ def capabilities_payload(measured: Measured | None) -> dict | None:
 def make_title(message: str) -> str:
     title = " ".join(message.split())
     if not title:
-        return "New conversation"
+        return "New chat"
     if len(title) > TITLE_LENGTH:
         return title[: TITLE_LENGTH - 1].rstrip() + "…"
     return title
