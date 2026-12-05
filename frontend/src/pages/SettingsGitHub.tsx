@@ -256,7 +256,7 @@ export function GitHubSection({ ref, onDirty }: Props) {
                 ]}
                 hint={
                   state.available_fetched_at
-                    ? `The repositories your token can read, listed by GitHub on ${formatDayTime(state.available_fetched_at)} ${zoneLabel(new Date(state.available_fetched_at))}. Other… takes any public repository by name.`
+                    ? `The repositories your token can read, listed by GitHub on ${formatDayTime(state.available_fetched_at)} ${zoneLabel()}. Other… takes any public repository by name.`
                     : undefined
                 }
               />

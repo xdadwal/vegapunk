@@ -84,13 +84,6 @@ export type HostSeries = {
   instances: { instance: string; points: { ts: string; value: number | null }[] }[]
 }
 
-/** How the screens show things. `effective` is the zone in use: the choice, else the host's, else UTC. */
-export type DisplaySettings = {
-  timezone: string | null
-  host_timezone: string | null
-  effective: string
-}
-
 export type HostMetrics = {
   range: string
   resolution_seconds: number

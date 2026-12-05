@@ -9,7 +9,6 @@ import {
   formatSeconds,
   formatTime,
   formatUptime,
-  setTimeZone,
   zoneLabel,
 } from './format'
 
@@ -92,44 +91,19 @@ describe('formatClockSafe', () => {
 })
 
 describe('time zone', () => {
-  afterEach(() => {
-    setTimeZone('UTC')
-  })
-
-  it('shows every time in the zone that was set', () => {
+  it('shows every time in UTC', () => {
     const at = '2026-01-10T09:42:05Z'
     const now = new Date('2026-01-10T12:00:00Z')
     expect(formatClock(at, now)).toBe('9:42 AM UTC')
-    expect(setTimeZone('Asia/Kolkata')).toBe('Asia/Kolkata')
-    expect(formatClock(at, now)).toBe('3:12 PM GMT+5:30')
-    expect(formatTime(at)).toBe('3:12 PM')
-    expect(formatSeconds(at)).toBe('3:12:05 PM')
-    expect(formatDayTime('2026-01-10T20:00:00Z')).toBe('Jan 11, 1:30 AM') // the day changes too
-    expect(zoneLabel(new Date(at))).toBe('GMT+5:30')
-  })
-
-  it('names the zone as it is on that day', () => {
-    setTimeZone('America/New_York')
-    expect(zoneLabel(new Date('2026-01-10T12:00:00Z'))).toBe('EST')
-    expect(zoneLabel(new Date('2026-07-10T12:00:00Z'))).toBe('EDT')
-  })
-
-  it("treats the host's Etc/UTC as UTC, and falls back to UTC for a zone it does not know", () => {
-    expect(setTimeZone('Etc/UTC')).toBe('Etc/UTC')
-    expect(formatClock('2026-11-26T09:42:00Z')).toBe('9:42 AM UTC')
-    setTimeZone('Asia/Kolkata')
-    expect(setTimeZone('Mars/Olympus_Mons')).toBe('UTC')
+    expect(formatTime(at)).toBe('9:42 AM')
+    expect(formatSeconds(at)).toBe('9:42:05 AM')
+    expect(formatDayTime('2026-01-10T20:00:00Z')).toBe('Jan 10, 8:00 PM')
     expect(zoneLabel()).toBe('UTC')
   })
 
-  it('shows an hour stored in UTC as it falls in the zone', () => {
+  it('shows an hour stored in UTC as that hour', () => {
     expect(formatHour(2)).toBe('2:00 AM UTC')
-    setTimeZone('Asia/Kolkata')
-    expect(formatHour(2)).toBe('7:30 AM GMT+5:30')
-    // Falls on the next or the previous day in the zone: still a clock, never a date.
-    expect(formatHour(20)).toBe('1:30 AM GMT+5:30')
-    setTimeZone('America/New_York')
-    expect(formatHour(2)).toMatch(/^(9|10):00 PM (EST|EDT)$/)
+    expect(formatHour(20)).toBe('8:00 PM UTC')
     expect(formatSeconds('not a time')).toBe('—')
   })
 })

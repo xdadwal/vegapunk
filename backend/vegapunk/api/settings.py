@@ -14,10 +14,8 @@ from vegapunk.ai.redact import scrub_secret
 from vegapunk.api.queries import z
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
-from vegapunk.capture.hosts import LOCAL_HOST_ID
-from vegapunk.db import connect, transaction
+from vegapunk.db import connect
 from vegapunk.fixes import permissions
-from vegapunk.host.files import ZONE
 
 log = logging.getLogger(__name__)
 
@@ -335,49 +333,6 @@ def _keep_capabilities(request: Request, url: str, model: str, caps) -> None:
 
 def _unreachable(url: str) -> dict:
     return {"ok": False, "code": "unreachable", "message": f"Couldn't reach {url}."}
-
-
-# ---- how the screens show things
-FALLBACK_ZONE = "UTC"
-
-
-class DisplayIn(BaseModel):
-    # An IANA time zone name, or null for "the host's own".
-    timezone: str | None = None
-
-
-def _display(conn) -> dict:
-    chosen = conn.execute("SELECT timezone FROM display_settings WHERE id = 1").fetchone()
-    host = conn.execute("SELECT timezone FROM hosts WHERE id = ?", (LOCAL_HOST_ID,)).fetchone()
-    timezone = chosen["timezone"] if chosen else None
-    host_timezone = host["timezone"] if host else None
-    return {
-        "timezone": timezone,
-        "host_timezone": host_timezone,
-        # What the screens use: the choice, else the host's zone, else UTC.
-        "effective": timezone or host_timezone or FALLBACK_ZONE,
-    }
-
-
-@router.get("/display")
-def get_display(conn: Db, _: Admin_) -> dict:
-    return _display(conn)
-
-
-@router.put("/display")
-def put_display(body: DisplayIn, conn: Db, _: Admin_) -> dict:
-    """Choose the time zone the screens use. The name's shape is checked here; whether it
-    is a zone the browser knows is the browser's to say, and it falls back to UTC if not."""
-    timezone = (body.timezone or "").strip() or None
-    if timezone is not None and not ZONE.match(timezone):
-        raise HTTPException(422, "That isn't a time zone name, such as Europe/Berlin.")
-    with transaction(conn):
-        conn.execute(
-            "INSERT INTO display_settings (id, timezone) VALUES (1, ?) "
-            "ON CONFLICT (id) DO UPDATE SET timezone = excluded.timezone",
-            (timezone,),
-        )
-    return _display(conn)
 
 
 class AgentIn(BaseModel):

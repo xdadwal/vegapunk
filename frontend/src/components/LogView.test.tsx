@@ -1,9 +1,6 @@
 import { render, screen } from '@testing-library/react'
 
-import { setTimeZone } from '../format'
 import { LogView } from './LogView'
-
-afterEach(() => setTimeZone('UTC'))
 
 describe('LogView', () => {
   it('shows lines as plain text, never as markup', () => {
@@ -25,8 +22,7 @@ describe('LogView', () => {
     expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument()
   })
 
-  it('shows times 12-hour with seconds in the display zone, and levels as words for warn and error only', () => {
-    setTimeZone('UTC')
+  it('shows times 12-hour with seconds in UTC, and levels as words for warn and error only', () => {
     const { container } = render(
       <LogView
         lines={[

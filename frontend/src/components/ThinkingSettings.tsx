@@ -174,7 +174,7 @@ export function ThinkingSettings({
                 term: 'Checked',
                 value: (
                   <span className="ai-thinking-checked">
-                    {formatDayTime(caps.measured_at)} {zoneLabel(new Date(caps.measured_at))}
+                    {formatDayTime(caps.measured_at)} {zoneLabel()}
                     {!running && status?.state !== 'failed' && !refused && recheck}
                   </span>
                 ),

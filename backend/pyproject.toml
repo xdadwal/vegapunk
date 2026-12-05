@@ -50,7 +50,7 @@ exclude_also = [
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+select = ["E", "F", "I", "B", "UP", "DTZ"]
 
 [tool.uv.sources]
 logpose = { git = "https://github.com/xdadwal/logpose.git", rev = "v0.2.0" }

@@ -156,7 +156,7 @@ export default function History() {
       sortValue: (c) => timeValue(c.updated_at),
       render: (c) => (
         <>
-          {formatDayTime(c.updated_at)} {zoneLabel(new Date(c.updated_at))}
+          {formatDayTime(c.updated_at)} {zoneLabel()}
           {c.answering && <span className="history-answering"> · Answering…</span>}
         </>
       ),

@@ -97,7 +97,7 @@ export default function ContainerDetail() {
           term: 'Started',
           value:
             data.started_at && now
-              ? `${formatDayTime(data.started_at)} ${zoneLabel(new Date(data.started_at))} (${formatAgo(data.started_at, now)})`
+              ? `${formatDayTime(data.started_at)} ${zoneLabel()} (${formatAgo(data.started_at, now)})`
               : null,
         },
         {
