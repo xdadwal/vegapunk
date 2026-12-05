@@ -121,12 +121,12 @@ export default function Overview() {
             <div className="vp-card">
               <Stat
                 compact
-                label="CPU"
+                label="Average CPU"
                 icon={Cpu}
                 value={percent(latest?.cpu_pct ?? null)}
                 unit="%"
                 trend={trend('cpu_pct')}
-                trendLabel="CPU, last hour"
+                trendLabel="Average CPU, last hour"
               />
             </div>
             <div className="vp-card">
@@ -154,6 +154,8 @@ export default function Overview() {
               />
             </div>
           </div>
+
+          <p className="page-note">Trend lines show the last hour.</p>
 
           <NeedsAttention host={h} findings={findings.data} containers={containers.data?.items} now={now} />
         </>
