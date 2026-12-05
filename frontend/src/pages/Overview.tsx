@@ -1,7 +1,5 @@
 import { Container, Cpu, HardDrive, MemoryStick, RefreshCw, Server } from 'lucide-react'
 
-import { Link } from 'react-router'
-
 import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
@@ -10,41 +8,15 @@ import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
 import { Stat } from '../components/Stat'
 import { formatAgo, formatBytes, formatUptime, percentValue as percent, errorText } from '../format'
-import type { FindingList, Host, HostMetrics, Source } from '../types'
+import type { ContainerItem, FindingList, Host, HostMetrics, Source } from '../types'
 import { usePolling } from '../usePolling'
 import { CaptureAlerts } from './CaptureAlerts'
+import { hostStatus } from './hostStatus'
+import { NeedsAttention } from './NeedsAttention'
 import './overview.css'
 
 function share(used: number, total: number): number | null {
   return total > 0 ? (used / total) * 100 : null
-}
-
-const ATTENTION_ROWS = 3
-
-/** Open findings, newest first. Shows nothing when there are none or the list can't be read. */
-function NeedsAttention({ list }: { list: FindingList | undefined }) {
-  if (!list || list.open_count <= 0) return null
-  const n = list.open_count
-  return (
-    <section className="vp-card page-section" aria-labelledby="attention-h">
-      <h2 id="attention-h">Needs attention</h2>
-      <div className="vp-list">
-        {list.items.slice(0, ATTENTION_ROWS).map((f) => (
-          <div key={f.id} className="vp-service vp-service-linked">
-            <div className="vp-service-main">
-              <div className="vp-service-name">
-                <Link className="vp-card-link" to={`/findings/${encodeURIComponent(f.id)}`}>
-                  {f.title}
-                </Link>
-              </div>
-              <div className="vp-service-meta vp-mono">{f.subject}</div>
-            </div>
-          </div>
-        ))}
-      </div>
-      <Link to="/findings">{n === 1 ? 'See the finding' : `See all ${n} findings`}</Link>
-    </section>
-  )
 }
 
 /** The hosts card's hint: the host's name while it reports, else when it last did. */
@@ -62,6 +34,7 @@ export default function Overview() {
   const host = usePolling<Host>('/host')
   const metrics = usePolling<HostMetrics>('/host/metrics?range=1h')
   const findings = usePolling<FindingList>('/findings?status=open')
+  const containers = usePolling<{ total: number; items: ContainerItem[] }>('/containers')
   const h = host.data
 
   if (host.loading) {
@@ -97,7 +70,7 @@ export default function Overview() {
   const { host: hostSource, docker } = h.capture.sources
   const starting = !h.latest && [hostSource, docker].every((s) => !s.ok && !s.error && !s.last_success_at)
   const hostName = h.name || h.hostname || 'This host'
-  const hostOnline = hostSource.ok && !hostSource.stale
+  const hostOnline = hostStatus(hostSource) === 'online'
   const description = [
     h.name || h.hostname,
     h.os,
@@ -184,7 +157,7 @@ export default function Overview() {
             </div>
           </div>
 
-          <NeedsAttention list={findings.data} />
+          <NeedsAttention host={h} findings={findings.data} containers={containers.data?.items} now={now} />
         </>
       )}
     </div>

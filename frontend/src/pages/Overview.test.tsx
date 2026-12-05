@@ -1,7 +1,15 @@
 import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { SOURCE_NEVER, SOURCE_OK, findingItem, findingList, hostPayload, metricsPayload } from '../test-fixtures'
+import {
+  SOURCE_NEVER,
+  SOURCE_OK,
+  containerItem,
+  findingItem,
+  findingList,
+  hostPayload,
+  metricsPayload,
+} from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 
 const BASE = {
@@ -290,30 +298,98 @@ describe('Overview needs attention', () => {
     findingList(
       Array.from({ length: n }, (_, i) => findingItem({ id: `f/${i}`, title: `Problem ${i}`, subject: `svc${i}` })),
     )
+  const ctrs = (items: ReturnType<typeof containerItem>[]) => ({ body: { total: items.length, items } })
+  const panel = () => screen.getByRole('tabpanel')
 
-  it('shows no card when nothing is open', async () => {
-    withHost(hostPayload())
+  it('shows no section when nothing needs attention', async () => {
+    withHost(hostPayload(), { 'GET /containers': ctrs([containerItem()]) })
     renderApp('/')
     await screen.findByRole('link', { name: 'Containers running' })
     expect(screen.queryByRole('heading', { name: 'Needs attention' })).not.toBeInTheDocument()
   })
 
-  it('lists at most three open findings, each linked, and links to all', async () => {
-    withHost(hostPayload(), { 'GET /findings?status=open': { body: open(5) } })
+  it('has Findings, Hosts and Containers tabs with counts, outside any card', async () => {
+    withHost(hostPayload(), {
+      'GET /findings?status=open': { body: open(2) },
+      'GET /containers': ctrs([containerItem(), containerItem({ id: 'b', name: 'db', status: 'offline' })]),
+    })
     renderApp('/')
     const heading = await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
-    const card = heading.closest('.vp-card') as HTMLElement
-    const links = within(card).getAllByRole('link')
-    expect(links.map((l) => l.textContent)).toEqual(['Problem 0', 'Problem 1', 'Problem 2', 'See all 5 findings'])
-    expect(links[0]).toHaveAttribute('href', '/findings/f%2F0')
-    expect(within(card).getByText('svc0')).toHaveClass('vp-mono')
-    expect(links[3]).toHaveAttribute('href', '/findings')
+    expect(heading.closest('.vp-card')).toBeNull()
+    const tabs = within(screen.getByRole('tablist', { name: 'Needs attention' })).getAllByRole('tab')
+    expect(tabs.map((t) => t.textContent)).toEqual(['Findings2', 'Hosts0', 'Containers1'])
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('says "See the finding" for one', async () => {
+  it('shows findings as alerts, five a page, each opening its finding', async () => {
+    withHost(hostPayload(), { 'GET /findings?status=open': { body: open(7) } })
+    renderApp('/')
+    await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    expect(screen.getByText('7 open findings')).toBeVisible()
+    let alerts = panel().querySelectorAll('.vp-alert')
+    expect(alerts).toHaveLength(5)
+    expect(alerts[0]).toHaveClass('vp-alert-info')
+    expect(within(alerts[0] as HTMLElement).getByText('Problem 0')).toBeVisible()
+    expect(within(alerts[0] as HTMLElement).getByText('svc0')).toHaveClass('vp-mono')
+    expect(within(alerts[0] as HTMLElement).getByRole('link', { name: 'Open finding' })).toHaveAttribute(
+      'href',
+      '/findings/f%2F0',
+    )
+    await userEvent.click(screen.getByRole('button', { name: /next/i }))
+    alerts = panel().querySelectorAll('.vp-alert')
+    expect(alerts).toHaveLength(2)
+    expect(within(alerts[0] as HTMLElement).getByText('Problem 5')).toBeVisible()
+  })
+
+  it('lists containers that are not online, worst first, five a page, with Ask agent', async () => {
+    const items = [
+      containerItem({ id: 'a', name: 'ok' }),
+      containerItem({ id: 'b', name: 'slow', status: 'degraded' }),
+      containerItem({ id: 'c', name: 'down', status: 'offline' }),
+      containerItem({ id: 'd', name: 'gone', status: 'offline', removed: true }),
+      ...Array.from({ length: 5 }, (_, i) => containerItem({ id: `u${i}`, name: `odd${i}`, status: 'unknown' })),
+    ]
+    withHost(hostPayload(), { 'GET /containers': ctrs(items) })
+    renderApp('/')
+    await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    await userEvent.click(screen.getByRole('tab', { name: /Containers/ }))
+    expect(screen.getByText('7 of 12 containers need attention')).toBeVisible()
+    const rows = within(panel()).getAllByRole('row')
+    expect(rows).toHaveLength(5)
+    const first = within(rows[0])
+    expect(first.getByRole('link', { name: 'down' })).toHaveAttribute('href', '/containers/down')
+    expect(first.getByText('Offline')).toBeVisible()
+    expect(first.getByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent?container=down')
+    expect(within(rows[1]).getByRole('link', { name: 'slow' })).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'ok' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'gone' })).not.toBeInTheDocument()
+  })
+
+  it('shows the host as a card when it is not reporting, linked to its page', async () => {
+    const quiet = {
+      ...SOURCE_OK,
+      ok: false,
+      error: 'read failed',
+      last_success_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+    }
+    withHost(hostPayload({ capture: { interval_seconds: 15, sources: { host: quiet, docker: SOURCE_OK } } }))
+    renderApp('/')
+    await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    await userEvent.click(screen.getByRole('tab', { name: /Hosts/ }))
+    expect(screen.getByText('1 of 1 hosts need attention')).toBeVisible()
+    const card = panel().querySelector('.vp-host') as HTMLElement
+    expect(within(card).getByRole('link', { name: 'nas-01' })).toHaveAttribute('href', '/hosts/local')
+    expect(within(card).getByText('Offline')).toBeVisible()
+    expect(within(card).getByText('12 containers')).toBeVisible()
+    expect(within(card).getByText('Seen 5 min ago')).toBeVisible()
+  })
+
+  it('says so on a tab with nothing in it', async () => {
     withHost(hostPayload(), { 'GET /findings?status=open': { body: open(1) } })
     renderApp('/')
-    expect(await screen.findByRole('link', { name: 'See the finding' })).toHaveAttribute('href', '/findings')
+    await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    await userEvent.click(screen.getByRole('tab', { name: /Hosts/ }))
+    expect(within(panel()).getByText('The host is reporting.')).toBeVisible()
   })
 
   it('shows nothing extra when the findings request fails', async () => {
