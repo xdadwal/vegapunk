@@ -83,8 +83,9 @@ starts, stops, restarts or updates that finding's container: an update \
 pulls the newest image for the container's own tag and recreates the container from it, \
 keeping a stopped copy so the administrator can roll back; `docker` cleans up Docker's own \
 disk use, removing dangling images or the build cache; `host` runs shell commands on the \
-host, one at a time, as the user Vegapunk runs as (what needs root is asked for and approved \
-one command at a time), as another agent chooses them from your prompt (on Docker \
+host, one at a time, as the user Vegapunk runs as (root, if Vegapunk itself runs as root; \
+otherwise what needs root is asked for and approved one command at a time), as another \
+agent chooses them from your prompt (on Docker \
 Desktop the host is Docker's small Linux VM); \
 `repository` changes the linked repository's code), a \
 summary of at most two sentences for the administrator, and a prompt telling another agent \
@@ -112,8 +113,9 @@ in plain text. You will then be asked for the fix in the required shape.
 pulls the newest image for the container's own tag and recreates the container from it, \
 keeping a stopped copy so the administrator can roll back; `docker` cleans up Docker's own \
 disk use, removing dangling images or the build cache; `host` runs shell commands on the \
-host, one at a time, as the user Vegapunk runs as (what needs root is asked for and approved \
-one command at a time), as another agent chooses them from your prompt (on Docker \
+host, one at a time, as the user Vegapunk runs as (root, if Vegapunk itself runs as root; \
+otherwise what needs root is asked for and approved one command at a time), as another \
+agent chooses them from your prompt (on Docker \
 Desktop the host is Docker's small Linux VM); \
 `repository` changes the linked repository's code), a summary of at most two sentences \
 for the administrator, and a prompt telling \

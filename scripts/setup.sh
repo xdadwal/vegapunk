@@ -7,10 +7,21 @@
 #   VEGAPUNK_PORT=8080 sh scripts/setup.sh
 #
 # It changes nothing outside Docker and this folder's .env (which it only writes when it has
-# to remember DOCKER_GID on Linux and the user Vegapunk runs as). It never prints anything but the setup token.
+# to remember DOCKER_GID on Linux and the user Vegapunk runs as). The only secret it prints
+# is the setup token; the rest is Docker's build output and where to go next.
 set -eu
 
 cd "$(dirname "$0")/.."
+
+stopped=0
+# Once setup has stopped a running Vegapunk, any later failure leaves it stopped: say so.
+on_exit() {
+	code=$?
+	if [ "$code" != 0 ] && [ "$stopped" = 1 ]; then
+		printf 'setup: Vegapunk was stopped and is still stopped. `docker compose start` brings back the old version, or run setup again.\n' >&2
+	fi
+}
+trap on_exit EXIT
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'setup: %s\n' "$*" >&2; exit 1; }
@@ -32,6 +43,9 @@ if [ "$(uname -s)" = Linux ] && [ -S /var/run/docker.sock ] && [ -z "${DOCKER_GI
 	say "Saved DOCKER_GID=$gid (the Docker socket's group) in .env."
 fi
 
+say "Building the Vegapunk image (the first build takes a few minutes)..."
+docker compose build || fail "Building the image failed (see the output above). Nothing was saved; run setup again."
+
 # Vegapunk, and the host commands it runs, run as the user who installs it (under sudo, the
 # user who ran sudo). The data volume is handed to that user once, when the identity is first
 # saved: one an older version wrote as another user, or a new one, created here (labelled as
@@ -44,18 +58,32 @@ if [ -z "${VEGAPUNK_UID:-}" ] && [ -z "$(env_value VEGAPUNK_UID)" ]; then
 		uid="$SUDO_UID"
 		gid="${SUDO_GID:-$gid}"
 	fi
-	case "$uid:$gid" in
-	*[!0-9:]* | :* | *:) fail "The user id or group id is not a number ($uid:$gid). Nothing was saved." ;;
-	esac
+	# The host commands' helper only accepts the account's primary group (the one in passwd), and
+	# the process's own group differs in a newgrp or sg shell: save the account's.
+	name=""
+	case "$uid$gid" in '' | *[!0-9]*) ;; *) name=$(id -un "$uid" 2>/dev/null || true) ;; esac
+	if [ -n "$name" ]; then
+		primary=$(id -g "$name" 2>/dev/null || true)
+		case "$primary" in '' | *[!0-9]*) ;; *) gid="$primary" ;; esac
+	fi
+	case "$uid" in '' | *[!0-9]*) uid_ok=0 ;; *) uid_ok=1 ;; esac
+	case "$gid" in '' | *[!0-9]*) uid_ok=0 ;; esac
+	[ "$uid_ok" = 1 ] || fail "The user id or group id is not a number ($uid:$gid). Nothing was saved."
 	project=$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -n 1 || true)
 	project="${project:-vegapunk}"
 	volume="${project}_vegapunk-data"
-	docker compose build >/dev/null 2>&1 || fail "Building the image failed. Run 'docker compose build' to see why. Nothing was saved; run setup again."
 	image=$(docker compose config --images 2>/dev/null | head -n 1)
 	[ -n "$image" ] || fail "Could not find the image Compose built. Nothing was saved; run setup again."
 	if ! docker volume inspect "$volume" >/dev/null 2>&1; then
 		docker volume create --label "com.docker.compose.project=$project" --label com.docker.compose.volume=vegapunk-data "$volume" >/dev/null ||
 			fail "Could not create the data volume $volume. Nothing was saved; run setup again."
+	fi
+	# An older Vegapunk still running as another user could not write while the volume changes
+	# hands: stop it first (the later `up` starts it again).
+	if [ -n "$(docker ps --filter name='^vegapunk$' --format '{{.Names}}' 2>/dev/null || true)" ]; then
+		docker compose stop >/dev/null ||
+			fail "Could not stop the running Vegapunk. Nothing was saved; run setup again."
+		stopped=1
 	fi
 	# Docker gives an empty volume the image's owner again on every start, so a file is left
 	# in it: the hand-over then sticks.
@@ -75,8 +103,9 @@ if [ -z "$running" ] && command -v nc >/dev/null 2>&1 && nc -z 127.0.0.1 "$port"
 	fail "Port $port is already in use. Choose another: VEGAPUNK_PORT=8080 sh scripts/setup.sh"
 fi
 
-say "Building and starting Vegapunk on port $port (the first build takes a few minutes)..."
-VEGAPUNK_PORT="$port" docker compose up -d --build
+say "Starting Vegapunk on port $port..."
+VEGAPUNK_PORT="$port" docker compose up -d
+stopped=0
 
 say "Waiting for it to become healthy..."
 status=""

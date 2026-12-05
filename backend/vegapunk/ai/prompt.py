@@ -363,6 +363,7 @@ def build_investigation_prompt(
     history: str = "",
     fixes: str = "",
     approvable: str = "",
+    host_tools: str = "",
 ) -> str:
     """What the agent is told for a check: the `check` prompt (by default the same limits
     and data rules as chat, and the answer shape), the host and its instructions, what
@@ -371,7 +372,7 @@ def build_investigation_prompt(
     Like `build_system_prompt`, it takes no API key. Earlier findings' titles are not an
     input either: they are model text written from logs.
     """
-    parts = [prompts.check, _host_line(host), _instructions(prompts)]
+    parts = [prompts.check, _host_line(host), host_tools, _instructions(prompts)]
     if focus_summary:
         parts.append(
             "This check was started by an automatic rule, which saw: "

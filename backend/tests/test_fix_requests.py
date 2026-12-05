@@ -59,9 +59,10 @@ def test_a_request_runs_only_through_start_and_finish(conn):
     rid = store.add_request(conn, fix, "ls", "r", as_root=True, source="agent", now=NOW)
     with pytest.raises(ValueError):
         store.claim_request(conn, rid, state="ran", command="x", timeout=None, now=NOW)
-    first = store.start_request(conn, rid, command="ls -l", timeout=30, now=NOW)
+    conn.execute("UPDATE fixes SET status = 'waiting' WHERE id = ?", (fix,))
+    first = store.start_request(conn, rid, command="ls -l", timeout=60, now=NOW)
     assert first["state"] == "running" and first["decided_command"] == "ls -l"
-    assert first["timeout"] == 30
+    assert first["timeout"] == 60
     assert store.start_request(conn, rid, command=None, timeout=None, now=NOW) is None
     assert (
         store.claim_request(conn, rid, state="skipped", command=None, timeout=None, now=NOW) is None
@@ -86,11 +87,12 @@ def test_skip_pending_returns_the_count(conn):
     fix, _ = make_fix(conn)
     a = store.add_request(conn, fix, "a", "r", as_root=True, source="agent", now=NOW)
     store.add_request(conn, fix, "b", "r", as_root=True, source="agent", now=NOW)
+    conn.execute("UPDATE fixes SET status = 'waiting' WHERE id = ?", (fix,))
     store.start_request(conn, a, command="a", timeout=None, now=NOW)
     store.finish_request(conn, a, None)
-    assert store.skip_pending(conn, fix, NOW, "gone") == 1
+    assert store.skip_pending(conn, fix, NOW) == 1
     assert [r["state"] for r in store.requests(conn, fix)] == ["ran", "skipped"]
-    assert store.skip_pending(conn, fix, NOW, "gone") == 0
+    assert store.skip_pending(conn, fix, NOW) == 0
 
 
 def test_expired_waiting_at_24_hours(conn):
@@ -100,7 +102,7 @@ def test_expired_waiting_at_24_hours(conn):
     assert store.REQUEST_KEEP == timedelta(hours=24)
     assert store.expired_waiting(conn, NOW + timedelta(hours=24) - timedelta(seconds=1)) == []
     assert store.expired_waiting(conn, NOW + timedelta(hours=24)) == [fix]
-    store.skip_pending(conn, fix, NOW, "x")
+    store.skip_pending(conn, fix, NOW)
     assert store.expired_waiting(conn, NOW + timedelta(days=2)) == []
 
 
@@ -154,3 +156,13 @@ def test_a_run_that_waits_on_an_open_finding_waits(conn):
     assert store.finish(conn, fix, "waiting", "I asked for root.", NOW)
     assert store.get(conn, fix)["status"] == "waiting"
     assert store.requests(conn, fix)[0]["state"] == "pending"
+
+
+def test_a_request_time_limit_is_one_of_the_offered_ones(conn):
+    fix, _ = make_fix(conn)
+    rid = store.add_request(conn, fix, "ls", "r", as_root=True, source="agent", now=NOW)
+    for good in (None, 60, 120, 300, 600):
+        conn.execute("UPDATE command_requests SET timeout = ? WHERE id = ?", (good, rid))
+    for bad in (0, 61, 3600):
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE command_requests SET timeout = ? WHERE id = ?", (bad, rid))

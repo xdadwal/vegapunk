@@ -16,6 +16,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
@@ -47,7 +48,7 @@ from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.fixes import store, verify
-from vegapunk.fixes.decide import AllowAll, Check, Decider
+from vegapunk.fixes.decide import AllowAll, Check, Decider, refused_text
 from vegapunk.fixes.permissions import AUTO_ACTIONS, AUTO_APPROVED
 from vegapunk.fixes.tools import (
     ACTION_TIME_LIMIT,
@@ -96,11 +97,13 @@ PROBLEM = "The fix hit a problem."
 NO_REPORT = "The agent ended without a report."
 NO_ACTION = "No action was carried out."
 NOT_SUPPORTED = "Only fixes to a container, to Docker or to the host can be carried out."
+ACTION_SETTLE = 20.0  # at most the host probe's own limit (PROBE_RUN_TIMEOUT 15 s) plus a margin
 HOST_RECHECK = timedelta(minutes=1)  # how often an unavailable host shell is probed again
 OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
 STILL_ACTING = "An action was still in progress and may have completed."
 NOTHING_CHANGED = "Nothing was changed: the container already runs the newest image."
 NO_COMMAND_WORKED = "No command exited successfully."
+LOST_STEP = "A command ran but its record couldn't be saved."
 
 
 COMPOSE_LABEL = "com.docker.compose.project.working_dir"
@@ -143,6 +146,11 @@ def folder_for(docker, subject: str | None) -> str | None:
 
 
 DISCARD_RETRY = timedelta(hours=1)  # after an automatic discard of a kept copy failed
+
+
+class RequestConflict(Exception):
+    """A command request can't be run now (decided already, gone, or host commands can't run
+    here): the API answers 409. Any other error is a bug and is not dressed up as one."""
 
 
 class ExecutorBusy(Exception):
@@ -216,18 +224,24 @@ class Executor:
         """Run one command request the administrator approved (optionally edited, with a time
         limit), through the decision point, under the one action lock, and record it as a
         step. Settles the fix when nothing is left to decide. Raises ExecutorBusy when an
-        action is running, and ValueError when the request is no longer pending. Returns
+        action is running, and RequestConflict when the request is no longer pending. Returns
         {"ok", "output"}. The work happens on one thread that finishes even if the caller is
         cancelled, so a started command is always recorded."""
         if self._shell is None:
-            raise ValueError("Host commands can't run here.")
+            raise RequestConflict("Host commands can't run here.")
         return await asyncio.to_thread(self._run_request, fix_id, request_id, command, timeout)
 
     def _run_request(self, fix_id: int, request_id: int, command: str | None, timeout: int) -> dict:
         if self.running() or not self._action_lock.acquire(blocking=False):
             raise ExecutorBusy
-        self._request = (fix_id, request_id)
         try:
+            if self.running():  # a fix started between the check and the lock
+                raise ExecutorBusy
+            # An earlier Stop (of any fix) must not end this command at once. Cleared before
+            # `_request` is set: a Stop that can reach this request comes after the clear.
+            if self._shell is not None:
+                self._shell.clear_stop()
+            self._request = (fix_id, request_id)
             conn = connect(self._settings.db_path)
             try:
                 return self._run_locked(conn, fix_id, request_id, command, timeout)
@@ -239,16 +253,14 @@ class Executor:
 
     def _run_locked(self, conn, fix_id: int, request_id: int, command, timeout: int) -> dict:
         assert self._shell is not None
-        # An earlier Stop (of any fix) must not end this command at once.
-        self._shell.clear_stop()
         now = datetime.now(UTC)
         found = next((r for r in store.requests(conn, fix_id) if r["id"] == request_id), None)
         if found is None:
-            raise ValueError("No such request.")
+            raise RequestConflict("No such request.")
         used = command if command is not None else found["command"]
         claimed = store.start_request(conn, request_id, command=used, timeout=timeout, now=now)
         if claimed is None:
-            raise ValueError("This request has already been decided.")
+            raise RequestConflict("This request has already been decided.")
         as_root = claimed["as_root"]
         finding_id = conn.execute(
             "SELECT finding_id FROM fixes WHERE id = ?", (fix_id,)
@@ -272,7 +284,7 @@ class Executor:
         try:
             if decision != "allow":  # fail closed: only "allow" runs a command
                 why = why if decision == "refuse" else "unknown decision."
-                outcome = Outcome(f"Refused: {why}".strip(), ok=False)
+                outcome = Outcome(refused_text(why), ok=False)
             else:
                 check_command(used)
                 outcome = host_outcome(
@@ -304,6 +316,8 @@ class Executor:
             )
         except Exception as exc:  # the command ran: say so, and still settle below
             log.error("Could not record a requested command's step: %s", type(exc).__name__)
+            with contextlib.suppress(Exception):
+                store.append_report(conn, fix_id, LOST_STEP)
         finally:  # a request is never left `running`, nor its fix left waiting for nothing
             try:
                 store.finish_request(conn, request_id, position)
@@ -335,12 +349,16 @@ class Executor:
             if not self.busy():  # a command may be running: settle nothing under it
                 due = await self._db(lambda c: store.expired_waiting(c, now))
                 for fix_id in due:
-                    await self._db(
-                        lambda c, fid=fix_id: store.skip_pending(c, fid, now, SKIPPED_EXPIRED)
-                    )
+                    await self._db(lambda c, fid=fix_id: store.skip_pending(c, fid, now))
                     await self.settle(fix_id, SKIPPED_EXPIRED)
         except Exception as exc:
             log.error("Could not expire command requests: %s", type(exc).__name__)
+        try:
+            if not self.busy():  # a settle that failed part way left nothing to decide
+                for fix_id in await self._db(store.stuck_waiting):
+                    await self.settle(fix_id)
+        except Exception as exc:
+            log.error("Could not settle stuck fixes: %s", type(exc).__name__)
         try:
             await self.probe_tools()  # at most once a day
         except Exception as exc:
@@ -436,10 +454,23 @@ class Executor:
         now = datetime.now(UTC)
         if not force and self._probed_at and now - self._probed_at < PROBE_EVERY:
             return self._tools
-        self._probed_at = now
+        if self.busy():
+            return self._tools  # not while a fix or a command is at work: the next tick tries
+        shell = self._shell
+
+        def probe() -> tuple[bool, HostTools | None]:
+            try:
+                with self.hold_action():  # no fix starts, and no command runs, meanwhile
+                    return True, shell.probe()
+            except ExecutorBusy:
+                return False, None
+
         try:
-            self._tools = await asyncio.to_thread(self._shell.probe)
+            ran, tools = await asyncio.to_thread(probe)
+            if ran:
+                self._probed_at, self._tools = now, tools
         except Exception as exc:
+            self._probed_at = now
             log.error("Could not probe the host's tools: %s", type(exc).__name__)
         return self._tools
 
@@ -568,6 +599,14 @@ class Executor:
         a rollback) is still at work."""
         return self.running() or self._action_lock.locked()
 
+    async def wait_for_action(self, timeout: float = ACTION_SETTLE) -> None:
+        """Wait, at most `timeout` seconds, while only a short action (the host probe, a
+        rollback) holds the action lock and no fix is running, so an approval doesn't lose
+        a race to it. Returns at once when idle or when a fix is running."""
+        end = time.monotonic() + timeout
+        while not self.running() and self._action_lock.locked() and time.monotonic() < end:
+            await asyncio.sleep(0.05)
+
     @contextlib.contextmanager
     def hold_action(self) -> Iterator[None]:
         """Hold the one action lock for an action outside a fix (a rollback or a discard),
@@ -587,6 +626,8 @@ class Executor:
             raise ExecutorBusy
         self._starting = True  # held across the await, so a second start cannot slip in
         try:
+            if self._action_lock.locked():  # an administrator's command took it meanwhile
+                raise ExecutorBusy
             now = datetime.now(UTC)
             if not await self._db(lambda c: store.start(c, fix_id, now)):
                 return
@@ -631,10 +672,12 @@ class Executor:
         """Cancel the running fix, if any, and wait for its cleanup. It is marked failed as
         interrupted, as startup would have marked it."""
         if self._request is not None and self._shell is not None:
-            self._shell.kill()  # an administrator-run command, on a thread
+            # An administrator-run command, on a thread: kill again each time round, since
+            # one may only have begun (or another taken the lock) after the last kill.
             for _ in range(int(STOP_WAIT * 10)):
                 if self._request is None:
                     break
+                self._shell.kill()
                 await asyncio.sleep(0.1)
         task = self._task
         if task is None or task.done():
@@ -727,7 +770,7 @@ class Executor:
                 )
                 outcome = "timeout" if report.startswith(TIMEOUT) else status
                 outcome = "done" if outcome == "waiting" else outcome
-                recorder.set_outcome(outcome, None if status == "done" else report)
+                recorder.set_outcome(outcome, None if status in ("done", "waiting") else report)
         finally:
             self._recorder = None
         return status, report

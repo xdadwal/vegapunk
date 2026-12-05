@@ -498,14 +498,16 @@ def fixes_text(
 
 
 def approvable_text(conn: sqlite3.Connection, subject) -> str:
-    """The permission level's one line, for a container or the host."""
-    return approvability(load_level(conn)) if subject else ""
+    """The permission level's one line, for a container's name or the host."""
+    named = is_container(subject) or subject == HOST_SUBJECT
+    return approvability(load_level(conn)) if named else ""
 
 
 def retry_text(conn: sqlite3.Connection, finding: dict, *, secret: str | None) -> str:
     """What a retried investigation is shown of the failed one: the log lines the finding
-    kept, and the failed run's notes (and any earlier fixes)."""
-    if not is_container(finding.get("subject")):
+    kept, and the failed run's notes (and any earlier fixes). For the host too: its notes."""
+    subject = finding.get("subject")
+    if not (is_container(subject) or subject == HOST_SUBJECT):
         return ""
     parts = [
         scrub_evidence(retry_evidence_section(finding), secret),

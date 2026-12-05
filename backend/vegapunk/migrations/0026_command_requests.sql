@@ -84,7 +84,7 @@ CREATE TABLE command_requests (
     created_at TEXT NOT NULL,
     decided_at TEXT,
     decided_command TEXT,
-    timeout INTEGER,
+    timeout INTEGER CHECK (timeout IS NULL OR timeout IN (60, 120, 300, 600)),
     step_position INTEGER,
     skipped_by TEXT CHECK (skipped_by IN ('admin', 'auto'))
 );

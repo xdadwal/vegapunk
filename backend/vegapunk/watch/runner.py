@@ -465,6 +465,13 @@ class Runner:
         # only one is ever set (the options, and the run's record).
         self._run_options = opts
 
+        # Asked of Docker here, so a Docker call never holds the database closure below.
+        cwd = None
+        if self._host_line is not None:
+            cwd = await asyncio.to_thread(
+                folder_for, self._docker, focus.subject if focus else None
+            )
+
         def begin(conn):
             if focus is None:
                 findings.set_check_last_run(conn, now)
@@ -495,6 +502,10 @@ class Runner:
                 sections = self._history_for(
                     conn, focus, row, now, getattr(config, "api_key", None)
                 )
+            if self._host_line is not None:  # a check or investigation may propose a host fix
+                line = self._host_line(cwd)
+                if line:
+                    sections["host_tools"] = line
             return run_id, open_now, _subjects(conn), about, sections
 
         run_id, open_now, subjects, about, sections = await self._db(begin)
@@ -522,13 +533,14 @@ class Runner:
         """What a rule investigation is shown of the past: the container's history (none for
         the host), what a failed investigation of this finding left when this is its retry,
         and what the permission level allows. Read once, with the run's start."""
-        if not history.is_container(focus.subject):
-            return {"approvable": history.approvable_text(conn, focus.subject)}
         about = row["id"] if row else None
         retry = ""
         if row is not None and row["agent_state"] == "failed":
             found = findings.get_finding(conn, row["id"])
             retry = history.retry_text(conn, found, secret=secret) if found else ""
+        if not history.is_container(focus.subject):  # the host: the retry's notes, no history
+            out = {"approvable": history.approvable_text(conn, focus.subject)}
+            return {**out, "fixes": retry} if retry else out
         return {
             "history": history.container_text(
                 conn, focus.subject, now=now, secret=secret, exclude_finding_id=about

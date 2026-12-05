@@ -23,7 +23,7 @@ from typing import Literal
 from logpose import ToolDef, tool
 
 from vegapunk.ai.redact import REDACTED, limit_text, redact
-from vegapunk.fixes.decide import AllowAll, Check, Decider
+from vegapunk.fixes.decide import AllowAll, Check, Decider, refused_text
 from vegapunk.fixes.permissions import AUTO_ONLY, BUSY, NOT_AVAILABLE
 from vegapunk.fixes.store import ROOT_TOOL  # noqa: F401  (re-exported for the executor)
 from vegapunk.host.actions import SUCCESS_SENTENCES, UP_TO_DATE, ContainerActions, Outcome
@@ -228,11 +228,11 @@ def build_action_tools(
             decision, why = "refuse", "the decision could not be made."
         if decision not in ("allow", "ask"):  # fail closed: only "allow" runs a command
             why = why if decision == "refuse" else "unknown decision."
-            return report("host_command", args, Outcome(f"Refused: {why}".strip(), ok=False))
+            return report("host_command", args, Outcome(refused_text(why), ok=False))
         if decision == "ask":
             if on_request is None:
                 return report("host_command", args, NOT_AVAILABLE)
-            on_request(command, why, False, "decision")
+            on_request(command, why, user_is_root, "decision")  # runs where the user's commands do
             return ASKED_DECISION  # a request, not a step: nothing ran
         return guarded(
             "host_command",

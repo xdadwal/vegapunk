@@ -5,6 +5,7 @@ import contextlib
 import json
 import sqlite3
 import threading
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -43,13 +44,24 @@ class FakeExecutor:
         self.lock = threading.Lock()  # the one action lock, as the real executor has
         self.host_reason = "Vegapunk isn't running as root. See docs/host-fixes.md."
         self.host_checks = 0
+        self.probe_takes_lock = False
+        self.race_once_probe = False
 
     def host_identity(self):
         return None
 
     async def check_host(self, *, force=False):
         self.host_checks += 1
+        if self.probe_takes_lock:  # the daily probe starts while approval is in its awaits
+            self.lock.acquire()
+            threading.Timer(0.2, self.lock.release).start()
+            self.probe_takes_lock = False
         return self.host_reason
+
+    async def wait_for_action(self, timeout=20.0):
+        end = time.monotonic() + timeout
+        while not self.live and self.lock.locked() and time.monotonic() < end:
+            await asyncio.sleep(0.02)
 
     async def refresh_own_id(self):
         self.refreshed += 1
@@ -74,6 +86,11 @@ class FakeExecutor:
 
     async def start(self, fix_id, config):
         if self.race:
+            raise ExecutorBusy
+        if self.race_once_probe:  # the probe took the lock just before start
+            self.race_once_probe = False
+            self.lock.acquire()
+            threading.Timer(0.2, self.lock.release).start()
             raise ExecutorBusy
         assert config.api_key == KEY
         self.started.append(fix_id)
@@ -396,6 +413,22 @@ def test_approve_that_loses_a_race_to_another_fix_fails_it(api):
     assert r.status_code == 409 and r.json()["detail"] == RUNNING
     fix = store.get(api.conn, fix_id)
     assert fix["status"] == "failed" and fix["report"] == "Another fix was running."
+
+
+def test_approve_waits_for_the_host_probe_instead_of_failing_the_fix(api):
+    fix_id = add_fix(api)
+    api.executor.probe_takes_lock = True  # the probe holds the action lock during approval
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 202 and api.executor.started == [fix_id]
+    assert store.get(api.conn, fix_id)["status"] == "approved"
+
+
+def test_approve_whose_start_loses_the_lock_to_the_probe_retries_once_it_is_free(api):
+    fix_id = add_fix(api)
+    api.executor.race_once_probe = True
+    r = api.post(f"/api/fixes/{fix_id}/approve")
+    assert r.status_code == 202 and api.executor.started == [fix_id]
+    assert store.get(api.conn, fix_id)["report"] != "Another fix was running."
 
 
 def test_edit_prompt_marks_it_edited(api):
@@ -810,6 +843,15 @@ def test_auto_fix_approves_and_starts_a_restart(api):
     assert api.executor.started == [fix_id]
     fix = store.get(api.conn, fix_id)
     assert fix["status"] == "approved" and fix["approved_by"] == "auto-fix"
+
+
+def test_auto_fix_waits_for_a_probe_that_took_the_lock_before_start(api):
+    fix_id = add_fix(api)
+    set_level(api, "auto_fix")
+    api.executor.race_once_probe = True
+    assert run_auto(api, fix_id) is True
+    assert api.executor.started == [fix_id]
+    assert store.get(api.conn, fix_id)["status"] == "approved"
 
 
 @pytest.mark.parametrize("level", ["observe_only", "ask_first"])

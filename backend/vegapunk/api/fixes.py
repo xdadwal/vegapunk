@@ -24,7 +24,12 @@ from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.db import connect
 from vegapunk.fixes import permissions, store
-from vegapunk.fixes.execute import HOST_COMMAND_TIMEOUT, ROLLBACK_KEEP, ExecutorBusy
+from vegapunk.fixes.execute import (
+    HOST_COMMAND_TIMEOUT,
+    ROLLBACK_KEEP,
+    ExecutorBusy,
+    RequestConflict,
+)
 from vegapunk.fixes.tools import ROOT_TIMEOUTS
 from vegapunk.fixes.verify import VERIFY_WINDOW
 from vegapunk.host.actions import DOCKER_STOP_TIMEOUT, KEPT_GONE, Outcome
@@ -215,6 +220,7 @@ async def auto_approve(app, fix_id: int) -> bool:
     executor = app.state.executor
     crypto_key = app.state.crypto_key
     own_id = await executor.refresh_own_id()
+    await executor.wait_for_action()
     busy = executor.busy()
 
     def decide() -> AiConfig | None:
@@ -240,7 +246,13 @@ async def auto_approve(app, fix_id: int) -> bool:
     if config is None:
         return False
     try:
-        await executor.start(fix_id, config)
+        try:
+            await executor.start(fix_id, config)
+        except ExecutorBusy:
+            if executor.running():
+                raise
+            await executor.wait_for_action()  # a probe took the lock between the check and now
+            await executor.start(fix_id, config)
     except Exception as exc:
         # Never left approved with nothing running. By type only.
         log.error("An Auto-fix fix could not start: %s", type(exc).__name__)
@@ -320,11 +332,14 @@ async def approve(fix_id: str, request: Request, conn: Db, _: Admin_, __: None =
     fid = _fix_id(fix_id)
     executor = request.app.state.executor
     crypto_key = request.app.state.crypto_key
-    busy = executor.busy()
     # Read again (off the loop) when it was unknown at startup; still unknown, it warns once.
     own_id = await executor.refresh_own_id()
     # Probed again (in a thread, at most once a minute) only while it says host commands can't.
     host_reason = await executor.check_host()
+    # The host probe (or a rollback) may hold the action lock: wait for it, then read busy
+    # right before deciding, so a short action never fails an approval.
+    await executor.wait_for_action()
+    busy = executor.busy()
 
     def decide() -> AiConfig:
         fix = _get(conn, fid)
@@ -344,7 +359,13 @@ async def approve(fix_id: str, request: Request, conn: Db, _: Admin_, __: None =
 
     config = await run_in_threadpool(decide)
     try:
-        await executor.start(fid, config)
+        try:
+            await executor.start(fid, config)
+        except ExecutorBusy:
+            if executor.running():
+                raise
+            await executor.wait_for_action()  # a probe took the lock between the check and now
+            await executor.start(fid, config)
     except ExecutorBusy:
         # Another fix started between the check and now: this one never runs.
         await run_in_threadpool(store.finish, conn, fid, "failed", RACE_REPORT, datetime.now(UTC))
@@ -562,7 +583,7 @@ async def run_request(
         await executor.run_request(fid, rid, command, timeout)
     except ExecutorBusy:
         raise HTTPException(409, ACTION_RUNNING) from None
-    except ValueError as exc:
+    except RequestConflict as exc:
         raise HTTPException(409, str(exc)) from None
     return await run_in_threadpool(lambda: _payload(request, conn, _get(conn, fid)))
 

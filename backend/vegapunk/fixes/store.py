@@ -295,15 +295,19 @@ def _settle_one(
     if _running(conn, fix_id):
         return None  # an approved command is still running: its end settles the fix
     status = _settled_status(conn, fix_id)
-    if not note:  # the finding may have been closed while a command ran
-        closed = conn.execute(
-            "SELECT findings.status FROM fixes JOIN findings ON findings.id = fixes.finding_id "
-            "WHERE fixes.id = ?",
-            (fix_id,),
-        ).fetchone()
-        note = {"resolved": CLOSED_RESOLVED, "reviewed": CLOSED_REVIEWED}.get(
-            closed["status"] if closed else ""
-        )
+    # The finding may have been closed while a command ran: say so, after a note given.
+    closed = conn.execute(
+        "SELECT findings.status FROM fixes JOIN findings ON findings.id = fixes.finding_id "
+        "WHERE fixes.id = ?",
+        (fix_id,),
+    ).fetchone()
+    closed_note = {"resolved": CLOSED_RESOLVED, "reviewed": CLOSED_REVIEWED}.get(
+        closed["status"] if closed else ""
+    )
+    if closed_note and note and not note.startswith("Closed:"):
+        note = f"{note}\n\n{closed_note}"
+    elif not note:
+        note = closed_note
     report = f"{note}\n\n{row['report']}" if note and row["report"] else note or row["report"]
     conn.execute(
         "UPDATE fixes SET status = ?, report = ?, finished_at = ? WHERE id = ?",
@@ -651,7 +655,8 @@ def start_request(
     with transaction(conn):
         cur = conn.execute(
             "UPDATE command_requests SET state = 'running', decided_at = ?, decided_command = ?, "
-            "timeout = ? WHERE id = ? AND state = 'pending'",
+            "timeout = ? WHERE id = ? AND state = 'pending' "
+            "AND fix_id IN (SELECT id FROM fixes WHERE status = 'waiting')",
             (z(now), command, timeout, request_id),
         )
         if cur.rowcount != 1:
@@ -688,11 +693,33 @@ def _skip(conn: sqlite3.Connection, fix_id: int, now: datetime) -> int:
     return cur.rowcount
 
 
-def skip_pending(conn: sqlite3.Connection, fix_id: int, now: datetime, reason: str) -> int:
-    """Skip every pending request of a fix; returns how many. `reason` says why (the caller
-    records it in the fix's report); requests keep no text of their own for it."""
+def skip_pending(conn: sqlite3.Connection, fix_id: int, now: datetime) -> int:
+    """Skip every pending request of a fix; returns how many. Why is for the caller to put in
+    the fix's report: requests keep no text of their own for it."""
     with transaction(conn):
         return _skip(conn, fix_id, now)
+
+
+def stuck_waiting(conn: sqlite3.Connection) -> list[int]:
+    """Ids of waiting fixes with no request pending or running: nothing is left to decide,
+    so nothing would ever settle them (a settle that failed part way)."""
+    rows = conn.execute(
+        "SELECT id FROM fixes WHERE status = 'waiting' AND NOT EXISTS ("
+        "SELECT 1 FROM command_requests r WHERE r.fix_id = fixes.id "
+        "AND r.state IN ('pending', 'running')) ORDER BY id"
+    ).fetchall()
+    return [r["id"] for r in rows]
+
+
+def append_report(conn: sqlite3.Connection, fix_id: int, text: str) -> None:
+    """Add a sentence after a fix's report (the report is cut, not the sentence)."""
+    with transaction(conn):
+        row = conn.execute("SELECT report FROM fixes WHERE id = ?", (fix_id,)).fetchone()
+        if row is None:
+            return
+        head = _cut(row["report"] or "", MAX_REPORT - len(text) - 2)
+        report = f"{head}\n\n{text}" if head else text
+        conn.execute("UPDATE fixes SET report = ? WHERE id = ?", (report, fix_id))
 
 
 def expired_waiting(conn: sqlite3.Connection, now: datetime) -> list[int]:

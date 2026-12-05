@@ -799,3 +799,14 @@ def test_cancelling_a_check_in_phase_one_is_a_cancellation_not_a_timeout():
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(go())
     assert len(provider.requests) == 1
+
+
+def test_the_host_line_reaches_the_checks_prompt():
+    from vegapunk.ai.prompt import build_investigation_prompt
+    from vegapunk.ai.prompts_store import Prompts
+
+    system = build_investigation_prompt(
+        None, Prompts.defaults(), host_tools="Host: Test. Commands run as alice."
+    )
+    assert "Host: Test. Commands run as alice." in system
+    assert "Host: Test" not in build_investigation_prompt(None, Prompts.defaults())

@@ -40,15 +40,28 @@ class FakeContainer:
         self.killed = False
         self.removed = False
         self.started = False
+        self.status = "exited"  # what a container list says (the sweep's fallback reads it)
 
     def start(self):
+        # Real Docker starts it even if a Stop came in between: the run checks again after.
         if self.client.on_start:
             self.client.on_start(self)
-        if self.killed:
-            raise APIError(409)
+        if self.removed:  # real Docker: a removed container can't be started
+            raise APIError(404)
         self.started = True
 
+    def reload(self):
+        pass
+
+    @property
+    def attrs(self):
+        done = self.release.is_set() and self.started
+        status = "exited" if done else ("running" if self.started else "created")
+        return {"State": {"Status": status, "ExitCode": self.exit_code}}
+
     def wait(self, timeout=None, condition=None):
+        if self.client.wait_error:
+            raise self.client.wait_error
         if not self.release.wait(timeout):
             raise TimeoutError("read timeout")
         return {"StatusCode": 137 if self.killed else self.exit_code}
@@ -68,6 +81,8 @@ class FakeContainer:
         return chunks()
 
     def kill(self):
+        if not self.started or self.release.is_set():  # real Docker: not running
+            raise APIError(409)
         self.killed = True
         self.release.set()
 
@@ -114,6 +129,7 @@ class FakeClient:
         self.chunks_read = 0
         self.on_create = None
         self.on_start = None
+        self.wait_error = None
         self.log_calls: list = []
         self.list_calls: list = []
         self.containers = FakeContainers(self)
@@ -129,7 +145,15 @@ def test_public_methods_are_pinned():
     public = {
         n for n, _ in inspect.getmembers(HostShell, inspect.isfunction) if not n.startswith("_")
     }
-    assert public == {"run", "kill", "available", "remove_leftovers", "clear_stop", "probe"}
+    assert public == {
+        "run",
+        "kill",
+        "stop_probes",
+        "available",
+        "remove_leftovers",
+        "clear_stop",
+        "probe",
+    }
 
 
 def test_helper_config_is_fixed():
@@ -143,6 +167,20 @@ def test_helper_config_is_fixed():
     assert kw["user"] == "0"
     assert re.fullmatch(r"vegapunk-host-command-[0-9a-f]{12}", kw["name"])
     assert kw["labels"]["vegapunk.role"] == "host-command" and "vegapunk.fix" in kw["labels"]
+    assert set(kw) == {
+        "image",
+        "command",
+        "name",
+        "labels",
+        "privileged",
+        "pid_mode",
+        "network_mode",
+        "userns_mode",
+        "user",
+        "log_config",
+        "healthcheck",
+    }
+    assert kw["healthcheck"] == {"test": ["NONE"]}  # the image's own HEALTHCHECK is off
     assert not kw.get("volumes") and not kw.get("environment")
     assert not kw.get("stdin_open") and not kw.get("tty")
     assert kw["command"] == [
@@ -352,13 +390,16 @@ def test_kill_during_create_is_not_lost():
     assert not c.started and c.removed
 
 
-def test_kill_between_create_and_start_means_the_command_never_runs():
-    client = FakeClient()
+def test_kill_between_create_and_start_removes_the_helper_so_it_never_starts():
+    client = FakeClient(block=True)
     shell, _ = make(client)
-    client.on_start = lambda c: shell.kill()
+    client.on_start = lambda c: shell.kill()  # kill of a created container is refused by Docker
     result = shell.run("x", 10)
+    c = client.created[0]
     assert result.stopped and result.exit_code is None
-    assert not client.created[0].started and client.created[0].removed
+    assert c.removed and not c.started and not c.killed  # removed before it could start
+    assert (c.name, True) in client.removed
+    assert client.remove_kwargs[0] == {"force": True, "v": True}  # its volume goes too
 
 
 def test_a_stop_before_run_starts_is_not_lost():
@@ -533,9 +574,227 @@ def test_without_its_own_container_the_sweep_falls_back_to_name_and_role(caplog)
     shell = HostShell(lambda: client, lambda: "sha256:abc", uid=UID, gid=GID, own_id=lambda: None)
     other = FakeContainer(client, {}, 0, b"", False, name="not-a-helper")
     mine = FakeContainer(client, {}, 0, b"", False, name="vegapunk-host-command-bbbbbbbbbbbb")
-    client.containers.listed = [other, mine]
+    # Maybe another Vegapunk's helper, mid-command: the fallback never removes a running one.
+    busy = FakeContainer(client, {}, 0, b"", False, name="vegapunk-host-command-cccccccccccc")
+    busy.status = "running"
+    client.containers.listed = [other, mine, busy]
     with caplog.at_level("WARNING"):
         assert shell.remove_leftovers() == 1
         shell.remove_leftovers()
-    assert not other.removed
+    assert not other.removed and not busy.removed and mine.removed
     assert sum("own container" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_a_kill_that_loses_the_race_with_a_natural_exit_reports_the_real_exit():
+    # The helper had already exited when the Stop came: its own exit code is the result.
+    client = FakeClient(exit_code=3, block=True)
+    shell, _ = make(client)
+    out = []
+    t = threading.Thread(target=lambda: out.append(shell.run("x", 30)))
+    t.start()
+    while not client.created or not client.created[0].started:
+        time.sleep(0.01)
+    client.created[0].release.set()  # exits by itself ...
+    shell.kill()  # ... and the kill is refused: it's no longer running
+    t.join(5)
+    assert out[0].exit_code == 3 and not out[0].stopped
+
+
+def test_a_real_kill_still_reports_stopped():
+    client = FakeClient(exit_code=3, block=True)
+    shell, _ = make(client)
+    out = []
+    t = threading.Thread(target=lambda: out.append(shell.run("x", 30)))
+    t.start()
+    while not client.created or not client.created[0].started:
+        time.sleep(0.01)
+    shell.kill()
+    t.join(5)
+    assert out[0].stopped and out[0].exit_code is None
+
+
+def test_a_read_timeout_from_docker_is_a_timeout_whatever_the_clock_says():
+    from requests.exceptions import ConnectionError as RequestsConnectionError
+    from requests.exceptions import ReadTimeout
+
+    client = FakeClient(block=True)
+    client.wait_error = ReadTimeout("slow")
+    shell, _ = make(client)
+    result = shell.run("x", 600)  # far from the limit by the clock
+    assert result.timed_out and result.exit_code is None
+    assert client.created[0].killed and client.created[0].removed
+    # Any other error is a failure, even when it comes after the limit has passed.
+    client = FakeClient(block=True)
+    client.wait_error = RequestsConnectionError("reset")
+    shell, _ = make(client)
+    result = shell.run("x", 0.0)
+    assert not result.timed_out and "ConnectionError" in result.output
+
+
+def test_the_image_is_looked_up_once_per_run_and_none_says_why():
+    calls = []
+
+    def image():
+        calls.append(1)
+        return "sha256:abc"
+
+    shell = HostShell(lambda: FakeClient(), image, uid=UID, gid=GID)
+    shell.run("x", 10)
+    assert len(calls) == 1
+    calls.clear()
+    shell.available()
+    assert len(calls) == 1
+    # an image that is gone between the check and the create can't be asked for again
+    shell = HostShell(lambda: FakeClient(), lambda: None, uid=UID, gid=GID)
+    assert shell_module.NO_IMAGE in shell.run("x", 10).output
+
+
+def test_a_stop_and_an_unexpected_error_is_a_stop_not_a_failure():
+    client = FakeClient()
+    shell, _ = make(client)
+    client.on_start = lambda c: (_ for _ in ()).throw(OSError("no"))
+    answers = iter([False, False])  # before the start, then right after it failed
+
+    def stop_requested():
+        return next(answers, True)
+
+    shell._stop_requested = stop_requested
+    result = shell.run("x", 10)
+    assert result.stopped and result.exit_code is None
+    assert "couldn't start" not in result.output
+    assert client.created[0].removed
+
+
+def test_the_probe_never_inherits_a_stop_but_shutdown_can_end_it():
+    client = FakeClient(block=True)
+    shell, _ = make(client)
+    out = []
+    t = threading.Thread(target=lambda: out.append(shell.available()))
+    t.start()
+    while not client.created or not client.created[0].started:
+        time.sleep(0.01)
+    shell.kill()  # a fix's Stop leaves the probe alone
+    time.sleep(0.1)
+    assert not client.created[0].killed and t.is_alive()
+    shell.stop_probes()  # shutdown ends it
+    t.join(5)
+    assert not t.is_alive() and client.created[0].killed and client.created[0].removed
+    shell.stop_probes()  # nothing running: harmless
+
+
+def test_the_probe_timeout_has_room_on_a_slow_host():
+    assert shell_module.PROBE_TIMEOUT >= 10.0
+
+
+def test_the_docker_client_is_made_once_under_a_lock(settings, monkeypatch):
+    from vegapunk import app as app_module
+
+    made = []
+
+    def slow_client(**kwargs):
+        made.append(1)
+        time.sleep(0.2)
+        return object()
+
+    class Actions:
+        def own_id(self):
+            return None
+
+    monkeypatch.setattr(app_module.docker_sdk, "DockerClient", slow_client)
+    shell = app_module._default_shell(settings, Actions())
+    threads = [threading.Thread(target=shell._client_factory) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert len(made) == 1
+
+
+def test_a_hung_startup_sweep_is_bounded_and_logged_by_type(settings, monkeypatch, caplog):
+    from fastapi.testclient import TestClient
+
+    from vegapunk import app as app_module
+
+    release = threading.Event()
+    monkeypatch.setattr(app_module, "SWEEP_TIMEOUT", 0.2)
+
+    class Shell:
+        def remove_leftovers(self):
+            release.wait(10)
+            return 0
+
+        def available(self):
+            return None
+
+        def kill(self):
+            pass
+
+    started = time.monotonic()
+    with caplog.at_level("WARNING"):
+        with TestClient(app_module.create_app(settings, make_shell=lambda s: Shell())):
+            assert time.monotonic() - started < 5
+            release.set()
+    assert any("TimeoutError" in r.getMessage() for r in caplog.records)
+
+
+def test_shutdown_ends_a_running_probe(settings):
+    from fastapi.testclient import TestClient
+
+    from vegapunk.app import create_app
+
+    ended = []
+
+    class Shell:
+        def remove_leftovers(self):
+            return 0
+
+        def available(self):
+            return None
+
+        def kill(self):
+            pass
+
+        def stop_probes(self):
+            ended.append(1)
+
+    with TestClient(create_app(settings, make_shell=lambda s: Shell())):
+        pass
+    assert ended == [1]
+
+
+def test_overlapping_probes_are_all_ended_by_stop_probes():
+    client = FakeClient(block=True)
+    shell, _ = make(client)
+    out = []
+    threads = [
+        threading.Thread(
+            target=lambda: out.append(shell._run("true", 30, False, None, None, True, "sha256:abc"))
+        )
+        for _ in range(2)
+    ]
+    for t in threads:
+        t.start()
+    while len(client.created) < 2 or not all(c.started for c in client.created):
+        time.sleep(0.01)
+    shell.stop_probes()
+    for t in threads:
+        t.join(5)
+    assert all(c.killed and c.removed for c in client.created)
+    assert not shell._probe_containers
+
+
+def test_a_connection_error_caused_by_a_read_timeout_is_a_timeout():
+    from requests.exceptions import ConnectionError as RequestsConnectionError
+    from urllib3.exceptions import ReadTimeoutError
+
+    client = FakeClient(block=True)
+    client.wait_error = RequestsConnectionError(ReadTimeoutError(None, None, "Read timed out."))
+    shell, _ = make(client)
+    result = shell.run("x", 600)
+    assert result.timed_out and result.exit_code is None
+    client = FakeClient(block=True)
+    err = RequestsConnectionError("wrapped")
+    err.__cause__ = ReadTimeoutError(None, None, "slow")
+    client.wait_error = err
+    shell, _ = make(client)
+    assert shell.run("x", 600).timed_out

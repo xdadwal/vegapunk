@@ -12,7 +12,7 @@ from tests.agent_helpers import (
     agent_factory,
 )
 from tests.helpers import add_request
-from tests.test_fix_execute import FakeActions
+from tests.test_fix_execute import CONFIG, FakeActions
 from tests.test_fix_host import NOW, FakeShell, make_host_fix, run_to_end
 from vegapunk.ai.prompt import build_fix_prompt, build_proposal_prompt, host_line
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts, save_prompts
@@ -388,3 +388,55 @@ def test_the_decision_point_is_told_whether_an_agent_command_runs_as_root(
     asyncio.run(run_to_end(ex, fid))
     [check] = decider.checks
     assert check.as_root is root and check.asked_by == "agent"
+
+
+def test_the_daily_probe_waits_while_the_executor_is_busy_and_retries_next_tick(settings):
+    shell = ProbeShell()
+    ex = make_executor(settings, FakeProvider([]), shell)
+
+    async def go():
+        await ex.check_host(force=True)
+        with ex.hold_action():  # a fix or an administrator's command is at work
+            assert await ex.probe_tools() is None
+            await ex.maintain(datetime.now(UTC), Options.defaults())
+        assert shell.probed == 0 and ex._probed_at is None
+        assert await ex.probe_tools() == TOOLS and shell.probed == 1  # the next tick
+
+    asyncio.run(go())
+
+
+def test_a_fix_cannot_start_while_the_probe_runs(settings, db_path):
+    import threading
+
+    from vegapunk.fixes.execute import ExecutorBusy
+
+    entered, release = threading.Event(), threading.Event()
+
+    class Slow(ProbeShell):
+        def probe(self):
+            entered.set()
+            release.wait(5)
+            return super().probe()
+
+    fid = make_host_fix(db_path)
+    ex = make_executor(settings, FakeProvider([]), Slow())
+
+    async def go():
+        await ex.check_host(force=True)
+        task = asyncio.create_task(ex.probe_tools(force=True))
+        for _ in range(300):
+            if entered.is_set():
+                break
+            await asyncio.sleep(0.01)
+        with pytest.raises(ExecutorBusy):
+            await ex.start(fid, CONFIG)
+        release.set()
+        await task
+
+    asyncio.run(go())
+
+
+def test_the_check_and_propose_defaults_say_root_when_vegapunk_runs_as_root():
+    for key in ("check", "propose"):
+        text = " ".join(DEFAULT_PROMPTS[key].split())
+        assert "root, if Vegapunk itself runs as root; otherwise what needs root is asked" in text
