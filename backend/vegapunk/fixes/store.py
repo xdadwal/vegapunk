@@ -17,7 +17,10 @@ Verification = Literal["pending", "verified", "not_verified", "not_applicable"]
 ApprovedBy = Literal["you", "auto-fix"]
 VERIFICATIONS = ("pending", "verified", "not_verified", "not_applicable")
 APPROVERS = ("you", "auto-fix")
-LIVE = ("proposed", "approved", "running")
+LIVE = ("proposed", "approved", "running", "waiting")
+ROOT_TOOL = "root_command"  # the step of a command the administrator approved
+COMMAND_TOOLS = ("host_command", ROOT_TOOL)  # the steps that say whether a command worked
+REQUEST_KEEP = timedelta(hours=24)  # a pending command request waits this long for a decision
 DOCKER_TARGET = "Docker"  # the target of a `docker` fix: Docker itself, not one container
 HOST_TARGET = "Host"  # the target of a `host` fix: the host itself
 
@@ -30,7 +33,7 @@ MAX_STEP_INPUT = 300
 MAX_STEP_OUTPUT = 2_000
 INTERRUPTED = "Interrupted: Vegapunk restarted while this fix ran."
 
-_LIVE_SQL = "('proposed', 'approved', 'running')"
+LIVE_SQL = "(" + ", ".join(repr(s) for s in LIVE) + ")"
 _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
     "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
@@ -78,7 +81,7 @@ def propose(
         if row is None:
             return None
         live = conn.execute(
-            f"SELECT 1 FROM fixes WHERE finding_id = ? AND status IN {_LIVE_SQL}", (finding_id,)
+            f"SELECT 1 FROM fixes WHERE finding_id = ? AND status IN {LIVE_SQL}", (finding_id,)
         ).fetchone()
         if live:
             return None
@@ -135,6 +138,7 @@ def _payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
             (out["id"],),
         )
     ]
+    out["requests"] = requests(conn, out["id"])
     return out
 
 
@@ -198,16 +202,17 @@ def add_step(
     ok: bool,
     now: datetime,
     running_only: bool = True,
-) -> None:
-    """Record one step of a running fix. A fix that is no longer running gets none, unless
-    `running_only` is false: a rollback or a discard is a step of a fix that has ended."""
+) -> int | None:
+    """Record one step of a running fix and return its position. A fix that is no longer
+    running gets none (None), unless `running_only` is false: a rollback, a discard or a
+    command the administrator approved is a step of a fix that has ended."""
     with transaction(conn):
         status = "status = 'running'" if running_only else "1"
         if (
             conn.execute(f"SELECT 1 FROM fixes WHERE id = ? AND {status}", (fix_id,)).fetchone()
             is None
         ):
-            return
+            return None
         position = conn.execute(
             "SELECT COALESCE(MAX(position), 0) + 1 FROM fix_steps WHERE fix_id = ?", (fix_id,)
         ).fetchone()[0]
@@ -224,24 +229,125 @@ def add_step(
                 int(ok),
             ),
         )
+        return position
 
 
 def finish(
     conn: sqlite3.Connection,
     fix_id: int,
-    status: Literal["done", "failed", "stopped"],
+    status: Literal["done", "failed", "stopped", "waiting"],
     report: str,
     now: datetime,
 ) -> bool:
     """End an approved or running fix. False when it had already ended (or never started),
-    so a late result never overwrites a stopped fix."""
+    so a late result never overwrites a stopped fix. `waiting` is not an end: the fix waits
+    for the administrator's decision on its command requests, so it has no `finished_at`
+    yet; any other ending skips requests still pending."""
     with transaction(conn):
+        waiting = status == "waiting"
         cur = conn.execute(
             "UPDATE fixes SET status = ?, report = ?, finished_at = ? "
             "WHERE id = ? AND status IN ('approved', 'running')",
-            (status, _cut(report, MAX_REPORT), z(now), fix_id),
+            (status, _cut(report, MAX_REPORT), None if waiting else z(now), fix_id),
         )
+        if cur.rowcount == 1 and not waiting:
+            _skip(conn, fix_id, now)
+        elif cur.rowcount == 1 and not _finding_open(conn, fix_id):
+            # The finding closed while the fix ran: nothing is left to approve, and a closed
+            # finding is never verified.
+            _skip(conn, fix_id, now)
+            _settle_one(conn, fix_id, None, now)
         return cur.rowcount == 1
+
+
+def _finding_open(conn: sqlite3.Connection, fix_id: int) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM fixes JOIN findings ON findings.id = fixes.finding_id "
+            "WHERE fixes.id = ? AND findings.status = 'open'",
+            (fix_id,),
+        ).fetchone()
+        is not None
+    )
+
+
+def _settled_status(conn: sqlite3.Connection, fix_id: int) -> str:
+    """`done` if any command step (as the user or as root) exited 0, else `failed`."""
+    ok = conn.execute(
+        "SELECT 1 FROM fix_steps WHERE fix_id = ? AND ok = 1 AND tool IN (?, ?) LIMIT 1",
+        (fix_id, *COMMAND_TOOLS),
+    ).fetchone()
+    return "done" if ok else "failed"
+
+
+CLOSED_RESOLVED = "Closed: the finding was resolved."
+CLOSED_REVIEWED = "Closed: the finding was reviewed."
+
+
+def _settle_one(
+    conn: sqlite3.Connection, fix_id: int, note: str | None, now: datetime
+) -> str | None:
+    row = conn.execute(
+        "SELECT report FROM fixes WHERE id = ? AND status = 'waiting'", (fix_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    if _running(conn, fix_id):
+        return None  # an approved command is still running: its end settles the fix
+    status = _settled_status(conn, fix_id)
+    if not note:  # the finding may have been closed while a command ran
+        closed = conn.execute(
+            "SELECT findings.status FROM fixes JOIN findings ON findings.id = fixes.finding_id "
+            "WHERE fixes.id = ?",
+            (fix_id,),
+        ).fetchone()
+        note = {"resolved": CLOSED_RESOLVED, "reviewed": CLOSED_REVIEWED}.get(
+            closed["status"] if closed else ""
+        )
+    report = f"{note}\n\n{row['report']}" if note and row["report"] else note or row["report"]
+    conn.execute(
+        "UPDATE fixes SET status = ?, report = ?, finished_at = ? WHERE id = ?",
+        (status, _cut(report or "", MAX_REPORT), z(now), fix_id),
+    )
+    return status
+
+
+def settle_waiting(
+    conn: sqlite3.Connection, fix_id: int, now: datetime, note: str | None = None
+) -> str | None:
+    """End a waiting fix: `done` if any command step exited 0, else `failed`. `note` (why
+    the rest was skipped) goes in front of the report. Returns the status, or None when the
+    fix was not waiting (someone else settled it)."""
+    with transaction(conn):
+        return _settle_one(conn, fix_id, note, now)
+
+
+def close_waiting(
+    conn: sqlite3.Connection, where: str, args: tuple, note: str, now: datetime
+) -> int:
+    """Inside the caller's transaction: skip the pending requests of the waiting fixes of
+    the open findings matching `where` and end those fixes (settled as above, with `note`
+    first, so they are never verified). Returns how many."""
+    ids = [
+        r["id"]
+        for r in conn.execute(
+            "SELECT id FROM fixes WHERE status = 'waiting' AND finding_id IN "
+            f"(SELECT id FROM findings WHERE {where} AND status = 'open')",
+            args,
+        )
+    ]
+    for fix_id in ids:
+        _skip(conn, fix_id, now)  # only pending ones; a running command is left to finish
+        _settle_one(conn, fix_id, note, now)
+    return len(ids)
+
+
+def set_request_step(conn: sqlite3.Connection, request_id: int, position: int | None) -> None:
+    """Record which step a request's command became."""
+    with transaction(conn):
+        conn.execute(
+            "UPDATE command_requests SET step_position = ? WHERE id = ?", (position, request_id)
+        )
 
 
 def set_verification(
@@ -314,7 +420,7 @@ def expired_rollbacks(
     cutoff = z(now - keep)
     rows = conn.execute(
         "SELECT id, rollback_container FROM fixes WHERE rollback_container IS NOT NULL "
-        f"AND kind = 'container' AND status NOT IN {_LIVE_SQL} AND ("
+        f"AND kind = 'container' AND status NOT IN {LIVE_SQL} AND ("
         "(verification = 'verified' AND verified_at <= ?) OR "
         "(verification = 'not_applicable' AND COALESCE(finished_at, decided_at) <= ?)"
         ") ORDER BY id",
@@ -324,14 +430,51 @@ def expired_rollbacks(
 
 
 def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:
-    """Running and approved fixes did not survive a restart: mark them failed."""
+    """Running and approved fixes did not survive a restart: mark them failed, and skip
+    their pending requests (nothing is left to decide for an ended fix)."""
     with transaction(conn):
-        cur = conn.execute(
-            "UPDATE fixes SET status = 'failed', report = ?, finished_at = ? "
-            "WHERE status IN ('running', 'approved')",
-            (INTERRUPTED, z(now)),
+        ids = [
+            r["id"]
+            for r in conn.execute("SELECT id FROM fixes WHERE status IN ('running', 'approved')")
+        ]
+        for fix_id in ids:
+            conn.execute(
+                "UPDATE fixes SET status = 'failed', report = ?, finished_at = ? WHERE id = ?",
+                (INTERRUPTED, z(now), fix_id),
+            )
+            _skip(conn, fix_id, now)
+        return len(ids)
+
+
+INTERRUPTED_COMMAND = "Interrupted: Vegapunk stopped while this command ran."
+
+
+def interrupt_requests(conn: sqlite3.Connection, now: datetime) -> list[int]:
+    """At startup: a command that was running did not survive. Each `running` request becomes
+    `ran`, with a failed step saying so. Returns the ids of the fixes affected (the caller
+    settles those with nothing pending)."""
+    rows = conn.execute(
+        "SELECT id, fix_id, command, decided_command, as_root FROM command_requests "
+        "WHERE state = 'running' ORDER BY id"
+    ).fetchall()
+    fixes: list[int] = []
+    for r in rows:
+        position = add_step(
+            conn,
+            r["fix_id"],
+            tool=ROOT_TOOL if r["as_root"] else "host_command",
+            input=redact(
+                json.dumps({"command": r["decided_command"] or r["command"]}, separators=(",", ":"))
+            ),
+            output=INTERRUPTED_COMMAND,
+            ok=False,
+            now=now,
+            running_only=False,
         )
-        return cur.rowcount
+        finish_request(conn, r["id"], position)
+        if r["fix_id"] not in fixes:
+            fixes.append(r["fix_id"])
+    return fixes
 
 
 def running_id(conn: sqlite3.Connection) -> int | None:
@@ -413,3 +556,152 @@ def ended_badly_since(conn: sqlite3.Connection, since: datetime) -> list[dict]:
             }
         )
     return out
+
+
+_REQUEST_COLUMNS = (
+    "id, fix_id, command, reason, as_root, source, state, created_at, decided_at, "
+    "decided_command, timeout, step_position, skipped_by"
+)
+
+
+def _request(row: sqlite3.Row) -> dict:
+    out = dict(row)
+    out["as_root"] = bool(out["as_root"])
+    return out
+
+
+def add_request(
+    conn: sqlite3.Connection,
+    fix_id: int,
+    command: str,
+    reason: str,
+    *,
+    as_root: bool,
+    source: Literal["agent", "decision"],
+    now: datetime,
+) -> int | None:
+    """Store a pending command request for a fix that is running; returns its id, or None
+    when the fix is no longer running (a late request after Stop leaves nothing pending)."""
+    with transaction(conn):
+        cur = conn.execute(
+            "INSERT INTO command_requests (fix_id, command, reason, as_root, source, state, "
+            "created_at) SELECT ?, ?, ?, ?, ?, 'pending', ? "
+            "WHERE EXISTS (SELECT 1 FROM fixes WHERE id = ? AND status = 'running')",
+            (fix_id, command, reason, int(as_root), source, z(now), fix_id),
+        )
+        return cur.lastrowid if cur.rowcount == 1 else None
+
+
+def requests(conn: sqlite3.Connection, fix_id: int) -> list[dict]:
+    """A fix's command requests, oldest first."""
+    return [
+        _request(r)
+        for r in conn.execute(
+            f"SELECT {_REQUEST_COLUMNS} FROM command_requests WHERE fix_id = ? ORDER BY id",
+            (fix_id,),
+        )
+    ]
+
+
+def claim_request(
+    conn: sqlite3.Connection,
+    request_id: int,
+    *,
+    state: Literal["skipped"],
+    command: str | None,
+    timeout: int | None,
+    now: datetime,
+) -> dict | None:
+    """Skip a pending request. Atomic: only the caller that moves it out of pending gets
+    it back (with the new state); a second decision gets None. A request runs only through
+    `start_request` and `finish_request`, so a command in flight is always marked."""
+    if state != "skipped":
+        raise ValueError("A request runs through start_request and finish_request.")
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE command_requests SET state = ?, decided_at = ?, decided_command = ?, "
+            "timeout = ?, skipped_by = 'admin' WHERE id = ? AND state = 'pending'",
+            (state, z(now), command, timeout, request_id),
+        )
+        if cur.rowcount != 1:
+            return None
+        row = conn.execute(
+            f"SELECT {_REQUEST_COLUMNS} FROM command_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        return _request(row)
+
+
+def _running(conn: sqlite3.Connection, fix_id: int) -> int:
+    return conn.execute(
+        "SELECT count(*) FROM command_requests WHERE fix_id = ? AND state = 'running'",
+        (fix_id,),
+    ).fetchone()[0]
+
+
+def start_request(
+    conn: sqlite3.Connection,
+    request_id: int,
+    *,
+    command: str | None,
+    timeout: int | None,
+    now: datetime,
+) -> dict | None:
+    """Claim a pending request to run its command: pending to `running`, which no expiry,
+    close or settle touches until `finish_request`. Only one caller gets it."""
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE command_requests SET state = 'running', decided_at = ?, decided_command = ?, "
+            "timeout = ? WHERE id = ? AND state = 'pending'",
+            (z(now), command, timeout, request_id),
+        )
+        if cur.rowcount != 1:
+            return None
+        row = conn.execute(
+            f"SELECT {_REQUEST_COLUMNS} FROM command_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        return _request(row)
+
+
+def finish_request(conn: sqlite3.Connection, request_id: int, position: int | None) -> None:
+    """A running request's command ended: `ran`, with the step it produced."""
+    with transaction(conn):
+        conn.execute(
+            "UPDATE command_requests SET state = 'ran', step_position = ? "
+            "WHERE id = ? AND state = 'running'",
+            (position, request_id),
+        )
+
+
+def pending_count(conn: sqlite3.Connection, fix_id: int) -> int:
+    return conn.execute(
+        "SELECT count(*) FROM command_requests WHERE fix_id = ? AND state = 'pending'",
+        (fix_id,),
+    ).fetchone()[0]
+
+
+def _skip(conn: sqlite3.Connection, fix_id: int, now: datetime) -> int:
+    cur = conn.execute(
+        "UPDATE command_requests SET state = 'skipped', decided_at = ?, decided_command = NULL, "
+        "skipped_by = 'auto' WHERE fix_id = ? AND state = 'pending'",
+        (z(now), fix_id),
+    )
+    return cur.rowcount
+
+
+def skip_pending(conn: sqlite3.Connection, fix_id: int, now: datetime, reason: str) -> int:
+    """Skip every pending request of a fix; returns how many. `reason` says why (the caller
+    records it in the fix's report); requests keep no text of their own for it."""
+    with transaction(conn):
+        return _skip(conn, fix_id, now)
+
+
+def expired_waiting(conn: sqlite3.Connection, now: datetime) -> list[int]:
+    """Ids of waiting fixes whose oldest pending request is `REQUEST_KEEP` old or older."""
+    cutoff = z(now - REQUEST_KEEP)
+    rows = conn.execute(
+        "SELECT f.id FROM fixes f JOIN command_requests r ON r.fix_id = f.id "
+        "WHERE f.status = 'waiting' AND r.state = 'pending' "
+        "GROUP BY f.id HAVING min(r.created_at) <= ? ORDER BY f.id",
+        (cutoff,),
+    ).fetchall()
+    return [r["id"] for r in rows]

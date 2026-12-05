@@ -28,7 +28,7 @@ Work from the repository's root folder. Run the commands yourself; ask the perso
    sh scripts/setup.sh                      # or: VEGAPUNK_PORT=8080 sh scripts/setup.sh
    ```
 
-   The script checks Docker, saves `DOCKER_GID` in `.env` on Linux, builds the image (a few minutes the first time), starts the container `vegapunk`, waits until it is healthy, and prints the address, the version, and the **setup token** if no admin account exists yet. It is safe to run again: that rebuilds from this folder and keeps the data.
+   The script checks Docker, saves `DOCKER_GID` in `.env` on Linux, saves `VEGAPUNK_UID` and `VEGAPUNK_GID` (the user running the script, or the user who ran `sudo`) in `.env`, builds the image (a few minutes the first time), starts the container `vegapunk`, waits until it is healthy, and prints the address, the version, and the **setup token** if no admin account exists yet. It says "Saved VEGAPUNK_UID=… and VEGAPUNK_GID=…" the first time. The first time it saves the identity (`VEGAPUNK_UID` not yet in `.env`), it also hands the data volume `<project>_vegapunk-data` (`vegapunk_vegapunk-data` for the default project) over to that user, with a throwaway container from Vegapunk's own image: on an existing install the data is kept and only its owner changes; on a fresh install it creates the volume first, labelled so Compose adopts it. If it runs as root with no `SUDO_UID` it saves uid 0 and prints a warning: tell the person that approved host fixes would then run the agent's commands as root. If that step fails, nothing is saved and the script exits with the command it tried; fix the cause and run it again. It is safe to run again: that rebuilds from this folder and keeps the data.
 4. **Hand over.** Tell the person:
    - the address (`http://localhost:<port>`, or the machine's name or IP from another computer);
    - the setup token, exactly as printed; it is needed once, to create the admin account, and changes if Vegapunk restarts before then;
@@ -37,8 +37,8 @@ Work from the repository's root folder. Run the commands yourself; ask the perso
 ## Rules for the agent
 
 - **Don't handle the API key or the password.** Never ask for them, put them in a file, a command or an environment variable. The person enters both in the browser, where the key is stored encrypted.
-- **Don't change the security settings on your own.** `compose.yaml` runs Vegapunk as root, privileged, with `pid: host`, so an approved host fix can run commands on the host, and it mounts the Docker socket and the host's `/proc`, `/sys` and `/` read-only. Explain this in one or two sentences, with a link to [host-fixes.md](host-fixes.md) and [SECURITY.md](../SECURITY.md). If the person wants less access, the documented options are:
-  - no host fixes: remove `privileged: true` and `pid: host` ([host-fixes.md](host-fixes.md#turning-it-off));
+- **Don't change the security settings on your own.** `compose.yaml` runs Vegapunk as the user who ran `setup.sh` (not root, not privileged), and it mounts the Docker socket, which is full control of Docker, and the host's `/proc`, `/sys` and `/` read-only. An approved host fix runs commands on the host as that same user through a short-lived helper container; root only for a command the person approves one by one in the browser. Explain this in one or two sentences, with a link to [host-fixes.md](host-fixes.md) and [SECURITY.md](../SECURITY.md). Don't run `setup.sh` as root on purpose (that makes everything root), and never edit `VEGAPUNK_UID` or `VEGAPUNK_GID` in `.env` for the person. If the person wants less access, the documented options are:
+  - no host fixes: the socket proxy refuses the helper container ([host-fixes.md](host-fixes.md#turning-it-off));
   - no host detail: remove the three `/host` mounts and `VEGAPUNK_HOST_ROOT` ([install.md](install.md#how-vegapunk-reads-your-host));
   - no Docker changes at all: the [socket proxy](socket-proxy.md).
 

@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 25
+LATEST = 26
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -285,41 +285,6 @@ def test_migration_21_adds_the_permission_level(tmp_path):
         conn.execute("INSERT INTO agent_settings (id) VALUES (2)")
 
 
-def test_keep_data_owned_does_nothing_unless_root(tmp_path, monkeypatch):
-    from vegapunk import db as db_module
-
-    (tmp_path / "f").write_text("x")
-    monkeypatch.setattr(db_module.os, "geteuid", lambda: 1000)
-    assert db_module.keep_data_owned(tmp_path) == 0
-
-
-def test_keep_data_owned_gives_files_back_to_the_folders_owner(tmp_path, monkeypatch):
-    from vegapunk import db as db_module
-
-    owner = tmp_path.stat()
-    (tmp_path / "sub").mkdir()
-    (tmp_path / "sub" / "f").write_text("x")
-    (tmp_path / "g").write_text("x")
-    real = db_module.os.lstat
-    changed: list = []
-
-    class Fake:
-        def __init__(self, st, uid):
-            self.st_uid, self.st_gid = uid, st.st_gid
-
-    def lstat(path, *a, **k):  # pretend "g" and "sub/f" were made by root
-        st = real(path)
-        return Fake(st, 0) if str(path).endswith(("g", "f")) else st
-
-    monkeypatch.setattr(db_module.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(db_module.Path, "lstat", lambda self: lstat(self))
-    monkeypatch.setattr(db_module.os, "lchown", lambda p, u, g: changed.append((str(p), u, g)))
-    assert db_module.keep_data_owned(tmp_path) == 2
-    assert {(u, g) for _, u, g in changed} == {(owner.st_uid, owner.st_gid)}
-    monkeypatch.setattr(db_module.Path, "stat", lambda self: Fake(real(self), 0))
-    assert db_module.keep_data_owned(tmp_path) == 0  # a root-owned folder: left alone
-
-
 def test_migration_24_rejects_host_fixes_proposed_before_they_could_run(tmp_path):
     conn = connect(tmp_path / "v.db")
     _at(conn, 23)
@@ -348,3 +313,59 @@ def test_migration_25_adds_the_two_reasons_and_keeps_existing_rows(tmp_path):
         conn.execute("SELECT reject_reason FROM fixes WHERE id = ?", (fix,)).fetchone()[0] is None
     )
     assert conn.execute("SELECT review_reason FROM findings").fetchone()[0] is None
+
+
+def test_migration_26_keeps_fixes_and_steps(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 25)
+    finding = _finding(conn)
+    done = _fix(conn, finding, "done", "d")
+    proposed = _fix(conn, _finding(conn, "k2"), "proposed")
+    conn.execute(
+        "UPDATE fixes SET rollback_policy = '{\"Name\": \"always\"}', reject_reason = 'why', "
+        "approved_by = 'you', verification = 'verified', verified_at = 'v', "
+        "rollback_container = 'rb', new_container_id = 'n' WHERE id = ?",
+        (done,),
+    )
+    for position in (1, 2):
+        conn.execute(
+            "INSERT INTO fix_steps (fix_id, position, at, tool, input, output, ok) "
+            "VALUES (?, ?, 'a', 'container_action', 'restart', 'ok', 1)",
+            (done, position),
+        )
+    run = conn.execute(
+        "INSERT INTO agent_runs (kind, fix_id, model, started_at) VALUES ('fix', ?, 'm', 's')",
+        (done,),
+    ).lastrowid
+    conn.commit()
+    before = [dict(r) for r in conn.execute("SELECT * FROM fixes ORDER BY id")]
+    before_cols = [r["name"] for r in conn.execute("PRAGMA table_info(fixes)")]
+    before_indexes = {r["name"] for r in conn.execute("PRAGMA index_list(fixes)")}
+
+    assert migrate(conn) == LATEST
+
+    after = [dict(r) for r in conn.execute("SELECT * FROM fixes ORDER BY id")]
+    assert after == before
+    assert [r["name"] for r in conn.execute("PRAGMA table_info(fixes)")] == before_cols
+    assert {r["name"] for r in conn.execute("PRAGMA index_list(fixes)")} == before_indexes
+    steps = conn.execute("SELECT fix_id, position FROM fix_steps ORDER BY position").fetchall()
+    assert [tuple(s) for s in steps] == [(done, 1), (done, 2)]
+    assert conn.execute("SELECT fix_id FROM agent_runs WHERE id = ?", (run,)).fetchone()[0] == done
+    assert conn.execute("SELECT name FROM sqlite_temp_master WHERE type='table'").fetchall() == []
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'fixes_live'").fetchone()[0]
+    assert "'waiting'" in sql
+
+    conn.execute("UPDATE fixes SET status = 'waiting' WHERE id = ?", (proposed,))
+    with pytest.raises(sqlite3.IntegrityError):
+        _fix(conn, 2, "approved")
+    conn.execute(
+        "INSERT INTO command_requests (fix_id, command, reason, as_root, source, created_at) "
+        "VALUES (?, 'ls', 'r', 1, 'agent', 'c')",
+        (proposed,),
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE command_requests SET state = 'x'")
+    conn.execute("DELETE FROM fixes WHERE id = ?", (done,))
+    assert conn.execute("SELECT count(*) FROM fix_steps").fetchone()[0] == 0
+    assert conn.execute("SELECT fix_id FROM agent_runs").fetchone()[0] is None

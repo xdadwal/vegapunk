@@ -10,7 +10,7 @@
 # else is shared with the running instance. Remove everything with `down -v` for the same
 # project name.
 #
-# It also drops root, `privileged` and the host's process list: a throwaway run never needs
+# It also drops the user setting: a throwaway run never needs
 # to run host commands, and host fixes there say they can't.
 services:
   vegapunk:

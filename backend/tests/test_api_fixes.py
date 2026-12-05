@@ -44,6 +44,9 @@ class FakeExecutor:
         self.host_reason = "Vegapunk isn't running as root. See docs/host-fixes.md."
         self.host_checks = 0
 
+    def host_identity(self):
+        return None
+
     async def check_host(self, *, force=False):
         self.host_checks += 1
         return self.host_reason
@@ -218,6 +221,7 @@ def test_finding_detail_has_its_fix(api):
         "rollback_keep_hours",
         "repeats",
         "reject_reason",
+        "requests",
     }
     assert "new_container_id" not in fix and "rollback_policy" not in fix
     assert (fix["verify_minutes"], fix["rollback_keep_hours"]) == (5, 24)
@@ -258,7 +262,10 @@ def test_a_host_fix_can_be_approved_when_the_host_can_run_commands(api):
     fix = api.get(f"/api/findings/{finding_of(api, fix_id)}").json()["fix"]
     assert fix["can_approve"] is False
     assert fix["cannot_approve"].startswith("Vegapunk isn't running as root.")
-    assert fix["approval_reason"].startswith("Host fixes run commands as root on the host.")
+    assert fix["approval_reason"].startswith(
+        "Host fixes run commands on the host as the user Vegapunk runs as"
+    )
+    assert "asks you again, one command at a time" in fix["approval_reason"]
     assert fix["command_limit_seconds"] == 60 and fix["max_actions"] == 15
     api.executor.host_reason = None
     assert api.get(f"/api/findings/{finding_of(api, fix_id)}").json()["fix"]["can_approve"]
@@ -749,9 +756,11 @@ def set_level(api, level):
 
 
 def test_the_level_setting(api):
-    assert api.get("/api/settings/agent").json() == {"permission_level": "ask_first"}
+    got = api.get("/api/settings/agent").json()
+    assert got["permission_level"] == "ask_first"
+    assert got["host_identity"] is None and isinstance(got["host_reason"], str)
     set_level(api, "auto_fix")
-    assert api.get("/api/settings/agent").json() == {"permission_level": "auto_fix"}
+    assert api.get("/api/settings/agent").json()["permission_level"] == "auto_fix"
     r = api.put("/api/settings/agent", json={"permission_level": "anything"})
     assert r.status_code == 422
 

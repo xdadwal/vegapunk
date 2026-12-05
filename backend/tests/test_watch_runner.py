@@ -2038,12 +2038,12 @@ def test_an_investigation_retried_after_a_failure_gets_its_evidence_and_notes(wo
     assert "database is locked" in system and "NOTES-X the logs show a lock" in system
 
 
-def test_a_host_investigation_gets_none_of_the_new_sections(world, signals):
+def test_a_host_investigation_gets_the_permission_line_and_no_container_history(world, signals):
     signals.now = [Signal("disk_filling:host", "disk_filling", "host", "Disk 95% full.")]
     calls: list[dict] = []
     run(real_runner(world, FakeProvider(NOTHING), calls, Clock()).tick())
     system = calls[0]["system"]
-    assert "Agent permission level" not in system and "Container history" not in system
+    assert "Agent permission level: Ask first" in system and "Container history" not in system
 
 
 # ---- the daily check knows what was decided
@@ -2124,6 +2124,16 @@ def test_an_investigation_has_neither_list(world, signals):
     run(real_runner(world, FakeProvider(NOTHING), calls, Clock()).tick())
     system = calls[0]["system"]
     assert "Recent decisions" not in system and "backup job" not in system
+
+
+def test_helpers_are_not_subjects(world, signals):
+    helper = "vegapunk-host-command-abc123def456"
+    db(world, lambda c: listing(c, T0, obs("a", "web"), obs("h", helper)))
+    inv = Investigator([])
+    signals.now = [RESTART]
+    run(runner(world, inv, Clock()).tick())
+    assert helper not in inv.calls[0]["subjects"]
+    assert "web" in inv.calls[0]["subjects"]
 
 
 def test_a_rollback_copy_is_not_a_subject_a_finding_may_be_about(world, signals):

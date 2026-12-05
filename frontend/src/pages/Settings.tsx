@@ -38,6 +38,7 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
   const [time, setTime] = useState('0:0') // "hour:minute" in UTC
   const [watch, setWatch] = useState(true)
   const [savedLevel, setSavedLevel] = useState<PermissionLevel | null>(null)
+  const [identity, setIdentity] = useState<Pick<AgentSettings, 'host_identity' | 'host_reason' | 'host_root_only'>>({})
   const [level, setLevel] = useState<PermissionLevel>('ask_first')
   const [loadFailed, setLoadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -54,6 +55,11 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
         setWatch(loaded.watch_enabled)
         setSavedLevel(agent.permission_level)
         setLevel(agent.permission_level)
+        setIdentity({
+          host_identity: agent.host_identity,
+          host_reason: agent.host_reason,
+          host_root_only: agent.host_root_only,
+        })
         setLoadFailed(false)
       },
       () => current && setLoadFailed(true),
@@ -152,9 +158,39 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
         onChange={(e) => setLevel(e.target.value as PermissionLevel)}
         hint={`${levelLabel(level)}: ${LEVELS.find((l) => l.value === level)?.hint ?? ''}`}
       />
+      <HostIdentityLine {...identity} />
       {failure && <Alert tone="danger" title={failure} />}
     </div>
   )
+}
+
+/** Who host commands run as, or why they can't run; nothing while that isn't known yet. */
+function HostIdentityLine({
+  host_identity: who,
+  host_reason: reason,
+  host_root_only: rootOnly,
+}: Pick<AgentSettings, 'host_identity' | 'host_reason' | 'host_root_only'>) {
+  if (rootOnly) {
+    return (
+      <p className="vp-hint">
+        Host commands can&apos;t run as the user: {rootOnly}. Root commands still run after you approve them.
+      </p>
+    )
+  }
+  if (who) {
+    return (
+      <p className="vp-hint">
+        Host commands run as <span className="vp-mono">{who.user}</span> (uid {who.uid}, gid {who.gid})
+        {who.home && (
+          <>
+            , home <span className="vp-mono">{who.home}</span>
+          </>
+        )}
+        .
+      </p>
+    )
+  }
+  return reason ? <p className="vp-hint">Host commands can&apos;t run: {reason}</p> : null
 }
 
 /** Every IANA zone the browser knows, with UTC first. */

@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
 import tempfile
 import threading
@@ -19,6 +20,7 @@ from collections.abc import Callable, Iterator
 from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from logpose import (
     Agent,
@@ -36,20 +38,24 @@ from vegapunk.ai import history
 from vegapunk.ai import store as ai_store
 from vegapunk.ai.gate import make_split_gate
 from vegapunk.ai.operator import RECALL_TOOL, Operator, build_agent, default_make_agent
-from vegapunk.ai.prompt import build_fix_prompt
+from vegapunk.ai.prompt import build_fix_prompt, host_line
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts
 from vegapunk.ai.reasoning import REFUSED_TEXT, refused
-from vegapunk.ai.redact import redact, scrub_secret
+from vegapunk.ai.redact import REDACTED, limit_text, redact, scrub_secret
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.fixes import store, verify
+from vegapunk.fixes.decide import AllowAll, Check, Decider
 from vegapunk.fixes.permissions import AUTO_ACTIONS, AUTO_APPROVED
 from vegapunk.fixes.tools import (
     ACTION_TIME_LIMIT,
     ACTION_TOOL_NAMES,
+    MAX_OUTPUT,
+    ROOT_TOOL,
     build_action_tools,
+    host_outcome,
     succeeded,
     tool_names,
 )
@@ -64,7 +70,7 @@ from vegapunk.host.actions import (
     Outcome,
 )
 from vegapunk.host.docker import DockerError, DockerHost
-from vegapunk.host.shell import HostShell
+from vegapunk.host.shell import HostShell, HostTools, check_command
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.findings import get_finding
@@ -81,6 +87,7 @@ TOOL_SLACK = 10  # seconds a fix's tool call outlasts the longest Docker wait
 STOP_WAIT = 5.0  # seconds `stop` waits for the run to finish its cleanup
 REQUEST = DEFAULT_PROMPTS["fix_request"]  # the default; a fix uses its `fix_request` prompt
 
+SKIPPED_EXPIRED = "Skipped: no decision within 24 hours."
 STOPPED = "Stopped by the administrator."
 KEY_REJECTED = "The AI provider rejected the API key."
 TIMEOUT = "The fix took too long."
@@ -94,6 +101,45 @@ OWN_CONTAINER = "Vegapunk can't stop or restart its own container."
 STILL_ACTING = "An action was still in progress and may have completed."
 NOTHING_CHANGED = "Nothing was changed: the container already runs the newest image."
 NO_COMMAND_WORKED = "No command exited successfully."
+
+
+COMPOSE_LABEL = "com.docker.compose.project.working_dir"
+MAX_FOLDER = 4_096
+PROBE_EVERY = timedelta(days=1)  # how often the host's tools are looked at again
+
+
+def compose_folder(attrs: dict) -> str | None:
+    """The Compose project folder a container was started from, read from the label in its
+    inspected `Config.Labels`: an absolute path of printable characters, at most 4,096; else
+    None. Where commands start; the helper falls back to the home folder if it isn't there."""
+    labels = ((attrs or {}).get("Config") or {}).get("Labels") or {}
+    folder = labels.get(COMPOSE_LABEL)
+    if (
+        not isinstance(folder, str)
+        or not folder.startswith("/")
+        or len(folder) > MAX_FOLDER
+        or not folder.isprintable()
+    ):
+        return None
+    return folder
+
+
+_CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
+
+
+def folder_for(docker, subject: str | None) -> str | None:
+    """The Compose folder of the container named `subject` (a finding's subject), read from
+    Docker for that one container; None for the host, a name Docker would not give, a
+    container that is gone, or any failure."""
+    if not subject or subject == "host" or not _CONTAINER_NAME.fullmatch(subject):
+        return None
+    try:
+        attrs = docker.inspect_container(subject)
+        if attrs and str(attrs.get("Name", "")).lstrip("/") == subject:
+            return compose_folder(attrs)
+    except Exception as exc:
+        log.warning("Could not read a container's Compose folder: %s", type(exc).__name__)
+    return None
 
 
 DISCARD_RETRY = timedelta(hours=1)  # after an automatic discard of a kept copy failed
@@ -115,7 +161,9 @@ class Executor:
         repos: RepoAccess | None = None,
         options: OptionStore | None = None,
         shell: HostShell | None = None,
+        decider: Decider | None = None,
     ) -> None:
+        self._decider: Decider = decider or AllowAll()  # the decision point (fixes/decide.py)
         self._options = options  # the settings file; each fix reads it once, when it starts
         self._settings = settings
         self._docker = docker
@@ -124,6 +172,10 @@ class Executor:
         self._shell = shell
         self._host_reason: str | None = None if shell is not None else "Host fixes can't run here."
         self._host_checked: datetime | None = None
+        self._root_only: str | None = None  # why only root requests run (see HostShell)
+        self._tools: HostTools | None = None  # what the host has, in memory only
+        self._probed_at: datetime | None = None
+        self._cwd: str | None = None  # where the running fix's commands start
         self._crypto_key = crypto_key
         self._started_at = started_at
         self._make_agent = make_agent or default_make_agent
@@ -144,6 +196,7 @@ class Executor:
         # or timed-out fix's update may still be recreating the container.
         self._action_lock = threading.Lock()
         self._recorder: RunRecorder | None = None  # the record of the running fix's agent run
+        self._request: tuple[int, int] | None = None  # the (fix, request) an admin run is at
         self._discard_failed: dict[int, datetime] = {}  # fix id -> last failed automatic discard
 
     # ---- database access from async code
@@ -156,6 +209,166 @@ class Executor:
 
     async def _db(self, fn):
         return await asyncio.to_thread(self._with_db, fn)
+
+    async def run_request(
+        self, fix_id: int, request_id: int, command: str | None, timeout: int
+    ) -> dict:
+        """Run one command request the administrator approved (optionally edited, with a time
+        limit), through the decision point, under the one action lock, and record it as a
+        step. Settles the fix when nothing is left to decide. Raises ExecutorBusy when an
+        action is running, and ValueError when the request is no longer pending. Returns
+        {"ok", "output"}. The work happens on one thread that finishes even if the caller is
+        cancelled, so a started command is always recorded."""
+        if self._shell is None:
+            raise ValueError("Host commands can't run here.")
+        return await asyncio.to_thread(self._run_request, fix_id, request_id, command, timeout)
+
+    def _run_request(self, fix_id: int, request_id: int, command: str | None, timeout: int) -> dict:
+        if self.running() or not self._action_lock.acquire(blocking=False):
+            raise ExecutorBusy
+        self._request = (fix_id, request_id)
+        try:
+            conn = connect(self._settings.db_path)
+            try:
+                return self._run_locked(conn, fix_id, request_id, command, timeout)
+            finally:
+                conn.close()
+        finally:
+            self._request = None
+            self._action_lock.release()
+
+    def _run_locked(self, conn, fix_id: int, request_id: int, command, timeout: int) -> dict:
+        assert self._shell is not None
+        # An earlier Stop (of any fix) must not end this command at once.
+        self._shell.clear_stop()
+        now = datetime.now(UTC)
+        found = next((r for r in store.requests(conn, fix_id) if r["id"] == request_id), None)
+        if found is None:
+            raise ValueError("No such request.")
+        used = command if command is not None else found["command"]
+        claimed = store.start_request(conn, request_id, command=used, timeout=timeout, now=now)
+        if claimed is None:
+            raise ValueError("This request has already been decided.")
+        as_root = claimed["as_root"]
+        finding_id = conn.execute(
+            "SELECT finding_id FROM fixes WHERE id = ?", (fix_id,)
+        ).fetchone()["finding_id"]
+        secret = None
+        try:
+            loaded = ai_store.load_ai(conn, self._crypto_key)
+            secret = loaded.config.api_key if loaded and loaded.config else None
+        except Exception as exc:
+            log.error("Could not read the API key to scrub: %s", type(exc).__name__)
+        folder = self.fix_folder(conn, fix_id)  # the one value the decision and the run share
+        try:
+            verdict = self._decider.decide(
+                Check(used, as_root, folder, fix_id, finding_id, "admin")
+            )
+            decision, why = verdict.decision, verdict.reason
+        except Exception as exc:
+            log.error("The decision point failed: %s", type(exc).__name__)
+            decision, why = "refuse", "the decision could not be made."
+        outcome: Outcome
+        try:
+            if decision != "allow":  # fail closed: only "allow" runs a command
+                why = why if decision == "refuse" else "unknown decision."
+                outcome = Outcome(f"Refused: {why}".strip(), ok=False)
+            else:
+                check_command(used)
+                outcome = host_outcome(
+                    self._shell.run(
+                        used,
+                        timeout,
+                        as_root=as_root,
+                        cwd=folder,
+                        fix_id=fix_id,
+                    ),
+                    timeout,
+                )
+        except Exception as exc:
+            log.error("A requested command failed to run: %s", type(exc).__name__)
+            outcome = Outcome(str(exc) if str(exc) else "The command could not run.", ok=False)
+        text = str(outcome).replace(secret, REDACTED) if secret else str(outcome)
+        shown = limit_text(redact(text), MAX_OUTPUT)
+        position = None
+        try:
+            position = store.add_step(
+                conn,
+                fix_id,
+                tool=ROOT_TOOL if as_root else "host_command",
+                input=redact(json.dumps({"command": used}, separators=(",", ":"), sort_keys=True)),
+                output=shown,
+                ok=outcome.ok,
+                now=datetime.now(UTC),
+                running_only=False,
+            )
+        except Exception as exc:  # the command ran: say so, and still settle below
+            log.error("Could not record a requested command's step: %s", type(exc).__name__)
+        finally:  # a request is never left `running`, nor its fix left waiting for nothing
+            try:
+                store.finish_request(conn, request_id, position)
+                if store.pending_count(conn, fix_id) == 0:
+                    self._settle_write(conn, fix_id, None, datetime.now(UTC))
+            except Exception as exc:
+                log.error("Could not settle a requested command: %s", type(exc).__name__)
+        return {"ok": outcome.ok, "output": shown}
+
+    def _settle_write(self, conn, fix_id: int, note: str | None, now: datetime) -> str | None:
+        status = store.settle_waiting(conn, fix_id, now, note)
+        if status == "done":
+            verify.begin(conn, fix_id, now)
+        return status
+
+    async def settle(self, fix_id: int, note: str | None = None) -> str | None:
+        """End a waiting fix once its requests are decided: done if any command (as the user
+        or as root) exited 0, else failed, with `note` (why the rest was skipped) first.
+        Verification begins now, not when the run ended. Returns the status, or None when the
+        fix was not waiting."""
+        now = datetime.now(UTC)
+
+        return await self._db(lambda conn: self._settle_write(conn, fix_id, note, now))
+
+    async def maintain(self, now: datetime, opts: Options) -> None:
+        """What the runner does each tick: skip the requests nobody decided within
+        `REQUEST_KEEP` and settle their fixes, then remove the copies updates kept."""
+        try:
+            if not self.busy():  # a command may be running: settle nothing under it
+                due = await self._db(lambda c: store.expired_waiting(c, now))
+                for fix_id in due:
+                    await self._db(
+                        lambda c, fid=fix_id: store.skip_pending(c, fid, now, SKIPPED_EXPIRED)
+                    )
+                    await self.settle(fix_id, SKIPPED_EXPIRED)
+        except Exception as exc:
+            log.error("Could not expire command requests: %s", type(exc).__name__)
+        try:
+            await self.probe_tools()  # at most once a day
+        except Exception as exc:
+            log.error("Could not probe the host's tools: %s", type(exc).__name__)
+        try:
+            await self.discard_expired(now, opts)
+        except Exception as exc:
+            log.error("Could not remove kept copies: %s", type(exc).__name__)
+
+    def _on_request(
+        self, fix_id: int, command: str, reason: str, as_root: bool, source: str
+    ) -> None:
+        """Store a command the agent asked to have run (or the decision point sent on): from
+        the tool's thread. Nothing is stored once the fix was stopped."""
+        if self._stopping:
+            return
+        now = datetime.now(UTC)
+        self._with_db(
+            lambda c: store.add_request(
+                c,
+                fix_id,
+                command,
+                redact(reason),
+                as_root=as_root,
+                source=source,
+                now=now,  # type: ignore[arg-type]
+            )
+        )
 
     async def _finish(self, fix_id: int, status: str, report: str) -> bool:
         now = datetime.now(UTC)
@@ -204,7 +417,62 @@ class Executor:
             except Exception as exc:
                 log.error("Could not check host commands: %s", type(exc).__name__)
                 self._host_reason = "Vegapunk couldn't check whether it can run host commands."
+            root_only = getattr(self._shell, "root_only", None)
+            self._root_only = root_only if self._host_reason is None else None
         return self._host_reason
+
+    @property
+    def root_only(self) -> str | None:
+        """Why host commands can't run as the user while approved root requests can
+        (root-only mode, e.g. Docker Desktop's VM); None otherwise."""
+        return self._root_only
+
+    async def probe_tools(self, *, force: bool = False) -> HostTools | None:
+        """Look at what the host has, as the configured user: at startup and once a day. A
+        failure is logged by type only and keeps the earlier answer; output that doesn't
+        parse makes it unknown. Kept in memory, never stored."""
+        if self._shell is None or self._host_reason is not None:
+            return self._tools
+        now = datetime.now(UTC)
+        if not force and self._probed_at and now - self._probed_at < PROBE_EVERY:
+            return self._tools
+        self._probed_at = now
+        try:
+            self._tools = await asyncio.to_thread(self._shell.probe)
+        except Exception as exc:
+            log.error("Could not probe the host's tools: %s", type(exc).__name__)
+        return self._tools
+
+    @property
+    def host_tools(self) -> HostTools | None:
+        return self._tools
+
+    def host_line(self, cwd: str | None) -> str:
+        """The line about the host's tools for a host fix's prompts; empty when host commands
+        can't run here."""
+        if self._shell is None or self._host_reason is not None:
+            return ""
+        return host_line(self._tools, cwd, self._root_only)
+
+    def fix_folder(self, conn, fix_id: int) -> str | None:
+        """Where a host fix's commands start: the Compose folder of its finding's container,
+        read again from Docker (nothing is stored); None when it's about the host or gone."""
+        row = conn.execute(
+            "SELECT f.subject FROM fixes x JOIN findings f ON f.id = x.finding_id WHERE x.id = ?",
+            (fix_id,),
+        ).fetchone()
+        return folder_for(self._docker, row["subject"] if row else None)
+
+    def host_identity(self) -> dict | None:
+        """Who host commands run as, for Settings; None while unknown (no shell, not probed,
+        or Vegapunk runs as the image's own user)."""
+        tools = self._tools
+        if self._shell is None or tools is None or self._host_reason is not None:
+            return None
+        if self._root_only is not None:  # the probe ran as root: it names no user
+            return None
+        uid, gid = self._shell.identity
+        return {"user": tools.user, "uid": uid, "gid": gid, "home": tools.home or None}
 
     @property
     def host_reason(self) -> str | None:
@@ -324,6 +592,8 @@ class Executor:
                 return
             self._fix_id = fix_id
             self._stopping = False
+            if self._shell is not None:
+                self._shell.clear_stop()  # a Stop holds until the next fix starts
             self._pending = []
             self._acted = 0
             self._changed = 0
@@ -335,6 +605,12 @@ class Executor:
     async def stop(self, fix_id: int) -> bool:
         """Stop the fix if it is the one running here. False when it is not, or when it
         ended on its own before the stop could be recorded."""
+        if self._request is not None and self._request[0] == fix_id:
+            # An administrator-run command: end its helper; the step says it was stopped
+            # and the fix settles as usual.
+            if self._shell is not None:
+                self._shell.kill()
+            return True
         task = self._task
         if self._fix_id != fix_id or task is None or task.done():
             return False
@@ -354,6 +630,12 @@ class Executor:
     async def shutdown(self) -> None:
         """Cancel the running fix, if any, and wait for its cleanup. It is marked failed as
         interrupted, as startup would have marked it."""
+        if self._request is not None and self._shell is not None:
+            self._shell.kill()  # an administrator-run command, on a thread
+            for _ in range(int(STOP_WAIT * 10)):
+                if self._request is None:
+                    break
+                await asyncio.sleep(0.1)
         task = self._task
         if task is None or task.done():
             return
@@ -390,8 +672,9 @@ class Executor:
         sections: dict[str, str] = {}
         if finding is None:  # pruned: the fix keeps the finding's title
             finding = {"title": fix["finding_title"], "subject": fix["target_name"]}
-        elif history.is_container(finding.get("subject")):
-            # Any fix about a container (a Docker clean-up included); the host is a later plan.
+        else:
+            # Any fix about a container (a Docker clean-up included) gets the container's
+            # history; a fix about the host gets the finding's earlier fixes only.
             now = datetime.now(UTC)
             subject = finding.get("subject")
             sections = {
@@ -420,10 +703,13 @@ class Executor:
             own_id = await self.refresh_own_id()
             if own_id is not None and fix["target_id"] == own_id:
                 return "failed", OWN_CONTAINER
+        self._cwd = None
         if fix["kind"] == "host":
             reason = await self.check_host()
             if reason is not None:
                 return "failed", reason
+            self._cwd = await asyncio.to_thread(folder_for, self._docker, finding.get("subject"))
+            sections = {**sections, "host_tools": self.host_line(self._cwd)}
         recorder = RunRecorder(
             self._settings.db_path,
             "fix",
@@ -440,6 +726,7 @@ class Executor:
                     fix_id, config, host, finding, fix, prompts, recorder, own_id, sections
                 )
                 outcome = "timeout" if report.startswith(TIMEOUT) else status
+                outcome = "done" if outcome == "waiting" else outcome
                 recorder.set_outcome(outcome, None if status == "done" else report)
         finally:
             self._recorder = None
@@ -474,7 +761,8 @@ class Executor:
                     sections,
                 )
                 pending = self._pending
-                own_tools = tool_names(fix["kind"])  # a call to any other is refused, not a step
+                # a call to any other is refused, not a step
+                own_tools = acting_tools(fix["kind"])
                 recorder.add("request", prompts.fix_request)
                 stream = agent.stream(prompts.fix_request)
                 async with aclosing(stream) as events:
@@ -522,6 +810,9 @@ class Executor:
         # Structured output is not asked for, since some providers then answer at once
         # without calling any tool.
         report = text.strip()
+        if await self._db(lambda c: store.pending_count(c, fix_id)):
+            # Commands wait for the administrator: the fix ends when they are decided.
+            return "waiting", self._still_acting(report or NO_REPORT)
         if self._acted == 0:
             none = NO_COMMAND_WORKED if fix["kind"] == "host" else NO_ACTION
             return "failed", self._still_acting(f"{none}\n\n{report}" if report else none)
@@ -561,6 +852,8 @@ class Executor:
         command_timeout = HOST_COMMAND_TIMEOUT
         if fix["kind"] == "host":
             floor = max(floor, command_timeout + TOOL_SLACK)
+        as_root = running_as_root()
+        can_request = not as_root  # as root already, there is nothing to ask for
         tool_timeout = max(limits.tool_time_limit.total_seconds(), floor)
         reads = build_tools(
             self._settings.db_path,
@@ -587,17 +880,27 @@ class Executor:
             shell=self._shell if fix["kind"] == "host" else None,
             command_timeout=command_timeout,
             secret=config.api_key,
+            decider=self._decider,
+            cwd=self._cwd,
+            on_request=lambda *request: self._on_request(fix_id, *request),
+            fix_id=fix_id,
+            finding_id=fix.get("finding_id"),
+            can_request_root=can_request,
+            user_is_root=as_root,
+            as_user=self._root_only is None,
         )
         return build_agent(
             self._make_agent,
             config=config,
             system=build_fix_prompt(host, prompts, finding, fix, **(sections or {})),
             tools=[*reads, *acts],
-            on_tool_call=make_split_gate(
-                (*TOOL_NAMES, RECALL_TOOL),
-                tool_names(fix["kind"]),
-                max_reads=limits.max_reads,
-                max_acts=limits.max_actions,
+            on_tool_call=with_requests(
+                make_split_gate(
+                    (*TOOL_NAMES, RECALL_TOOL),
+                    acting_tools(fix["kind"]),
+                    max_reads=limits.max_reads,
+                    max_acts=limits.max_actions,
+                )
             ),
             max_iterations=limits.max_steps,
             max_tokens=limits.max_tokens,
@@ -660,6 +963,25 @@ class Executor:
                 c, fix_id, tool=name, input=text, output=content, ok=not event.is_error, now=now
             )
         )
+
+
+def running_as_root() -> bool:
+    """Vegapunk itself runs as root (set on purpose): its commands already do."""
+    return os.getuid() == 0
+
+
+def acting_tools(kind: str) -> tuple[str, ...]:
+    """The tools of `kind` that act (and count against the action budget)."""
+    return tuple(n for n in tool_names(kind) if n in ACTION_TOOL_NAMES)
+
+
+def with_requests(gate: Callable[[Any], str | None]) -> Callable[[Any], str | None]:
+    """`request_root` runs nothing, so it uses neither budget: any number of requests."""
+
+    def check(call: Any) -> str | None:
+        return None if call.name == "request_root" else gate(call)
+
+    return check
 
 
 _LONG = re.compile(r"\b(?:updat|upgrad|pull|recreat)", re.IGNORECASE)

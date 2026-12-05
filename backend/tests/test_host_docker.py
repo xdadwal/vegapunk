@@ -85,6 +85,7 @@ def test_public_surface_is_exactly_the_read_methods():
         "list_containers",
         "container_stats",
         "container_logs",
+        "inspect_container",
     }
 
 
@@ -280,3 +281,11 @@ def test_container_logs_keeps_at_most_the_bytes_asked_for():
     host, _ = _logs_host([b"2026-12-02T00:00:00Z " + b"z" * 78 + b"\n"] * 50)  # 5,000 bytes
     lines = host.container_logs("a", 1000, max_bytes=1_000)
     assert 0 < sum(len(ln) + 1 for ln in lines) <= 1_000
+
+
+def test_inspect_container_reads_one_container_or_none():
+    client = FakeClient([FakeContainer([], {"Id": "a", "Name": "/web"})])
+    host = DockerHost("unix:///x", client=client)
+    assert host.inspect_container("a") == {"Id": "a", "Name": "/web"}
+    assert host.inspect_container("gone") is None
+    assert [c for c in client.calls if c[0] == "list"] == []

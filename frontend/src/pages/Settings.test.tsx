@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { cleanup, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { CONFIGURED, SOURCE_NEVER, aiSettings, gitHubState, hostPayload, metricsPayload, repo } from '../test-fixtures'
@@ -431,6 +431,34 @@ describe('Settings checks', () => {
     await within(box).findAllByRole('switch')
     return box
   }
+
+  it('says who host commands run as, or why they cannot run', async () => {
+    const agent = (extra: object) => ({
+      'GET /settings/agent': { body: { permission_level: 'ask_first', ...extra } },
+    })
+    checks(undefined, agent({ host_identity: { user: 'alice', uid: 1000, gid: 1000, home: '/home/alice' } }))
+    const box = await section()
+    expect(
+      await within(box).findByText(
+        (_, el) => el?.textContent === 'Host commands run as alice (uid 1000, gid 1000), home /home/alice.',
+      ),
+    ).toBeVisible()
+    cleanup()
+    checks(undefined, agent({ host_identity: null, host_reason: "Vegapunk isn't running as root." }))
+    const again = await section()
+    expect(await within(again).findByText("Host commands can't run: Vegapunk isn't running as root.")).toBeVisible()
+    cleanup()
+    checks(
+      undefined,
+      agent({ host_identity: null, host_reason: null, host_root_only: "uid 501 doesn't exist on the host" }),
+    )
+    const rootOnly = await section()
+    expect(
+      await within(rootOnly).findByText(
+        "Host commands can't run as the user: uid 501 doesn't exist on the host. Root commands still run after you approve them.",
+      ),
+    ).toBeVisible()
+  })
 
   it('loads the current values', async () => {
     checks({ enabled: true, hour: 14, minute: 30, watch_enabled: false })

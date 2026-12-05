@@ -130,3 +130,16 @@ def seed_history(conn, finding_id, at, *, subject="web"):
     )
     conn.commit()
     return earlier, xid
+
+
+def add_request(conn, fix_id, *args, **kwargs) -> int:
+    """A command request on a fix in any status: `store.add_request` stores one only while
+    the fix runs, so the fix is marked running for the insert and put back."""
+    from vegapunk.fixes import store
+
+    status = conn.execute("SELECT status FROM fixes WHERE id = ?", (fix_id,)).fetchone()[0]
+    conn.execute("UPDATE fixes SET status = 'running' WHERE id = ?", (fix_id,))
+    try:
+        return store.add_request(conn, fix_id, *args, **kwargs)
+    finally:
+        conn.execute("UPDATE fixes SET status = ? WHERE id = ?", (status, fix_id))

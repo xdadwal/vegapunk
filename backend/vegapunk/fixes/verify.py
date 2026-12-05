@@ -75,13 +75,29 @@ def begin(conn: sqlite3.Connection, fix_id: int, now: datetime) -> str:
     """After a fix ended done: `pending` when its finding came from a rule, else
     `not_applicable`. Returns the verification set."""
     row = conn.execute(
-        "SELECT findings.key FROM fixes LEFT JOIN findings ON findings.id = fixes.finding_id "
+        "SELECT findings.key, findings.status FROM fixes "
+        "LEFT JOIN findings ON findings.id = fixes.finding_id "
         "WHERE fixes.id = ?",
         (fix_id,),
     ).fetchone()
-    verification = "pending" if row is not None and _rule_key(row["key"]) else "not_applicable"
+    watch = row is not None and _rule_key(row["key"]) and row["status"] == "open"
+    verification = "pending" if watch else "not_applicable"
     store.set_verification(conn, fix_id, verification, now)  # type: ignore[arg-type]
     return verification
+
+
+def settle_interrupted(conn: sqlite3.Connection, now: datetime) -> list[int]:
+    """At startup, after commands that were running are marked interrupted: settle each
+    affected waiting fix that has no request left pending (verification begins as for any
+    settled fix whose finding is still open). Returns the ids settled."""
+    settled = []
+    for fix_id in store.interrupt_requests(conn, now):
+        if store.pending_count(conn, fix_id):
+            continue
+        if store.settle_waiting(conn, fix_id, now) == "done":
+            begin(conn, fix_id, now)
+        settled.append(fix_id)
+    return settled
 
 
 class Verifier:

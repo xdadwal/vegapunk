@@ -306,12 +306,38 @@ export type FindingList = { items: FindingItem[]; open_count: number; checks: Fi
 
 export type EvidenceLine = { source: 'log' | 'metric'; text: string; at: string | null }
 
-export type FixStatus = 'proposed' | 'approved' | 'running' | 'done' | 'failed' | 'rejected' | 'stopped'
+export type FixStatus = 'proposed' | 'approved' | 'running' | 'waiting' | 'done' | 'failed' | 'rejected' | 'stopped'
 
 export type FixStep = { position: number; at: string; tool: string; input: string; output: string; ok: boolean }
 
 export type PermissionLevel = 'observe_only' | 'ask_first' | 'auto_fix'
-export type AgentSettings = { permission_level: PermissionLevel }
+export type AgentSettings = {
+  permission_level: PermissionLevel
+  /** Who host commands run as (null while unknown), and why they can't run (null when they can). */
+  host_identity?: { user: string; uid: number; gid: number; home: string | null } | null
+  host_reason?: string | null
+  host_root_only?: string | null
+}
+
+/** A command the agent asked the administrator to run on the host. The texts are redacted. */
+export type FixRequest = {
+  id: number
+  command: string
+  decided_command: string | null
+  edited: boolean
+  reason: string
+  as_root: boolean
+  source: 'agent' | 'decision'
+  state: 'pending' | 'running' | 'ran' | 'skipped'
+  created_at: string
+  decided_at: string | null
+  timeout: number | null
+  step_position: number | null
+  folder: string | null
+  /** The command shown is not the stored one: a secret was hidden or a long line cut. */
+  hidden?: boolean
+  skipped_by?: 'admin' | 'auto' | null
+}
 
 export type Verification = 'pending' | 'verified' | 'not_verified' | 'not_applicable'
 
@@ -332,6 +358,7 @@ export type Fix = {
   started_at: string | null
   finished_at: string | null
   steps: FixStep[]
+  requests?: FixRequest[]
   can_approve: boolean
   cannot_approve: string | null
   /** A proposed fix that does what an earlier fix of this finding did and it failed, or was

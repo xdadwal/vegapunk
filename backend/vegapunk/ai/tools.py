@@ -32,7 +32,7 @@ from vegapunk.api.queries import container_row_by_name
 from vegapunk.db import connect
 from vegapunk.github.access import NoRepo, RepoAccess
 from vegapunk.github.client import GitHubError
-from vegapunk.host.actions import is_rollback_copy
+from vegapunk.host.actions import is_helper, is_rollback_copy
 from vegapunk.host.docker import DockerError, DockerHost
 from vegapunk.options import Options
 from vegapunk.timefmt import from_ts
@@ -251,6 +251,7 @@ def build_tools(
         """
         with _connection(db_path) as conn:
             items = containers_payload(conn, interval=interval, now=utcnow())["items"]
+        items = [i for i in items if not is_helper(i["name"])]
         if status:
             items = [i for i in items if i["status"] == status]
         rows = [

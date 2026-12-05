@@ -404,7 +404,7 @@ def test_check_prompt_describes_fixes():
         "`docker` cleans up docker's own disk use",
         "dangling images or the build cache",
         "can only have a `host` or `docker` fix",
-        "runs shell commands as root on the host, one at a time",
+        "runs shell commands on the host, one at a time, as the user vegapunk runs as",
         "changes the linked repository",
         "at most two sentences",
         "how to check it worked",
@@ -420,7 +420,9 @@ def test_fix_prompt_covers_host_commands():
     prompt = DEFAULT_PROMPTS["fix"]
     for phrase in [
         "`host_command`",
-        "as root on the host, with no undo",
+        "as the user Vegapunk runs as, with no undo",
+        "`request_root`",
+        "Never write `sudo`",
         "Look before you change",
         "nothing (`cd`, variables) carries over",
         "never open a pager",
@@ -429,6 +431,18 @@ def test_fix_prompt_covers_host_commands():
         "`secret.key`",
     ]:
         assert phrase in prompt.replace(" \n", " ").replace("\n", " ") or phrase in prompt, phrase
+
+
+def test_fix_and_propose_prompts_say_how_root_is_asked_for():
+    from vegapunk.ai.prompts_store import DEFAULT_PROMPTS
+
+    fix = " ".join(DEFAULT_PROMPTS["fix"].split())
+    assert "call it with the exact command" in fix and "Never write `sudo`" in fix
+    assert "as root" not in fix.replace("needs root", "").replace("runs as root", "")
+    propose = " ".join(DEFAULT_PROMPTS["propose"].split())
+    assert (
+        "as the user Vegapunk runs as" in propose and "runs shell commands as root" not in propose
+    )
 
 
 def test_the_gate_allows_the_history_tool_with_the_other_reads():

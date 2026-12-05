@@ -13,8 +13,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, StrictStr
+from pydantic import BaseModel, StrictInt, StrictStr
 
+from vegapunk.ai.prompt import PROJECT_FOLDER, plain_folder
+from vegapunk.ai.redact import REDACTED, redact
 from vegapunk.ai.store import AiConfig
 from vegapunk.api.findings import _CONFLICTS, NO_SUCH, ReasonIn, _finding_id
 from vegapunk.api.security import AppHeader
@@ -23,9 +25,11 @@ from vegapunk.auth.routes import Db, require_admin
 from vegapunk.db import connect
 from vegapunk.fixes import permissions, store
 from vegapunk.fixes.execute import HOST_COMMAND_TIMEOUT, ROLLBACK_KEEP, ExecutorBusy
+from vegapunk.fixes.tools import ROOT_TIMEOUTS
 from vegapunk.fixes.verify import VERIFY_WINDOW
 from vegapunk.host.actions import DOCKER_STOP_TIMEOUT, KEPT_GONE, Outcome
 from vegapunk.host.docker import DockerError
+from vegapunk.host.shell import CommandRefused, check_command
 from vegapunk.options import Options, app_options
 from vegapunk.watch import findings
 from vegapunk.watch.runner import _provider
@@ -52,11 +56,23 @@ CHECK_BUSY = "Another check is running. Try again in a moment."
 NO_RUNNER = "Checks aren't running on this server."
 RACE_REPORT = "Another fix was running."
 COULD_NOT_START = "The fix couldn't start."
+HIDDEN_PART = "The command still has a hidden part; type it in full."
+NOT_WAITING = "This fix isn't waiting for a decision."
+REQUEST_DECIDED = "This request has already been decided."
+ACTION_RUNNING = "Another action is running."
+NO_SUCH_REQUEST = "No such request."
 NO_ROLLBACK = "This fix kept no copy to roll back to."
 OBSERVE_ONLY = "Agent permission level is Observe only."
 ALWAYS_ASK = "Stopping, updating and cleaning up always ask, at every agent permission level."
 HOST_ASKS = (
-    "Host fixes run commands as root on the host. They always ask, at every agent permission level."
+    "Host fixes run commands on the host as the user Vegapunk runs as (as root only if that "
+    "user is root); anything that needs root asks you again, one command at a time. They "
+    "always ask, at every agent permission level."
+)
+HOST_ROOT_ONLY = (
+    "The user Vegapunk runs as has no account on the host, so the agent can't run commands "
+    "itself: it asks, and you approve each command, which runs as root. Host fixes always "
+    "ask, at every agent permission level."
 )
 
 _FIELDS = (
@@ -68,6 +84,11 @@ _FIELDS = (
 
 class PromptIn(BaseModel):
     prompt: StrictStr
+
+
+class RunIn(BaseModel):
+    command: StrictStr | None = None
+    timeout: StrictInt | None = None
 
 
 def _fix_id(raw: str) -> int:
@@ -124,6 +145,8 @@ def fix_payload(
     busy: bool,
     options: Options | None = None,
     host_reason: str | None = HOST_UNAVAILABLE,
+    folder: str | None = None,
+    root_only: str | None = None,
 ) -> dict:
     """The fix as the API shows it, with whether it can be approved now and, for a proposed
     fix that cannot, why not. Never probes the host: `host_reason` is the cached answer."""
@@ -134,23 +157,51 @@ def fix_payload(
     return {
         "verify_minutes": int(VERIFY_WINDOW.total_seconds() // 60),
         "rollback_keep_hours": int(ROLLBACK_KEEP.total_seconds() // 3600),
+        "requests": [_request_view(r, folder) for r in fix["requests"]],
         "command_limit_seconds": HOST_COMMAND_TIMEOUT,
         "max_actions": keep.max_actions,
         **{k: fix[k] for k in _FIELDS},
         "can_approve": problem is None,
         "cannot_approve": problem if fix["status"] == "proposed" else None,
-        "approval_reason": approval_reason(conn, fix),
+        "approval_reason": approval_reason(conn, fix, root_only=root_only),
         "repeats": store.repeats(conn, fix) if fix["status"] == "proposed" else None,
         "can_rollback": _kept_problem(fix, busy, rollback=True) is None,
         "can_discard_rollback": _kept_problem(fix, busy, rollback=False) is None,
     }
 
 
-def approval_reason(conn, fix: dict) -> str:
+def _request_view(r: dict, folder: str | None = None) -> dict:
+    """A command request as shown: the commands redacted as a step's input is, `edited` read
+    from the stored text (which stays verbatim for running)."""
+    decided = r["decided_command"]
+    shown = redact(r["command"])
+    return {
+        "id": r["id"],
+        # The command shown is not the stored one (a secret was hidden, or a long line cut).
+        "hidden": shown != r["command"],
+        "skipped_by": r.get("skipped_by"),
+        "command": shown,
+        "decided_command": None if decided is None else redact(decided),
+        "edited": decided is not None and decided != r["command"],
+        "reason": r["reason"],
+        "as_root": r["as_root"],
+        "source": r["source"],
+        "state": r["state"],
+        "created_at": r["created_at"],
+        "decided_at": r["decided_at"],
+        "timeout": r["timeout"],
+        "step_position": r["step_position"],
+        # Where the command will start (what Run uses): a plain path, else a phrase; None
+        # when unknown. A container's label is data, so it is never passed on as it is.
+        "folder": None if folder is None else plain_folder(folder) or PROJECT_FOLDER,
+    }
+
+
+def approval_reason(conn, fix: dict, *, root_only: str | None = None) -> str:
     """The reason line of the approval card: the level that applies, or that this kind of
-    action always asks."""
+    action always asks (`root_only`: host commands run only as approved root requests)."""
     if fix["kind"] == "host":
-        return HOST_ASKS
+        return HOST_ROOT_ONLY if root_only else HOST_ASKS
     if not permissions.start_restart_only(fix):
         return ALWAYS_ASK
     return f"Agent permission level is {permissions.LABELS[permissions.load_level(conn)]}."
@@ -227,6 +278,11 @@ def latest_payload(request: Request, conn, finding_id: int) -> dict | None:
 
 def _payload(request: Request, conn, fix: dict) -> dict:
     executor = request.app.state.executor
+    # Read from Docker only while a request can still run (the Fix panel polls this).
+    deciding = fix["status"] == "waiting" and any(
+        r["state"] in ("pending", "running") for r in fix.get("requests") or ()
+    )
+    folder = executor.fix_folder(conn, fix["id"]) if deciding else None
     return fix_payload(
         conn,
         fix,
@@ -235,6 +291,8 @@ def _payload(request: Request, conn, fix: dict) -> dict:
         busy=executor.busy(),
         options=app_options(request.app),
         host_reason=executor.host_reason,
+        folder=folder,
+        root_only=getattr(executor, "root_only", None),
     )
 
 
@@ -440,3 +498,94 @@ async def propose(
     if status["running"] or not await runner.propose_fix_now(fid):
         raise HTTPException(409, CHECK_BUSY)
     return {"started": True}
+
+
+def _open_request(conn, fid: int, rid: str) -> dict:
+    """The pending request `rid` of a waiting fix, else the error that says why not."""
+    if len(rid) > 19 or not rid.isascii() or not rid.isdigit() or not 0 < int(rid) <= MAX_ID:
+        raise HTTPException(404, NO_SUCH_REQUEST)
+    fix = _get(conn, fid)
+    request = next((r for r in fix["requests"] if r["id"] == int(rid)), None)
+    if request is None:
+        raise HTTPException(404, NO_SUCH_REQUEST)
+    if fix["status"] != "waiting":
+        raise HTTPException(409, NOT_WAITING)
+    if request["state"] != "pending":
+        raise HTTPException(409, REQUEST_DECIDED)
+    return request
+
+
+@router.post("/{fix_id}/requests/{request_id}/run")
+async def run_request(
+    fix_id: str,
+    request_id: str,
+    request: Request,
+    conn: Db,
+    _: Admin_,
+    __: None = AppHeader,
+    body: RunIn | None = None,
+) -> dict:
+    """Run a command request as the administrator approved it: as written or edited, and for
+    a root command with the time limit they chose."""
+    fid = _fix_id(fix_id)
+    executor = request.app.state.executor
+    body = body or RunIn()
+
+    def check() -> tuple[str | None, int, int]:
+        req = _open_request(conn, fid, request_id)
+        command = body.command
+        if command is not None:
+            shown = redact(req["command"])
+            hidden_echo = shown != req["command"] and command == shown
+            if REDACTED in command or hidden_echo:
+                raise HTTPException(422, HIDDEN_PART)
+            try:
+                check_command(command)
+            except CommandRefused as exc:
+                raise HTTPException(422, str(exc)) from None
+        if req["as_root"]:
+            timeout = 60 if body.timeout is None else body.timeout
+            if timeout not in ROOT_TIMEOUTS:
+                raise HTTPException(422, f"The time limit must be one of {list(ROOT_TIMEOUTS)}.")
+        else:
+            timeout = 60 if body.timeout is None else body.timeout
+            if timeout != 60:
+                raise HTTPException(422, "A command run as the user always has 60 seconds.")
+        if permissions.load_level(conn) == "observe_only":
+            raise HTTPException(403, OBSERVE_ONLY)
+        return command, timeout, req["id"]
+
+    command, timeout, rid = await run_in_threadpool(check)
+    if executor.busy():
+        raise HTTPException(409, ACTION_RUNNING)
+    try:
+        await executor.run_request(fid, rid, command, timeout)
+    except ExecutorBusy:
+        raise HTTPException(409, ACTION_RUNNING) from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return await run_in_threadpool(lambda: _payload(request, conn, _get(conn, fid)))
+
+
+@router.post("/{fix_id}/requests/{request_id}/skip")
+async def skip_request(
+    fix_id: str, request_id: str, request: Request, conn: Db, _: Admin_, __: None = AppHeader
+) -> dict:
+    """Skip a command request: nothing runs, and the fix settles when none are left."""
+    fid = _fix_id(fix_id)
+    executor = request.app.state.executor
+
+    def skip() -> bool:
+        req = _open_request(conn, fid, request_id)
+        if (
+            store.claim_request(
+                conn, req["id"], state="skipped", command=None, timeout=None, now=datetime.now(UTC)
+            )
+            is None
+        ):
+            raise HTTPException(409, REQUEST_DECIDED)
+        return store.pending_count(conn, fid) == 0
+
+    if await run_in_threadpool(skip):
+        await executor.settle(fid)
+    return await run_in_threadpool(lambda: _payload(request, conn, _get(conn, fid)))

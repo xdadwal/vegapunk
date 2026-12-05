@@ -20,6 +20,13 @@ chat_finding, chat_container, chat_about_host, chat_about_host_bare, check_bare,
 check_focus, propose, propose_bare, fix, fix_bare), when those defaults learned about earlier
 fixes and history (the rules-first reordering is now part of the golden text, so the old
 transform is gone). Every other case is as it was.
+
+Regenerated on purpose on 2026-12-04 for `propose`, `propose_bare`, `fix` and `fix_bare`, when the
+`fix` default told the agent to use `request_root` and never `sudo`, and the `propose` default
+stopped saying host fixes run as root.
+
+Regenerated on purpose on 2026-12-04 (host commands as the configured user) for check_bare,
+check_daily and check_focus, when the `check` default stopped saying host fixes run as root.
 """
 
 import dataclasses

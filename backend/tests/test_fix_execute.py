@@ -1026,3 +1026,57 @@ def test_a_docker_fix_for_a_container_finding_gets_the_history_too(settings, db_
         conn.close()
     assert "Finding: oom_kill, resolved" in sections.get("history", "")
     assert "It did not come back." in sections.get("fixes", "")
+
+
+def test_a_recovery_that_raises_does_not_stop_startup(settings, db_path, monkeypatch):
+    from vegapunk.fixes import verify as verify_mod
+    from vegapunk.runs import store as runs_mod
+
+    def boom(*a, **k):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(verify_mod, "settle_interrupted", boom)
+    seen = []
+    real = runs_mod.interrupt_all
+    monkeypatch.setattr(runs_mod, "interrupt_all", lambda *a, **k: seen.append(1) or real(*a, **k))
+    app = create_app(settings, make_actions=lambda s: FakeActions())
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+    assert seen
+
+
+def test_host_executor_gets_the_fixes_section(settings, db_path):
+    fid = make_fix(db_path)
+    conn = connect(db_path)
+    finding_id = store.get(conn, fid)["finding_id"]
+    conn.execute("UPDATE findings SET subject = 'host' WHERE id = ?", (finding_id,))
+    conn.execute("UPDATE fixes SET status = 'rejected' WHERE id = ?", (fid,))
+    conn.commit()
+    xid = store.propose(
+        conn,
+        finding_id,
+        FixDraft("host", "Install perl", "install"),
+        target_id=None,
+        target_name="Host",
+        now=NOW,
+    )
+    store.decide(conn, xid, "approved", NOW)
+    store.start(conn, xid, NOW)
+    store.add_step(
+        conn,
+        xid,
+        tool="root_command",
+        input="apt-get install -y perl",
+        output="Exit code 100.",
+        ok=False,
+        now=NOW,
+    )
+    store.finish(conn, xid, "failed", "No command exited successfully.", NOW)
+    conn.execute("UPDATE fixes SET status = 'approved' WHERE id = ?", (fid,))
+    conn.commit()
+    try:
+        _, _, _, _, sections = executor(settings, FakeProvider([]))._context(conn, fid)
+    finally:
+        conn.close()
+    assert "apt-get install -y perl" in sections.get("fixes", "")
+    assert not sections.get("history")
