@@ -56,3 +56,10 @@
   flex-direction: column;
   gap: var(--space-4);
 }
+
+/* A tab with nothing to list (all clear, or its list couldn't be read): the message sits in the
+ * middle of a steady area, so the section keeps its size as tabs change. */
+.attention-panel-message {
+  min-height: 240px;
+  justify-content: center;
+}

@@ -155,7 +155,14 @@ export default function Overview() {
             </div>
           </div>
 
-          <NeedsAttention host={h} findings={findings.data} containers={containers.data?.items} now={now} />
+          <NeedsAttention
+            host={h}
+            findings={findings.data}
+            containers={containers.data?.items}
+            now={now}
+            findingsFailed={Boolean(findings.error)}
+            containersFailed={Boolean(containers.error)}
+          />
         </>
       )}
     </div>
