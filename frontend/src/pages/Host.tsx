@@ -111,7 +111,7 @@ function History({ host, metric, range, title, unit, yMax }: HistoryProps) {
   )
 }
 
-/** A usage bar, as the design system's meter: brand, accent from 75%, danger from 90%. The number
+/** A usage bar, as the design system's meter: grey, ink from 75%, pastel red from 90%. The number
  * is always shown beside it, so the colour is never the only signal. */
 function Bar({ value, label }: { value: number; label: string }) {
   const shown = Math.max(0, Math.min(100, value))

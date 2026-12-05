@@ -6,7 +6,7 @@ Triggers an action on the web interface or, through the agent, on a host.
 - **secondary** (default): everyday actions ("Restart agent").
 - **ghost**: low-emphasis actions in toolbars, rows and card footers.
 - **quiet**: lower still, for secondary links in a page header ("History"). `ink-muted` with no fill; it turns `ink` on hover.
-- **danger**: destructive actions. The label names what and where: "Stop 3 containers on `nas-01`", never "Confirm" or "OK".
+- **danger**: destructive actions, drawn as a pastel red (`negative-soft`) fill with `on-soft` text. The label names what and where: "Stop 3 containers on `nas-01`", never "Confirm" or "OK".
 
 Use `size="sm"` (28px) inside `HostCard` and `ServiceRow`; the default is 36px. On touch screens both grow to 44px. Labels are verbs in sentence case. While an action runs on a host, set `loading`: it shows a spinner, disables the button and sets `aria-busy`. Change the label to say what is happening ("Syncing…").
 

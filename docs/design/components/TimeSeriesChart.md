@@ -4,7 +4,7 @@ Lines over time on one axis: CPU per host, network throughput, temperatures.
 
 **Data**
 - Every series shares the same timestamps (`points: [{ t, v }]`). `v: null` breaks the line, so an offline agent shows as a gap rather than a made-up slope.
-- Give each entity a fixed `slot` (1–8, tokens `chart-1`…`chart-8`) and keep it: if `nas-01` is blue, it stays blue when other hosts are filtered out.
+- Give each entity a fixed `slot` (1–8, tokens `chart-1`…`chart-8`) and keep it: if `nas-01` is blue, it stays blue when other hosts are filtered out. The eight slots are pastels: blue, peach, mint, butter, lilac, sage, aqua, sand (deeper pastels in Daylight).
 - One unit per chart. Never put two measures with different scales on one plot (no second y-axis): make two charts.
 - Up to 8 series; past about 4, consider one chart per host (small multiples) or the busiest few plus "Other".
 

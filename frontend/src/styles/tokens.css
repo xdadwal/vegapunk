@@ -4,24 +4,27 @@
 
 .vp-root {
   color-scheme: dark;
-  --surface-100: #0f1417;
-  --surface-200: #182024;
-  --line: #2a353b;
-  --ink: #e8ece9;
-  --ink-muted: #93a19f;
-  --brand: #19c6a7;
-  --accent: #ff8a3d;
-  --danger: #ff6b6b;
-  --on-brand: #0f1417;
-  --chart-1: #3987e5;
-  --chart-2: #d95926;
-  --chart-3: #199e70;
-  --chart-4: #c98500;
-  --chart-5: #d55181;
-  --chart-6: #0ca30c;
-  --chart-7: #9085e9;
-  --chart-8: #e66767;
-  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --surface-100: #000000;
+  --surface-200: #121212;
+  --line: #262626;
+  --ink: #f5f5f5;
+  --ink-muted: #9b9b9b;
+  --accent: #d4d4d4;
+  --danger: #f4a6a6;
+  --positive: #a6e3b8;
+  --negative: var(--danger);
+  --positive-soft: #b9ebc6;
+  --negative-soft: #f6c1c1;
+  --on-soft: #111111;
+  --chart-1: #a7c7f2;
+  --chart-2: #f5c09f;
+  --chart-3: #9fdcc6;
+  --chart-4: #f0dc96;
+  --chart-5: #c6b6f0;
+  --chart-6: #bcd99c;
+  --chart-7: #9fd6e0;
+  --chart-8: #d9c2a5;
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.6);
 
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", monospace;
@@ -47,22 +50,25 @@
 
 .vp-root.theme-light {
   color-scheme: light;
-  --surface-100: #f6f5f1;
+  --surface-100: #f6f6f6;
   --surface-200: #ffffff;
-  --line: #dcd9d0;
-  --ink: #161b1e;
-  --ink-muted: #5a6468;
-  --brand: #0b7f6b;
-  --accent: #b4520f;
-  --danger: #c0392b;
-  --on-brand: #ffffff;
-  --chart-1: #2a78d6;
-  --chart-2: #eb6834;
-  --chart-3: #1baf7a;
-  --chart-4: #eda100;
-  --chart-5: #e87ba4;
-  --chart-6: #008300;
-  --chart-7: #6250d6;
-  --chart-8: #e34948;
-  --shadow-float: 0 8px 24px rgba(22, 27, 30, 0.14);
+  --line: #e0e0e0;
+  --ink: #111111;
+  --ink-muted: #5e5e5e;
+  --accent: #d4d4d4;
+  --danger: #bd4a4a;
+  --positive: #24603c;
+  --negative: var(--danger);
+  --positive-soft: #b9ebc6;
+  --negative-soft: #f6c1c1;
+  --on-soft: #111111;
+  --chart-1: #5b8fd6;
+  --chart-2: #cf7a44;
+  --chart-3: #3fa583;
+  --chart-4: #a8861a;
+  --chart-5: #8a73d6;
+  --chart-6: #6f9a3c;
+  --chart-7: #3599a8;
+  --chart-8: #a8875a;
+  --shadow-float: 0 8px 24px rgba(17, 17, 17, 0.14);
 }
