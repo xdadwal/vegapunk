@@ -5,9 +5,9 @@ An inline message about the state of the lab, placed at the top of the page or s
 | tone | mark | use for |
 | --- | --- | --- |
 | `info` | `ink-muted` | neutral news: an update is available, a sync is scheduled |
-| `success` | `brand` | an action the person started has finished |
+| `success` | `positive-soft` fill, `on-soft` text | an action the person started has finished |
 | `warning` | `accent` | needs attention soon: high load, disk filling, certificate expiring |
-| `danger` | `danger` | something failed or a host is unreachable |
+| `danger` | `negative-soft` fill, `on-soft` text | something failed or a host is unreachable |
 
 - The `title` says what happened and where, in one line. Body text says what to do next.
 - At most one `action` (a small Button) that resolves it.

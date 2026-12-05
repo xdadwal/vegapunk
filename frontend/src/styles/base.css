@@ -22,16 +22,20 @@ body {
   box-sizing: border-box;
 }
 
-.vp-root a:not(.vp-btn) {
-  color: var(--brand);
+/* Links are ink and underlined; hover thickens the line. :where() keeps this at no specificity,
+   so a component's own links (side nav, breadcrumbs, cards, rows) keep the design system's look. */
+:where(.vp-root a:not(.vp-btn)) {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
-.vp-root a:not(.vp-btn):hover {
-  color: var(--ink);
+:where(.vp-root a:not(.vp-btn):hover) {
+  text-decoration-thickness: 2px;
 }
 
 .vp-root :focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 
@@ -52,6 +56,7 @@ body {
   background: var(--surface-200);
   border: 1px solid var(--ink-muted);
   color: var(--ink);
+  text-decoration: none;
   transform: translateY(-200%);
 }
 
@@ -99,13 +104,13 @@ a.vp-btn {
 }
 
 .vp-service-linked:focus-within:has(.vp-card-link:focus-visible) {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .vp-service-linked:hover {
-    background: color-mix(in oklab, var(--surface-200) 94%, var(--ink));
+    background: var(--surface-100);
   }
 }
 
@@ -306,4 +311,10 @@ a.vp-btn {
   height: 18px;
   font-size: 11px;
   color: var(--ink-muted);
+}
+
+/* The warning alert is an accent fill, where the ink focus ring would not show: use on-soft,
+   as the design system does for the success and danger alerts. */
+.vp-alert-warning .vp-alert-close:focus-visible {
+  outline-color: var(--on-soft);
 }

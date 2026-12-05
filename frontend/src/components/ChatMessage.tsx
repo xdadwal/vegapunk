@@ -18,7 +18,7 @@ function Steps({ steps }: { steps: Step[] }) {
             {step.status === 'running' ? (
               <Spinner size={14} />
             ) : (
-              <span style={{ color: step.status === 'failed' ? 'var(--danger)' : 'var(--brand)' }}>
+              <span style={{ color: step.status === 'failed' ? 'var(--danger)' : 'var(--positive)' }}>
                 <Icon icon={step.status === 'failed' ? X : Check} size={14} />
               </span>
             )}
