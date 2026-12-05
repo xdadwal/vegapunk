@@ -112,7 +112,6 @@ describe('Overview', () => {
     renderApp('/')
     expect(await screen.findByText(/^1 host and 12 containers · last sync \d+s ago$/)).toBeVisible()
     expect(screen.queryByText(/Last capture/)).not.toBeInTheDocument()
-    expect(screen.getByText('Trend lines show the last hour.')).toBeVisible()
     expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
     const stat = (label: string) => statCard(label)
     expect(within(stat('Containers running')).getByText('11 of 12')).toBeVisible()

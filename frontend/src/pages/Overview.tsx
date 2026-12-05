@@ -155,8 +155,6 @@ export default function Overview() {
             </div>
           </div>
 
-          <p className="page-note">Trend lines show the last hour.</p>
-
           <NeedsAttention host={h} findings={findings.data} containers={containers.data?.items} now={now} />
         </>
       )}
