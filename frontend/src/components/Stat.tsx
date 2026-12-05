@@ -14,12 +14,14 @@ type Props = {
   trendLabel?: string
   /** Make the whole card (when it has `vp-card-linked`) a link to this path. */
   to?: string
+  /** A smaller value (22px), for five cards in one row. */
+  compact?: boolean
 }
 
 /** A labelled metric. A missing value shows a dash and no unit. */
-export function Stat({ label, value, unit, hint, icon, trend, trendLabel, to }: Props) {
+export function Stat({ label, value, unit, hint, icon, trend, trendLabel, to, compact }: Props) {
   return (
-    <div className="vp-stat">
+    <div className={compact ? 'vp-stat vp-stat-compact' : 'vp-stat'}>
       <div className="vp-stat-label">
         {icon && <Icon icon={icon} />}
         {to ? (

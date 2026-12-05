@@ -1,7 +1,7 @@
 import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { SOURCE_NEVER, findingItem, findingList, hostPayload, metricsPayload } from '../test-fixtures'
+import { SOURCE_NEVER, SOURCE_OK, findingItem, findingList, hostPayload, metricsPayload } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 
 const BASE = {
@@ -24,6 +24,11 @@ function statCard(label: string): HTMLElement {
   return card as HTMLElement
 }
 
+async function waitForStat(label: string): Promise<HTMLElement> {
+  await screen.findAllByText(label)
+  return statCard(label)
+}
+
 async function tick(ms: number) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms)
@@ -39,6 +44,53 @@ describe('Overview', () => {
     expect(link.closest('.vp-card')).toHaveClass('vp-card-linked')
   })
 
+  it('shows a hosts card linked to the host page, naming the host while it reports', async () => {
+    withHost(hostPayload())
+    renderApp('/')
+    const link = await screen.findByRole('link', { name: 'Hosts online' })
+    expect(link).toHaveAttribute('href', '/hosts/local')
+    expect(link.closest('.vp-card')).toHaveClass('vp-card-linked')
+    const card = statCard('Hosts online')
+    expect(within(card).getByText('1 of 1')).toBeVisible()
+    expect(within(card).getByText('nas-01')).toBeVisible()
+  })
+
+  it('counts the host as not online when it has stopped reporting, and says when it last did', async () => {
+    const quiet = {
+      ...SOURCE_OK,
+      ok: false,
+      error: 'read failed',
+      last_success_at: new Date(Date.now() - 3 * 60_000).toISOString(),
+    }
+    withHost(hostPayload({ capture: { interval_seconds: 15, sources: { host: quiet, docker: SOURCE_OK } } }))
+    renderApp('/')
+    const card = await waitForStat('Hosts online')
+    expect(within(card).getByText('0 of 1')).toBeVisible()
+    expect(within(card).getByText('nas-01 last reported 3 min ago')).toBeVisible()
+  })
+
+  it('sets every stat card compact so five fit one row', async () => {
+    withHost(hostPayload())
+    renderApp('/')
+    await screen.findByRole('link', { name: 'Hosts online' })
+    for (const label of ['Hosts online', 'Containers running', 'CPU', 'Memory used', 'Storage used'])
+      expect(statCard(label)).toHaveClass('vp-stat-compact')
+  })
+
+  it('places Needs attention after the stat cards and before the chart', async () => {
+    withHost(hostPayload(), {
+      'GET /findings?status=open': {
+        body: findingList([findingItem({ id: 'f/1', title: 'Problem', subject: 'svc' })]),
+      },
+    })
+    renderApp('/')
+    const attention = await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    const stats = statCard('Storage used')
+    const chart = screen.getByRole('heading', { name: 'CPU and memory, last hour' })
+    expect(stats.compareDocumentPosition(attention) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(attention.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('links to the host details as a quiet header link', async () => {
     withHost(hostPayload())
     renderApp('/')
@@ -47,7 +99,7 @@ describe('Overview', () => {
     expect(link).toHaveClass('vp-btn', 'vp-btn-quiet')
   })
 
-  it('shows the host, the four stats and the chart', async () => {
+  it('shows the host, the stats and the chart', async () => {
     withHost(hostPayload())
     renderApp('/')
     expect(await screen.findByText('nas-01 · TrueNAS SCALE · Docker 29.0 · up 41 days')).toBeVisible()
