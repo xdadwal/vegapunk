@@ -79,7 +79,7 @@ describe('Host page', () => {
       },
       '/',
     )
-    expect(await screen.findByRole('link', { name: 'Host details' })).toHaveAttribute('href', '/hosts/local')
+    expect(await screen.findByRole('link', { name: 'Hosts online' })).toHaveAttribute('href', '/hosts/local')
     await userEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Host' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'nas-01' })).toBeVisible()
   })

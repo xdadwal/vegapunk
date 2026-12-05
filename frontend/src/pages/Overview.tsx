@@ -9,7 +9,6 @@ import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
 import { Stat } from '../components/Stat'
-import { TimeSeriesChart } from '../components/TimeSeriesChart'
 import { formatAgo, formatBytes, formatUptime, percentValue as percent, errorText } from '../format'
 import type { FindingList, Host, HostMetrics, Source } from '../types'
 import { usePolling } from '../usePolling'
@@ -114,15 +113,7 @@ export default function Overview() {
 
   return (
     <div className="page-stack">
-      <PageHeader
-        title="Overview"
-        description={description || undefined}
-        actions={
-          <Link className="vp-btn vp-btn-quiet" to="/hosts/local">
-            Host details
-          </Link>
-        }
-      />
+      <PageHeader title="Overview" description={description || undefined} />
       {host.error && (
         <Alert tone="warning" title="Couldn't reach the server">
           Showing the last data we had.
@@ -194,37 +185,6 @@ export default function Overview() {
           </div>
 
           <NeedsAttention list={findings.data} />
-
-          <section className="page-section" aria-labelledby="chart-h">
-            <h2 id="chart-h">CPU and memory, last hour</h2>
-            {points ? (
-              <div className="vp-card">
-                <TimeSeriesChart
-                  label="CPU and memory, last hour"
-                  unit="%"
-                  yMax={100}
-                  series={[
-                    {
-                      name: 'CPU',
-                      color: 'var(--chart-1)',
-                      points: points.map((p) => ({ ts: p.ts, value: p.cpu_pct })),
-                    },
-                    {
-                      name: 'Memory',
-                      color: 'var(--chart-2)',
-                      points: points.map((p) => ({ ts: p.ts, value: p.mem_pct })),
-                    },
-                  ]}
-                />
-              </div>
-            ) : metrics.error ? (
-              <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
-                The numbers above still update. It tries again on its own.
-              </EmptyState>
-            ) : (
-              <Skeleton variant="block" height={200} label="Loading the chart" />
-            )}
-          </section>
         </>
       )}
     </div>

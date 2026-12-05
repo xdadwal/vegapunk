@@ -14,7 +14,7 @@ function withHost(host: unknown, extra: Parameters<typeof stubApi>[0] = {}) {
   return stubApi({ ...BASE, 'GET /host': typeof host === 'function' ? (host as never) : { body: host }, ...extra })
 }
 
-/** The stat card with this label. Labels like CPU also appear in the chart legend. */
+/** The stat card with this label. */
 function statCard(label: string): HTMLElement {
   const card = screen
     .getAllByText(label)
@@ -77,7 +77,7 @@ describe('Overview', () => {
       expect(statCard(label)).toHaveClass('vp-stat-compact')
   })
 
-  it('places Needs attention after the stat cards and before the chart', async () => {
+  it('places Needs attention after the stat cards', async () => {
     withHost(hostPayload(), {
       'GET /findings?status=open': {
         body: findingList([findingItem({ id: 'f/1', title: 'Problem', subject: 'svc' })]),
@@ -86,20 +86,20 @@ describe('Overview', () => {
     renderApp('/')
     const attention = await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
     const stats = statCard('Storage used')
-    const chart = screen.getByRole('heading', { name: 'CPU and memory, last hour' })
     expect(stats.compareDocumentPosition(attention) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(attention.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('links to the host details as a quiet header link', async () => {
+  it('has no header link and no chart: the Hosts online card leads to the host', async () => {
     withHost(hostPayload())
     renderApp('/')
-    const link = await screen.findByRole('link', { name: 'Host details' })
-    expect(link).toHaveAttribute('href', '/hosts/local')
-    expect(link).toHaveClass('vp-btn', 'vp-btn-quiet')
+    await screen.findByRole('link', { name: 'Hosts online' })
+    expect(await screen.findByRole('img', { name: 'CPU, last hour' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Host details' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'CPU and memory, last hour' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'CPU and memory, last hour' })).not.toBeInTheDocument()
   })
 
-  it('shows the host, the stats and the chart', async () => {
+  it('shows the host and the stats', async () => {
     withHost(hostPayload())
     renderApp('/')
     expect(await screen.findByText('nas-01 · TrueNAS SCALE · Docker 29.0 · up 41 days')).toBeVisible()
@@ -111,8 +111,6 @@ describe('Overview', () => {
     expect(within(stat('Memory used')).getByText('4.0 GiB of 16.0 GiB')).toBeVisible()
     expect(within(stat('Storage used')).getByText('40')).toBeVisible()
     expect(within(stat('Storage used')).getByText('8.0 GiB of 20.0 GiB')).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'CPU and memory, last hour' })).toBeVisible()
-    expect(await screen.findByRole('img', { name: 'CPU and memory, last hour' })).toBeInTheDocument()
     expect(screen.getByText(/^Last capture \d+s ago$/)).toBeVisible()
   })
 
@@ -234,13 +232,6 @@ describe('Overview', () => {
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible()
     expect(screen.getByText('Loading the overview')).toHaveClass('vp-sr-only')
     expect(document.querySelector('[aria-busy="true"] .vp-bone-block')).not.toBeNull()
-  })
-
-  it('shows a placeholder for the chart until the metrics arrive', async () => {
-    withHost(hostPayload(), { 'GET /host/metrics?range=1h': () => new Promise<never>(() => {}) })
-    renderApp('/')
-    expect(await screen.findByText('Containers running')).toBeVisible()
-    expect(screen.getByText('Loading the chart')).toHaveClass('vp-sr-only')
   })
 })
 
