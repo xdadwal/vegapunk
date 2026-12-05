@@ -74,7 +74,7 @@ A little more on the backend packages:
 - **`host/`**: `DockerHost` in `docker.py` wraps the Docker SDK and exposes reads only (ping, info, version, list containers, one-shot stats, logs); a test pins its public methods. `system.py` reads CPU, memory, disk and boot time with psutil. `files.py` (`HostFiles`) reads the host's own `/proc`, `/sys` and filesystem sizes through the read-only mounts under `VEGAPUNK_HOST_ROOT`; it takes nothing from callers, and a test pins its methods too. Without the mounts (local dev on macOS) it is not used; `tests/hostroot.py` builds a fake host tree for tests.
 - **`capture/`**: `collectors.py` turns what `host/` reads into the records in `records.py`. `ingest.py` is the only code that stores them. `scheduler.py` runs the collectors every interval in one thread and records each source's status in `capture_status`. `rollup.py` keeps raw samples for a day and 5-minute averages for 30 days. `status.py` is the one place Docker states become online, degraded, offline or unknown. `hosts.py` says which host data belongs to: there is one (`LOCAL_HOST_ID`, key `local`), but records are stored and read by host so a second can be added later.
 - **`watch/`**: `rules.py` holds the watch rules (restart loop, out-of-memory kill, container down or unhealthy, sustained high CPU or memory, filling storage) as plain reads of stored data. `runner.py` evaluates them, creates a finding as soon as a rule fires (the agent fills in its diagnosis afterwards) and runs the daily check. `investigate.py` asks the model to look into a signal using the agent's tools, and checks every log line it cites. `findings.py` stores findings and their evidence.
-- **`ai/`**: `operator.py` builds a logpose agent for each chat answer and streams it. `tools.py` is the read-only tool set, `gate.py` the gate, `prompt.py` what the agent is told, `store.py` the AI settings and conversation list, `redact.py` the secret redaction.
+- **`ai/`**: `operator.py` builds a logpose agent for each chat answer and streams it. `tools.py` is the read-only tool set, `gate.py` the gate, `prompt.py` what the agent is told, `store.py` the AI settings and chat list, `redact.py` the secret redaction.
 - **`api/`**: one module per area (`host.py`, `containers.py`, `findings.py`, `agent.py`, `settings.py`). `payloads.py` builds the responses; the agent's tools reuse the same functions, so the agent sees what the screens show. `queries.py` holds the reads the routes share, `metrics.py` the time series for the charts (raw samples or roll-ups per range), and `security.py` the `X-Requested-With` header check for the POSTs that take no JSON body.
 - **`auth/`**: the single admin account, argon2 password hashes, session tokens, sign-in lockout and `require_admin`.
 
@@ -206,8 +206,8 @@ To try it without installing anything, run `uvx pre-commit run --all-files`. The
 
 Everything Vegapunk keeps is in its data directory: `VEGAPUNK_DATA_DIR`, which is `data` (relative to where you start the server, so `backend/data` in development) and `/data` in the image. It holds:
 
-- `vegapunk.db`: the admin account, sessions, captured data, findings, AI settings and the list of conversations.
-- `conversations.db`: the content of each conversation, kept by logpose.
+- `vegapunk.db`: the admin account, sessions, captured data, findings, AI settings and the list of chats.
+- `conversations.db`: the content of each chat, kept by logpose.
 - `secret.key`: the key that encrypts the saved API key. Treat it as a secret and never commit it.
 
 To start from scratch in development, stop the server and delete that folder.

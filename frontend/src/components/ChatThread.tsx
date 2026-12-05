@@ -11,7 +11,7 @@ const NEAR_BOTTOM = 48
 
 /** The scrolling conversation with its composer beneath. It follows the newest content
  * while the reader is at the bottom, and offers "Jump to latest" when they have scrolled up. */
-export function ChatThread({ children, composer, label = 'Agent conversation' }: Props) {
+export function ChatThread({ children, composer, label = 'Agent chat' }: Props) {
   const logRef = useRef<HTMLDivElement>(null)
   const [showJump, setShowJump] = useState(false)
   // The content height as of the last mutation or scroll: "at the bottom" is judged against

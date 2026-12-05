@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router'
 
 import { AuthProvider } from '../auth/AuthProvider'
 import { CONFIGURED } from '../test-fixtures'
-import { ADMIN, stubApi } from '../test-utils'
+import { ADMIN, stubApi, pickOption } from '../test-utils'
 import type { AiSettings, Capabilities, ThinkingCheck } from '../types'
 import { AiProviderForm } from './AiProviderForm'
 
@@ -66,9 +66,9 @@ describe('Thinking settings', () => {
     const effort = await screen.findByLabelText('Effort')
     expect(effort).toBeDisabled()
     expect(effort).toHaveAccessibleDescription('Turn Thinking on to set effort: gpt-x doesn’t think unless asked.')
-    await userEvent.selectOptions(screen.getByLabelText('Thinking'), 'on')
+    await pickOption(screen.getByLabelText('Thinking'), 'on')
     expect(effort).toBeEnabled()
-    await userEvent.selectOptions(screen.getByLabelText('Thinking'), 'off')
+    await pickOption(screen.getByLabelText('Thinking'), 'off')
     expect(effort).toBeDisabled()
     expect(effort).toHaveAccessibleDescription('Thinking is Off, so effort doesn’t apply.')
   })
@@ -81,7 +81,7 @@ describe('Thinking settings', () => {
         'PUT /settings/ai': { body: CONFIGURED },
       },
     )
-    await userEvent.selectOptions(await screen.findByLabelText('Effort'), 'high')
+    await pickOption(await screen.findByLabelText('Effort'), 'high')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(sent('PUT /settings/ai')).toHaveLength(1))
     expect(sent('PUT /settings/ai')[0]).toMatchObject({ thinking: 'on', effort: 'high' })

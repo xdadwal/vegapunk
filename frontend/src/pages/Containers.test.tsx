@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { containerItem, hostPayload } from '../test-fixtures'
-import { ADMIN, renderApp, stubApi } from '../test-utils'
+import { ADMIN, renderApp, stubApi, pickOption, selectValue } from '../test-utils'
 
 const MIB = 1024 ** 2
 
@@ -187,6 +187,8 @@ describe('Containers', () => {
     await screen.findByText('3 Docker containers · 1 running')
     const barReset = screen.getByRole('button', { name: 'Reset search and filters' })
     expect(barReset).toBeDisabled()
+    // Every search box uses the body font, like the other filters.
+    expect(screen.getByLabelText('Search containers')).not.toHaveClass('vp-input-mono')
 
     await user.type(screen.getByLabelText('Search containers'), 'REDIS')
     expect(names()).toEqual(['cache'])
@@ -197,7 +199,7 @@ describe('Containers', () => {
     expect(names()).toEqual(['web'])
 
     await user.clear(screen.getByLabelText('Search containers'))
-    await user.selectOptions(screen.getByLabelText('Status'), 'Exited or dead')
+    await pickOption(screen.getByLabelText('Status'), 'Exited or dead')
     expect(names()).toEqual(['db'])
 
     await user.type(screen.getByLabelText('Search containers'), 'zzz')
@@ -205,7 +207,7 @@ describe('Containers', () => {
     expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
     await user.click(barReset)
     expect(names()).toEqual(['db', 'cache', 'web'])
-    expect(screen.getByLabelText('Status')).toHaveValue('any')
+    expect(selectValue(screen.getByLabelText('Status'))).toBe('any')
     expect(barReset).toBeDisabled()
   })
 

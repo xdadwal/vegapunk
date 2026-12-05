@@ -63,11 +63,7 @@ const COLUMNS: Column<FindingItem>[] = [
     key: 'conversation',
     header: 'Agent',
     render: (f) =>
-      f.conversation_id ? (
-        <Link to={`/agent?c=${encodeURIComponent(f.conversation_id)}`}>Agent conversation</Link>
-      ) : (
-        '—'
-      ),
+      f.conversation_id ? <Link to={`/agent?c=${encodeURIComponent(f.conversation_id)}`}>Agent chat</Link> : '—',
   },
   {
     key: 'first_seen_at',

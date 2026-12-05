@@ -256,7 +256,7 @@ function GeneralSection({ ref, onDirty }: SectionProps) {
         value={chosen}
         disabled={!settings}
         onChange={(e) => setChoice(e.target.value)}
-        hint={`Times on every screen are shown in this time zone, now ${zoneLabel()}. The agent's own answers still give times in UTC.`}
+        hint={`Times on every screen are shown in this time zone, now ${zoneLabel()}. The agent gives times in it too.`}
       />
       {failure && <Alert tone="danger" title={failure} />}
     </div>

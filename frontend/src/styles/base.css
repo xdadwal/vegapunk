@@ -114,6 +114,15 @@ a.vp-btn {
   }
 }
 
+/* Search and filter fields above a list use the size of the buttons and tables beside them.
+ * Phones keep the design system's 16px, so the page never zooms when a field is tapped. */
+@media (min-width: 768px) {
+  .vp-filterbar .vp-input,
+  .vp-filterbar .vp-select-option {
+    font-size: 13px;
+  }
+}
+
 /* "Showing 7 of 41" after a FilterBar's Reset, centred on the buttons' row. */
 .filter-count {
   display: flex;
@@ -186,54 +195,95 @@ a.vp-btn {
   }
 }
 
+/* Collapsing slides: the column narrows over 240ms (the chat details panel's speed) while the
+ * names fade out. Icons keep their place, left-aligned at the collapsed column's centre, so
+ * nothing jumps; names stay in the page for screen readers and as tooltips. */
 @media (min-width: 768px) {
+  .vp-shell {
+    --shell-slide: calc(2 * var(--m-out));
+    transition: grid-template-columns var(--shell-slide) var(--ease);
+  }
+
+  .vp-sidenav-brand,
+  .vp-sidenav-item,
+  .vp-account-btn {
+    overflow: hidden;
+  }
+
+  .vp-sidenav-item {
+    position: relative;
+    transition:
+      padding var(--shell-slide) var(--ease),
+      background-color var(--m-out) var(--ease);
+  }
+
+  .vp-account-btn {
+    transition:
+      padding var(--shell-slide) var(--ease),
+      background-color var(--m-out) var(--ease);
+  }
+
+  .vp-sidenav-brand .vp-wordmark {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .vp-sidenav-brand .vp-wordmark,
+  .vp-sidenav-label,
+  .vp-sidenav-count,
+  .vp-account-name,
+  .vp-account-chevron,
+  .sidenav-version {
+    transition: opacity var(--shell-slide) var(--ease);
+  }
+
+  .sidenav-version {
+    max-width: 80px;
+    overflow: hidden;
+    transition:
+      opacity var(--shell-slide) var(--ease),
+      max-width var(--shell-slide) var(--ease),
+      padding var(--shell-slide) var(--ease);
+  }
+
   .shell-collapsed {
     grid-template-columns: 64px minmax(0, 1fr);
   }
 
-  .shell-collapsed .vp-sidenav-brand {
-    justify-content: center;
-    padding: 0;
-  }
-
-  .shell-collapsed .vp-sidenav-brand .vp-wordmark {
-    display: none;
-  }
-
-  .shell-collapsed .shell-toggle {
-    margin-left: 0;
-  }
-
-  .shell-collapsed .vp-sidenav-item,
-  .shell-collapsed .vp-account-btn {
-    position: relative;
-    justify-content: center;
-    padding: 0;
-  }
-
+  .shell-collapsed .vp-sidenav-brand .vp-wordmark,
   .shell-collapsed .vp-sidenav-label,
   .shell-collapsed .vp-account-name,
-  .shell-collapsed .sidenav-version {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-    border: 0;
+  .shell-collapsed .vp-account-chevron {
+    opacity: 0;
   }
 
-  .shell-collapsed .vp-account-chevron {
-    display: none;
+  /* 16px icon centred in 64px: the body's 8px, then 16px. */
+  .shell-collapsed .vp-sidenav-item {
+    padding-left: var(--space-4);
+  }
+
+  /* 28px avatar centred in 64px: the account row's 8px, then 10px. */
+  .shell-collapsed .vp-account-btn {
+    padding-left: 10px;
+  }
+
+  .shell-collapsed .sidenav-version {
+    max-width: 0;
+    padding: 0;
+    opacity: 0;
+  }
+
+  .shell-collapsed .sidenav-account {
+    gap: 0;
   }
 
   /* The open findings count sits on the icon's corner. */
   .shell-collapsed .vp-sidenav-count {
     position: absolute;
     top: 2px;
-    right: 6px;
+    left: 30px;
     font-size: 10px;
     line-height: 12px;
   }
@@ -309,4 +359,16 @@ a.vp-btn {
    as the design system does for the success and danger alerts. */
 .vp-alert-warning .vp-alert-close:focus-visible {
   outline-color: var(--on-soft);
+}
+
+/* A row's delete button: an icon in the danger colour, its name in aria-label and the tooltip. */
+.vp-root .row-delete {
+  color: var(--danger);
+}
+
+/* A button that shows only its icon (it keeps its name in aria-label): square, at any size. */
+.vp-root .btn-icon {
+  aspect-ratio: 1;
+  padding: 0;
+  justify-content: center;
 }

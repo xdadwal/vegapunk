@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { ADMIN, renderApp, stubApi } from '../test-utils'
+import { ADMIN, renderApp, stubApi, pickOption, openOptions, selectValue } from '../test-utils'
 import type { Conversation } from '../types'
 
 const id = (n: number) => String(n).repeat(32)
@@ -44,7 +44,7 @@ function historyPage(
   return api
 }
 
-const conversations = () => screen.findByRole('table', { name: 'Conversations' })
+const conversations = () => screen.findByRole('table', { name: 'Chats' })
 const items = () => screen.getAllByRole('rowheader').map((c) => c.closest('tr') as HTMLElement)
 const rows = () => screen.queryAllByRole('rowheader').map((c) => c.textContent)
 
@@ -90,7 +90,7 @@ describe('History: conversations about a finding', () => {
 describe('History', () => {
   it('shows placeholder rows before the first list arrives', async () => {
     historyPage(ITEMS, { 'GET /agent/conversations': () => new Promise<never>(() => {}) })
-    expect(await screen.findByText('Loading conversations')).toHaveClass('vp-sr-only')
+    expect(await screen.findByText('Loading chats')).toHaveClass('vp-sr-only')
     expect(document.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
   })
 
@@ -98,16 +98,16 @@ describe('History', () => {
     const many = Array.from({ length: 12 }, (_, i) => ({
       ...ITEMS[0],
       id: String(i).padStart(32, 'a'),
-      title: `Conversation ${String(i).padStart(2, '0')}`,
+      title: `Chat ${String(i).padStart(2, '0')}`,
       updated_at: `2026-11-${String(10 + i).padStart(2, '0')}T10:00:00Z`,
     }))
     historyPage(many)
     await conversations()
     expect(rows()).toHaveLength(10)
-    expect(screen.getByRole('rowheader', { name: 'Conversation 11' })).toHaveClass('table-truncate')
-    expect(screen.getByRole('rowheader', { name: 'Conversation 11' })).toHaveAttribute('title', 'Conversation 11')
+    expect(screen.getByRole('rowheader', { name: 'Chat 11' })).toHaveClass('table-truncate')
+    expect(screen.getByRole('rowheader', { name: 'Chat 11' })).toHaveAttribute('title', 'Chat 11')
     await userEvent.click(screen.getByRole('button', { name: 'Next' }))
-    expect(rows()).toEqual(['Conversation 01', 'Conversation 00'])
+    expect(rows()).toEqual(['Chat 01', 'Chat 00'])
   })
 
   it('filters by the container a conversation is about, and resets', async () => {
@@ -119,17 +119,13 @@ describe('History', () => {
     await conversations()
     const user = userEvent.setup()
     const select = screen.getByLabelText('Container')
-    expect(
-      within(select)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Any container', 'db', 'web'])
-    await user.selectOptions(select, 'web')
+    expect((await openOptions(select)).map((o) => o.textContent)).toEqual(['Any container', 'db', 'web'])
+    await pickOption(select, 'web')
     expect(rows()).toEqual(['Why is pihole restarting?', 'Is anything wrong right now?'])
     expect(screen.getByText('Showing 2 of 3')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Reset search and filters' }))
     expect(rows()).toHaveLength(3)
-    expect(select).toHaveValue('')
+    expect(selectValue(select)).toBe('')
   })
 
   it('offers no container filter when no conversation is about a container', async () => {
@@ -141,20 +137,24 @@ describe('History', () => {
   it('sorts by title when asked', async () => {
     historyPage()
     await conversations()
-    await userEvent.click(screen.getByRole('button', { name: 'Conversation' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Title' }))
     expect(rows()).toEqual(['Free up space on tank', 'Is anything wrong right now?', 'Why is pihole restarting?'])
   })
 
   it('lists conversations newest first, as links to the agent page, with their time', async () => {
     historyPage()
     expect(await screen.findByRole('heading', { level: 1, name: 'History' })).toBeVisible()
-    expect(screen.getByText('Past conversations with the agent, newest first')).toBeVisible()
+    expect(screen.getByText('List of old chats with agent.')).toBeVisible()
     await conversations()
+    expect(screen.getByLabelText('Search chats')).toHaveAttribute('placeholder', 'Search by chat title')
     expect(items()).toHaveLength(3)
     expect(rows()).toEqual(['Why is pihole restarting?', 'Free up space on tank', 'Is anything wrong right now?'])
     expect(screen.getByRole('link', { name: 'Free up space on tank' })).toHaveAttribute('href', `/agent?c=${id(2)}`)
     // the day as well as the time: a conversation from last week must not read as today
     expect(screen.getByText('Jan 2, 3:12 PM UTC')).toBeVisible()
+    // Left-aligned like the other text columns, title and cells alike.
+    expect(screen.getByRole('columnheader', { name: /Last message/ })).not.toHaveClass('vp-td-right')
+    expect(screen.getByText('Jan 2, 3:12 PM UTC').closest('td')).not.toHaveClass('vp-td-right')
     expect(screen.getByText('Dec 30, 12:30 AM UTC')).toBeVisible()
   })
 
@@ -167,11 +167,12 @@ describe('History', () => {
     expect(within(idle).queryByText('Answering…')).not.toBeInTheDocument()
   })
 
-  it('has a quiet link back to the Agent page, and no breadcrumb (it is not a detail page)', async () => {
+  it('has a bordered link back to the Agent page with a back arrow, and no breadcrumb', async () => {
     historyPage()
     const back = await screen.findByRole('link', { name: 'Back to the agent' })
     expect(back).toHaveAttribute('href', '/agent')
-    expect(back).toHaveClass('vp-btn-quiet')
+    expect(back).toHaveClass('vp-btn', 'vp-btn-secondary')
+    expect(back.querySelector('svg')).toHaveClass('lucide-arrow-left')
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument()
   })
 
@@ -179,16 +180,16 @@ describe('History', () => {
     historyPage()
     const user = userEvent.setup()
     await conversations()
-    await user.type(screen.getByLabelText('Search conversations'), 'TANK')
+    await user.type(screen.getByLabelText('Search chats'), 'TANK')
     expect(rows()).toEqual(['Free up space on tank'])
-    await user.clear(screen.getByLabelText('Search conversations'))
-    await user.type(screen.getByLabelText('Search conversations'), 'zzz')
-    expect(screen.getByText('No conversations match “zzz”')).toBeVisible()
+    await user.clear(screen.getByLabelText('Search chats'))
+    await user.type(screen.getByLabelText('Search chats'), 'zzz')
+    expect(screen.getByText('No chats match “zzz”')).toBeVisible()
     const resets = screen.getAllByRole('button', { name: 'Reset search and filters' })
     expect(resets).toHaveLength(2) // the FilterBar's, and the no-match state's own
     await user.click(resets[1])
     expect(rows()).toHaveLength(3)
-    expect(screen.getByLabelText('Search conversations')).toHaveValue('')
+    expect(screen.getByLabelText('Search chats')).toHaveValue('')
   })
 
   it('treats the search text literally', async () => {
@@ -196,7 +197,7 @@ describe('History', () => {
       { id: id(1), title: 'a.b', updated_at: '2026-01-01T00:00:00Z', finding_id: null, finding_title: null },
       { id: id(2), title: 'axb', updated_at: '2026-01-01T00:00:00Z', finding_id: null, finding_title: null },
     ])
-    await userEvent.type(await screen.findByLabelText('Search conversations'), 'a.b')
+    await userEvent.type(await screen.findByLabelText('Search chats'), 'a.b')
     expect(rows()).toEqual(['a.b'])
   })
 
@@ -226,10 +227,16 @@ describe('History', () => {
     })
     const user = userEvent.setup()
     await screen.findByRole('link', { name: 'Free up space on tank' })
-    await user.click(screen.getByRole('button', { name: 'Delete “Free up space on tank”' }))
+    const del = screen.getByRole('button', { name: 'Delete “Free up space on tank”' })
+    // An icon in the danger colour, with no visible word; the name stays for screen readers.
+    expect(del).toHaveClass('row-delete')
+    expect(del.querySelector('svg')?.getAttribute('class')).toMatch(/lucide-trash-?2/)
+    expect(del).toHaveTextContent(/^$/)
+    expect(del).toHaveAttribute('title', 'Delete chat')
+    await user.click(del)
     const dialog = screen.getByRole('alertdialog', { name: 'Delete “Free up space on tank”?' })
     expect(sent(`DELETE /agent/conversations/${id(2)}`)).toHaveLength(0)
-    await user.click(within(dialog).getByRole('button', { name: 'Delete conversation' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Delete chat' }))
     await vi.waitFor(() => expect(rows()).toEqual(['Why is pihole restarting?', 'Is anything wrong right now?']))
     expect(sent(`DELETE /agent/conversations/${id(2)}`)).toHaveLength(1)
   })
@@ -250,7 +257,7 @@ describe('History', () => {
     })
     const user = userEvent.setup()
     await user.click((await screen.findAllByRole('button', { name: /^Delete “/ }))[0])
-    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete conversation' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete chat' }))
     expect(await screen.findByText('Request failed (500)')).toBeVisible()
     expect(rows()).toHaveLength(3)
   })
@@ -264,7 +271,7 @@ describe('History', () => {
     })
     const user = userEvent.setup()
     await user.click((await screen.findAllByRole('button', { name: /^Delete “/ }))[0])
-    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete conversation' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete chat' }))
     expect(await screen.findByText('The agent is answering. Try again when it has finished.')).toBeVisible()
     expect(rows()).toHaveLength(3)
   })
@@ -274,20 +281,20 @@ describe('History', () => {
     historyPage(() => items, {
       [`DELETE /agent/conversations/${id(1)}`]: () => {
         items = items.slice(1) // deleted in another tab
-        return { status: 404, body: { detail: 'That conversation no longer exists.' } }
+        return { status: 404, body: { detail: 'That chat no longer exists.' } }
       },
     })
     const user = userEvent.setup()
     await user.click((await screen.findAllByRole('button', { name: /^Delete “/ }))[0])
-    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete conversation' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete chat' }))
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
   })
 
   it('shows the empty state with a way to start', async () => {
     historyPage([])
-    expect(await screen.findByText('No conversations yet')).toBeVisible()
+    expect(await screen.findByText('No chats yet')).toBeVisible()
     expect(screen.getByRole('link', { name: 'Ask the agent' })).toHaveAttribute('href', '/agent')
-    expect(screen.queryByLabelText('Search conversations')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Search chats')).not.toBeInTheDocument()
   })
 
   it('shows a retryable error when the list cannot be loaded', async () => {
@@ -298,7 +305,7 @@ describe('History', () => {
         return attempts === 1 ? { networkError: true } : { body: { items: ITEMS } }
       },
     })
-    expect(await screen.findByText("Couldn't load conversations")).toBeVisible()
+    expect(await screen.findByText("Couldn't load chats")).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await conversations()
     expect(items()).toHaveLength(3)

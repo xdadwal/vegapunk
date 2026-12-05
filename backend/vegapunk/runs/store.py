@@ -169,13 +169,15 @@ def finish_run(
     error: str | None = None,
     usage: RunUsage,
     now: datetime,
+    context_tokens: int | None = None,
 ) -> bool:
-    """End a run. Only the first call counts: False when it had already ended."""
+    """End a run. Only the first call counts: False when it had already ended.
+    `context_tokens`: how full the context was at its last request (input and output)."""
     with transaction(conn):
         cur = conn.execute(
             "UPDATE agent_runs SET finished_at = ?, outcome = ?, error = ?, requests = ?, "
-            "input_tokens = ?, output_tokens = ?, cached_tokens = ?, reasoning_tokens = ? "
-            "WHERE id = ? AND finished_at IS NULL",
+            "input_tokens = ?, output_tokens = ?, cached_tokens = ?, reasoning_tokens = ?, "
+            "context_tokens = ? WHERE id = ? AND finished_at IS NULL",
             (
                 z(now),
                 outcome,
@@ -185,6 +187,7 @@ def finish_run(
                 usage.output_tokens,
                 usage.cached_tokens,
                 usage.reasoning_tokens,
+                context_tokens,
                 run_id,
             ),
         )
@@ -208,7 +211,8 @@ def interrupt_all(conn: sqlite3.Connection, now: datetime) -> int:
 _COLUMNS = (
     "r.id, r.kind, r.finding_id, r.fix_id, r.conversation_id, r.subject, r.model, "
     "r.started_at, r.finished_at, r.outcome, r.error, r.requests, r.input_tokens, "
-    "r.output_tokens, r.cached_tokens, r.reasoning_tokens, r.thinking, r.effort, "
+    "r.output_tokens, r.cached_tokens, r.reasoning_tokens, r.context_tokens, r.thinking, "
+    "r.effort, "
     "(SELECT count(*) FROM agent_run_events e WHERE e.run_id = r.id "
     "AND e.kind = 'tool_call') AS tool_calls"
 )

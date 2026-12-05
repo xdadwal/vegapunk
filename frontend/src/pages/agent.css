@@ -5,11 +5,149 @@
   height: 100%;
 }
 
+.agent-body {
+  --panel-slide: calc(2 * var(--m-out));
+  display: flex;
+  gap: var(--space-3);
+  flex: 1 0 360px;
+  min-height: 360px;
+}
+
 .agent-thread {
   display: flex;
   flex-direction: column;
-  flex: 1 0 360px;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 360px;
+}
+
+/* The chat's details, full height beside the thread. The slot slides between 0 and 280px while
+ * the panel inside keeps its width, so its text never reflows mid-slide; it fades as it goes and
+ * is hidden once closed. The panel scrolls on its own when taller than the page allows. */
+.agent-side {
+  display: flex;
+  flex: none;
+  align-self: stretch;
+  min-height: 0;
+}
+
+.agent-panel-slot {
+  width: 0;
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    width var(--panel-slide) var(--ease),
+    opacity var(--panel-slide) var(--ease),
+    visibility 0s linear var(--panel-slide);
+}
+
+.agent-panel-slot.agent-panel-open {
+  width: 280px;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    width var(--panel-slide) var(--ease),
+    opacity var(--panel-slide) var(--ease),
+    visibility 0s;
+}
+
+.agent-panel-inner {
+  width: 280px;
+  height: 100%;
+}
+
+.agent-panel {
+  height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+/* The toggle is a full-height strip on the panel's left edge that moves with it; closed, it
+ * stays at the right of the page as the only trace of the panel. A thin chevron at its middle
+ * points the way the panel will go. */
+.agent-panel-toggle {
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: auto;
+  margin-right: var(--space-1);
+  padding: 0;
+  color: var(--ink-muted);
+  border-radius: var(--radius-md);
+}
+
+.agent-panel-toggle .toggle-narrow {
+  display: none;
+}
+
+.agent-panel-toggle:hover {
+  color: var(--ink);
+  background: var(--surface-200);
+}
+
+/* Narrower, the panel sits above the thread at full width and folds down from its top, with the
+ * toggle at its right. */
+@media (max-width: 1099px) {
+  .agent-body {
+    flex-direction: column;
+  }
+
+  .agent-side {
+    order: -1;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--space-2);
+  }
+
+  /* A row-wide strip above the panel; its chevron points up (fold) or down (open). */
+  .agent-panel-toggle {
+    width: 100%;
+    height: 20px;
+    margin-right: 0;
+  }
+
+  .agent-panel-toggle .toggle-wide {
+    display: none;
+  }
+
+  .agent-panel-toggle .toggle-narrow {
+    display: block;
+  }
+
+  .agent-panel-slot,
+  .agent-panel-slot.agent-panel-open {
+    display: grid;
+    width: 100%;
+    grid-template-rows: 0fr;
+  }
+
+  .agent-panel-slot {
+    transition:
+      grid-template-rows var(--panel-slide) var(--ease),
+      opacity var(--panel-slide) var(--ease),
+      visibility 0s linear var(--panel-slide);
+  }
+
+  .agent-panel-slot.agent-panel-open {
+    grid-template-rows: 1fr;
+    transition:
+      grid-template-rows var(--panel-slide) var(--ease),
+      opacity var(--panel-slide) var(--ease),
+      visibility 0s;
+  }
+
+  .agent-panel-inner {
+    width: auto;
+    height: auto;
+    min-height: 0;
+  }
+
+  .agent-panel {
+    height: auto;
+  }
 }
 
 .agent-thread > .vp-chat {
@@ -98,11 +236,34 @@
 .agent-starters {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
 }
 
-/* Send and Stop line up with the message box, not with the line under it (a 16px hint or error
- * and its 4px gap), as the prototype places them. */
-.agent-composer .vp-composer > .vp-btn {
+.agent-starters-label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
+
+/* Send and Stop line up with the message box, not with an error under it (16px and its 4px
+ * gap), as the prototype places them. */
+.agent-composer .vp-composer:has(.vp-hint) > .vp-btn {
   margin-bottom: 20px;
+}
+
+.agent-disclaimer {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+/* An icon button as tall as the one-line message box (its 24px line, padding and border), so
+ * the two share a top and a bottom edge; on touch screens both are 44px already. */
+@media (pointer: fine) {
+  .agent-composer .vp-composer > .vp-btn {
+    height: calc(24px + 2 * var(--space-2) + 2px);
+  }
 }

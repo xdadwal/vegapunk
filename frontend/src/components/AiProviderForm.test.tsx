@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router'
 
 import { AuthProvider } from '../auth/AuthProvider'
 import { CONFIGURED, aiSettings } from '../test-fixtures'
-import { ADMIN, stubApi } from '../test-utils'
+import { ADMIN, stubApi, pickOption, openOptions, selectValue } from '../test-utils'
 import type { AiSettings } from '../types'
 import { AiProviderForm } from './AiProviderForm'
 
@@ -67,10 +67,10 @@ describe('AiProviderForm', () => {
     expect(await screen.findByText('Connected. 2 models available.')).toBeVisible()
     expect(sent('POST /settings/ai/test')).toEqual([{ base_url: 'https://api.example.com/v1', api_key: null }])
     const model = screen.getByLabelText('Model')
-    expect(model.tagName).toBe('SELECT')
-    expect(screen.getByRole('option', { name: 'model-a' })).toBeInTheDocument()
+    expect(model).toHaveRole('combobox')
+    expect((await openOptions(model)).map((o) => o.textContent)).toContain('model-a')
     // the saved model is not one the server lists, so it stays as a typed name under "Other…"
-    expect(screen.getByRole<HTMLOptionElement>('option', { name: 'Other…' }).selected).toBe(true)
+    expect(screen.getByRole('option', { name: 'Other…' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByLabelText('Model name')).toHaveValue('gpt-x')
   })
 
@@ -85,24 +85,24 @@ describe('AiProviderForm', () => {
   it('offers the saved model list without testing, and says when it was fetched', async () => {
     renderForm({ ...LISTED, model: 'model-b' })
     const model = await field('Model')
-    expect(model.tagName).toBe('SELECT')
-    expect(model).toHaveValue('model-b')
+    expect(model).toHaveRole('combobox')
+    expect(selectValue(model)).toBe('model-b')
     expect(model).toHaveAccessibleDescription('Listed by the server on Nov 28, 2:05 PM UTC.')
     expect(screen.queryByLabelText('Model name')).not.toBeInTheDocument()
   })
 
   it('lets a model the server does not list be typed under "Other…"', async () => {
     const { sent } = renderForm({ ...LISTED, model: 'model-b' }, { 'PUT /settings/ai': () => ({ body: LISTED }) })
-    await userEvent.selectOptions(await field('Model'), 'Other…')
+    await pickOption(await field('Model'), 'Other…')
     const name = screen.getByLabelText('Model name')
     expect(name).toHaveValue('')
     await userEvent.type(name, 'my-finetune')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByText('Saved.')
     expect(sent('PUT /settings/ai')[0]).toMatchObject({ model: 'my-finetune' })
-    await userEvent.selectOptions(screen.getByLabelText('Model'), 'model-a')
+    await pickOption(screen.getByLabelText('Model'), 'model-a')
     expect(screen.queryByLabelText('Model name')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Model')).toHaveValue('model-a')
+    expect(selectValue(screen.getByLabelText('Model'))).toBe('model-a')
   })
 
   it('keeps the typed name field while an unlisted saved model is edited', async () => {
@@ -112,13 +112,14 @@ describe('AiProviderForm', () => {
     expect(screen.getByLabelText('Model name')).toHaveValue('')
     await userEvent.type(screen.getByLabelText('Model name'), 'model-a')
     expect(screen.getByLabelText('Model name')).toHaveValue('model-a')
-    expect(screen.getByRole<HTMLOptionElement>('option', { name: 'Other…' }).selected).toBe(true)
+    expect(selectValue(screen.getByLabelText('Model'))).toBe(' other')
   })
 
   it('asks for a choice when a list is saved but no model is', async () => {
     renderForm({ ...LISTED, model: '' })
-    expect(await field('Model')).toHaveValue('')
-    expect(screen.getByRole('option', { name: 'Choose a model' })).toBeInTheDocument()
+    const model = await field('Model')
+    expect(selectValue(model)).toBe('')
+    expect(model).toHaveTextContent('Choose a model')
   })
 
   it('refreshes the model list', async () => {
@@ -131,9 +132,12 @@ describe('AiProviderForm', () => {
       },
     )
     await userEvent.click(await screen.findByRole('button', { name: 'Refresh the model list' }))
-    expect(await screen.findByRole('option', { name: 'model-c' })).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: 'model-a' })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Model')).toHaveAccessibleDescription('Listed by the server on Nov 29, 9:30 AM UTC.')
+    await screen.findByText(/Nov 29, 9:30 AM UTC/)
+    const model = screen.getByLabelText('Model')
+    const names = (await openOptions(model)).map((o) => o.textContent)
+    expect(names).toContain('model-c')
+    expect(names).not.toContain('model-a')
+    expect(model).toHaveAccessibleDescription('Listed by the server on Nov 29, 9:30 AM UTC.')
     expect(sent('POST /settings/ai/test')).toEqual([{ base_url: 'https://api.example.com/v1', api_key: null }])
   })
 
@@ -143,7 +147,7 @@ describe('AiProviderForm', () => {
     await userEvent.type(url, 'x')
     expect(screen.getByLabelText('Model').tagName).toBe('INPUT')
     await userEvent.type(url, '{Backspace}')
-    expect(screen.getByLabelText('Model').tagName).toBe('SELECT')
+    expect(screen.getByLabelText('Model')).toHaveRole('combobox')
   })
 
   it('does not carry "Other…" over to a list from another server', async () => {
@@ -151,14 +155,14 @@ describe('AiProviderForm', () => {
       { ...LISTED, model: 'model-b' },
       { 'POST /settings/ai/test': { body: { ok: true, models: ['model-z'], models_fetched_at: null } } },
     )
-    await userEvent.selectOptions(await field('Model'), 'Other…')
+    await pickOption(await field('Model'), 'Other…')
     const url = screen.getByLabelText('Base URL')
     await userEvent.clear(url)
     await userEvent.type(url, 'https://other.example.com/v1')
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }))
     await screen.findByText('Connected. 1 model available.')
-    expect(screen.getByLabelText('Model')).toHaveValue('')
-    expect(screen.getByRole('option', { name: 'Choose a model' })).toBeInTheDocument()
+    expect(selectValue(screen.getByLabelText('Model'))).toBe('')
+    expect(screen.getByLabelText('Model')).toHaveTextContent('Choose a model')
     expect(screen.queryByLabelText('Model name')).not.toBeInTheDocument()
   })
 

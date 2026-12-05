@@ -2,7 +2,7 @@
 
 **One lab, many machines.** Vegapunk is an open-source control room for your homelab: a central web interface that shows every host and container, and an agent on each host that reads its logs and metrics and carries out what you ask. Each host runs one agent. Every agent has a name ("Atlas" on `nas-01`) and its own settings page: name, model, agent permission level, instructions and access. The name Vegapunk comes from the genius scientist of *One Piece*, whose many "satellites" work as one mind. Vegapunk has the same shape: one web UI coordinating many agents.
 
-This is a first, small system. It sets the foundations (color, type, spacing, radius) the web interface will be built on, thirty-seven components, an icon set, and the voice of the agent.
+This is a first, small system. It sets the foundations (color, type, spacing, radius) the web interface will be built on, thirty-eight components, an icon set, and the voice of the agent.
 
 ## Components
 
@@ -16,6 +16,7 @@ React components exposed as `window.Vegapunk` (React 18). Load `tokens.css` (eve
 - **ServiceRow**: one container in a list, with its host, port and health.
 - **DataTable**: sortable table for many hosts or containers, with row links, row selection, bulk actions, loading and empty states.
 - **DescriptionList**: key/value facts about one thing (Host, Image, Ports), two columns that stack on phones.
+- **DetailsPanel**: facts about the thing on screen in a narrow column beside it, such as a chat's model, context, token use and cost; sections of short rows, an optional meter and a close button.
 - **FilterBar**: the search and filters above a list or DataTable, with one Reset that clears them and the selection.
 - **Alert**: inline info, success, warning and danger messages, with one optional action.
 - **ConfirmDialog**: confirms destructive actions; can require typing the hostname.
@@ -32,7 +33,7 @@ React components exposed as `window.Vegapunk` (React 18). Load `tokens.css` (eve
 - **Sparkline**: a tiny trend line beside a number.
 - **TimeSeriesChart**: lines over time with crosshair tooltip, keyboard reading and a table view.
 - **BarList**: ranked horizontal bars with the value at each bar's end.
-- **Icon**: one of 52 Lucide line icons, inline in the current text color.
+- **Icon**: one of 56 Lucide line icons, inline in the current text color.
 - **AppShell**: the app frame: sidebar on wide screens, top bar and drawer below 768px.
 - **SideNav**: wordmark, the main navigation with icons, counts and host status, the account menu and a footer.
 - **AccountMenu**: the signed-in admin at the bottom of the sidebar; opens Profile, Agents, Settings and Sign out.
@@ -94,7 +95,7 @@ The Agent page is one global chat. Each host runs one agent, with its own name (
 
 ## Iconography
 
-Vegapunk uses a curated set of 52 [Lucide](https://lucide.dev) line icons (v0.460.0, ISC License): a 24px grid with round caps and joins. Use them through the `Icon` component, which draws them inline in the current text color.
+Vegapunk uses a curated set of 56 [Lucide](https://lucide.dev) line icons (v0.460.0, ISC License): a 24px grid with round caps and joins. Use them through the `Icon` component, which draws them inline in the current text color.
 
 - **Sizes:** 16px beside text, 20px in toolbars and icon-only buttons, 24px for empty states.
 - **Color:** `ink` or `ink-muted` by default. Status icons take their state color (`positive`, `accent`, `danger`) and always sit next to a word.

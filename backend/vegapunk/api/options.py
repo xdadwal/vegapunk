@@ -23,7 +23,7 @@ GROUP_TITLES = {
     "fixes": "Fixes",
     "tools": "Agent tools",
     "context": "Model context (logpose)",
-    "titles": "Conversation titles",
+    "titles": "Chat titles",
     "capture": "Data kept",
     "github": "GitHub",
     "sign_in": "Sign-in",

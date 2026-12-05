@@ -106,7 +106,7 @@ Some base URLs:
 - **`DOCKER_GID`.** With the shipped `compose.yaml` the container runs as the user `scripts/setup.sh` saved (`VEGAPUNK_UID` and `VEGAPUNK_GID` in `.env`; see [host fixes](host-fixes.md)), not as root, and reaches the socket through the group that owns it; if the page then says "Vegapunk can't read the Docker socket", set `DOCKER_GID` as shown in [Install](#install).
 - **What is measured.** CPU, memory and uptime come from the container's own `/proc`, which on Linux already reports the whole host. The Host screen's detail (load, each CPU core, swap, every filesystem, disk and network rates, temperatures) comes from three read-only mounts of the host in `compose.yaml`: `/proc`, `/sys` and `/`. Remove them and `VEGAPUNK_HOST_ROOT` to do without it; [SECURITY.md](../SECURITY.md#the-host-mounts) says what they expose. A filesystem mounted on the host after Vegapunk started is seen after Vegapunk restarts. Storage is the disk Docker keeps its data on; to measure another disk, mount a folder on it read-only and set `VEGAPUNK_DISK_PATH` to that path. On Docker Desktop these numbers describe Docker's VM, not your computer (see [Troubleshooting](#docker-desktop-shows-the-wrong-memory-storage-or-host-name)).
 - **How often.** Every 30 seconds by default; change `capture.interval` in Settings > Limits, or set `VEGAPUNK_CAPTURE_INTERVAL` (seconds), which wins. Detail is kept for a day and 5-minute averages for 30 days.
-- **Logs are not collected.** Vegapunk does not capture or keep container logs. The agent reads them live from Docker when it needs them. A finding keeps the redacted lines it cites as evidence. A chat keeps the redacted lines the agent read, as part of the conversation, until you delete it.
+- **Logs are not collected.** Vegapunk does not capture or keep container logs. The agent reads them live from Docker when it needs them. A finding keeps the redacted lines it cites as evidence. A chat keeps the redacted lines the agent read until you delete it.
 
 ## Configuration
 
@@ -174,7 +174,7 @@ Everything Vegapunk keeps is in one Docker volume, mounted at `/data` in the con
 
 - `vegapunk.toml`: the settings file: the limits and rules from Settings > Limits. You can edit it by hand. It holds no secrets (the agent's prompts are not in it).
 - `vegapunk.db`: the admin account, settings, captured history and findings.
-- `conversations.db`: the agent conversations (created the first time you use the chat).
+- `conversations.db`: the agent chats (created the first time you use the chat).
 - `secret.key`: the key that encrypts the saved AI provider API key.
 
 The volume is called `<project>_vegapunk-data`. The project name is the name of the folder you cloned into, lowercased, with characters other than letters, digits, `-` and `_` dropped (`vegapunk_vegapunk-data` if you kept the default). To be sure, ask Docker:
@@ -273,7 +273,7 @@ Stop and remove the container, keeping the data volume (you can start again late
 docker compose down
 ```
 
-To remove the data too, add `-v`. **This deletes the admin account, settings, history, findings, conversations and the saved API key, and cannot be undone.** Back up first if you might want them:
+To remove the data too, add `-v`. **This deletes the admin account, settings, history, findings, chats and the saved API key, and cannot be undone.** Back up first if you might want them:
 
 ```sh
 docker compose down -v --rmi local
