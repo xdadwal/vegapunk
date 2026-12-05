@@ -120,7 +120,15 @@ export interface SwitchProps {
 }
 export declare function Switch(props: SwitchProps): React.ReactElement;
 
-export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
+/** A themed dropdown (select-only combobox with its own listbox, not a native <select>). */
+export interface SelectProps extends Omit<React.HTMLAttributes<HTMLButtonElement>, 'onChange' | 'defaultValue'> {
+  value?: string;
+  defaultValue?: string;
+  /** Called with an event-like object: e.target.value is the chosen value */
+  onChange?: (e: { target: { value: string; name?: string; id: string }; currentTarget: { value: string; name?: string; id: string }; type: 'change' }) => void;
+  name?: string;
+  disabled?: boolean;
+  required?: boolean;
   label?: string;
   hint?: string;
   error?: string;
@@ -176,7 +184,7 @@ export type IconName =
   | 'terminal' | 'scroll-text' | 'activity' | 'gauge' | 'thermometer'
   | 'power' | 'play' | 'square' | 'rotate-cw' | 'refresh-cw' | 'download' | 'plus' | 'trash-2' | 'copy' | 'external-link' | 'search' | 'settings'
   | 'shield-check' | 'key-round' | 'lock' | 'bell'
-  | 'check' | 'x' | 'info' | 'circle-alert' | 'triangle-alert' | 'chevron-down' | 'chevron-right' | 'menu' | 'arrow-up' | 'arrow-down' | 'bot' | 'send' | 'filter-x'
+  | 'check' | 'x' | 'info' | 'circle-alert' | 'triangle-alert' | 'chevron-down' | 'chevron-right' | 'chevron-left' | 'chevron-up' | 'menu' | 'arrow-up' | 'arrow-down' | 'bot' | 'send' | 'panel-right-close' | 'panel-right-open' | 'filter-x'
   | 'user' | 'history' | 'log-out' | 'clock';
 export interface IconProps {
   name: IconName;
@@ -186,6 +194,8 @@ export interface IconProps {
   tone?: 'muted' | 'brand' | 'accent' | 'danger';
   /** Accessible name. Omit when the icon sits next to text that says the same (it is then hidden from screen readers) */
   label?: string;
+  /** A lighter line for a quiet control, such as a panel's edge toggle (1.25) */
+  strokeWidth?: number;
   className?: string;
 }
 export declare function Icon(props: IconProps): React.ReactElement | null;
@@ -696,6 +706,45 @@ export interface DescriptionListProps {
 /** Key/value facts in two columns; one column below 768px */
 export declare function DescriptionList(props: DescriptionListProps): React.ReactElement;
 
+export interface DetailsPanelItem {
+  /** Sentence case: "Model", "Tokens in" */
+  label: string;
+  /** A missing value shows an em dash */
+  value?: React.ReactNode;
+  /** Values a machine prints: model names, hostnames */
+  mono?: boolean;
+}
+export interface DetailsPanelMeter {
+  label: string;
+  value: number;
+  max: number;
+  /** The value as read aloud and shown: "18.2k of 64k tokens" */
+  display: string;
+  /** A threshold drawn on the track, such as where older messages are summarised */
+  mark?: number;
+  hint?: string;
+}
+export interface DetailsPanelSection {
+  title: string;
+  meter?: DetailsPanelMeter;
+  items?: DetailsPanelItem[];
+  /** One muted line under the rows */
+  note?: React.ReactNode;
+}
+export interface DetailsPanelProps {
+  /** Names the panel for screen readers too: "Chat details" */
+  title?: string;
+  sections: DetailsPanelSection[];
+  /** Muted line at the bottom: what the numbers cover */
+  footer?: React.ReactNode;
+  /** Shows a close button */
+  onClose?: () => void;
+  className?: string;
+  style?: React.CSSProperties;
+}
+/** Facts about the thing on screen, in a narrow column beside it: a chat's model, context and cost */
+export declare function DetailsPanel(props: DetailsPanelProps): React.ReactElement;
+
 export interface StepItem {
   label: string;
   detail?: string;
@@ -751,6 +800,7 @@ declare global {
       Slider: typeof Slider;
       DescriptionList: typeof DescriptionList;
       Steps: typeof Steps;
+      DetailsPanel: typeof DetailsPanel;
     };
   }
 }

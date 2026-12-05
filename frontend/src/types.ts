@@ -476,3 +476,20 @@ export type RunUsage = {
   by_kind: Record<string, { runs: number; input_tokens: number; output_tokens: number }>
   days_in: string
 }
+
+/** GET /api/agent/conversations/{id}/details: a chat's side panel. */
+export type ChatDetails = {
+  answers: number
+  failed: number
+  model: string | null
+  thinking: 'on' | 'off' | null
+  effort: 'low' | 'medium' | 'high' | null
+  tokens: { input: number; cached: number; output: number; reasoning: number }
+  cost: number | null
+  priced: boolean
+  context: { used: number | null; budget: number; compact_at: number }
+  average_seconds: number | null
+  first_at: string | null
+  last_at: string | null
+  keep_days: number
+}

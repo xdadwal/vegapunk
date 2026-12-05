@@ -14,7 +14,7 @@ from vegapunk.db import connect
 
 APP = {"X-Requested-With": "vegapunk"}
 IDLE = {"detail": "No answer is running.", "code": "idle"}
-GONE = {"detail": "That conversation no longer exists."}
+GONE = {"detail": "That chat no longer exists."}
 SETTINGS_BODY = {
     "base_url": "https://api.example.com/v1",
     "model": "test-model",
@@ -107,9 +107,7 @@ def test_chat_with_an_unknown_conversation_is_404(agent):
     client, _ = agent
     for bad in ["z" * 32, "../x", "a" * 200, ""]:
         r = chat(client, conversation_id=bad)
-        assert r.status_code == 404 and r.json() == {
-            "detail": "That conversation no longer exists."
-        }
+        assert r.status_code == 404 and r.json() == {"detail": "That chat no longer exists."}
 
 
 def test_chat_while_answering_is_409_busy(settings):

@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { GIB, detailPayload, gitHubState, repo } from '../test-fixtures'
-import { ADMIN, renderApp, stubApi } from '../test-utils'
+import { ADMIN, renderApp, stubApi, pickOption, selectValue, openOptions } from '../test-utils'
 
 const MIB = 1024 ** 2
 
@@ -40,7 +40,7 @@ describe('Container detail: repository', () => {
     )
     expect(within(box).getByText('A newer release is available')).toBeVisible()
     expect(box).toHaveTextContent('Vegapunk does not update containers.')
-    expect(await within(box).findByLabelText('Repository')).toHaveValue('auto')
+    expect(selectValue(await within(box).findByLabelText('Repository'))).toBe('auto')
   })
 
   it('does not flag a release when the running tag is current or not a version', async () => {
@@ -48,7 +48,7 @@ describe('Container detail: repository', () => {
     const box = await section()
     expect(box).toHaveTextContent('chosen by you')
     expect(within(box).queryByText('A newer release is available')).not.toBeInTheDocument()
-    expect(await within(box).findByLabelText('Repository')).toHaveValue('1')
+    expect(selectValue(await within(box).findByLabelText('Repository'))).toBe('1')
   })
 
   it('says so when nothing matches, and when you chose none', async () => {
@@ -69,14 +69,10 @@ describe('Container detail: repository', () => {
     const box = await section()
     const select = await within(box).findByLabelText('Repository')
     expect(select).toHaveAccessibleDescription(/^Automatic matches this container's image or name/)
-    expect(
-      within(box)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Automatic', 'None', 'Acme/Web'])
-    await userEvent.selectOptions(select, 'None')
+    expect((await openOptions(select)).map((o) => o.textContent)).toEqual(['Automatic', 'None', 'Acme/Web'])
+    await pickOption(select, 'None')
     expect(await within(box).findByText('No repository, by your choice.')).toBeVisible()
-    await userEvent.selectOptions(within(box).getByLabelText('Repository'), 'Acme/Web')
+    await pickOption(within(box).getByLabelText('Repository'), 'Acme/Web')
     expect(await within(box).findByText('chosen by you')).toBeVisible()
     expect(sent('PUT /containers/web/repo')).toEqual([{ mode: 'none' }, { mode: 'manual', repo_id: 1 }])
   })
@@ -89,7 +85,7 @@ describe('Container detail: repository', () => {
       },
     )
     const box = await section()
-    await userEvent.selectOptions(await within(box).findByLabelText('Repository'), 'None')
+    await pickOption(await within(box).findByLabelText('Repository'), 'None')
     expect(await within(box).findByText("That repository isn't linked.")).toBeVisible()
   })
 

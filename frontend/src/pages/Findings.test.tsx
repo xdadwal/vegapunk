@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { CONFIGURED, agentRun, findingItem, findingList } from '../test-fixtures'
-import { ADMIN, renderApp, stubApi } from '../test-utils'
+import { ADMIN, renderApp, stubApi, pickOption, selectValue } from '../test-utils'
 import type { FindingList } from '../types'
 
 const OPEN = findingItem({ id: 'a', title: 'web keeps restarting', subject: 'web' })
@@ -60,13 +60,11 @@ describe('Findings', () => {
     })
     renderApp('/findings', { probe: true })
     await screen.findByRole('table', { name: 'Findings' })
-    const chat = within(rowOf('web keeps restarting')).getByRole('link', { name: 'Agent conversation' })
+    const chat = within(rowOf('web keeps restarting')).getByRole('link', { name: 'Agent chat' })
     expect(chat).toHaveAttribute('href', `/agent?c=${cid}`)
     expect(chat.closest('td')).not.toBeNull()
     expect(chat.closest('.vp-row-link')).toBeNull()
-    expect(
-      within(rowOf('Disk was filling')).queryByRole('link', { name: 'Agent conversation' }),
-    ).not.toBeInTheDocument()
+    expect(within(rowOf('Disk was filling')).queryByRole('link', { name: 'Agent chat' })).not.toBeInTheDocument()
     const user = userEvent.setup()
     for (let i = 0; i < 50 && document.activeElement !== chat; i++) await user.tab()
     expect(chat).toHaveFocus()
@@ -108,7 +106,7 @@ describe('Findings', () => {
     await user.type(screen.getByLabelText('Search findings'), 'DISK')
     expect(titles()).toEqual(['Disk was filling'])
     await user.clear(screen.getByLabelText('Search findings'))
-    await user.selectOptions(screen.getByLabelText('Status'), 'Reviewed')
+    await pickOption(screen.getByLabelText('Status'), 'Reviewed')
     expect(titles()).toEqual(['db was killed'])
     await user.type(screen.getByLabelText('Search findings'), 'zzz')
     expect(screen.getByText('No findings match')).toBeVisible()
@@ -116,7 +114,7 @@ describe('Findings', () => {
     expect(resets).toHaveLength(2) // the FilterBar's, and the no-match state's own
     await user.click(resets[1])
     expect(titles()).toHaveLength(3)
-    expect(screen.getByLabelText('Status')).toHaveValue('any')
+    expect(selectValue(screen.getByLabelText('Status'))).toBe('any')
   })
 
   it('pages ten at a time', async () => {

@@ -43,6 +43,20 @@ def usage_of(usage: Usage | None, requests: int = 0) -> RunUsage:
     )
 
 
+def context_of(usage: Usage | None) -> int | None:
+    """How full one request left the context: its whole input (cache reads and writes too)
+    and its output. None when the provider reported nothing."""
+    if usage is None:
+        return None
+    total = (
+        usage.input_tokens
+        + usage.cache_creation_input_tokens
+        + usage.cache_read_input_tokens
+        + usage.output_tokens
+    )
+    return total or None
+
+
 def outcome_for(code: str) -> str:
     """The outcome of a run that ended with an investigation error code."""
     return "timeout" if code == "timeout" else "failed"
@@ -95,6 +109,7 @@ class RunRecorder:
         self._omitted = 0  # events past that, not yet counted in the store
         self._usage = RunUsage()  # from the phases that ended (their RunEnd)
         self._turns = RunUsage()  # from the turns of the phase still going
+        self._context: int | None = None  # how full the context was at the last request
         self._outcome: tuple[str, str | None] | None = None
         self._finished = False
         self._calls: dict[str, str] = {}  # tool call id -> name, for results without one
@@ -187,12 +202,18 @@ class RunRecorder:
         run_id = self.run_id
         if run_id is None:
             return
-        usage = self.usage
+        usage, context = self.usage, self._context
         now = _now()
         await self._db(
             "finish",
             lambda c: store.finish_run(
-                c, run_id, outcome=outcome, error=error, usage=usage, now=now
+                c,
+                run_id,
+                outcome=outcome,
+                error=error,
+                usage=usage,
+                now=now,
+                context_tokens=context,
             ),
         )
 
@@ -242,6 +263,7 @@ class RunRecorder:
                 self.add("tool_result", f"Failed: {content}" if event.is_error else content, name)
             elif isinstance(event, TurnEnd):
                 self._turns = self._turns + usage_of(event.usage, 1)
+                self._context = context_of(event.usage) or self._context
             elif isinstance(event, RunEnd):
                 # The run's own total covers more than its turns (compaction, guards).
                 requests = self._turns.requests

@@ -107,11 +107,11 @@ With rootless Docker as the daemon the helper can't enter the real host. Vegapun
 - **Thinking and effort are measured, not known.** Providers don't say what a model supports and usually ignore a field they don't know, so Test connection tries each known field and keeps one only if the model's reasoning clearly changes. One sample per field: a model can occasionally measure differently on another day (Re-check runs it again). A provider that hides its reasoning and reports no reasoning tokens is judged from its output tokens. A provider that changes a model behind the same name can make a measurement stale; if it then refuses the field, the AI provider tab says so. The check takes about 3 minutes on a local model (measured: Gemma 4 through Docker Model Runner found the on/off switch and no effort control, 2026-12-02); Z.ai's GLM 5.3 Flash measured with the on/off switch (`thinking`; Off still leaves a token-sized thought) and effort levels.
 - **Dark theme only.**
 - **A stopped or failed answer leaves its question in History without an answer.** The next message sends two questions in a row, which providers accept.
-- **No per-message times in the chat.** logpose messages carry no timestamps; History shows when each conversation last changed.
+- **No per-message times in the chat.** logpose messages carry no timestamps; History shows when each chat last changed.
 - **Redaction of secrets is best effort.** It catches common shapes of secret, not every possible one.
 - **The API key's encryption key sits beside the database.** It protects a copied database, not someone who can read the whole data folder.
 - **One answer at a time**, server-wide, with at most 30 model turns and 50 lookups each by default (Settings > Limits, Chat).
 - **An answer keeps running after the browser leaves**, until it ends, hits its limits by default; see Settings > Limits or someone presses Stop, so a model you are billed for keeps working meanwhile. A sync log read already under way when Stop is pressed finishes in the background.
 - **A reattached answer replays merged text.** A reader who joins late gets the text so far as one event; past 5,000 events, step events are no longer kept for late readers (live readers still get them).
-- **Chat conversations keep the log lines the agent read** (redacted) in `conversations.db` until the conversation is deleted. After a year with no new message its messages are hidden (the conversation stays listed in History), not erased.
-- **Long conversations rely on logpose's own context handling,** which summarises when a provider rejects an over-long request.
+- **Chats keep the log lines the agent read** (redacted) in `conversations.db` until the chat is deleted. After a year with no new message its messages are hidden (the chat stays listed in History), not erased.
+- **Long chats rely on logpose's own context handling,** which summarises when a provider rejects an over-long request.

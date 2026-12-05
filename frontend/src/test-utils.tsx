@@ -1,4 +1,5 @@
-import { render } from '@testing-library/react'
+import { render, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 
 import App from './App'
@@ -88,3 +89,23 @@ export function renderApp(path = '/', { probe = false } = {}) {
     </MemoryRouter>,
   )
 }
+
+/** The options of a design-system Select (a combobox), opening its list first if it is closed. */
+export async function openOptions(field: HTMLElement): Promise<HTMLElement[]> {
+  if (field.getAttribute('aria-expanded') !== 'true') await userEvent.click(field)
+  const list = document.getElementById(field.getAttribute('aria-controls') ?? '')
+  if (!list) throw new Error('The select did not open')
+  return within(list).getAllByRole('option')
+}
+
+/** Choose an option of a design-system Select by its value or its label, as a person would. */
+export async function pickOption(field: HTMLElement, choice: string): Promise<void> {
+  const options = await openOptions(field)
+  const option =
+    options.find((o) => o.getAttribute('data-value') === choice) ?? options.find((o) => o.textContent === choice)
+  if (!option) throw new Error(`No option ${choice}`)
+  await userEvent.click(option)
+}
+
+/** The value a design-system Select holds. */
+export const selectValue = (field: HTMLElement) => field.getAttribute('data-value')

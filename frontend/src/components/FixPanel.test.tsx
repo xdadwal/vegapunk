@@ -6,7 +6,7 @@ import { api } from '../api'
 import { AuthContext } from '../auth/auth-context'
 import type { Auth } from '../auth/auth-context'
 import { fixFixture } from '../test-fixtures'
-import { stubApi } from '../test-utils'
+import { stubApi, pickOption, openOptions, selectValue } from '../test-utils'
 import type { Fix, FixRequest } from '../types'
 import { FixPanel } from './FixPanel'
 import { ToastProvider } from './Toast'
@@ -582,13 +582,14 @@ describe('FixPanel', () => {
       const dialog = await screen.findByRole('alertdialog', { name: 'Run as root on Mac mini?' })
       expect(within(dialog).getByText('systemctl restart nginx')).toBeVisible()
       const limit = within(dialog).getByLabelText('Time limit')
-      expect(limit).toHaveValue('60')
+      expect(selectValue(limit)).toBe('60')
       expect(limit).toHaveAccessibleDescription('The command and everything it started are stopped then.')
-      expect(
-        within(limit)
-          .getAllByRole('option')
-          .map((o) => o.textContent),
-      ).toEqual(['1 minute', '2 minutes', '5 minutes', '10 minutes'])
+      expect((await openOptions(limit)).map((o) => o.textContent)).toEqual([
+        '1 minute',
+        '2 minutes',
+        '5 minutes',
+        '10 minutes',
+      ])
       await userEvent.click(within(dialog).getByRole('button', { name: 'Run as root' }))
       await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
       expect(sent('POST /fixes/7/requests/3/run')).toEqual([{ timeout: 60 }])
@@ -599,7 +600,7 @@ describe('FixPanel', () => {
       show(hostFix([asked()]))
       await userEvent.click(screen.getByRole('button', { name: 'Run as root' }))
       const dialog = await screen.findByRole('alertdialog')
-      await userEvent.selectOptions(within(dialog).getByLabelText('Time limit'), '600')
+      await pickOption(within(dialog).getByLabelText('Time limit'), '600')
       await userEvent.click(within(dialog).getByRole('button', { name: 'Run as root' }))
       await vi.waitFor(() => expect(sent('POST /fixes/7/requests/3/run')).toEqual([{ timeout: 600 }]))
     })

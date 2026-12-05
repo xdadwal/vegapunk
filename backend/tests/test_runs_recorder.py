@@ -32,7 +32,15 @@ from vegapunk.ai.store import AiConfig
 from vegapunk.db import connect
 from vegapunk.runs import recorder as recorder_module
 from vegapunk.runs import store
-from vegapunk.runs.recorder import BUFFER_CAP, CANCELLED, PROBLEM, TIMED_OUT, RunRecorder, usage_of
+from vegapunk.runs.recorder import (
+    BUFFER_CAP,
+    CANCELLED,
+    PROBLEM,
+    TIMED_OUT,
+    RunRecorder,
+    context_of,
+    usage_of,
+)
 from vegapunk.watch import findings, rules
 from vegapunk.watch.investigate import (
     InvestigationError,
@@ -772,3 +780,20 @@ def test_a_stopped_chat_answer_ends_cancelled(chat_world):
     asyncio.run(go())
     run = only_run(chat_world.db_path)
     assert run["outcome"] == "cancelled" and run["finished_at"]
+
+
+def test_the_context_is_the_last_requests_input_and_output(db_path):
+    async def go():
+        async with RunRecorder(db_path, "chat", model="m", keep_events=False) as rec:
+            rec.observe(TurnEnd(stop_reason="tool_use", usage=U1))
+            rec.observe(TurnEnd(stop_reason="end_turn", usage=U2))
+            rec.observe(TurnEnd(stop_reason="end_turn", usage=None))  # reported nothing
+
+    asyncio.run(go())
+    conn = connect(db_path)
+    try:
+        row = conn.execute("SELECT context_tokens FROM agent_runs").fetchone()
+    finally:
+        conn.close()
+    assert row["context_tokens"] == 200 + 5 + 20  # the last turn that reported usage
+    assert context_of(None) is None and context_of(Usage()) is None

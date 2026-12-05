@@ -259,8 +259,8 @@ def test_list_is_limited(conn):
 @pytest.mark.parametrize(
     "message,title",
     [
-        ("", "New conversation"),
-        ("   \n\t ", "New conversation"),
+        ("", "New chat"),
+        ("   \n\t ", "New chat"),
         ("Is anything wrong?", "Is anything wrong?"),
         ("line one\nline   two", "line one line two"),
         ("<b>x</b> & <script>", "<b>x</b> & <script>"),
