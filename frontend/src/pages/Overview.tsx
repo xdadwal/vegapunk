@@ -7,7 +7,7 @@ import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
 import { Stat } from '../components/Stat'
-import { formatAgo, formatBytes, formatUptime, percentValue as percent, errorText } from '../format'
+import { formatAgo, formatBytes, percentValue as percent, errorText } from '../format'
 import type { ContainerItem, FindingList, Host, HostMetrics, Source } from '../types'
 import { usePolling } from '../usePolling'
 import { CaptureAlerts } from './CaptureAlerts'
@@ -71,11 +71,10 @@ export default function Overview() {
   const starting = !h.latest && [hostSource, docker].every((s) => !s.ok && !s.error && !s.last_success_at)
   const hostName = h.name || h.hostname || 'This host'
   const hostOnline = hostStatus(hostSource) === 'online'
+  const total = h.containers.total
   const description = [
-    h.name || h.hostname,
-    h.os,
-    h.docker_version && `Docker ${h.docker_version}`,
-    h.boot_time && `up ${formatUptime(h.boot_time, now)}`,
+    `1 host and ${total} ${total === 1 ? 'container' : 'containers'}`,
+    h.latest && `last sync ${formatAgo(h.latest.observed_at, now)}`,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -86,7 +85,7 @@ export default function Overview() {
 
   return (
     <div className="page-stack">
-      <PageHeader title="Overview" description={description || undefined} />
+      <PageHeader title="Overview" description={description} />
       {host.error && (
         <Alert tone="warning" title="Couldn't reach the server">
           Showing the last data we had.
@@ -98,7 +97,6 @@ export default function Overview() {
         <EmptyState title="Nothing to show yet">Vegapunk is starting its first capture.</EmptyState>
       ) : (
         <>
-          {latest && <p className="page-note">Last capture {formatAgo(latest.observed_at, now)}</p>}
           <div className="overview-stats">
             <div className="vp-card vp-card-linked">
               <Stat

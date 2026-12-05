@@ -110,7 +110,8 @@ describe('Overview', () => {
   it('shows the host and the stats', async () => {
     withHost(hostPayload())
     renderApp('/')
-    expect(await screen.findByText('nas-01 · TrueNAS SCALE · Docker 29.0 · up 41 days')).toBeVisible()
+    expect(await screen.findByText(/^1 host and 12 containers · last sync \d+s ago$/)).toBeVisible()
+    expect(screen.queryByText(/Last capture/)).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
     const stat = (label: string) => statCard(label)
     expect(within(stat('Containers running')).getByText('11 of 12')).toBeVisible()
@@ -119,7 +120,6 @@ describe('Overview', () => {
     expect(within(stat('Memory used')).getByText('4.0 GiB of 16.0 GiB')).toBeVisible()
     expect(within(stat('Storage used')).getByText('40')).toBeVisible()
     expect(within(stat('Storage used')).getByText('8.0 GiB of 20.0 GiB')).toBeVisible()
-    expect(screen.getByText(/^Last capture \d+s ago$/)).toBeVisible()
   })
 
   it('draws a trend on each stat from the last hour', async () => {
