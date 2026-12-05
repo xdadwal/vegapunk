@@ -3,17 +3,15 @@ function plain(text: string): string {
   return text.replace(/[  ]/g, ' ')
 }
 
-/** The time zone every time is shown in: the one chosen in Settings, by default the host's.
- * Module state, set once by the app's frame before any page renders (`AppLayout`). */
-let zone = 'UTC'
+/** Every time is shown in UTC, like every time Vegapunk stores, the agent writes and host
+ * commands print (decided 2026-12-06). */
+const zone = 'UTC'
 
 const FORMATS = {
   clock: { hour: 'numeric', minute: '2-digit', hour12: true, timeZoneName: 'short' },
   clockOnly: { hour: 'numeric', minute: '2-digit', hour12: true },
   seconds: { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true },
   dayOnly: { month: 'short', day: 'numeric' },
-  zoneName: { hour: 'numeric', timeZoneName: 'short' },
-  local24: { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' },
 } satisfies Record<string, Intl.DateTimeFormatOptions>
 
 const formatters = new Map<string, Intl.DateTimeFormat>()
@@ -28,28 +26,13 @@ function formatter(kind: keyof typeof FORMATS): Intl.DateTimeFormat {
   return found
 }
 
-/** Use this IANA time zone from now on. A name the browser does not know falls back to UTC.
- * Returns the zone in use. */
-export function setTimeZone(next: string): string {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: next })
-    zone = next
-  } catch {
-    zone = 'UTC'
-  }
+/** The zone's name, for a label beside times shown without it: always "UTC". */
+export function zoneLabel(): string {
   return zone
 }
 
-/** The zone's short name at a moment (it changes with daylight saving): "UTC", "GMT+5:30", "PST". */
-export function zoneLabel(at: Date = new Date()): string {
-  const part = formatter('zoneName')
-    .formatToParts(at)
-    .find((p) => p.type === 'timeZoneName')
-  return part ? plain(part.value) : zone
-}
-
 /** "3:12 PM UTC": 12-hour clock with the zone named; "Nov 26, 3:12 PM UTC" for a time that
- * is not today in the zone in use, so an old time never reads as today's. */
+ * is not today (in UTC), so an old time never reads as today's. */
 export function formatClock(iso: string, now: Date = new Date()): string {
   const at = new Date(iso)
   const clock = plain(formatter('clock').format(at))
@@ -145,25 +128,19 @@ function todayAtUtc(hour: number, minute: number): Date {
   return today
 }
 
-/** "2:00 AM UTC": a time of day kept in UTC, as it falls today in the zone in use. */
+/** "2:00 AM UTC": a time of day kept in UTC, the clock only, never a date. */
 export function formatHour(hour: number, minute = 0): string {
-  // A time that recurs every day: the clock only, never a date, whichever day it falls on in
-  // the zone in use.
   return plain(formatter('clock').format(todayAtUtc(hour, minute)))
 }
 
-/** The half hours of the day, to pick a daily time from. Each is kept in UTC (`hour`, `minute`)
- * and labelled as it falls today in the zone in use ("7:00 AM"), in that zone's order. */
+/** The half hours of the day in UTC, to pick a daily time from: `hour`, `minute` and a label
+ * ("7:00 AM"). */
 export function halfHours(): { hour: number; minute: number; label: string }[] {
-  const slots = Array.from({ length: 48 }, (_, i) => {
+  return Array.from({ length: 48 }, (_, i) => {
     const hour = Math.floor(i / 2)
     const minute = (i % 2) * 30
-    const at = todayAtUtc(hour, minute)
-    const parts = formatter('local24').formatToParts(at)
-    const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0)
-    return { hour, minute, label: formatTime(at.toISOString()), order: (part('hour') % 24) * 60 + part('minute') }
+    return { hour, minute, label: formatTime(todayAtUtc(hour, minute).toISOString()) }
   })
-  return slots.sort((a, b) => a.order - b.order).map(({ hour, minute, label }) => ({ hour, minute, label }))
 }
 
 /** Like formatClock, but an unparsable string is shown as it came instead of throwing. */

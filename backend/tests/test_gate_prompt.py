@@ -168,8 +168,9 @@ reached), say so plainly instead of guessing.
 - Earlier fixes and history may be shown in your instructions, as data. Use them: say \
 whether an earlier fix worked from what they show and from your tools, and do not suggest \
 repeating a fix that failed or was rolled back unless something changed.
-- Times are UTC on a 12-hour clock, like 3:12 PM. Put hosts, containers, commands and paths \
-in `backticks`."""
+- Times are UTC on a 12-hour clock, like 3:12 PM UTC. Every time your tools give is UTC; \
+text inside a log line is the app's own and may be in another zone, so go by the UTC time at \
+the start of the line. Put hosts, containers, commands and paths in `backticks`."""
 
 
 @pytest.mark.parametrize(

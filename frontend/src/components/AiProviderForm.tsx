@@ -288,7 +288,7 @@ export function AiProviderForm({
           </div>
           {listed?.fetchedAt && (
             <div id={listedId} className="vp-hint">
-              Listed by the server on {formatDayTime(listed.fetchedAt)} {zoneLabel(new Date(listed.fetchedAt))}.
+              Listed by the server on {formatDayTime(listed.fetchedAt)} {zoneLabel()}.
             </div>
           )}
         </div>

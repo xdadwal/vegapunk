@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 27
+LATEST = 28
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -31,6 +31,14 @@ def test_migrate_creates_tables_and_is_repeatable(tmp_path):
         "ai_models",
         "ai_capabilities",
     } <= names
+
+
+def test_no_time_zone_is_kept(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    migrate(conn)
+    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "display_settings" not in tables
+    assert "timezone" not in {r["name"] for r in conn.execute("PRAGMA table_info(hosts)")}
 
 
 def test_refuses_database_from_newer_version(tmp_path):

@@ -5,7 +5,7 @@ import { formatSeconds } from '../format'
 import { cx } from './cx'
 
 export type LogLine = {
-  /** An ISO time, shown 12-hour with seconds in the display zone; anything else is shown as given. */
+  /** An ISO time, shown 12-hour with seconds in UTC; anything else is shown as given. */
   time?: string
   level?: 'debug' | 'info' | 'warn' | 'error'
   text: string

@@ -107,7 +107,7 @@ function RunEvents({ run }: { run: AgentRun }) {
     <>
       {run.error && <Alert tone="danger" title={run.error} />}
       <LogView
-        title={`${kindWord(run.kind)} · times in ${zoneLabel(new Date(run.started_at))}`}
+        title={`${kindWord(run.kind)} · times in ${zoneLabel()}`}
         lines={detail.events.map(eventLine)}
         follow={running}
         height={320}
@@ -122,7 +122,7 @@ function RunRow({ run }: { run: AgentRun }) {
   const [open, setOpen] = useState(live(run))
   const panel = useId()
   const outcome = run.outcome ? (OUTCOMES[run.outcome] ?? { status: 'unknown' as Status, label: run.outcome }) : null
-  const when = `${formatDayTime(run.started_at)} ${zoneLabel(new Date(run.started_at))}`
+  const when = `${formatDayTime(run.started_at)} ${zoneLabel()}`
   const calls = run.tool_calls
   return (
     <li className="run-item">

@@ -51,7 +51,6 @@ def test_the_first_reading_has_levels_but_no_rates(tmp_path):
     assert inventory == HostInventory(
         "Intel(R) N100",
         (FilesystemInfo("/", "/dev/vda1", "ext4"), FilesystemInfo("/mnt/tank", "tank", "zfs")),
-        None,
     )
     assert (got["load1", ""], got["load5", ""], got["load15", ""]) == (0.47, 0.40, 0.29)
     assert (got["swap_used", ""], got["swap_total", ""]) == (262144 * 1024, 1048576 * 1024)

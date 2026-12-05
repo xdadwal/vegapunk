@@ -1,7 +1,7 @@
 import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { Ref } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
@@ -10,7 +10,6 @@ import { AiProviderForm } from '../components/AiProviderForm'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
-import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import type { SectionHandle } from '../components/section'
 import { Select } from '../components/Select'
@@ -18,8 +17,7 @@ import { Skeleton } from '../components/Skeleton'
 import { Switch } from '../components/Switch'
 import { Tabs } from '../components/Tabs'
 import { UsageSummary } from '../components/UsageSummary'
-import { useDisplay } from '../display-context'
-import { formatClock, halfHours, zoneLabel, errorText } from '../format'
+import { formatClock, halfHours, errorText } from '../format'
 import { LEVELS, levelLabel } from '../permissions'
 import type { AgentSettings, AiSettings, CheckSettings, PermissionLevel } from '../types'
 import { usePolling } from '../usePolling'
@@ -143,7 +141,7 @@ function ChecksSection({ ref, onDirty }: SectionProps) {
         value={time}
         disabled={!enabled}
         onChange={(e) => setTime(e.target.value)}
-        hint={`In ${zoneLabel()}, the time zone chosen under General.`}
+        hint="In UTC, like every time in Vegapunk."
       />
       <Switch
         label="Investigation"
@@ -193,81 +191,10 @@ function HostIdentityLine({
   return reason ? <p className="vp-hint">Host commands can&apos;t run: {reason}</p> : null
 }
 
-/** Every IANA zone the browser knows, with UTC first. */
-function knownZones(): string[] {
-  const listed = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
-  return ['UTC', ...listed.filter((z) => z !== 'UTC')]
-}
-
-function GeneralSection({ ref, onDirty }: SectionProps) {
-  const { request } = useAuth()
-  const { settings, reload } = useDisplay()
-  const saved = settings?.timezone ?? ''
-  const [choice, setChoice] = useState<string | null>(null) // null until something is picked
-  const [failure, setFailure] = useState<string | null>(null)
-  const [search, setSearch] = useState('')
-  const chosen = choice ?? saved
-  const host = settings?.host_timezone ?? null
-
-  const dirty = chosen !== saved
-  useEffect(() => onDirty(dirty), [dirty, onDirty])
-
-  async function save(): Promise<boolean> {
-    setFailure(null)
-    try {
-      await request('/settings/display', { method: 'PUT', body: { timezone: chosen || null } })
-      reload()
-      return true
-    } catch (error) {
-      setFailure(error instanceof ApiError ? error.detail : "Couldn't save the time zone.")
-      return false
-    }
-  }
-  function reset() {
-    setChoice(null)
-    setSearch('')
-    setFailure(null)
-  }
-  useImperativeHandle(ref, () => ({ save, reset }))
-
-  // About 400 zones: the search narrows the list, which always keeps the host's and the chosen one.
-  const needle = search.trim().toLowerCase().replace(/\s+/g, '_')
-  const all = knownZones()
-  const zones = all.filter((z) => !needle || z.toLowerCase().includes(needle))
-  const options = [
-    { value: '', label: host ? `The host's time zone (${host})` : "The host's time zone (not known, so UTC)" },
-    ...[...new Set(chosen ? [chosen, ...zones] : zones)].map((z) => ({ value: z, label: z })),
-  ]
-  return (
-    <div className="profile-form">
-      <Input
-        label="Find a time zone"
-        type="search"
-        autoComplete="off"
-        spellCheck={false}
-        value={search}
-        disabled={!settings}
-        onChange={(e) => setSearch(e.target.value)}
-        hint={`Type part of a city or region, such as Kolkata or New York, to shorten the list below: ${zones.length} of ${all.length} shown.`}
-      />
-      <Select
-        label="Time zone"
-        options={options}
-        value={chosen}
-        disabled={!settings}
-        onChange={(e) => setChoice(e.target.value)}
-        hint={`Times on every screen are shown in this time zone, now ${zoneLabel()}. The agent gives times in it too.`}
-      />
-      {failure && <Alert tone="danger" title={failure} />}
-    </div>
-  )
-}
-
 const TABS = [
   { id: 'ai', label: 'AI provider' },
   { id: 'checks', label: 'Checks' },
   { id: 'github', label: 'GitHub' },
-  { id: 'general', label: 'General' },
   { id: 'limits', label: 'Limits' },
   { id: 'prompts', label: 'Prompts' },
 ] as const
@@ -311,29 +238,23 @@ export default function Settings() {
 function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }) {
   const [params, setParams] = useSearchParams()
   const location = useLocation()
-  const navigate = useNavigate()
   const asked = params.get('tab')
   const tab: TabId = TABS.some((t) => t.id === asked) ? (asked as TabId) : 'ai'
   const [dirty, setDirty] = useState<Record<TabId, boolean>>({
     ai: false,
     checks: false,
     github: false,
-    general: false,
     limits: false,
     prompts: false,
   })
   const [saving, setSaving] = useState(false)
-  // Saving a new time zone redraws the page in it; "Saved." comes back through the address's state.
-  const [outcome, setOutcome] = useState<Outcome | null>(
-    (location.state as { saved?: boolean } | null)?.saved ? { tone: 'success', text: 'Saved.' } : null,
-  )
+  const [outcome, setOutcome] = useState<Outcome | null>(null)
   const ai = useRef<SectionHandle>(null)
   const checks = useRef<SectionHandle>(null)
   const github = useRef<SectionHandle>(null)
-  const general = useRef<SectionHandle>(null)
   const limits = useRef<SectionHandle>(null)
   const prompts = useRef<SectionHandle>(null)
-  const sections = { ai, checks, github, general, limits, prompts }
+  const sections = { ai, checks, github, limits, prompts }
 
   const mark = useCallback((id: TabId, value: boolean) => {
     setDirty((current) => (current[id] === value ? current : { ...current, [id]: value }))
@@ -342,7 +263,6 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   const markAi = useCallback((value: boolean) => mark('ai', value), [mark])
   const markChecks = useCallback((value: boolean) => mark('checks', value), [mark])
   const markGitHub = useCallback((value: boolean) => mark('github', value), [mark])
-  const markGeneral = useCallback((value: boolean) => mark('general', value), [mark])
   const markLimits = useCallback((value: boolean) => mark('limits', value), [mark])
   const markPrompts = useCallback((value: boolean) => mark('prompts', value), [mark])
 
@@ -368,7 +288,6 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
       return
     }
     setOutcome({ tone: 'success', text: 'Saved.' })
-    void navigate(`${location.pathname}${location.search}`, { replace: true, state: { saved: true } })
   }
 
   function resetAll() {
@@ -444,15 +363,6 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
         className="vp-card profile-section"
       >
         <GitHubSection ref={github} onDirty={markGitHub} />
-      </section>
-      <section
-        role="tabpanel"
-        id="settings-panel-general"
-        aria-labelledby="settings-tab-general"
-        hidden={tab !== 'general'}
-        className="vp-card profile-section"
-      >
-        <GeneralSection ref={general} onDirty={markGeneral} />
       </section>
       <section
         role="tabpanel"

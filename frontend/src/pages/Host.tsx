@@ -269,9 +269,7 @@ export default function HostPage() {
     { term: 'Docker', value: h.docker_version, mono: true },
     {
       term: 'Started',
-      value: h.boot_time
-        ? `${formatDayTime(h.boot_time)} ${zoneLabel(new Date(h.boot_time))} (up ${formatUptime(h.boot_time, now)})`
-        : null,
+      value: h.boot_time ? `${formatDayTime(h.boot_time)} ${zoneLabel()} (up ${formatUptime(h.boot_time, now)})` : null,
     },
   ]
 

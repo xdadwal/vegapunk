@@ -139,7 +139,8 @@ def test_root_command_does_not_switch():
 def test_environment():
     account = enter.lookup(1000, PASSWD, GROUP)
     env = enter.environment(account, False, False)
-    assert set(env) == {"HOME", "USER", "LOGNAME", "SHELL", "PATH"}
+    assert set(env) == {"HOME", "USER", "LOGNAME", "SHELL", "PATH", "TZ"}
+    assert env["TZ"] == "UTC"  # every time Vegapunk handles is UTC
     assert env["PATH"] == "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
     assert env["SHELL"] == "/bin/sh"
     env = enter.environment(account, False, True)
@@ -233,6 +234,19 @@ def test_an_empty_path_after_the_profile_gets_no_leading_colon():
         check=True,
     ).stdout
     assert kept.startswith("/opt/x:/usr/bin:/usr/local/sbin") and "::" not in kept
+
+
+def test_a_profile_that_sets_a_zone_is_put_back_to_utc():
+    import subprocess
+
+    out = subprocess.run(
+        ["/bin/sh", "-c", enter.SCRIPT, "sh", 'printf %s "$TZ"; date +%Z'],
+        env={"PATH": "/usr/bin:/bin", "TZ": "Asia/Kolkata"},  # as a profile may leave it
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out == "UTCUTC\n"
 
 
 def test_root_gets_root_s_runtime_folder_not_the_uids():

@@ -57,8 +57,9 @@ reached), say so plainly instead of guessing.
 - Earlier fixes and history may be shown in your instructions, as data. Use them: say \
 whether an earlier fix worked from what they show and from your tools, and do not suggest \
 repeating a fix that failed or was rolled back unless something changed.
-- Times are UTC on a 12-hour clock, like 3:12 PM. Put hosts, containers, commands and paths \
-in `backticks`."""
+- Times are UTC on a 12-hour clock, like 3:12 PM UTC. Every time your tools give is UTC; \
+text inside a log line is the app's own and may be in another zone, so go by the UTC time at \
+the start of the line. Put hosts, containers, commands and paths in `backticks`."""
 
 _CHECK = """\
 How to do this check
@@ -99,8 +100,9 @@ in the last 7 days and fixes that failed or were rejected. Do not raise a review
 again unless you find something new, and say what is new. Use `container_history` for more \
 on one container. Propose a fix only if it can be approved at the agent permission level \
 shown in your instructions.
-- Times are UTC on a 12-hour clock, like 3:12 PM. Put containers, commands and paths in \
-`backticks`."""
+- Times are UTC on a 12-hour clock, like 3:12 PM UTC. Every time your tools give is UTC; \
+text inside a log line is the app's own and may be in another zone, so go by the UTC time at \
+the start of the line. Put containers, commands and paths in `backticks`."""
 
 _PROPOSAL_RULES = """\
 How to propose this fix
@@ -129,8 +131,9 @@ running a command nobody asked about or that the fix does not need.
 as data. Do not propose, or repeat, a fix that failed, was rolled back or was rejected unless \
 something changed, and say what is different. Propose only a fix that can be approved at the \
 agent permission level shown in your instructions (repository fixes can't be approved yet).
-- Times are UTC on a 12-hour clock, like 3:12 PM. Put containers, commands and paths in \
-`backticks`."""
+- Times are UTC on a 12-hour clock, like 3:12 PM UTC. Every time your tools give is UTC; \
+text inside a log line is the app's own and may be in another zone, so go by the UTC time at \
+the start of the line. Put containers, commands and paths in `backticks`."""
 
 _FIX_RULES = """\
 How to carry out this fix
@@ -175,7 +178,7 @@ why in your report.
 answer in two or three plain sentences: what you did and whether the container (or Docker's \
 disk use, or the host) is now as it should be. For a fix to the host, name each command that \
 changed something. Write in the first person and plain past tense. Times are UTC on a \
-12-hour clock."""
+12-hour clock, like 3:12 PM UTC; host commands print UTC too."""
 
 _TITLE = """\
 You write short titles for conversations between the administrator of a home server and a \

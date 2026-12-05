@@ -112,8 +112,8 @@ def _store_readings(conn: sqlite3.Connection, host_id: int, ts: int, r: HostRead
 
 def _store_inventory(conn: sqlite3.Connection, host_id: int, at: str, r: HostInventory) -> None:
     conn.execute(
-        "UPDATE hosts SET cpu_model = ?, timezone = ? WHERE id = ?",
-        (r.cpu_model, r.timezone, host_id),
+        "UPDATE hosts SET cpu_model = ? WHERE id = ?",
+        (r.cpu_model, host_id),
     )
     conn.execute("DELETE FROM host_filesystems WHERE host_id = ?", (host_id,))
     conn.executemany(

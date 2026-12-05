@@ -24,11 +24,13 @@ REFUSED = 125
 MAX_ACCOUNT_FILE = 4 * 1024 * 1024  # bytes read from /etc/passwd or /etc/group
 MAX_ID = 2**32 - 2  # the largest uid or gid the kernel accepts (4294967295 means "none")
 # Run after the login shell has read the profile (which may set PATH outright): add the
-# standard folders and /snap/bin it left out. The command is "$1", never part of the script.
+# standard folders and /snap/bin it left out, and put the time zone back to UTC, the one zone
+# Vegapunk uses, so `date`, `ls -l` and `journalctl` print UTC. The command is "$1", never part
+# of the script.
 SCRIPT = (
     "for d in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin /snap/bin; do "
     'case ":$PATH:" in *":$d:"*) ;; *) PATH="${PATH:+$PATH:}$d";; esac; done; '
-    'export PATH; eval "$1"'
+    'TZ=UTC; export PATH TZ; eval "$1"'
 )
 
 
@@ -96,13 +98,15 @@ def lookup(uid: int, passwd: str, group: str) -> Account:
 
 
 def environment(account: Account, root: bool, runtime_dir_exists: bool) -> dict[str, str]:
-    """The command's whole environment; the login shell's profile may extend PATH."""
+    """The command's whole environment; the login shell's profile may extend PATH. Times are
+    UTC (`SCRIPT` sets TZ again after the profile)."""
     env = {
         "HOME": "/root" if root else account.home,
         "USER": account.name,
         "LOGNAME": account.name,
         "SHELL": "/bin/sh",
         "PATH": PATH,
+        "TZ": "UTC",
     }
     if runtime_dir_exists:
         run_dir = f"/run/user/{account.uid}"

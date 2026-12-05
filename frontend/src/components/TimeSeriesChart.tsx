@@ -179,7 +179,7 @@ export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateA
   const header = (
     <div className="vp-chart-head">
       <div className="vp-chart-titles">
-        <div className="vp-chart-desc">{description ?? `Times in ${zoneLabel(new Date(times[n - 1]))}`}</div>
+        <div className="vp-chart-desc">{description ?? `Times in ${zoneLabel()}`}</div>
       </div>
       <div className="vp-chart-tools">
         {multi && (
@@ -208,7 +208,7 @@ export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateA
             <caption className="vp-sr-only">{label}</caption>
             <thead>
               <tr>
-                <th scope="col">Time ({zoneLabel(new Date(times[0]))})</th>
+                <th scope="col">Time ({zoneLabel()})</th>
                 {series.map((s) => (
                   <th key={s.name} scope="col" className="vp-td-right">
                     {s.name}

@@ -34,8 +34,6 @@ export function stubApi(routes: Record<string, Handler>) {
     'GET /github': { body: { token_saved: false, token_hint: null, repos: [] } },
     'GET /options': { body: { path: '/data/settings.toml', version: 'v1', error: null, warnings: [], groups: [] } },
     'GET /prompts': { body: { items: [] } },
-    // The frame asks which time zone to show times in before it renders a page.
-    'GET /settings/display': { body: { timezone: null, host_timezone: null, effective: 'UTC' } },
     // Agent run lists on the Findings and Finding detail pages.
     'GET /agent-runs?kind=check&limit=30': { body: { runs: [] } },
     'GET /agent-runs?finding_id=f1': { body: { runs: [] } },

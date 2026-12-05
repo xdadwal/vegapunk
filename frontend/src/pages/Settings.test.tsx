@@ -22,7 +22,7 @@ function settingsPage(payload: object | (() => object), extra: Parameters<typeof
 const saveButton = () => screen.getByRole('button', { name: 'Save' })
 
 /** Open a tab and give its panel. Only the open tab's panel can be reached. */
-async function openTab(name: 'AI provider' | 'Checks' | 'GitHub' | 'General' | 'Limits'): Promise<HTMLElement> {
+async function openTab(name: 'AI provider' | 'Checks' | 'GitHub' | 'Limits'): Promise<HTMLElement> {
   await userEvent.click(await screen.findByRole('tab', { name: new RegExp(`^${name}`) }))
   return screen.getByRole('tabpanel', { name: new RegExp(`^${name}`) })
 }
@@ -45,7 +45,6 @@ describe('Settings', () => {
       'AI provider',
       'Checks',
       'GitHub',
-      'General',
       'Limits',
       'Prompts',
     ])
@@ -66,7 +65,7 @@ describe('Settings', () => {
     expect(saveButton()).toBeDisabled()
     expect(screen.getByText('Nothing to save.')).toBeVisible()
     await openTab('Checks')
-    await openTab('General')
+    await openTab('Limits')
     expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1)
   })
 
@@ -78,7 +77,7 @@ describe('Settings', () => {
     await userEvent.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveFocus()
-    await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}')
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'Prompts' })).toHaveAttribute('aria-selected', 'true')
@@ -319,14 +318,13 @@ describe('Settings: one Save for every tab', () => {
     expect(screen.getByText('Unsaved changes in AI provider and Checks.')).toBeVisible()
     expect(screen.getByRole('tab', { name: /AI provider/ })).toHaveTextContent('edited')
     expect(screen.getByRole('tab', { name: /Checks/ })).toHaveTextContent('edited')
-    expect(screen.getByRole('tab', { name: /General/ })).not.toHaveTextContent('edited')
+    expect(screen.getByRole('tab', { name: /GitHub/ })).not.toHaveTextContent('edited')
 
     await userEvent.click(saveButton())
     expect(await screen.findByText('Saved.')).toBeVisible()
     expect(sent('PUT /settings/ai')).toHaveLength(1)
     expect(sent('PUT /settings/ai')[0]).toMatchObject({ model: 'gpt-y' })
     expect(sent('PUT /settings/checks')).toEqual([{ enabled: true, hour: 5, minute: 30, watch_enabled: true }])
-    expect(sent('PUT /settings/display')).toHaveLength(0) // nothing changed there
     await vi.waitFor(() => expect(screen.getByText('Nothing to save.')).toBeVisible())
   })
 
@@ -366,9 +364,7 @@ describe('Settings: one Save for every tab', () => {
   })
 
   it('Reset puts back what is saved in every tab, and sends nothing', async () => {
-    const { sent } = settingsPage(CONFIGURED, {
-      'GET /settings/display': { body: { timezone: null, host_timezone: 'Europe/Berlin', effective: 'Europe/Berlin' } },
-    })
+    const { sent } = settingsPage(CONFIGURED)
     const notes = await screen.findByLabelText('Model')
     await userEvent.type(notes, '-more')
     await userEvent.type(screen.getByLabelText('API key'), 'sk-typed-key-00001')
@@ -376,15 +372,12 @@ describe('Settings: one Save for every tab', () => {
     // The time first: turning the daily check off disables its time.
     await pickOption(await within(checks).findByLabelText('Time of day'), '5:30')
     await userEvent.click(within(checks).getByRole('switch', { name: 'Run a check every day' }))
-    const general = await openTab('General')
-    await pickOption(within(general).getByLabelText('Time zone'), 'UTC')
-    expect(screen.getByText('Unsaved changes in AI provider, Checks and General.')).toBeVisible()
+    expect(screen.getByText('Unsaved changes in AI provider and Checks.')).toBeVisible()
 
     await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
     expect(screen.getByText('Nothing to save.')).toBeVisible()
     expect(saveButton()).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
-    expect(selectValue(within(general).getByLabelText('Time zone'))).toBe('')
     for (const tab of screen.getAllByRole('tab')) expect(tab).not.toHaveTextContent('edited')
     const again = await openTab('Checks')
     expect(within(again).getByRole('switch', { name: 'Run a check every day' })).toBeChecked()
@@ -392,7 +385,7 @@ describe('Settings: one Save for every tab', () => {
     await openTab('AI provider')
     expect(screen.getByLabelText('Model')).toHaveValue('gpt-x')
     expect(screen.getByLabelText('API key')).toHaveValue('')
-    for (const route of ['PUT /settings/ai', 'PUT /settings/checks', 'PUT /settings/display']) {
+    for (const route of ['PUT /settings/ai', 'PUT /settings/checks']) {
       expect(sent(route)).toHaveLength(0)
     }
   })
@@ -478,7 +471,7 @@ describe('Settings checks', () => {
     expect(options.slice(0, 4).map((o) => o.textContent)).toEqual(['12:00 AM', '12:30 AM', '1:00 AM', '1:30 AM'])
     expect(options.at(-1)?.textContent).toBe('11:30 PM')
     expect(within(box).getByRole('option', { name: '2:00 AM' })).toHaveAttribute('data-value', '2:0')
-    expect(time).toHaveAccessibleDescription('In UTC, the time zone chosen under General.')
+    expect(time).toHaveAccessibleDescription('In UTC, like every time in Vegapunk.')
   })
 
   it('treats a server that sends no minute as on the hour', async () => {
@@ -560,113 +553,12 @@ describe('Settings checks', () => {
 })
 
 describe('Settings time zone', () => {
-  const display = (timezone: string | null, host_timezone: string | null) => ({
-    timezone,
-    host_timezone,
-    effective: timezone ?? host_timezone ?? 'UTC',
-  })
-  const REJECTED = { ...CONFIGURED, key_rejected_at: '2026-11-26T09:42:00Z' }
-
-  it("uses the host's time zone until one is chosen", async () => {
-    settingsPage(CONFIGURED, { 'GET /settings/display': { body: display(null, 'Europe/Berlin') } })
-    const box = await openTab('General')
-    const select = within(box).getByLabelText('Time zone')
-    expect(selectValue(select)).toBe('')
-    await openOptions(select)
-    expect(within(box).getByRole('option', { name: "The host's time zone (Europe/Berlin)" })).toBeInTheDocument()
-    expect(within(box).getByRole('option', { name: 'Europe/Paris' })).toBeInTheDocument()
-    expect(within(box).getByRole('option', { name: 'UTC' })).toBeInTheDocument()
-    expect(select).toHaveAccessibleDescription(/shown in this time zone, now (GMT\+[12]|CES?T)\./)
-  })
-
-  it('narrows the time zone list as you type, keeping the chosen zone', async () => {
-    settingsPage(CONFIGURED, { 'GET /settings/display': { body: display('UTC', null) } })
-    const box = await openTab('General')
-    const search = within(box).getByLabelText('Find a time zone')
-    await userEvent.type(search, 'new york')
-    const zone = within(box).getByLabelText('Time zone')
-    const names = (await openOptions(zone)).map((o) => o.textContent)
-    expect(names).toEqual(["The host's time zone (not known, so UTC)", 'UTC', 'America/New_York'])
-    expect(search).toHaveAccessibleDescription(/: 1 of \d+ shown\.$/)
-    expect(selectValue(zone)).toBe('UTC')
-  })
-
-  it('says so when the host does not report a time zone', async () => {
-    settingsPage(CONFIGURED)
-    const box = await openTab('General')
-    const zone = within(box).getByLabelText('Time zone')
-    await openOptions(zone)
-    expect(within(box).getByRole('option', { name: "The host's time zone (not known, so UTC)" })).toBeInTheDocument()
-    expect(zone).toHaveAccessibleDescription(/now UTC\./)
-  })
-
-  it('changes nothing until Save, then shows every time in the chosen zone', async () => {
-    let current = display(null, null)
-    const { sent } = settingsPage(REJECTED, {
-      'GET /settings/display': () => ({ body: current }),
-      'PUT /settings/display': ({ body }) => {
-        current = display((body as { timezone: string | null }).timezone, null)
-        return { body: current }
-      },
-    })
-    expect(await screen.findByText(/paused since 9:42 AM UTC/)).toBeVisible()
-    let box = await openTab('General')
-    // Browsers list India's zone under its old or its new name; either is the same zone.
-    const zone = within(box).getByLabelText('Time zone')
-    await openOptions(zone)
-    const india =
-      within(box)
-        .getByRole('option', { name: /^Asia\/(Kolkata|Calcutta)$/ })
-        .getAttribute('data-value') ?? ''
-    await pickOption(zone, india)
-    expect(sent('PUT /settings/display')).toHaveLength(0)
-    expect(screen.getByText(/paused since 9:42 AM UTC/)).toBeVisible()
-    expect(screen.getByText('Unsaved changes in General.')).toBeVisible()
-
-    await userEvent.click(saveButton())
-    expect(await screen.findByText(/paused since 3:12 PM GMT\+5:30/)).toBeVisible()
-    expect(sent('PUT /settings/display')).toEqual([{ timezone: india }])
-    // the page was redrawn in the new zone: still on the same tab, and still saying it saved
-    expect(await screen.findByText('Saved.')).toBeVisible()
-    box = screen.getByRole('tabpanel', { name: 'General' })
-    expect(selectValue(within(box).getByLabelText('Time zone'))).toBe(india)
-    expect(saveButton()).toBeDisabled()
-
-    // the daily check's time is kept in UTC and shown as it falls in the chosen zone
-    const checks = await openTab('Checks')
-    const time = await within(checks).findByLabelText('Time of day')
-    const times = await openOptions(time)
-    expect(within(checks).getByRole('option', { name: '7:30 AM' })).toHaveAttribute('data-value', '2:0')
-    expect(within(checks).getByRole('option', { name: '7:00 AM' })).toHaveAttribute('data-value', '1:30')
-    expect(times[0]).toHaveTextContent('12:00 AM')
-    expect(time).toHaveAccessibleDescription('In GMT+5:30, the time zone chosen under General.')
-    await userEvent.keyboard('{Escape}')
-
-    box = await openTab('General')
-    await pickOption(within(box).getByLabelText('Time zone'), '')
-    await userEvent.click(saveButton())
-    expect(await screen.findByText(/paused since 9:42 AM UTC/)).toBeVisible()
-    expect(sent('PUT /settings/display')[1]).toEqual({ timezone: null })
-  })
-
-  it('keeps a saved zone the browser does not list, and shows why a save failed', async () => {
-    settingsPage(CONFIGURED, {
-      'GET /settings/display': { body: display('Mars/Olympus_Mons', null) },
-      'PUT /settings/display': { status: 422, body: { detail: "That isn't a time zone name, such as Europe/Berlin." } },
-    })
-    const box = await openTab('General')
-    expect(selectValue(within(box).getByLabelText('Time zone'))).toBe('Mars/Olympus_Mons')
-    expect(within(box).getByLabelText('Time zone')).toHaveAccessibleDescription(/now UTC\./)
-    await pickOption(within(box).getByLabelText('Time zone'), 'UTC')
-    await userEvent.click(saveButton())
-    expect(await within(box).findByText("That isn't a time zone name, such as Europe/Berlin.")).toBeVisible()
-    expect(screen.getByText("Couldn't save General.")).toBeVisible()
-  })
-
-  it('shows times in UTC when the setting cannot be read', async () => {
-    settingsPage(REJECTED, { 'GET /settings/display': { status: 500, body: { detail: 'boom' } } })
-    expect(await screen.findByText(/paused since 9:42 AM UTC/)).toBeVisible()
-    expect(within(await openTab('General')).getByLabelText('Time zone')).toBeDisabled()
+  it('has no time zone setting: every time is UTC', async () => {
+    const { sent } = settingsPage(CONFIGURED, {}, '/settings?tab=general')
+    expect(await screen.findByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('tab', { name: /General/ })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Time zone')).not.toBeInTheDocument()
+    expect(sent('GET /settings/display')).toHaveLength(0)
   })
 })
 

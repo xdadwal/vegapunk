@@ -9,6 +9,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
 ### Changed
+- **Every time is UTC**, on every screen, in what the agent is told and writes, and in host command output (commands run with `TZ=UTC`). The Time zone setting and Settings' General tab, which held only it, are gone, and Vegapunk no longer reads the host's own zone. The agent is told that text inside a log line may be in the app's own zone and to go by Docker's UTC time at the start of the line.
 - **The agent can be wrong, and says so.** Centred under the chat box: "Vegapunk is powered by an LLM and can make mistakes." (the "Enter sends" hint is gone). Under a finding's diagnosis, once the agent has written it: "Written by the agent, which can be wrong. Check the diagnosis and the suggested fix against the evidence." (in place of the note under the suggested fix).
 - **Agent page.** The line under the title is now "Chat about this host's containers, logs and metrics · read-only: changes only through fixes you approve"; it no longer names the permission level, which applies to fixes, not to the chat. The "The agent only reads" note under it is gone (the line says so), a chat about something is headed "About the host …", "About the container …" or "About the finding: …", an empty chat says "Start a chat", and Send and Stop are icon buttons as tall as the message box. The questions above an empty chat are under a small "Suggested" label: "Is anything wrong right now?", "What restarted or crashed today?", "What uses the most CPU and memory?" and "How much disk space is left?".
 - **Themed dropdowns.** Every dropdown is the design system's new one in place of the browser's: the field looks like a text box with a chevron that turns when it opens, and the list below it is drawn in the app's colours, with a check beside the chosen option, the active one highlighted, and disabled ones greyed. Arrows, Home, End, Page Up and Down, Enter, Space, Tab, Escape and typing a name work as before; a click outside closes it.
@@ -62,7 +63,6 @@ All notable changes to Vegapunk are recorded here. The format follows
 - The host can be given a name of your own ("Rename" on the Host screen), shown instead of the name it reports. Under Docker Desktop that reported name is always `docker-desktop`.
 - The Host screen has "Ask agent about this host". It starts one conversation about the host, which later visits continue.
 - The Host screen says when the host is Docker Desktop's virtual machine and not your computer.
-- A Time zone setting. Every time on screen is shown in it; by default it is the host's own time zone. The agent's answers still give times in UTC.
 - A Host screen: the host's facts, load, each CPU core, swap, a table of filesystems with how full each is, disk and network rates and temperatures, with charts over the usual ranges.
 - Container detail has "Ask agent about this container". It starts one conversation per container, which the agent is told is about that container, and later visits continue it.
 
@@ -77,7 +77,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 - The background watch is now called Investigation on screen. Switches and fields in Settings say what they do, and what they cost, in a line under each.
 - "Turn off AI" in Settings is now an "Enabled" switch. Switching it off pauses chat, the daily check and the background watch but keeps the provider's settings and key; before, turning AI off deleted them.
 - Settings is split into tabs (AI provider, Checks, General) with one Save button for the whole page, and a Reset button that discards unsaved changes. A tab with unsaved changes is marked "edited".
-- The daily check can start on any half hour, chosen from a list shown in your time zone.
+- The daily check can start on any half hour, chosen from a list in UTC.
 - A new conversation's title is written by the AI provider after its first answer, instead of being the question cut short. This is one extra short request per new conversation.
 - Settings shows the saved API key masked in its field, with the first three and last four characters visible for keys of 20 characters or more.
 - The model list from "Test connection" is kept, so the Model dropdown stays after a reload. "Refresh" fetches it again, and "Other…" takes a model the server does not list.
