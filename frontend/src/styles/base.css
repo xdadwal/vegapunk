@@ -177,11 +177,7 @@ a.vp-btn {
   margin-left: auto;
   padding: 0;
   justify-content: center;
-  color: var(--ink-muted);
-}
-
-.shell-toggle svg {
-  transform: rotate(180deg);
+  color: var(--ink);
 }
 
 @media (max-width: 767px) {
@@ -206,10 +202,6 @@ a.vp-btn {
 
   .shell-collapsed .shell-toggle {
     margin-left: 0;
-  }
-
-  .shell-collapsed .shell-toggle svg {
-    transform: none;
   }
 
   .shell-collapsed .vp-sidenav-item,

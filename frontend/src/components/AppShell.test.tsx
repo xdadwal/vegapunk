@@ -110,9 +110,13 @@ describe('App shell', () => {
     const user = userEvent.setup()
     const toggle = await screen.findByRole('button', { name: 'Collapse sidebar' })
     expect(toggle).not.toHaveAttribute('aria-pressed')
+    expect(toggle.querySelector('svg')).toHaveClass('lucide-panel-left-close')
     expect(screen.getByRole('link', { name: 'Containers' })).not.toHaveAttribute('title')
     await user.click(toggle)
     expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Expand sidebar' }).querySelector('svg')).toHaveClass(
+      'lucide-panel-left-open',
+    )
     expect(document.querySelector('.vp-shell')).toHaveClass('shell-collapsed')
     expect(screen.getByRole('link', { name: 'Containers' })).toHaveAttribute('title', 'Containers')
     expect(window.localStorage.getItem('vegapunk.sidebar')).toBe('collapsed')

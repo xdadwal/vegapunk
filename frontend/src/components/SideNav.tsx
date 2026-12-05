@@ -1,4 +1,4 @@
-import { Bot, Boxes, ChevronRight, CircleAlert, Gauge, Server } from 'lucide-react'
+import { Bot, Boxes, CircleAlert, Gauge, PanelLeftClose, PanelLeftOpen, Server } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router'
 
@@ -24,7 +24,7 @@ export function SideNav({ account, openFindings = 0 }: { account: ReactNode; ope
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             onClick={shell.toggleCollapsed}
           >
-            <Icon icon={ChevronRight} />
+            <Icon icon={collapsed ? PanelLeftOpen : PanelLeftClose} size={20} />
           </button>
         )}
       </div>
