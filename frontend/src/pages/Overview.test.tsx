@@ -301,11 +301,38 @@ describe('Overview needs attention', () => {
   const ctrs = (items: ReturnType<typeof containerItem>[]) => ({ body: { total: items.length, items } })
   const panel = () => screen.getByRole('tabpanel')
 
-  it('shows no section when nothing needs attention', async () => {
+  it('keeps the section when nothing needs attention, and each tab says all is clear', async () => {
     withHost(hostPayload(), { 'GET /containers': ctrs([containerItem()]) })
     renderApp('/')
-    await screen.findByRole('link', { name: 'Containers running' })
-    expect(screen.queryByRole('heading', { name: 'Needs attention' })).not.toBeInTheDocument()
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    const section = heading.closest('section') as HTMLElement
+    const tabs = within(section).getAllByRole('tab')
+    expect(tabs.map((t) => t.textContent)).toEqual(['Findings0', 'Hosts0', 'Containers0'])
+    expect(await within(section).findByRole('heading', { level: 3, name: 'All clear' })).toBeVisible()
+    expect(within(section).getByText('No open findings.')).toBeVisible()
+    expect(within(section).queryByText('0 open findings')).not.toBeInTheDocument() // no count line or pages
+    expect(within(section).queryByRole('navigation')).not.toBeInTheDocument()
+    await userEvent.click(tabs[1])
+    expect(within(section).getByText('The host is reporting.')).toBeVisible()
+    await userEvent.click(tabs[2])
+    expect(within(section).getByText('Every container is online.')).toBeVisible()
+  })
+
+  it("says so in a tab whose list can't be read, and claims nothing there", async () => {
+    withHost(hostPayload(), {
+      'GET /findings?status=open': { status: 500, body: { detail: 'boom' } },
+      'GET /containers': ctrs([containerItem()]),
+    })
+    renderApp('/')
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    const section = heading.closest('section') as HTMLElement
+    const alert = await within(section).findByRole('alert')
+    expect(within(alert).getByRole('heading', { level: 3, name: "Couldn't read the open findings" })).toBeVisible()
+    expect(alert).toHaveTextContent("So this can't say whether any are open.")
+    expect(within(section).getAllByRole('tab')[0]).toHaveTextContent('Findings—')
+    expect(within(section).queryByText(/All clear/)).not.toBeInTheDocument()
+    await userEvent.click(within(section).getAllByRole('tab')[2])
+    expect(within(section).getByText('Every container is online.')).toBeVisible()
   })
 
   it('has Findings, Hosts and Containers tabs with counts, outside any card', async () => {
@@ -390,12 +417,5 @@ describe('Overview needs attention', () => {
     await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
     await userEvent.click(screen.getByRole('tab', { name: /Hosts/ }))
     expect(within(panel()).getByText('The host is reporting.')).toBeVisible()
-  })
-
-  it('shows nothing extra when the findings request fails', async () => {
-    withHost(hostPayload(), { 'GET /findings?status=open': { status: 500, body: { detail: 'boom' } } })
-    renderApp('/')
-    expect(await screen.findByRole('link', { name: 'Containers running' })).toBeVisible()
-    expect(screen.queryByRole('heading', { name: 'Needs attention' })).not.toBeInTheDocument()
   })
 })

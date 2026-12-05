@@ -1,8 +1,9 @@
-import { Bot } from 'lucide-react'
+import { Bot, Check } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { Alert } from '../components/Alert'
+import { EmptyState } from '../components/EmptyState'
 import { HostCard } from '../components/HostCard'
 import { Icon } from '../components/Icon'
 import { Pagination } from '../components/Pagination'
@@ -26,11 +27,15 @@ type Props = {
   findings: FindingList | undefined
   containers: ContainerItem[] | undefined
   now: Date
+  /** The open findings or the containers couldn't be read: that tab says so, not "all clear". */
+  findingsFailed?: boolean
+  containersFailed?: boolean
 }
 
-/** Open findings, hosts and containers that need a look, a tab each, five to a page. Shows
- * nothing when every list is empty (or couldn't be read). */
-export function NeedsAttention({ host, findings, containers, now }: Props) {
+/** Open findings, hosts and containers that need a look, a tab each, five to a page. Always
+ * shown: a tab with nothing in it says all is clear there, one whose list couldn't be read says
+ * so, and one still loading shows nothing yet. */
+export function NeedsAttention({ host, findings, containers, now, findingsFailed, containersFailed }: Props) {
   const [tab, setTab] = useState<TabId>('findings')
   const [page, setPage] = useState(0)
 
@@ -46,7 +51,17 @@ export function NeedsAttention({ host, findings, containers, now }: Props) {
     hosts: hosts.length,
     containers: badContainers.length,
   }
-  if (counts.findings + counts.hosts + counts.containers === 0) return null
+  // Whether each list is known: a list still loading, or that couldn't be read, claims nothing.
+  const known: Record<TabId, boolean> = {
+    findings: findings !== undefined,
+    hosts: true,
+    containers: containers !== undefined,
+  }
+  const failed: Record<TabId, boolean> = {
+    findings: !known.findings && Boolean(findingsFailed),
+    hosts: false,
+    containers: !known.containers && Boolean(containersFailed),
+  }
 
   const from = page * PAGE_SIZE
   const to = from + PAGE_SIZE
@@ -60,6 +75,18 @@ export function NeedsAttention({ host, findings, containers, now }: Props) {
     hosts: 'The host is reporting.',
     containers: 'Every container is online.',
   }
+  const unread: Record<TabId, { title: string; text: string }> = {
+    findings: {
+      title: "Couldn't read the open findings",
+      text: "So this can't say whether any are open. The rest of the page is not affected.",
+    },
+    hosts: { title: '', text: '' },
+    containers: {
+      title: "Couldn't read the containers",
+      text: "So this can't say whether any need attention. The rest of the page is not affected.",
+    },
+  }
+  const note = (id: TabId) => (known[id] ? String(counts[id]) : '—')
   const latest = host.latest
   const lastSuccess = host.capture.sources.host.last_success_at
 
@@ -75,30 +102,38 @@ export function NeedsAttention({ host, findings, containers, now }: Props) {
           setPage(0)
         }}
         tabs={[
-          { id: 'findings', label: 'Findings', note: String(counts.findings) },
-          { id: 'hosts', label: 'Hosts', note: String(counts.hosts) },
-          { id: 'containers', label: 'Containers', note: String(counts.containers) },
+          { id: 'findings', label: 'Findings', note: note('findings') },
+          { id: 'hosts', label: 'Hosts', note: note('hosts') },
+          { id: 'containers', label: 'Containers', note: note('containers') },
         ]}
       />
-      <div className="attention-bar">
-        <p className="page-note">{lead[tab]}</p>
-        <Pagination
-          total={counts[tab]}
-          pageSize={PAGE_SIZE}
-          page={page}
-          onPageChange={setPage}
-          label={{ findings: 'Findings pages', hosts: 'Host pages', containers: 'Container pages' }[tab]}
-          itemLabel={tab}
-        />
-      </div>
+      {counts[tab] > 0 && (
+        <div className="attention-bar">
+          <p className="page-note">{lead[tab]}</p>
+          <Pagination
+            total={counts[tab]}
+            pageSize={PAGE_SIZE}
+            page={page}
+            onPageChange={setPage}
+            label={{ findings: 'Findings pages', hosts: 'Host pages', containers: 'Container pages' }[tab]}
+            itemLabel={tab}
+          />
+        </div>
+      )}
       <div
-        className="attention-panel"
+        className={known[tab] && counts[tab] > 0 ? 'attention-panel' : 'attention-panel attention-panel-message'}
         role="tabpanel"
         id={`attention-panel-${tab}`}
         aria-labelledby={`attention-tab-${tab}`}
       >
-        {counts[tab] === 0 ? (
-          <p className="page-note">{empty[tab]}</p>
+        {failed[tab] ? (
+          <EmptyState kind="error" compact headingLevel={3} title={unread[tab].title}>
+            {unread[tab].text}
+          </EmptyState>
+        ) : !known[tab] ? null : counts[tab] === 0 ? (
+          <EmptyState compact headingLevel={3} icon={Check} title="All clear">
+            {empty[tab]}
+          </EmptyState>
         ) : tab === 'findings' ? (
           openFindings.slice(from, to).map((f) => (
             <Alert
