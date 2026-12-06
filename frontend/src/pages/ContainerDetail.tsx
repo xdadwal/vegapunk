@@ -9,7 +9,7 @@ import { Icon } from '../components/Icon'
 import { OpenFindings } from '../components/OpenFindings'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
-import { Skeleton } from '../components/Skeleton'
+import { ChartSkeleton, PageSkeleton, SectionSkeleton, StatSkeleton, TabsSkeleton } from '../components/PageSkeleton'
 import { Stat } from '../components/Stat'
 import { StatusBadge } from '../components/StatusBadge'
 import { containerLabel } from '../containerStatus'
@@ -155,7 +155,19 @@ export default function ContainerDetail() {
       />
 
       {!info || !now ? (
-        <Skeleton variant="block" height={200} label="Loading the container" />
+        <PageSkeleton label="Loading the container">
+          <div className="overview-stats host-stats">
+            <StatSkeleton trend hint={false} />
+            <StatSkeleton trend />
+            <StatSkeleton />
+            <StatSkeleton />
+          </div>
+          <TabsSkeleton count={RANGES.length} width={24} />
+          <SectionSkeleton title="CPU and memory">
+            <ChartSkeleton title="CPU" />
+            <ChartSkeleton title="Memory used" />
+          </SectionSkeleton>
+        </PageSkeleton>
       ) : (
         <>
           <OpenFindings subject={name} />
@@ -240,7 +252,13 @@ export default function ContainerDetail() {
           <section className="page-section" aria-labelledby="usage-h">
             <h2 id="usage-h">CPU and memory</h2>
             {loading || !data ? (
-              <Skeleton variant="block" height={200} label="Loading the charts" />
+              <div className="page-stack" aria-busy="true">
+                <span className="vp-sr-only">Loading the charts, {phrase}</span>
+                <div className="page-stack" aria-hidden="true">
+                  <ChartSkeleton title="CPU" />
+                  <ChartSkeleton title="Memory used" />
+                </div>
+              </div>
             ) : (
               <div className="page-stack">
                 <Chart

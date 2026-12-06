@@ -1,5 +1,6 @@
 import { Activity, Check, FilterX, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError } from '../api'
@@ -17,7 +18,6 @@ import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
 import { Select } from '../components/Select'
-import { Skeleton } from '../components/Skeleton'
 import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
 import { useToast } from '../components/toast-context'
@@ -124,16 +124,36 @@ export default function Findings() {
     void list.reload()
   }
 
-  if (list.loading) {
+  const reset = () => setView({ q: '', status: 'any', page: '' })
+
+  // The same filters while loading and after, so the page doesn't move when the list arrives.
+  function filters(count?: ReactNode) {
     return (
-      <div className="page-stack">
-        <PageHeader title="Findings" />
-        <Skeleton variant="service" count={5} label="Loading findings" />
-      </div>
+      <FilterBar
+        resetLabel="Reset search and filters"
+        active={query !== '' || status !== 'any'}
+        onReset={reset}
+        status={count}
+      >
+        <Input
+          label="Search findings"
+          placeholder="title or container"
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(e) => setView({ q: e.target.value, page: '' })}
+        />
+        <Select
+          label="Status"
+          options={STATUS_OPTIONS}
+          value={status}
+          onChange={(e) => setView({ status: e.target.value, page: '' })}
+        />
+      </FilterBar>
     )
   }
 
-  if (!list.data) {
+  if (!list.loading && !list.data) {
     return (
       <div className="page-stack">
         <PageHeader title="Findings" />
@@ -153,7 +173,11 @@ export default function Findings() {
     )
   }
 
-  const { items, checks } = list.data
+  // While the first list loads, the page is already laid out: header, filters and the table's
+  // skeleton rows. The filters are the same element before and after, so typing isn't lost.
+  const loading = list.loading
+  const items = list.data?.items ?? []
+  const checks = list.data?.checks
   const text = query.trim()
   const needle = text.toLowerCase()
   const shown = items.filter(
@@ -165,9 +189,8 @@ export default function Findings() {
   const last = Math.max(0, Math.ceil(sorted.length / PAGE_SIZE) - 1)
   const current = Math.min(page, last)
   const visible = sorted.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
-  const reset = () => setView({ q: '', status: 'any', page: '' })
   const settings = <Link to="/settings">Settings</Link>
-  const description = checks.last_run_at
+  const description = checks?.last_run_at
     ? `What the agent noticed in container logs, metrics and storage · last scheduled check ${formatClockSafe(checks.last_run_at)}`
     : 'What the agent noticed in container logs, metrics and storage'
 
@@ -177,7 +200,7 @@ export default function Findings() {
         title="Findings"
         description={description}
         actions={
-          <Button loading={starting} disabled={checks.running} onClick={() => void runCheck()}>
+          <Button loading={starting} disabled={!checks || checks.running} onClick={() => void runCheck()}>
             <Icon icon={Activity} />
             Run check now
           </Button>
@@ -189,56 +212,38 @@ export default function Findings() {
           Showing the last data we had.
         </Alert>
       )}
-      {checks.skipped === 'off' && (
+      {checks?.skipped === 'off' && (
         <Alert tone="info" title="The agent is off">
           Connect an AI provider in {settings}, or switch the agent on there, so it can check for problems. Monitoring
           keeps working without it.
         </Alert>
       )}
-      {checks.skipped === 'key_rejected' && (
+      {checks?.skipped === 'key_rejected' && (
         <Alert tone="danger" title="Your AI provider rejected the API key">
           Checks are paused. Save a working key in {settings}.
         </Alert>
       )}
-      {checks.skipped === 'unsupported' && (
+      {checks?.skipped === 'unsupported' && (
         <Alert tone="warning" title="Your AI provider can't give structured answers">
           Checks can't run with this model. Change the model in {settings}.
         </Alert>
       )}
-      {checks.last_error && (
+      {checks?.last_error && (
         <Alert tone="danger" title="The last check failed">
           {checks.last_error}
         </Alert>
       )}
 
-      {items.length === 0 ? (
+      {checks && items.length === 0 ? (
         <EmptyState title="No findings yet" icon={Check}>
           {emptyDescription(checks)}
         </EmptyState>
       ) : (
         <>
-          <FilterBar
-            resetLabel="Reset search and filters"
-            active={query !== '' || status !== 'any'}
-            onReset={reset}
-            status={<FilterCount shown={shown.length} total={items.length} />}
-          >
-            <Input
-              label="Search findings"
-              placeholder="title or container"
-              autoComplete="off"
-              spellCheck={false}
-              value={query}
-              onChange={(e) => setView({ q: e.target.value, page: '' })}
-            />
-            <Select
-              label="Status"
-              options={STATUS_OPTIONS}
-              value={status}
-              onChange={(e) => setView({ status: e.target.value, page: '' })}
-            />
-          </FilterBar>
-          {shown.length === 0 ? (
+          {filters(loading ? undefined : <FilterCount shown={shown.length} total={items.length} />)}
+          {loading ? (
+            <DataTable caption="Findings" columns={COLUMNS} rows={[]} rowKey={(f) => f.id} loading />
+          ) : shown.length === 0 ? (
             <EmptyState
               kind="no-results"
               compact
@@ -279,7 +284,7 @@ export default function Findings() {
           query="kind=check&limit=30"
           label="daily checks"
           emptyTitle="No daily checks recorded yet."
-          refreshKey={`${checks.last_run_at ?? ''}:${checks.running}`}
+          refreshKey={`${checks?.last_run_at ?? ''}:${checks?.running ?? false}`}
         />
       </section>
     </div>

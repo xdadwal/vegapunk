@@ -234,12 +234,14 @@ describe('Overview', () => {
     expect(await screen.findByText('Containers running')).toBeVisible()
   })
 
-  it('shows placeholder blocks rather than a blank page', async () => {
+  it("shows the page's shape, five stat cards and Needs attention, rather than a blank page", async () => {
     withHost(() => new Promise<never>(() => {}))
     renderApp('/')
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible()
     expect(screen.getByText('Loading the overview')).toHaveClass('vp-sr-only')
-    expect(document.querySelector('[aria-busy="true"] .vp-bone-block')).not.toBeNull()
+    const region = document.querySelector('[aria-busy="true"]') as HTMLElement
+    expect(region.querySelectorAll('.overview-stats .vp-card .vp-stat')).toHaveLength(5)
+    expect(region).toHaveTextContent('Needs attention')
   })
 })
 

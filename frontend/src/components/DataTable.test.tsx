@@ -75,6 +75,23 @@ describe('DataTable', () => {
     expect(await screen.findByRole('heading', { name: 'Opened' })).toBeVisible()
   })
 
+  it('shows skeleton rows while loading, named for what is coming, with right-aligned bones', () => {
+    render(
+      <MemoryRouter>
+        <DataTable caption="Containers" columns={COLUMNS} rows={[]} rowKey={(r) => r.name} loading loadingRows={3} />
+      </MemoryRouter>,
+    )
+    const t = screen.getByRole('table', { name: 'Loading containers' })
+    expect(t).toHaveAttribute('aria-busy', 'true')
+    const rows = t.querySelectorAll('tbody tr.vp-tr-skel')
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toHaveAttribute('aria-hidden', 'true')
+    expect(rows[0].querySelectorAll('.vp-bone')).toHaveLength(COLUMNS.length)
+    expect(rows[0].querySelectorAll('.vp-bone-right')).toHaveLength(1)
+    // The headers are already in place.
+    expect(screen.getByRole('columnheader', { name: 'Container' })).toBeVisible()
+  })
+
   it('shows the empty state across the table when there are no rows', () => {
     table([])
     expect(screen.getByText('Nothing here').closest('td')).toHaveAttribute('colspan', '4')

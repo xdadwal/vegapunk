@@ -47,6 +47,26 @@ afterEach(() => {
 })
 
 describe('usePolling', () => {
+  it('ends a first load that gets no answer in 10 seconds as an error, and shows the data if it comes', async () => {
+    let answer: (reply: { body: unknown }) => void = () => {}
+    stubApi({ ...BASE, 'GET /thing': () => new Promise((resolve) => (answer = resolve)) })
+    renderProbe({ intervalMs: 60_000 })
+    await tick(9_900)
+    expect(screen.getByText(/^loading/)).toBeVisible()
+    await tick(200)
+    expect(screen.getByText(/loaded \| data: none \| error: The server hasn't answered in 10 seconds/)).toBeVisible()
+    answer({ body: { n: 7 } })
+    await tick(0)
+    expect(screen.getByText(/loaded \| data: 7 \| error: none/)).toBeVisible()
+  })
+
+  it('leaves a first load that answered in time alone', async () => {
+    stubApi({ ...BASE, 'GET /thing': { body: { n: 1 } } })
+    renderProbe({ intervalMs: 60_000 })
+    await tick(15_000)
+    expect(screen.getByText(/loaded \| data: 1 \| error: none/)).toBeVisible()
+  })
+
   it('loads, then keeps polling', async () => {
     let n = 0
     const { fetchMock } = stubApi({ ...BASE, 'GET /thing': () => ({ body: { n: ++n } }) })

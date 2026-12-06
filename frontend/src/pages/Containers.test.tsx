@@ -59,7 +59,9 @@ describe('Containers', () => {
     list(undefined, { 'GET /containers': () => new Promise((resolve) => pending.push(resolve)) })
     const { container } = renderApp('/containers')
     expect(await screen.findByText('Loading containers')).toHaveClass('vp-sr-only')
-    expect(container.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
+    expect(container.querySelectorAll('table[aria-busy="true"] .vp-tr-skel')).toHaveLength(5)
+    // The filters are already in place, so nothing moves when the list arrives.
+    expect(screen.getByRole('textbox', { name: 'Search containers' })).toBeVisible()
     await waitFor(() => expect(pending.length).toBeGreaterThan(0))
     for (const answer of pending) answer({ body: { total: 1, items: [WEB] } })
     expect(await screen.findByRole('table', { name: 'Containers' })).toBeVisible()
