@@ -120,10 +120,7 @@ describe('Container detail', () => {
   it('offers to continue the conversation the container already has', async () => {
     detail({ 'GET /containers/web?range=1h': { body: detailPayload({ name: 'web', conversation_id: 'c 1' }) } })
     renderApp('/containers/web')
-    expect(await screen.findByRole('link', { name: 'Continue with the agent' })).toHaveAttribute(
-      'href',
-      '/agent?c=c%201',
-    )
+    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?c=c%201')
     expect(screen.queryByRole('link', { name: 'Ask agent about this container' })).not.toBeInTheDocument()
   })
 

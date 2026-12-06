@@ -12,8 +12,16 @@ function seriesRoutes(range = '1h') {
   })
   return {
     ...one('load1', { '': [0.2, 0.3, 0.4, 0.47] }),
+    ...one('cpu_core', {
+      '0': [10, 12, 11, 12],
+      '1': [80, 85, 90, 88],
+      '2': [5, 5, 6, 5],
+      '3': [1, 2, 1, 2],
+      '4': [30, 30, 31, 30],
+      '5': [7, 7, 7, 7],
+    }),
     ...one('fs_pct', { '/': [40, 40, 40, 40], '/mnt/tank': [94, 94, 95, 95] }),
-    ...one('disk_read', { sda: FLAT }),
+    ...one('disk_read', { sda: FLAT, sdb: [9, 9, 9, 9], sdc: [8, 8, 8, 8], sdd: [7, 7, 7, 7], sde: [0, 0, 0, 0] }),
     ...one('disk_write', { sda: FLAT }),
     ...one('net_rx', { eth0: FLAT, br0: [9, 9, 9, 9], wg0: [8, 8, 8, 8], tun0: [7, 7, 7, 7], docker0: [0, 0, 0, 0] }),
     ...one('net_tx', { eth0: FLAT }),
@@ -65,8 +73,8 @@ describe('Host page', () => {
   })
 
   it('shows a placeholder for a chart until its series arrives', async () => {
-    hostPage({ 'GET /hosts/local/series?metric=load1&range=1h': () => new Promise<never>(() => {}) })
-    expect(await screen.findByText(/^Loading Load, 1 min/)).toHaveClass('vp-sr-only')
+    hostPage({ 'GET /hosts/local/series?metric=temp&range=1h': () => new Promise<never>(() => {}) })
+    expect(await screen.findByText(/^Loading Temperatures/)).toHaveClass('vp-sr-only')
     expect(document.querySelector('[aria-busy="true"] .vp-bone-block')).not.toBeNull()
   })
 
@@ -91,20 +99,168 @@ describe('Host page', () => {
     expect(await list.findByText('Intel(R) N100')).toBeVisible()
     expect(list.getByText('TrueNAS SCALE')).toBeVisible()
     expect(list.getByText('16.0 GiB')).toBeVisible()
-    expect(list.getByText('4.0 GiB')).toBeVisible() // swap
+    expect(list.getByText('1.0 GiB of 4.0 GiB used')).toBeVisible() // swap
     expect(list.getByText(/up 41 days/)).toBeVisible()
-    expect(statCard('CPU')).toHaveTextContent('23')
+    expect(statCard('Average CPU')).toHaveTextContent('23')
     expect(statCard('Memory used')).toHaveTextContent('4.0 GiB of 16.0 GiB')
-    expect(statCard('Load, 1 min')).toHaveTextContent('0.47')
-    expect(statCard('Load, 1 min')).toHaveTextContent('0.40 over 5 min, 0.29 over 15')
-    expect(statCard('Swap used')).toHaveTextContent('1.0 GiB of 4.0 GiB')
+    expect(statCard('Storage used')).toHaveTextContent('8.0 GiB of 20.0 GiB')
+    expect(screen.queryByText('Swap used')).not.toBeInTheDocument()
   })
 
-  it('shows each core as a meter', async () => {
+  it('gives the container count and the last sync under the title, as Overview does', async () => {
     hostPage()
-    const busy = await screen.findByRole('meter', { name: 'Core 1' })
-    expect(busy).toHaveAttribute('aria-valuenow', '88')
-    expect(screen.getByRole('meter', { name: 'Core 0' })).toHaveAttribute('aria-valuenow', '12')
+    await screen.findByRole('heading', { level: 1, name: 'nas-01' })
+    expect(screen.getByText('12 containers · last sync 4s ago')).toBeVisible()
+    expect(screen.queryByText(/Last capture/)).not.toBeInTheDocument()
+  })
+
+  it('has the cards Overview has, compact, with last-hour trends', async () => {
+    hostPage()
+    await screen.findByRole('heading', { level: 1, name: 'nas-01' })
+    const labels = [...document.querySelectorAll('.vp-stat-label')].map((el) => el.textContent)
+    expect(labels).toEqual(['Containers running', 'Average CPU', 'Memory used', 'Storage used', 'Temperature'])
+    for (const label of labels) expect(statCard(label as string)).toHaveClass('vp-stat-compact')
+    expect(await screen.findByRole('img', { name: 'Average CPU, last hour' })).toBeVisible()
+    expect(screen.getByRole('img', { name: 'Memory, last hour' })).toBeVisible()
+    expect(screen.getByRole('img', { name: 'Storage, last hour' })).toBeVisible()
+  })
+
+  it('links the containers card to the containers list, with how many need attention', async () => {
+    hostPage()
+    const card = await screen.findByRole('link', { name: 'Containers running' })
+    expect(card).toHaveAttribute('href', '/containers')
+    expect(statCard('Containers running')).toHaveTextContent('11 of 12')
+    expect(statCard('Containers running')).toHaveTextContent('1 needs attention')
+  })
+
+  it('sorts the filesystems table', async () => {
+    hostPage()
+    const used = await screen.findByRole('button', { name: /^Used/ })
+    const table = used.closest('table') as HTMLElement
+    await userEvent.click(used) // fullest first
+    const rows = within(table)
+      .getAllByRole('rowheader')
+      .map((r) => r.textContent)
+    expect(rows[0]).toBe('/mnt/tank')
+  })
+
+  it('groups the host facts into System and Hardware, side by side', async () => {
+    hostPage()
+    const facts = await screen.findByLabelText('Host facts')
+    const system = within(facts).getByRole('heading', { level: 2, name: 'System' })
+    const hardware = within(facts).getByRole('heading', { level: 2, name: 'Hardware' })
+    expect(system).toBeVisible()
+    expect(hardware).toBeVisible()
+    const terms = (label: string) =>
+      [...within(facts).getByLabelText(label).querySelectorAll('dt')].map((dt) => dt.textContent)
+    expect(terms('System')).toEqual(['Host name', 'Operating system', 'Kernel', 'Docker', 'Started'])
+    expect(terms('Hardware')).toEqual(['Processor', 'Cores', 'Memory', 'Swap'])
+  })
+
+  it('draws every core on the CPU chart with a legend, and memory on a chart of its own', async () => {
+    hostPage()
+    expect(await screen.findByRole('heading', { level: 2, name: 'CPU and memory' })).toBeVisible()
+    expect(await screen.findByRole('heading', { level: 3, name: 'CPU per core' })).toBeVisible()
+    const plot = await screen.findByRole('img', { name: 'CPU per core, last hour' })
+    const cpu = plot.closest('.vp-card') as HTMLElement
+    // Full width: not one of a pair of charts.
+    expect(cpu.parentElement).not.toHaveClass('host-charts')
+    const legend = within(cpu).getByRole('list', { name: 'Legend' })
+    // Below the plot, not in the chart's header.
+    expect(plot.compareDocumentPosition(legend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(legend.closest('.vp-chart-head')).toBeNull()
+    expect(
+      within(legend)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['Core 0', 'Core 1', 'Core 2', 'Core 3', 'Core 4', 'Core 5'])
+    expect(screen.getByRole('heading', { level: 3, name: 'Memory used' })).toBeVisible()
+    expect(screen.queryByRole('img', { name: /^CPU and memory/ })).not.toBeInTheDocument()
+  })
+
+  it('leaves the range out of chart titles, where the range tabs already show it', async () => {
+    hostPage()
+    await screen.findByRole('img', { name: 'CPU per core, last hour' })
+    const titles = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    expect(titles).toContain('CPU per core')
+    expect(titles.filter((t) => /last (hour|\d)/.test(t ?? ''))).toEqual([])
+  })
+
+  it('says what load means under its chart', async () => {
+    hostPage()
+    const load = (await screen.findByRole('heading', { level: 3, name: 'Load, 1 min' })).closest(
+      '.vp-card',
+    ) as HTMLElement
+    expect(await within(load).findByText('Processes waiting for CPU or disk. Times in UTC.')).toBeVisible()
+  })
+
+  it('puts memory and load side by side, with no per-core meter or filesystem charts', async () => {
+    hostPage()
+    const memory = (await screen.findByRole('heading', { level: 3, name: 'Memory used' })).closest('.vp-card')
+    const load = (await screen.findByRole('heading', { level: 3, name: 'Load, 1 min' })).closest('.vp-card')
+    expect(memory?.parentElement).toHaveClass('host-charts')
+    expect(load?.parentElement).toBe(memory?.parentElement)
+    for (const name of ['Storage used']) {
+      expect(screen.queryByRole('heading', { level: 3, name: name })).not.toBeInTheDocument()
+    }
+    expect(screen.queryByText('Each core, now')).not.toBeInTheDocument()
+    expect(screen.queryByRole('meter', { name: /^Core / })).not.toBeInTheDocument()
+  })
+
+  it('puts filesystems and disk charts under Storage, and shows the network as charts only', async () => {
+    hostPage()
+    const storage = (await screen.findByRole('heading', { level: 2, name: 'Storage' })).closest(
+      'section',
+    ) as HTMLElement
+    expect(within(storage).getByRole('columnheader', { name: 'Mounted at' })).toBeVisible()
+    expect(within(storage).getByRole('heading', { level: 3, name: 'Disk reads' })).toBeVisible()
+    expect(within(storage).getByRole('heading', { level: 3, name: 'Disk writes' })).toBeVisible()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Filesystems' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Disks' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('rowheader', { name: 'sda' })).not.toBeInTheDocument()
+    const network = screen.getByRole('heading', { level: 2, name: 'Network' }).closest('section') as HTMLElement
+    expect(within(network).getByRole('heading', { level: 3, name: 'Received' })).toBeVisible()
+    expect(within(network).getByRole('heading', { level: 3, name: 'Sent' })).toBeVisible()
+    expect(within(network).queryByRole('table')).not.toBeInTheDocument()
+  })
+
+  it('shows the hottest sensor in a card, with its own high limit', async () => {
+    hostPage()
+    await screen.findByLabelText('Host facts')
+    const card = statCard('Temperature')
+    expect(card).toHaveTextContent('45.5')
+    expect(card).toHaveTextContent('°C')
+    expect(card).toHaveTextContent('coretemp Package id 0')
+    expect(card).not.toHaveTextContent(/High|Critical/)
+  })
+
+  it.each([
+    [85, 'High · coretemp Package id 0'],
+    [101, 'Critical · coretemp Package id 0'],
+  ])('says when the hottest sensor is past its limit (%s °C)', async (temp, hint) => {
+    hostPage({
+      'GET /hosts/local/detail': {
+        body: hostDetail({ temperatures: [{ name: 'coretemp Package id 0', temp, temp_high: 80, temp_crit: 100 }] }),
+      },
+    })
+    await screen.findByLabelText('Host facts')
+    expect(await screen.findByText(hint)).toBeVisible()
+  })
+
+  it('says so in the temperature card on a host without sensors', async () => {
+    hostPage({ 'GET /hosts/local/detail': { body: hostDetail({ temperatures: [] }) } })
+    await screen.findByLabelText('Host facts')
+    await screen.findByText('Intel(R) N100')
+    expect(statCard('Temperature')).toHaveTextContent('—')
+    expect(statCard('Temperature')).toHaveTextContent('No sensors on this host')
+    expect(screen.queryByRole('heading', { level: 2, name: 'Temperatures' })).not.toBeInTheDocument()
+  })
+
+  it('lists each sensor with the limits it reports', async () => {
+    hostPage()
+    const list = within(await screen.findByLabelText('Temperatures now'))
+    expect(list.getByText('45.5 °C · high 80.0 °C, critical 100.0 °C')).toBeVisible()
+    expect(list.getByText('38.0 °C')).toBeVisible()
   })
 
   it('lists every filesystem with how full it is, and marks a nearly full one', async () => {
@@ -119,27 +275,22 @@ describe('Host page', () => {
     expect(within(root).getByRole('meter', { name: '/ used' }).firstElementChild).not.toHaveClass('vp-meter-danger')
   })
 
-  it('shows disk and network rates, and temperatures', async () => {
+  it('shows the temperatures now', async () => {
     hostPage()
-    const disk = (await screen.findByRole('rowheader', { name: 'sda' })).closest('tr') as HTMLElement
-    expect(disk).toHaveTextContent('2.0 KiB/s')
-    expect(disk).toHaveTextContent('3.0 MiB/s')
-    const link = screen.getByRole('rowheader', { name: 'eth0' }).closest('tr') as HTMLElement
-    expect(link).toHaveTextContent('5.0 KiB/s')
-    expect(within(screen.getByLabelText('Temperatures now')).getByText('45.5 °C')).toBeVisible()
+    expect(within(await screen.findByLabelText('Temperatures now')).getByText(/^45.5 °C/)).toBeVisible()
   })
 
   it('draws a chart per metric, with at most four lines', async () => {
     hostPage()
-    expect(await screen.findByRole('heading', { level: 3, name: 'Received, last hour' })).toBeVisible()
-    for (const name of ['Load, 1 min', 'Storage used', 'Disk reads', 'Disk writes', 'Sent', 'Temperatures']) {
-      expect(screen.getByRole('heading', { level: 3, name: `${name}, last hour` })).toBeVisible()
+    expect(await screen.findByRole('heading', { level: 3, name: 'Disk reads' })).toBeVisible()
+    for (const name of ['Disk writes', 'Temperatures']) {
+      expect(screen.getByRole('heading', { level: 3, name: name })).toBeVisible()
     }
-    const received = screen.getByRole('heading', { level: 3, name: 'Received, last hour' }).closest('.vp-card')
-    const card = within(received as HTMLElement)
-    await card.findByText('br0')
-    for (const name of ['br0', 'wg0', 'tun0', 'eth0']) expect(card.getAllByText(name).length).toBeGreaterThan(0)
-    expect(card.queryByText('docker0')).not.toBeInTheDocument() // the fifth, and the quietest
+    const reads = screen.getByRole('heading', { level: 3, name: 'Disk reads' }).closest('.vp-card')
+    const card = within(reads as HTMLElement)
+    await card.findByText('sdb')
+    for (const name of ['sda', 'sdb', 'sdc', 'sdd']) expect(card.getAllByText(name).length).toBeGreaterThan(0)
+    expect(card.queryByText('sde')).not.toBeInTheDocument() // the fifth, and the quietest
   })
 
   it('reloads the charts for another range', async () => {
@@ -148,10 +299,11 @@ describe('Host page', () => {
       ...seriesRoutes('7d'),
     })
     await userEvent.click(await screen.findByRole('tab', { name: '7 d' }))
-    expect(await screen.findByRole('heading', { level: 2, name: 'CPU and memory, last 7 days' })).toBeVisible()
-    expect(await screen.findByRole('heading', { level: 3, name: 'Received, last 7 days' })).toBeVisible()
+    expect(await screen.findByRole('img', { name: 'CPU per core, last 7 days' })).toBeVisible()
+    expect(screen.getByRole('img', { name: 'Memory used, last 7 days' })).toBeVisible()
+    expect(await screen.findByRole('img', { name: 'Disk reads, last 7 days' })).toBeVisible()
     const asked = fetchMock.mock.calls.map(([url]) => String(url))
-    expect(asked).toContain('/api/hosts/local/series?metric=net_rx&range=7d')
+    expect(asked).toContain('/api/hosts/local/series?metric=disk_read&range=7d')
     expect(asked).toContain('/api/hosts/local/metrics?range=7d')
   })
 
@@ -173,8 +325,8 @@ describe('Host page', () => {
       },
     })
     expect(await screen.findByText('Only the totals are captured')).toBeVisible()
-    expect(statCard('CPU')).toHaveTextContent('23')
-    expect(screen.queryByRole('heading', { name: 'Filesystems' })).not.toBeInTheDocument()
+    expect(statCard('Average CPU')).toHaveTextContent('23')
+    expect(screen.queryByRole('heading', { name: 'Storage' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Network' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Temperatures' })).not.toBeInTheDocument()
     expect(screen.queryByRole('meter')).not.toBeInTheDocument()
@@ -188,25 +340,15 @@ describe('Host page', () => {
     expect(alert).toHaveTextContent("The host's /proc is not mounted.")
   })
 
-  it('shows a dash for a rate that is not known yet, and "None" for a host without swap', async () => {
-    hostPage({
-      'GET /hosts/local/detail': {
-        body: hostDetail({
-          swap: { used: 0, total: 0 },
-          disks: [{ name: 'sda', disk_read: null, disk_write: null }],
-        }),
-      },
-    })
-    const disk = (await screen.findByRole('rowheader', { name: 'sda' })).closest('tr') as HTMLElement
-    expect(within(disk).getAllByText('—')).toHaveLength(2)
-    expect(within(screen.getByLabelText('Host facts')).getByText('None')).toBeVisible()
-    expect(statCard('Swap used')).toHaveTextContent('no swap')
+  it('says "None" for a host without swap', async () => {
+    hostPage({ 'GET /hosts/local/detail': { body: hostDetail({ swap: { used: 0, total: 0 } }) } })
+    expect(await within(await screen.findByLabelText('Host facts')).findByText('None')).toBeVisible()
   })
 
   it('says a chart could not be loaded without losing the rest', async () => {
     hostPage({ 'GET /hosts/local/series?metric=temp&range=1h': { status: 500, body: { detail: 'boom' } } })
     expect(await screen.findByRole('heading', { name: "Couldn't load the chart" })).toBeVisible()
-    expect(screen.getByRole('rowheader', { name: 'eth0' })).toBeVisible()
+    expect(screen.getByRole('rowheader', { name: '/mnt/tank' })).toBeVisible()
   })
 
   it('says so when there is no such host', async () => {
@@ -227,14 +369,8 @@ describe('Host page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'nas-01' })).toBeVisible()
   })
 
-  it("says so when the host is Docker Desktop's virtual machine, and only then", async () => {
+  it("shows no note about Docker Desktop's virtual machine", async () => {
     hostPage({ 'GET /hosts/local': { body: hostPayload({ hostname: 'docker-desktop', os: 'Docker Desktop' }) } })
-    const note = await screen.findByText("This is Docker Desktop's virtual machine, not your computer")
-    expect(note.closest('.vp-alert')).toHaveTextContent('What each container uses is real.')
-  })
-
-  it('shows no such note for an ordinary host', async () => {
-    hostPage()
     await screen.findByLabelText('Host facts')
     expect(screen.queryByText(/virtual machine, not your computer/)).not.toBeInTheDocument()
   })
@@ -249,17 +385,13 @@ describe('Host page', () => {
 
   it('offers to continue the conversation the host already has', async () => {
     hostPage({ 'GET /hosts/local': { body: hostPayload({ conversation_id: 'c 1' }) } })
-    expect(await screen.findByRole('link', { name: 'Continue with the agent' })).toHaveAttribute(
-      'href',
-      '/agent?c=c%201',
-    )
+    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?c=c%201')
     expect(screen.queryByRole('link', { name: 'Ask agent about this host' })).not.toBeInTheDocument()
   })
 
   it('shows the name given to the host, with the name it reports beside it', async () => {
     hostPage({ 'GET /hosts/local': { body: hostPayload({ name: 'Mac mini', hostname: 'docker-desktop' }) } })
     expect(await screen.findByRole('heading', { level: 1, name: 'Mac mini' })).toBeVisible()
-    expect(screen.getByText('docker-desktop · TrueNAS SCALE')).toBeVisible()
     const facts = within(screen.getByLabelText('Host facts'))
     expect(facts.getByText('Mac mini')).toBeVisible()
     expect(facts.getByText('docker-desktop')).toBeVisible()
@@ -274,7 +406,7 @@ describe('Host page', () => {
         return { body: hostPayload({ name, hostname: 'docker-desktop' }) }
       },
     })
-    await userEvent.click(await screen.findByRole('button', { name: 'Rename' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Rename host' }))
     const input = screen.getByLabelText('Name for this host')
     expect(input).toHaveValue('')
     expect(input).toHaveAccessibleDescription('The host calls itself docker-desktop. Leave this empty to show that.')
@@ -285,16 +417,38 @@ describe('Host page', () => {
     expect(screen.queryByLabelText('Name for this host')).not.toBeInTheDocument()
   })
 
+  it('edits the name in place: the title becomes the field, Enter saves and Escape cancels', async () => {
+    const { sent } = hostPage({
+      'GET /hosts/local': { body: hostPayload({ name: 'Mac mini', hostname: 'docker-desktop' }) },
+      'PUT /hosts/local': { body: hostPayload({ name: 'Studio', hostname: 'docker-desktop' }) },
+    })
+    const pencil = await screen.findByRole('button', { name: 'Rename host' })
+    await userEvent.click(pencil)
+    const input = screen.getByLabelText('Name for this host')
+    expect(input).toHaveFocus()
+    expect(input).toHaveAttribute('placeholder', 'docker-desktop')
+    expect(screen.queryByRole('button', { name: 'Rename host' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Mac mini' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByLabelText('Name for this host')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rename host' })).toHaveFocus()
+    await userEvent.click(screen.getByRole('button', { name: 'Rename host' }))
+    await userEvent.clear(screen.getByLabelText('Name for this host'))
+    await userEvent.type(screen.getByLabelText('Name for this host'), 'Studio{Enter}')
+    await vi.waitFor(() => expect(sent('PUT /hosts/local')).toEqual([{ name: 'Studio' }]))
+    expect(screen.queryByRole('button', { name: 'Rename' })).not.toBeInTheDocument()
+  })
+
   it('clears the name when the box is emptied, and can be cancelled', async () => {
     const { sent } = hostPage({
       'GET /hosts/local': { body: hostPayload({ name: 'Mac mini' }) },
       'PUT /hosts/local': { body: hostPayload() },
     })
-    await userEvent.click(await screen.findByRole('button', { name: 'Rename' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Rename host' }))
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByLabelText('Name for this host')).not.toBeInTheDocument()
     expect(sent('PUT /hosts/local')).toHaveLength(0)
-    await userEvent.click(screen.getByRole('button', { name: 'Rename' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Rename host' }))
     const input = screen.getByLabelText('Name for this host')
     expect(input).toHaveValue('Mac mini')
     await userEvent.clear(input)
@@ -306,7 +460,7 @@ describe('Host page', () => {
     hostPage({
       'PUT /hosts/local': { status: 422, body: { detail: "A host's name can be up to 60 characters." } },
     })
-    await userEvent.click(await screen.findByRole('button', { name: 'Rename' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Rename host' }))
     await userEvent.type(screen.getByLabelText('Name for this host'), 'x')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText("A host's name can be up to 60 characters.")).toBeVisible()
@@ -318,7 +472,7 @@ describe('Host page', () => {
     hostPage({ 'GET /hosts/local': { body: hostPayload({ hostname: null, os: null, latest: null }) } })
     expect(await screen.findByLabelText('Host facts')).toBeVisible()
     expect(screen.getByRole('heading', { level: 1, name: 'Host' })).toBeVisible()
-    expect(statCard('CPU')).toHaveTextContent('—')
+    expect(statCard('Average CPU')).toHaveTextContent('—')
     expect(screen.queryByText(/Last capture/)).not.toBeInTheDocument()
   })
 })

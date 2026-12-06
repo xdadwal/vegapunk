@@ -1,5 +1,5 @@
-import { Bot, Cpu, Gauge, HardDrive, MemoryStick, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { Bot, Check, Container, Cpu, HardDrive, MemoryStick, Pencil, RefreshCw, Thermometer, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
 
@@ -7,10 +7,10 @@ import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
+import { DataTable } from '../components/DataTable'
 import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
-import { Input } from '../components/Input'
 import { OpenFindings } from '../components/OpenFindings'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
@@ -19,14 +19,13 @@ import { StatusBadge } from '../components/StatusBadge'
 import { Stat } from '../components/Stat'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
 import type { ChartSeries, ChartUnit } from '../components/TimeSeriesChart'
+import type { Column } from '../components/table'
 import {
   formatAgo,
   formatBytes,
   formatCelsius,
   formatDayTime,
-  formatNumber,
   formatPercent,
-  formatRate,
   formatUptime,
   percentValue,
   zoneLabel,
@@ -35,6 +34,8 @@ import {
 import { RANGES } from '../ranges'
 import type { RangeId } from '../ranges'
 import type { Host, HostDetail, HostMetrics, HostSeries, HostSeriesMetric, Source } from '../types'
+
+type Filesystem = HostDetail['filesystems'][number]
 import { usePolling } from '../usePolling'
 import { CaptureAlerts } from './CaptureAlerts'
 import './host.css'
@@ -42,11 +43,32 @@ import './overview.css'
 
 /** A chart stays readable with a few lines: the busiest instances are drawn, the table lists all. */
 const MAX_LINES = 4
-const COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)']
+/** The design system's eight chart colours; a chart of every instance cycles through them. */
+const COLORS = Array.from({ length: 8 }, (_, i) => `var(--chart-${i + 1})`)
 const HIGH = 90
 const RAISED = 75
-// What Docker reports as the operating system when it is Docker Desktop's own VM.
-const DOCKER_DESKTOP = 'Docker Desktop'
+
+type Sensor = HostDetail['temperatures'][number]
+
+/** "45.5 °C · high 80.0 °C, critical 100.0 °C": a reading with the limits its sensor reports. */
+function withLimits(t: Sensor): string {
+  const limits = [
+    t.temp_high !== null && `high ${formatCelsius(t.temp_high)}`,
+    t.temp_crit !== null && `critical ${formatCelsius(t.temp_crit)}`,
+  ].filter(Boolean)
+  return limits.length ? `${formatCelsius(t.temp)} · ${limits.join(', ')}` : formatCelsius(t.temp)
+}
+
+/** The hottest sensor's line under its card: its name, after "High" or "Critical" once it
+ * reaches that limit of its own (the limits themselves are in the Temperatures list). */
+function hottestHint(t: Sensor): string {
+  if (t.temp_crit !== null && t.temp >= t.temp_crit) return `Critical · ${t.name}`
+  if (t.temp_high !== null && t.temp >= t.temp_high) return `High · ${t.name}`
+  return t.name
+}
+
+/** What load is, under its chart. */
+const LOAD_MEANING = `Processes waiting for CPU or disk. Times in ${zoneLabel()}.`
 
 function share(used: number, total: number): number | null {
   return total > 0 ? (used / total) * 100 : null
@@ -57,16 +79,18 @@ function lastValue(points: { value: number | null }[]): number {
 }
 
 /** The busiest instances as chart lines over one shared set of times (an instance that
- * appeared part-way has no value before then). */
-function chartLines(data: HostSeries): ChartSeries[] {
+ * appeared part-way has no value before then); with `all`, every instance, in name order. */
+function chartLines(data: HostSeries, all = false, nameOf?: (instance: string) => string): ChartSeries[] {
   const busiest = [...data.instances].sort((a, b) => lastValue(b.points) - lastValue(a.points)).slice(0, MAX_LINES)
-  const shown = data.instances.filter((i) => busiest.includes(i))
+  const shown = all
+    ? [...data.instances].sort((a, b) => a.instance.localeCompare(b.instance, undefined, { numeric: true }))
+    : data.instances.filter((i) => busiest.includes(i))
   const times = [...new Set(shown.flatMap((i) => i.points.map((p) => p.ts)))].sort()
   return shown.map((instance, n) => {
     const at = new Map(instance.points.map((p) => [p.ts, p.value]))
     return {
-      name: instance.instance || 'Host',
-      color: COLORS[n],
+      name: nameOf ? nameOf(instance.instance) : instance.instance || 'Host',
+      color: COLORS[n % COLORS.length],
       points: times.map((ts) => ({ ts, value: at.get(ts) ?? null })),
     }
   })
@@ -79,10 +103,17 @@ type HistoryProps = {
   title: string
   unit: ChartUnit
   yMax?: number
+  /** Draw every instance, not only the busiest four. */
+  all?: boolean
+  /** The legend's name for an instance. */
+  nameOf?: (instance: string) => string
+  legend?: 'top' | 'bottom'
+  /** The line above the chart, in place of "Times in UTC" (say the zone in it too). */
+  description?: string
 }
 
 /** One metric's history as a chart card. */
-function History({ host, metric, range, title, unit, yMax }: HistoryProps) {
+function History({ host, metric, range, title, unit, yMax, all, nameOf, legend, description }: HistoryProps) {
   const { data, error } = usePolling<HostSeries>(
     `/hosts/${encodeURIComponent(host)}/series?metric=${metric}&range=${range}`,
     { intervalMs: range === '1h' ? 15_000 : 60_000 },
@@ -91,14 +122,16 @@ function History({ host, metric, range, title, unit, yMax }: HistoryProps) {
   const label = `${title}, ${phrase}`
   return (
     <div className="vp-card">
-      <h3 className="host-chart-title">{label}</h3>
+      <h3 className="host-chart-title">{title}</h3>
       {data ? (
         <TimeSeriesChart
           label={label}
           unit={unit}
           yMax={yMax}
           dateAxis={range === '7d' || range === '30d'}
-          series={chartLines(data)}
+          series={chartLines(data, all, nameOf)}
+          legend={legend}
+          description={description}
         />
       ) : error ? (
         <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
@@ -141,12 +174,36 @@ function HostStatus({ source }: { source: Source }) {
   return <StatusBadge status="online" />
 }
 
-const rate = (value: number | null) => (value === null ? '—' : formatRate(value))
+// The filesystems table, sortable like the other lists: the fullest first on Used.
+const FS_COLUMNS: Column<Filesystem>[] = [
+  { key: 'mount', header: 'Mounted at', mono: true, sortable: true },
+  { key: 'device', header: 'Device', mono: true, sortable: true, render: (fs) => fs.device ?? '—' },
+  { key: 'fstype', header: 'Type', sortable: true, render: (fs) => fs.fstype ?? '—' },
+  {
+    key: 'used',
+    header: 'Used',
+    sortable: true,
+    defaultDir: 'desc',
+    sortValue: (fs) => share(fs.used, fs.total),
+    render: (fs) => {
+      const pct = share(fs.used, fs.total) ?? 0
+      return (
+        <div className="host-usage">
+          <Bar value={pct} label={`${fs.mount} used`} />
+          <span>
+            {formatPercent(pct)}, {formatBytes(fs.used)} of {formatBytes(fs.total)}
+          </span>
+        </div>
+      )
+    },
+  },
+]
 
 type RenameProps = { host: string; current: string | null; reported: string | null; onDone: (saved: boolean) => void }
 
-/** Give the host a name of your own. The host reports its own, but that is not always the one
- * you know it by: under Docker Desktop it is always "docker-desktop". */
+/** Give the host a name of your own, in place of the title. The host reports its own, but that
+ * is not always the one you know it by: under Docker Desktop it is always "docker-desktop".
+ * Enter saves, Escape cancels, and an empty box goes back to the reported name. */
 function RenameHost({ host, current, reported, onDone }: RenameProps) {
   const { request } = useAuth()
   const [name, setName] = useState(current ?? '')
@@ -167,28 +224,45 @@ function RenameHost({ host, current, reported, onDone }: RenameProps) {
   }
 
   return (
-    <form className="vp-card host-rename" onSubmit={save} noValidate>
-      <Input
-        label="Name for this host"
-        autoComplete="off"
-        maxLength={60}
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        error={failure ?? undefined}
-        hint={
-          reported
-            ? `The host calls itself ${reported}. Leave this empty to show that.`
-            : "Leave this empty to show the host's own name."
-        }
-      />
-      <div className="host-rename-actions">
-        <Button type="submit" variant="primary" loading={busy}>
-          Save
+    <form
+      className="host-rename"
+      onSubmit={save}
+      noValidate
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !busy) onDone(false)
+      }}
+    >
+      <div className="host-rename-row">
+        <input
+          className="vp-input host-rename-input"
+          aria-label="Name for this host"
+          aria-describedby={failure ? 'host-rename-hint host-rename-error' : 'host-rename-hint'}
+          aria-invalid={failure ? true : undefined}
+          autoComplete="off"
+          autoFocus
+          maxLength={60}
+          placeholder={reported ?? undefined}
+          value={name}
+          disabled={busy}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <Button type="submit" variant="ghost" size="sm" aria-label="Save" loading={busy}>
+          <Icon icon={Check} />
         </Button>
-        <Button disabled={busy} onClick={() => onDone(false)}>
-          Cancel
+        <Button variant="ghost" size="sm" aria-label="Cancel" disabled={busy} onClick={() => onDone(false)}>
+          <Icon icon={X} />
         </Button>
       </div>
+      <span id="host-rename-hint" className="vp-sr-only">
+        {reported
+          ? `The host calls itself ${reported}. Leave this empty to show that.`
+          : "Leave this empty to show the host's own name."}
+      </span>
+      {failure && (
+        <p id="host-rename-error" className="host-rename-error" role="alert">
+          {failure}
+        </p>
+      )}
     </form>
   )
 }
@@ -197,9 +271,18 @@ export default function HostPage() {
   const { host: key = '' } = useParams()
   const [range, setRange] = useState<RangeId>('1h')
   const [renaming, setRenaming] = useState(false)
+  // After renaming, focus goes back to the pencil that opened it.
+  const pencil = useRef<HTMLButtonElement>(null)
+  const wasRenaming = useRef(false)
+  useEffect(() => {
+    if (wasRenaming.current && !renaming) pencil.current?.focus()
+    wasRenaming.current = renaming
+  }, [renaming])
   const base = `/hosts/${encodeURIComponent(key)}`
   const host = usePolling<Host>(base)
   const detail = usePolling<HostDetail>(`${base}/detail`)
+  // The cards' trend lines show the last hour whatever range the charts below are set to.
+  const lastHour = usePolling<HostMetrics>(`${base}/metrics?range=1h`, { intervalMs: 5000 })
   const metrics = usePolling<HostMetrics>(`${base}/metrics?range=${range}`, {
     intervalMs: range === '1h' ? 5000 : 30_000,
   })
@@ -256,20 +339,32 @@ export default function HostPage() {
   const latest = h.latest
   const points = metrics.data?.points
   const dateAxis = range === '7d' || range === '30d'
-  const swapShare = d?.swap ? share(d.swap.used, d.swap.total) : null
-  const facts = [
+  const trend = (pick: 'cpu_pct' | 'mem_pct' | 'disk_pct') => lastHour.data?.points.map((p) => p[pick])
+  const needs = h.containers.needs_attention
+  const hottest = d?.temperatures.reduce<Sensor | null>((top, t) => (top && top.temp >= t.temp ? top : t), null)
+  // The facts in two groups, side by side: what runs on the host, and what it runs on.
+  const system = [
     ...(h.name ? [{ term: 'Name', value: h.name }] : []),
     { term: 'Host name', value: h.hostname, mono: true },
     { term: 'Operating system', value: h.os },
     { term: 'Kernel', value: h.kernel, mono: true },
-    { term: 'Processor', value: d?.cpu_model ?? null },
-    { term: 'Cores', value: h.cpu_count },
-    { term: 'Memory', value: latest ? formatBytes(latest.mem_total) : null },
-    { term: 'Swap', value: d?.swap ? (d.swap.total > 0 ? formatBytes(d.swap.total) : 'None') : null },
     { term: 'Docker', value: h.docker_version, mono: true },
     {
       term: 'Started',
       value: h.boot_time ? `${formatDayTime(h.boot_time)} ${zoneLabel()} (up ${formatUptime(h.boot_time, now)})` : null,
+    },
+  ]
+  const hardware = [
+    { term: 'Processor', value: d?.cpu_model ?? null },
+    { term: 'Cores', value: h.cpu_count },
+    { term: 'Memory', value: latest ? formatBytes(latest.mem_total) : null },
+    {
+      term: 'Swap',
+      value: d?.swap
+        ? d.swap.total > 0
+          ? `${formatBytes(d.swap.used)} of ${formatBytes(d.swap.total)} used`
+          : 'None'
+        : null,
     },
   ]
 
@@ -278,11 +373,37 @@ export default function HostPage() {
       <PageHeader
         title={h.name || h.hostname || 'Host'}
         mono={!h.name && Boolean(h.hostname)}
-        description={[h.name ? h.hostname : null, h.os].filter(Boolean).join(' · ') || undefined}
-        meta={<HostStatus source={h.capture.sources.host} />}
+        description={[
+          `${h.containers.total} ${h.containers.total === 1 ? 'container' : 'containers'}`,
+          latest && `last sync ${formatAgo(latest.observed_at, now)}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        titleEdit={
+          renaming ? (
+            <RenameHost
+              host={key}
+              current={h.name ?? null}
+              reported={h.hostname}
+              onDone={(saved) => {
+                setRenaming(false)
+                if (saved) void host.reload()
+              }}
+            />
+          ) : undefined
+        }
+        meta={
+          <>
+            {!renaming && (
+              <Button ref={pencil} variant="ghost" size="sm" aria-label="Rename host" onClick={() => setRenaming(true)}>
+                <Icon icon={Pencil} />
+              </Button>
+            )}
+            <HostStatus source={h.capture.sources.host} />
+          </>
+        }
         actions={
           <>
-            <Button onClick={() => setRenaming(true)}>Rename</Button>
             {/* One conversation per host: carry it on if it exists, otherwise start it. */}
             <Link
               className="vp-btn vp-btn-secondary"
@@ -293,23 +414,12 @@ export default function HostPage() {
               }
             >
               <Icon icon={Bot} />
-              {h.conversation_id ? 'Continue with the agent' : 'Ask agent about this host'}
+              {h.conversation_id ? 'Chat with agent' : 'Ask agent about this host'}
             </Link>
           </>
         }
       />
       <OpenFindings subject="host" />
-      {renaming && (
-        <RenameHost
-          host={key}
-          current={h.name ?? null}
-          reported={h.hostname}
-          onDone={(saved) => {
-            setRenaming(false)
-            if (saved) void host.reload()
-          }}
-        />
-      )}
       {host.error && (
         <Alert tone="warning" title="Couldn't reach the server">
           Showing the last data we had.
@@ -327,213 +437,157 @@ export default function HostPage() {
           guide has the three lines to add to <code>compose.yaml</code>.
         </Alert>
       )}
-      {h.os === DOCKER_DESKTOP && (
-        <Alert tone="info" title="This is Docker Desktop's virtual machine, not your computer">
-          Docker Desktop runs containers inside a small Linux machine of its own, and that machine is all Vegapunk can
-          see. The name, processor, memory, filesystems, disks and network on this page are its, not your
-          computer&apos;s. What each container uses is real. Rename the host to show your computer&apos;s name.
-        </Alert>
-      )}
-      {latest && <p className="page-note">Last capture {formatAgo(latest.observed_at, now)}</p>}
 
-      <div className="overview-stats">
-        <div className="vp-card">
-          <Stat label="CPU" icon={Cpu} value={percentValue(latest?.cpu_pct ?? null)} unit="%" />
+      {/* The same cards as Overview, for this host, and its load. */}
+      <div className="overview-stats host-stats">
+        <div className="vp-card vp-card-linked">
+          <Stat
+            compact
+            to="/containers"
+            label="Containers running"
+            icon={Container}
+            value={`${h.containers.running} of ${h.containers.total}`}
+            hint={needs > 0 ? `${needs} ${needs === 1 ? 'needs' : 'need'} attention` : undefined}
+          />
         </div>
         <div className="vp-card">
           <Stat
+            compact
+            label="Average CPU"
+            icon={Cpu}
+            value={percentValue(latest?.cpu_pct ?? null)}
+            unit="%"
+            trend={trend('cpu_pct')}
+            trendLabel="Average CPU, last hour"
+          />
+        </div>
+        <div className="vp-card">
+          <Stat
+            compact
             label="Memory used"
             icon={MemoryStick}
             value={percentValue(latest ? share(latest.mem_used, latest.mem_total) : null)}
             unit="%"
             hint={latest ? `${formatBytes(latest.mem_used)} of ${formatBytes(latest.mem_total)}` : undefined}
+            trend={trend('mem_pct')}
+            trendLabel="Memory, last hour"
           />
         </div>
         <div className="vp-card">
           <Stat
-            label="Load, 1 min"
-            icon={Gauge}
-            value={d?.load ? formatNumber(d.load['1']) : null}
-            hint={
-              d?.load ? `${formatNumber(d.load['5'])} over 5 min, ${formatNumber(d.load['15'])} over 15` : undefined
-            }
-          />
-        </div>
-        <div className="vp-card">
-          <Stat
-            label="Swap used"
+            compact
+            label="Storage used"
             icon={HardDrive}
-            value={percentValue(swapShare)}
+            value={percentValue(latest ? share(latest.disk_used, latest.disk_total) : null)}
             unit="%"
-            hint={
-              d?.swap
-                ? d.swap.total > 0
-                  ? `${formatBytes(d.swap.used)} of ${formatBytes(d.swap.total)}`
-                  : 'no swap'
-                : undefined
-            }
+            hint={latest ? `${formatBytes(latest.disk_used)} of ${formatBytes(latest.disk_total)}` : undefined}
+            trend={trend('disk_pct')}
+            trendLabel="Storage, last hour"
+          />
+        </div>
+        <div className="vp-card">
+          <Stat
+            compact
+            label="Temperature"
+            icon={Thermometer}
+            value={hottest ? hottest.temp.toFixed(1) : null}
+            unit={hottest ? '°C' : undefined}
+            hint={hottest ? hottestHint(hottest) : d ? 'No sensors on this host' : undefined}
           />
         </div>
       </div>
 
       <div className="vp-card">
-        <DescriptionList label="Host facts" items={facts} />
+        <div className="host-facts" role="group" aria-label="Host facts">
+          <div>
+            <h2 className="host-facts-title">System</h2>
+            <DescriptionList label="System" items={system} />
+          </div>
+          <div>
+            <h2 className="host-facts-title">Hardware</h2>
+            <DescriptionList label="Hardware" items={hardware} />
+          </div>
+        </div>
       </div>
 
       {/* The time range applies to the charts below, so it sits where they start. */}
       <RangeTabs value={range} onChange={setRange} />
       <section className="page-section" aria-labelledby="host-cpu-h">
-        <h2 id="host-cpu-h">CPU and memory, {phrase}</h2>
-        {points ? (
+        <h2 id="host-cpu-h">CPU and memory</h2>
+        {/* Every core, so full width with the legend under the plot. */}
+        <History
+          host={key}
+          metric="cpu_core"
+          range={range}
+          title="CPU per core"
+          unit="%"
+          yMax={100}
+          all
+          nameOf={(core) => `Core ${core}`}
+          legend="bottom"
+        />
+        <div className="host-charts">
           <div className="vp-card">
-            <TimeSeriesChart
-              label={`CPU and memory, ${phrase}`}
-              unit="%"
-              yMax={100}
-              dateAxis={dateAxis}
-              series={[
-                { name: 'CPU', color: 'var(--chart-1)', points: points.map((p) => ({ ts: p.ts, value: p.cpu_pct })) },
-                {
-                  name: 'Memory',
-                  color: 'var(--chart-2)',
-                  points: points.map((p) => ({ ts: p.ts, value: p.mem_pct })),
-                },
-              ]}
+            <h3 className="host-chart-title">Memory used</h3>
+            {points ? (
+              <TimeSeriesChart
+                label={`Memory used, ${phrase}`}
+                unit="%"
+                yMax={100}
+                dateAxis={dateAxis}
+                series={[
+                  {
+                    name: 'Memory',
+                    color: 'var(--chart-2)',
+                    points: points.map((p) => ({ ts: p.ts, value: p.mem_pct })),
+                  },
+                ]}
+              />
+            ) : metrics.error ? (
+              <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
+                The numbers above still update. It tries again on its own.
+              </EmptyState>
+            ) : (
+              <Skeleton variant="block" height={200} label={`Loading Memory used, ${phrase}`} />
+            )}
+          </div>
+          {d?.load && (
+            <History
+              host={key}
+              metric="load1"
+              range={range}
+              title="Load, 1 min"
+              unit="number"
+              description={LOAD_MEANING}
             />
-          </div>
-        ) : metrics.error ? (
-          <EmptyState kind="error" compact headingLevel={3} title="Couldn't load the chart">
-            The numbers above still update. It tries again on its own.
-          </EmptyState>
-        ) : (
-          <Skeleton variant="block" height={200} label="Loading the chart" />
-        )}
-        {d && d.cores.length > 0 && (
-          <div className="vp-card">
-            <h3 className="host-chart-title">Each core, now</h3>
-            <div className="host-cores">
-              {d.cores.map((core) => (
-                <div key={core.name} className="host-core">
-                  <span className="host-core-name">{core.name}</span>
-                  <Bar value={core.pct} label={`Core ${core.name}`} />
-                  <span className="host-core-value">{formatPercent(core.pct)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-        {d?.load && <History host={key} metric="load1" range={range} title="Load, 1 min" unit="number" />}
+          )}
+        </div>
       </section>
 
-      {d && d.filesystems.length > 0 && (
-        <section className="page-section" aria-labelledby="host-fs-h">
-          <h2 id="host-fs-h">Filesystems</h2>
-          <div className="vp-card host-table-wrap">
-            <table className="vp-table">
-              <caption className="vp-sr-only">Filesystems</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Mounted at</th>
-                  <th scope="col">Device</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">Used</th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.filesystems.map((fs) => {
-                  const pct = share(fs.used, fs.total) ?? 0
-                  return (
-                    <tr key={fs.mount}>
-                      <th scope="row" className="vp-mono">
-                        {fs.mount}
-                      </th>
-                      <td className="vp-mono">{fs.device ?? '—'}</td>
-                      <td>{fs.fstype ?? '—'}</td>
-                      <td>
-                        <div className="host-usage">
-                          <Bar value={pct} label={`${fs.mount} used`} />
-                          <span>
-                            {formatPercent(pct)}, {formatBytes(fs.used)} of {formatBytes(fs.total)}
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-          <History host={key} metric="fs_pct" range={range} title="Storage used" unit="%" yMax={100} />
-        </section>
-      )}
-
-      {d && d.disks.length > 0 && (
-        <section className="page-section" aria-labelledby="host-disk-h">
-          <h2 id="host-disk-h">Disks</h2>
-          <div className="vp-card host-table-wrap">
-            <table className="vp-table">
-              <caption className="vp-sr-only">Disks</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Disk</th>
-                  <th scope="col" className="host-num">
-                    Reading
-                  </th>
-                  <th scope="col" className="host-num">
-                    Writing
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.disks.map((disk) => (
-                  <tr key={disk.name}>
-                    <th scope="row" className="vp-mono">
-                      {disk.name}
-                    </th>
-                    <td className="host-num">{rate(disk.disk_read)}</td>
-                    <td className="host-num">{rate(disk.disk_write)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="host-charts">
-            <History host={key} metric="disk_read" range={range} title="Disk reads" unit="bytes/s" />
-            <History host={key} metric="disk_write" range={range} title="Disk writes" unit="bytes/s" />
-          </div>
+      {d && (d.filesystems.length > 0 || d.disks.length > 0) && (
+        <section className="page-section" aria-labelledby="host-storage-h">
+          <h2 id="host-storage-h">Storage</h2>
+          {d.filesystems.length > 0 && (
+            <DataTable
+              className="host-table"
+              caption="Filesystems"
+              columns={FS_COLUMNS}
+              rows={d.filesystems}
+              rowKey={(fs) => fs.mount}
+            />
+          )}
+          {d.disks.length > 0 && (
+            <div className="host-charts">
+              <History host={key} metric="disk_read" range={range} title="Disk reads" unit="bytes/s" />
+              <History host={key} metric="disk_write" range={range} title="Disk writes" unit="bytes/s" />
+            </div>
+          )}
         </section>
       )}
 
       {d && d.interfaces.length > 0 && (
         <section className="page-section" aria-labelledby="host-net-h">
           <h2 id="host-net-h">Network</h2>
-          <div className="vp-card host-table-wrap">
-            <table className="vp-table">
-              <caption className="vp-sr-only">Network interfaces</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Interface</th>
-                  <th scope="col" className="host-num">
-                    Receiving
-                  </th>
-                  <th scope="col" className="host-num">
-                    Sending
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.interfaces.map((link) => (
-                  <tr key={link.name}>
-                    <th scope="row" className="vp-mono">
-                      {link.name}
-                    </th>
-                    <td className="host-num">{rate(link.net_rx)}</td>
-                    <td className="host-num">{rate(link.net_tx)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
           <div className="host-charts">
             <History host={key} metric="net_rx" range={range} title="Received" unit="bytes/s" />
             <History host={key} metric="net_tx" range={range} title="Sent" unit="bytes/s" />
@@ -547,7 +601,7 @@ export default function HostPage() {
           <div className="vp-card">
             <DescriptionList
               label="Temperatures now"
-              items={d.temperatures.map((t) => ({ term: t.name, value: formatCelsius(t.temp) }))}
+              items={d.temperatures.map((t) => ({ term: t.name, value: withLimits(t) }))}
             />
           </div>
           <History host={key} metric="temp" range={range} title="Temperatures" unit="°C" />

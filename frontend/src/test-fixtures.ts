@@ -129,7 +129,10 @@ export function hostDetail(over: Partial<HostDetail> = {}): HostDetail {
     ],
     disks: [{ name: 'sda', disk_read: 2048, disk_write: 3 * 1024 ** 2 }],
     interfaces: [{ name: 'eth0', net_rx: 5 * 1024, net_tx: 1024 }],
-    temperatures: [{ name: 'coretemp Package id 0', temp: 45.5 }],
+    temperatures: [
+      { name: 'coretemp Package id 0', temp: 45.5, temp_high: 80, temp_crit: 100 },
+      { name: 'nvme Composite', temp: 38, temp_high: null, temp_crit: null },
+    ],
     ...over,
   }
 }
