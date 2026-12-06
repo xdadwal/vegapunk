@@ -75,6 +75,60 @@ def test_thermal_zones_are_not_read_beside_hwmon(tmp_path):
     assert "acpitz" not in HostFiles(tmp_path, mountinfo=tmp_path / "none").temperatures()
 
 
+def test_an_unconnected_input_is_not_a_sensor(tmp_path):
+    """Super-I/O chips report an input with nothing on it as a constant 127.5 °C (or more),
+    above its alarm limit: it must not read as a hot sensor."""
+    make_host(tmp_path)
+    chip = tmp_path / "sys" / "class" / "hwmon" / "hwmon1"
+    write(chip / "name", "nct6775\n")
+    write(chip / "temp1_input", "127500\n")
+    write(chip / "temp1_label", "AUXTIN\n")
+    write(chip / "temp1_max", "80000\n")
+    write(chip / "temp2_input", "124000\n")  # hot, but a real reading
+    temps = HostFiles(tmp_path, mountinfo=tmp_path / "none").temperatures()
+    assert "nct6775 AUXTIN" not in temps
+    assert temps["nct6775 2"] == Sensor(124.0, None, None)
+
+
+def test_a_zone_listed_as_hwmon_gets_its_trip_points(tmp_path):
+    """On a Raspberry Pi the CPU's thermal zone is also an hwmon chip named after the zone,
+    with a critical limit at most: its passive trip point is its high limit."""
+    make_host(tmp_path)
+    sys = tmp_path / "sys"
+    chip = sys / "class" / "hwmon" / "hwmon1"
+    write(chip / "name", "cpu_thermal\n")
+    write(chip / "temp1_input", "61000\n")
+    write(chip / "temp1_crit", "110000\n")
+    zone = sys / "class" / "thermal" / "thermal_zone0"
+    write(zone / "type", "cpu_thermal\n")
+    write(zone / "temp", "61000\n")
+    write(zone / "trip_point_0_type", "passive\n")
+    write(zone / "trip_point_0_temp", "80000\n")
+    write(zone / "trip_point_1_type", "critical\n")
+    write(zone / "trip_point_1_temp", "110000\n")
+    temps = HostFiles(tmp_path, mountinfo=tmp_path / "none").temperatures()
+    assert temps["cpu_thermal 1"] == Sensor(61.0, 80.0, 110.0)
+    assert "cpu_thermal" not in temps  # the zone is not listed twice
+    assert temps["coretemp Package id 0"] == Sensor(45.0, 80.0, 100.0)  # its own limits stay
+
+
+def test_zones_of_the_same_type_lend_no_limits(tmp_path):
+    """Two zones of one type can't say which is the chip's: neither lends its trip points."""
+    make_host(tmp_path)
+    sys = tmp_path / "sys"
+    chip = sys / "class" / "hwmon" / "hwmon1"
+    write(chip / "name", "acpitz\n")
+    write(chip / "temp1_input", "50000\n")
+    for n, at in ((0, "70000"), (1, "90000")):
+        zone = sys / "class" / "thermal" / f"thermal_zone{n}"
+        write(zone / "type", "acpitz\n")
+        write(zone / "temp", "50000\n")
+        write(zone / "trip_point_0_type", "passive\n")
+        write(zone / "trip_point_0_temp", f"{at}\n")
+    temps = HostFiles(tmp_path, mountinfo=tmp_path / "none").temperatures()
+    assert temps["acpitz 1"] == Sensor(50.0, None, None)
+
+
 def test_filesystems_are_real_ones_once_per_device_at_the_shortest_mount(tmp_path):
     assert host_files(tmp_path).filesystems() == [
         Filesystem("/", "/dev/vda1", "ext4", 40 * GIB, 100 * GIB),

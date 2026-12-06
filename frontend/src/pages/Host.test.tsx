@@ -178,6 +178,18 @@ describe('Host page', () => {
     expect(screen.queryByRole('img', { name: /^CPU and memory/ })).not.toBeInTheDocument()
   })
 
+  it('says the CPU chart shows only the busiest 16 cores on a host with more', async () => {
+    hostPage({ 'GET /hosts/local': { body: hostPayload({ cpu_count: 32 }) } })
+    const plot = await screen.findByRole('img', { name: 'CPU per core, last hour' })
+    expect(plot.closest('.vp-card')).toHaveTextContent('The 16 busiest of 32 cores. Times in UTC.')
+  })
+
+  it('says nothing of a limit when every core is drawn', async () => {
+    hostPage({ 'GET /hosts/local': { body: hostPayload({ cpu_count: 16 }) } })
+    const plot = await screen.findByRole('img', { name: 'CPU per core, last hour' })
+    expect(plot.closest('.vp-card')).not.toHaveTextContent(/busiest/)
+  })
+
   it('leaves the range out of chart titles, where the range tabs already show it', async () => {
     hostPage()
     await screen.findByRole('img', { name: 'CPU per core, last hour' })
@@ -245,6 +257,23 @@ describe('Host page', () => {
     })
     await screen.findByLabelText('Host facts')
     expect(await screen.findByText(hint)).toBeVisible()
+  })
+
+  it('shows a sensor past its own limit before a hotter one that is not', async () => {
+    hostPage({
+      'GET /hosts/local/detail': {
+        body: hostDetail({
+          temperatures: [
+            { name: 'coretemp Package id 0', temp: 88, temp_high: 100, temp_crit: 105 },
+            { name: 'nvme Composite', temp: 83, temp_high: 81.9, temp_crit: 84.9 },
+          ],
+        }),
+      },
+    })
+    await screen.findByLabelText('Host facts')
+    const card = statCard('Temperature')
+    expect(card).toHaveTextContent('83.0')
+    expect(card).toHaveTextContent('High · nvme Composite')
   })
 
   it('says so in the temperature card on a host without sensors', async () => {

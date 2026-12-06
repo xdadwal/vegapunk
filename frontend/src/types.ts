@@ -485,6 +485,8 @@ export type ChatDetails = {
   average_seconds: number | null
   /** Tokens out per second of answering, tool calls included. */
   tokens_per_second: number | null
+  /** The chat's title, read again after every answer (a new chat's title comes after its first). */
+  title: string
   first_at: string | null
   last_at: string | null
   keep_days: number

@@ -21,7 +21,7 @@ import { Button } from '../components/Button'
 import { ChatMessage } from '../components/ChatMessage'
 import { ChatThread } from '../components/ChatThread'
 import { DetailsPanel } from '../components/DetailsPanel'
-import type { DetailsSection } from '../components/DetailsPanel'
+import type { DetailsItem, DetailsSection } from '../components/DetailsPanel'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
@@ -80,45 +80,49 @@ type Loaded =
   | { id: string; kind: 'gone' }
   | { id: string; kind: 'error'; detail: string }
 type Notice = { tone: 'warning' | 'danger'; text: string }
-/** What the conversation on screen is about: a finding (`title` is null when the server doesn't
- * know it), a container, or a host (`name` is null until the host has reported one). */
-/** What the chat is about, as the details panel's first section, linked to its page. */
-function aboutSection(about: About | null): DetailsSection[] {
-  if (!about) return []
-  const row =
-    about.kind === 'host'
+/** The details panel's first section: the chat's title, then what it is about, linked to its
+ * page. Left out while there is neither (a new chat before its first answer). */
+function aboutSection(about: About | null, title: string | null | undefined): DetailsSection[] {
+  const items: DetailsItem[] = title ? [{ label: 'Title', value: title }] : []
+  if (about) items.push(aboutRow(about))
+  return items.length ? [{ title: 'About', items }] : []
+}
+
+function aboutRow(about: About): DetailsItem {
+  return about.kind === 'host'
+    ? {
+        label: 'Host',
+        value: (
+          <span data-testid="agent-host">
+            <Link to={`/hosts/${encodeURIComponent(about.key)}`} className={about.name ? undefined : 'vp-mono'}>
+              {about.name ?? about.key}
+            </Link>
+          </span>
+        ),
+      }
+    : about.kind === 'container'
       ? {
-          label: 'Host',
+          label: 'Container',
           value: (
-            <span data-testid="agent-host">
-              <Link to={`/hosts/${encodeURIComponent(about.key)}`} className={about.name ? undefined : 'vp-mono'}>
-                {about.name ?? about.key}
+            <span data-testid="agent-container">
+              <Link to={`/containers/${encodeURIComponent(about.name)}`} className="vp-mono">
+                {about.name}
               </Link>
             </span>
           ),
         }
-      : about.kind === 'container'
-        ? {
-            label: 'Container',
-            value: (
-              <span data-testid="agent-container">
-                <Link to={`/containers/${encodeURIComponent(about.name)}`} className="vp-mono">
-                  {about.name}
-                </Link>
-              </span>
-            ),
-          }
-        : {
-            label: 'Finding',
-            value: (
-              <span data-testid="agent-finding">
-                <Link to={`/findings/${encodeURIComponent(about.id)}`}>{about.title ?? 'View finding'}</Link>
-              </span>
-            ),
-          }
-  return [{ title: 'About', items: [row] }]
+      : {
+          label: 'Finding',
+          value: (
+            <span data-testid="agent-finding">
+              <Link to={`/findings/${encodeURIComponent(about.id)}`}>{about.title ?? 'View finding'}</Link>
+            </span>
+          ),
+        }
 }
 
+/** What the conversation on screen is about: a finding (`title` is null when the server doesn't
+ * know it), a container, or a host (`name` is null until the host has reported one). */
 type About =
   | { kind: 'finding'; id: string; title: string | null }
   | { kind: 'container'; name: string }
@@ -828,7 +832,7 @@ export default function Agent() {
                 className="agent-panel"
                 title="Chat details"
                 sections={[
-                  ...aboutSection(about),
+                  ...aboutSection(about, shownDetails?.title),
                   ...chatSections(shownDetails, {
                     model: settings.data?.model,
                     thinking: settings.data?.thinking,

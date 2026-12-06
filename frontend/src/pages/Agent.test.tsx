@@ -353,6 +353,7 @@ describe('Agent page: conversations', () => {
                 context: { used: 1500, budget: 64000, compact_at: 0.85 },
                 average_seconds: 4,
                 tokens_per_second: 12.5,
+                title: 'Why is db stopped?',
                 first_at: '2026-11-26T15:00:00Z',
                 last_at: '2026-11-26T15:05:00Z',
                 keep_days: 7,
@@ -364,6 +365,10 @@ describe('Agent page: conversations', () => {
       )
       const panel = await screen.findByRole('complementary', { name: 'Chat details' })
       expect(await within(panel).findByText('glm-5.3-flash')).toBeVisible()
+      // The chat's title leads the About section, before what the chat is about.
+      const about = within(panel).getByRole('heading', { level: 3, name: 'About' }).closest('section') as HTMLElement
+      expect(within(about).getByText('Title')).toBeVisible()
+      expect(within(about).getByText('Why is db stopped?')).toBeVisible()
       expect(within(panel).getByText('$0.0120')).toBeVisible()
       expect(within(panel).getByRole('meter', { name: 'Used' })).toHaveAttribute('aria-valuetext', '1.5k of 64k tokens')
       expect(within(panel).getByText('Answers from the last 7 days.')).toBeVisible()

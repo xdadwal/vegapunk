@@ -196,10 +196,11 @@ async def conversation(conversation_id: str, request: Request, _: Admin_):
 def conversation_details(conversation_id: str, conn: Db, request: Request, _: Admin_):
     """The chat's side panel: its model, how full the context is, and its answers' token
     use and cost (`runs/chat.py`)."""
-    if store.get_conversation(conn, conversation_id) is None:
+    found = store.get_conversation(conn, conversation_id)
+    if found is None:
         return _gone()
     options = current(request.app.state.options)
-    return chat_details(
+    return {"title": found["title"]} | chat_details(
         conn,
         conversation_id,
         prices=prices_of(conn),

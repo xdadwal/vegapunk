@@ -59,6 +59,7 @@ def test_totals_the_chats_answers_and_names_the_newest_model(db, signed_in):
     )
     assert d["cost"] is None and d["priced"] is False
     assert d["keep_days"] == 7
+    assert d["title"] == "Why?"  # the chat's title, read again after every answer
 
 
 def test_cost_once_both_prices_are_set(db, signed_in):

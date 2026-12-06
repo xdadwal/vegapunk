@@ -59,13 +59,33 @@ function withLimits(t: Sensor): string {
   return limits.length ? `${formatCelsius(t.temp)} · ${limits.join(', ')}` : formatCelsius(t.temp)
 }
 
-/** The hottest sensor's line under its card: its name, after "High" or "Critical" once it
+/** How far past its own limits a sensor is: 2 at its critical limit, 1 at its high one. */
+function pastLimit(t: Sensor): number {
+  if (t.temp_crit !== null && t.temp >= t.temp_crit) return 2
+  if (t.temp_high !== null && t.temp >= t.temp_high) return 1
+  return 0
+}
+
+/** The sensor for the Temperature card: one past its own limit first (critical before high),
+ * else the hottest. A drive at its limit outranks a hotter CPU that is not at its own. */
+function cardSensor(sensors: Sensor[]): Sensor | null {
+  return sensors.reduce<Sensor | null>((top, t) => {
+    if (!top) return t
+    const [a, b] = [pastLimit(top), pastLimit(t)]
+    return a > b || (a === b && top.temp >= t.temp) ? top : t
+  }, null)
+}
+
+/** The card sensor's line under its card: its name, after "High" or "Critical" once it
  * reaches that limit of its own (the limits themselves are in the Temperatures list). */
 function hottestHint(t: Sensor): string {
-  if (t.temp_crit !== null && t.temp >= t.temp_crit) return `Critical · ${t.name}`
-  if (t.temp_high !== null && t.temp >= t.temp_high) return `High · ${t.name}`
-  return t.name
+  const past = pastLimit(t)
+  return past === 2 ? `Critical · ${t.name}` : past === 1 ? `High · ${t.name}` : t.name
 }
+
+/** The most cores the CPU chart can draw: the server sends at most this many instances of a
+ * series, the busiest (`MAX_SERIES_INSTANCES` in `api/payloads.py`). */
+const SERIES_MAX = 16
 
 /** What load is, under its chart. */
 const LOAD_MEANING = `Processes waiting for CPU or disk. Times in ${zoneLabel()}.`
@@ -341,7 +361,7 @@ export default function HostPage() {
   const dateAxis = range === '7d' || range === '30d'
   const trend = (pick: 'cpu_pct' | 'mem_pct' | 'disk_pct') => lastHour.data?.points.map((p) => p[pick])
   const needs = h.containers.needs_attention
-  const hottest = d?.temperatures.reduce<Sensor | null>((top, t) => (top && top.temp >= t.temp ? top : t), null)
+  const hottest = d ? cardSensor(d.temperatures) : null
   // The facts in two groups, side by side: what runs on the host, and what it runs on.
   const system = [
     ...(h.name ? [{ term: 'Name', value: h.name }] : []),
@@ -525,6 +545,11 @@ export default function HostPage() {
           all
           nameOf={(core) => `Core ${core}`}
           legend="bottom"
+          description={
+            h.cpu_count !== null && h.cpu_count > SERIES_MAX
+              ? `The ${SERIES_MAX} busiest of ${h.cpu_count} cores. Times in ${zoneLabel()}.`
+              : undefined
+          }
         />
         <div className="host-charts">
           <div className="vp-card">
