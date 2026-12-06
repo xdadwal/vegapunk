@@ -372,3 +372,12 @@ a.vp-btn {
   padding: 0;
   justify-content: center;
 }
+
+/* The chat log scrolls inside itself, but text hidden for screen readers in it (`vp-sr-only`, the
+ * "Done: …" of each tool step) is absolutely positioned. Without a positioned log it is laid out
+ * against the page instead, at its place far down a long chat, and the page scrolls on past the
+ * thread to reach it. Positioning the log keeps that text inside its scroll. Belongs in the design
+ * system's `.vp-chat-log`; until then it is the app's own. */
+.vp-chat-log {
+  position: relative;
+}

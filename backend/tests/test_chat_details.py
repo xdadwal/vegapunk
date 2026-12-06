@@ -52,6 +52,7 @@ def test_totals_the_chats_answers_and_names_the_newest_model(db, signed_in):
     assert d["model"] == "new-model"
     assert d["tokens"] == {"input": 2000, "cached": 1000, "output": 200, "reasoning": 40}
     assert d["average_seconds"] == 4.0
+    assert d["tokens_per_second"] == 25.0  # 200 tokens out over 8 seconds of answers
     assert d["context"] == {"used": 3000, "budget": 64000, "compact_at": 0.85}
     assert d["first_at"].startswith("2026-12-05T11:30") and d["last_at"].startswith(
         "2026-12-05T12:00"
@@ -83,12 +84,14 @@ def test_a_failed_answer_counts_but_not_in_the_average_time(db, signed_in):
     answer(db, NOW + timedelta(minutes=1), seconds=3)
     d = details(signed_in)
     assert d["answers"] == 2 and d["failed"] == 1 and d["average_seconds"] == 3.0
+    assert d["tokens_per_second"] == 33.3  # the failed answer's time and tokens are left out
 
 
 def test_an_empty_chat_has_no_numbers(db, signed_in):
     d = details(signed_in)
     assert d["answers"] == 0 and d["model"] is None and d["context"]["used"] is None
     assert d["average_seconds"] is None and d["first_at"] is None
+    assert d["tokens_per_second"] is None
 
 
 def test_an_unknown_chat_is_gone(db, signed_in):

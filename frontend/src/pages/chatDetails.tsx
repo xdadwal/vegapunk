@@ -92,6 +92,7 @@ export function chatSections(
         value: d ? (d.failed ? `${whole(d.answers)} (${whole(d.failed)} failed)` : whole(d.answers)) : '0',
       },
       { label: 'Average time', value: d?.average_seconds != null ? duration(d.average_seconds) : null },
+      { label: 'Speed', value: d?.tokens_per_second != null ? `${d.tokens_per_second.toFixed(1)} tokens/s` : null },
       { label: 'Started', value: d?.first_at ? formatClock(d.first_at) : null },
       { label: 'Last answer', value: d?.last_at ? formatClock(d.last_at) : null },
     ],

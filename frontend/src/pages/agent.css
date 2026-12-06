@@ -91,7 +91,15 @@
 /* Narrower, the panel sits above the thread at full width and folds down from its top, with the
  * toggle at its right. */
 @media (max-width: 1099px) {
+  /* Stacked, the page grows with what it holds, so it scrolls exactly to its end: the panel
+   * above and the thread below never spill out of a fixed-height box. */
+  .agent-page {
+    height: auto;
+    min-height: 100%;
+  }
+
   .agent-body {
+    flex: 1 0 auto;
     flex-direction: column;
   }
 
@@ -145,8 +153,10 @@
     min-height: 0;
   }
 
+  /* Open above the thread, the panel takes at most a third of the window and scrolls inside. */
   .agent-panel {
     height: auto;
+    max-height: 33vh;
   }
 }
 
@@ -163,19 +173,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-
-.agent-finding {
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface-200);
-  color: var(--ink-muted);
-  overflow-wrap: anywhere;
-}
-
-.agent-finding-text {
-  color: var(--ink);
 }
 
 .agent-stopped {

@@ -352,6 +352,7 @@ describe('Agent page: conversations', () => {
                 priced: true,
                 context: { used: 1500, budget: 64000, compact_at: 0.85 },
                 average_seconds: 4,
+                tokens_per_second: 12.5,
                 first_at: '2026-11-26T15:00:00Z',
                 last_at: '2026-11-26T15:05:00Z',
                 keep_days: 7,
@@ -604,9 +605,11 @@ describe('Agent page: about a host', () => {
     const { sent } = agentPage({ extra: { 'GET /hosts/local': HOST } }, '/agent?host=local')
     await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
     await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent$/))
-    const banner = screen.getByTestId('agent-host')
-    expect(banner).toHaveTextContent('About the host Mac mini')
-    expect(within(banner).getByRole('link', { name: 'View host' })).toHaveAttribute('href', '/hosts/local')
+    const about = screen.getByTestId('agent-host')
+    expect(about.closest('.agent-panel')).not.toBeNull() // in the chat details panel
+    expect(about.closest('.agent-panel')).toHaveTextContent('Host')
+    expect(within(about).getByRole('link', { name: 'Mac mini', hidden: true })).toHaveAttribute('href', '/hosts/local')
+    expect(document.querySelector('.agent-finding')).toBeNull() // nothing above the chat
     expect(sent('POST /agent/chat')).toHaveLength(0)
   })
 
@@ -632,7 +635,7 @@ describe('Agent page: about a host', () => {
       '/agent?host=local',
     )
     expect(await screen.findByText('Is the disk filling up?')).toBeVisible()
-    expect(screen.getByTestId('agent-host')).toHaveTextContent('About the host')
+    expect(screen.getByTestId('agent-host')).toHaveTextContent('local')
   })
 
   it('starts the conversation with the host, then continues it like any other', async () => {
@@ -701,9 +704,10 @@ describe('Agent page: about a container', () => {
 
   it('shows which container the conversation is about, with a link to it', async () => {
     agentPage({ extra: { 'GET /containers/web': WEB } }, '/agent?container=web')
-    const banner = await screen.findByTestId('agent-container')
-    expect(banner).toHaveTextContent('About the container web')
-    expect(within(banner).getByRole('link', { name: 'View container' })).toHaveAttribute('href', '/containers/web')
+    const about = await screen.findByTestId('agent-container')
+    expect(about.closest('.agent-panel')).not.toBeNull()
+    expect(within(about).getByRole('link', { name: 'web', hidden: true })).toHaveAttribute('href', '/containers/web')
+    expect(document.querySelector('.agent-finding')).toBeNull()
     expect(screen.queryByTestId('agent-finding')).not.toBeInTheDocument()
   })
 
@@ -796,11 +800,12 @@ describe('Agent page: about a finding', () => {
 
   it('shows which finding the conversation is about, with a link to it', async () => {
     agentPage({ extra: { 'GET /findings/f1': FINDING } }, '/agent?about=f1')
-    const banner = await screen.findByTestId('agent-finding')
-    expect(banner.tagName).toBe('DIV')
-    expect(banner).not.toHaveAttribute('role')
-    expect(banner).toHaveTextContent('About the finding: web keeps restarting')
-    expect(within(banner).getByRole('link', { name: 'View finding' })).toHaveAttribute('href', '/findings/f1')
+    const about = await screen.findByTestId('agent-finding')
+    expect(about.closest('.agent-panel')).not.toBeNull()
+    expect(within(about).getByRole('link', { name: 'web keeps restarting', hidden: true })).toHaveAttribute(
+      'href',
+      '/findings/f1',
+    )
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -848,7 +853,7 @@ describe('Agent page: about a finding', () => {
     expect(sent('POST /agent/chat')[0]).toEqual({ message: QUESTION, conversation_id: null, finding_id: 7 })
     expect(await screen.findByText('Look at its memory.')).toBeVisible()
     await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(`/agent?c=${CID}`))
-    expect(screen.getByTestId('agent-finding')).toHaveTextContent('About the finding: web keeps restarting')
+    expect(screen.getByTestId('agent-finding')).toHaveTextContent('web keeps restarting')
     await userEvent.type(await composer(), 'And then?{Enter}')
     await vi.waitFor(() => expect(sent('POST /agent/chat')).toHaveLength(2))
     expect(sent('POST /agent/chat')[1]).toEqual({ message: 'And then?', conversation_id: CID })
@@ -880,9 +885,11 @@ describe('Agent page: about a finding', () => {
       messages: [],
     }
     agentPage({ conversation: { body: stored } }, `/agent?c=${CID}`)
-    const banner = await screen.findByTestId('agent-finding')
-    expect(banner).toHaveTextContent('About the finding: <b>web</b> keeps restarting')
-    expect(within(banner).getByRole('link', { name: 'View finding' })).toHaveAttribute('href', '/findings/7')
+    const about = await screen.findByTestId('agent-finding')
+    expect(within(about).getByRole('link', { name: '<b>web</b> keeps restarting', hidden: true })).toHaveAttribute(
+      'href',
+      '/findings/7',
+    )
   })
 
   it('still links the finding of a stored conversation when its title is unknown', async () => {
@@ -896,9 +903,11 @@ describe('Agent page: about a finding', () => {
       messages: [],
     }
     agentPage({ conversation: { body: stored } }, `/agent?c=${CID}`)
-    const banner = await screen.findByTestId('agent-finding')
-    expect(banner).toHaveTextContent(/^About a finding\s*View finding$/)
-    expect(within(banner).getByRole('link', { name: 'View finding' })).toHaveAttribute('href', '/findings/7')
+    const about = await screen.findByTestId('agent-finding')
+    expect(within(about).getByRole('link', { name: 'View finding', hidden: true })).toHaveAttribute(
+      'href',
+      '/findings/7',
+    )
   })
 
   it('shows no finding for a conversation without one', async () => {

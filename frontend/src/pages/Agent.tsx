@@ -21,6 +21,7 @@ import { Button } from '../components/Button'
 import { ChatMessage } from '../components/ChatMessage'
 import { ChatThread } from '../components/ChatThread'
 import { DetailsPanel } from '../components/DetailsPanel'
+import type { DetailsSection } from '../components/DetailsPanel'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
@@ -81,6 +82,43 @@ type Loaded =
 type Notice = { tone: 'warning' | 'danger'; text: string }
 /** What the conversation on screen is about: a finding (`title` is null when the server doesn't
  * know it), a container, or a host (`name` is null until the host has reported one). */
+/** What the chat is about, as the details panel's first section, linked to its page. */
+function aboutSection(about: About | null): DetailsSection[] {
+  if (!about) return []
+  const row =
+    about.kind === 'host'
+      ? {
+          label: 'Host',
+          value: (
+            <span data-testid="agent-host">
+              <Link to={`/hosts/${encodeURIComponent(about.key)}`} className={about.name ? undefined : 'vp-mono'}>
+                {about.name ?? about.key}
+              </Link>
+            </span>
+          ),
+        }
+      : about.kind === 'container'
+        ? {
+            label: 'Container',
+            value: (
+              <span data-testid="agent-container">
+                <Link to={`/containers/${encodeURIComponent(about.name)}`} className="vp-mono">
+                  {about.name}
+                </Link>
+              </span>
+            ),
+          }
+        : {
+            label: 'Finding',
+            value: (
+              <span data-testid="agent-finding">
+                <Link to={`/findings/${encodeURIComponent(about.id)}`}>{about.title ?? 'View finding'}</Link>
+              </span>
+            ),
+          }
+  return [{ title: 'About', items: [row] }]
+}
+
 type About =
   | { kind: 'finding'; id: string; title: string | null }
   | { kind: 'container'; name: string }
@@ -733,37 +771,6 @@ export default function Agent() {
         </EmptyState>
       )}
 
-      {about?.kind === 'host' && (
-        <div className="agent-finding" data-testid="agent-host">
-          <span className="agent-finding-text">
-            {about.name ? (
-              <>
-                About the host <span className="vp-mono">{about.name}</span>
-              </>
-            ) : (
-              'About the host'
-            )}
-          </span>{' '}
-          <Link to={`/hosts/${encodeURIComponent(about.key)}`}>View host</Link>
-        </div>
-      )}
-      {about?.kind === 'container' && (
-        <div className="agent-finding" data-testid="agent-container">
-          <span className="agent-finding-text">
-            About the container <span className="vp-mono">{about.name}</span>
-          </span>{' '}
-          <Link to={`/containers/${encodeURIComponent(about.name)}`}>View container</Link>
-        </div>
-      )}
-      {about?.kind === 'finding' && (
-        <div className="agent-finding" data-testid="agent-finding">
-          <span className="agent-finding-text">
-            {about.title ? `About the finding: ${about.title}` : 'About a finding'}
-          </span>{' '}
-          <Link to={`/findings/${encodeURIComponent(about.id)}`}>View finding</Link>
-        </div>
-      )}
-
       <div className="agent-body">
         <div className="agent-thread">
           <ChatThread composer={composer}>
@@ -820,11 +827,14 @@ export default function Agent() {
               <DetailsPanel
                 className="agent-panel"
                 title="Chat details"
-                sections={chatSections(shownDetails, {
-                  model: settings.data?.model,
-                  thinking: settings.data?.thinking,
-                  effort: settings.data?.effort,
-                })}
+                sections={[
+                  ...aboutSection(about),
+                  ...chatSections(shownDetails, {
+                    model: settings.data?.model,
+                    thinking: settings.data?.thinking,
+                    effort: settings.data?.effort,
+                  }),
+                ]}
                 footer={shownDetails ? `Answers from the last ${shownDetails.keep_days} days.` : undefined}
               />
             </div>
