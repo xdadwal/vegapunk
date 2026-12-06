@@ -61,6 +61,9 @@ def test_the_first_reading_has_levels_but_no_rates(tmp_path):
     )
     assert got["fs_pct", "/mnt/tank"] == 95.0
     assert got["temp", "coretemp Package id 0"] == 45.0
+    assert got["temp_high", "coretemp Package id 0"] == 80.0
+    assert got["temp_crit", "coretemp Package id 0"] == 100.0
+    assert ("temp_high", "coretemp 2") not in got and ("temp_crit", "coretemp 2") not in got
     assert not any(m in ("cpu_core", "disk_read", "disk_write", "net_rx", "net_tx") for m, _ in got)
     assert {m for m, _ in got} <= set(METRICS)
 
@@ -212,7 +215,15 @@ def test_detail_shows_the_newest_reading(tmp_path, conn):
     ]
     assert got["disks"] == [{"name": "vda", "disk_read": 5120.0, "disk_write": 1024.0}]
     assert got["interfaces"] == [{"name": "eth0", "net_rx": 500.0, "net_tx": 100.0}]
-    assert {"name": "coretemp 2", "temp": 41.5} in got["temperatures"]
+    assert {"name": "coretemp 2", "temp": 41.5, "temp_high": None, "temp_crit": None} in got[
+        "temperatures"
+    ]
+    assert {
+        "name": "coretemp Package id 0",
+        "temp": 45.0,
+        "temp_high": 80.0,
+        "temp_crit": 100.0,
+    } in got["temperatures"]
 
 
 def test_old_readings_are_not_shown_as_current(conn):

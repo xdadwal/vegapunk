@@ -66,7 +66,7 @@ def lookback(key: str, opts: Options) -> timedelta:
     rule = key.split(":", 1)[0]
     if rule == "restart_loop":
         return opts.rules.restart_window
-    if rule in ("high_cpu", "high_memory"):
+    if rule in ("high_cpu", "high_memory", "running_hot"):
         return opts.rules.sustain
     return timedelta(0)
 

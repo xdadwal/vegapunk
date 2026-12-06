@@ -60,6 +60,9 @@ def make_host(root: Path, *, cores=((100, 900), (500, 500))) -> Path:
     write(hwmon / "name", "coretemp\n")
     write(hwmon / "temp1_input", "45000\n")
     write(hwmon / "temp1_label", "Package id 0\n")
+    write(hwmon / "temp1_max", "80000\n")
+    write(hwmon / "temp1_crit", "100000\n")
+    write(hwmon / "temp2_crit", "0\n")  # a limit of 0 is a chip with none
     write(hwmon / "temp2_input", "41500\n")
     write(hwmon / "temp3_input", "not a number\n")
     write(hwmon / "temp4_input", "999999000\n")

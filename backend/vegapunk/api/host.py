@@ -118,6 +118,8 @@ SeriesMetric = Literal[
     "net_rx",
     "net_tx",
     "temp",
+    "temp_high",
+    "temp_crit",
 ]
 
 

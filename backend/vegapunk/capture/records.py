@@ -71,6 +71,8 @@ METRICS = (
     "net_rx",  # bytes per second, per interface
     "net_tx",
     "temp",  # degrees Celsius, per sensor
+    "temp_high",  # the sensor's own high limit, when it reports one
+    "temp_crit",  # and its critical limit
 )
 
 

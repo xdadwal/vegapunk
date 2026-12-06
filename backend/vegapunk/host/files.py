@@ -62,6 +62,30 @@ class Filesystem:
     total: int
 
 
+@dataclass(frozen=True)
+class Sensor:
+    """A temperature, and the sensor's own limits when it reports them, all in °C."""
+
+    temp: float
+    high: float | None = None
+    crit: float | None = None
+
+
+def _celsius(path: Path) -> float | None:
+    """A reading in thousandths of a degree, if it is a believable temperature."""
+    milli = _int(path)
+    if milli is None or not -100_000 <= milli <= 250_000:
+        return None
+    return milli / 1000
+
+
+def _limit(path: Path) -> float | None:
+    """A limit in thousandths of a degree. Many chips report 0 or nonsense for a limit they
+    don't have, so only one above 0 °C counts."""
+    value = _celsius(path)
+    return value if value is not None and value > 0 else None
+
+
 def _name(value: str) -> str:
     """A name the host gave (a mount point, a device, a sensor), kept printable and short."""
     return "".join(c for c in value if c.isprintable()).strip()[:NAME_CAP]
@@ -231,22 +255,71 @@ class HostFiles:
                 break
         return out
 
-    def temperatures(self) -> dict[str, float]:
-        """Per sensor, degrees Celsius. Empty on a host (or a virtual machine) without any."""
-        out: dict[str, float] = {}
+    def temperatures(self) -> dict[str, Sensor]:
+        """Per sensor, degrees Celsius and its own high and critical limits when it has them.
+        From the hardware monitors (`hwmon`); on a host without any (a Raspberry Pi and other
+        boards), from the kernel's thermal zones. Empty on a host or virtual machine with
+        neither."""
+        return self._hwmon() or self._thermal_zones()
+
+    def _hwmon(self) -> dict[str, Sensor]:
+        out: dict[str, Sensor] = {}
         for chip in _children(self._sys / "class" / "hwmon"):
             chip_name = _name(_text(chip / "name") or "") or _name(chip.name)
             for reading in _children(chip):
                 match = re.match(r"^temp(\d+)_input$", reading.name)
                 if not match:
                     continue
-                milli = _int(reading)
-                if milli is None or not -100_000 <= milli <= 250_000:
+                temp = _celsius(reading)
+                if temp is None:
                     continue
-                label = _name(_text(chip / f"temp{match.group(1)}_label") or "")
-                name = _name(f"{chip_name} {label or match.group(1)}")
+                n = match.group(1)
+                label = _name(_text(chip / f"temp{n}_label") or "")
+                name = _name(f"{chip_name} {label or n}")
                 if name and name not in out:
-                    out[name] = milli / 1000
+                    out[name] = Sensor(
+                        temp, _limit(chip / f"temp{n}_max"), _limit(chip / f"temp{n}_crit")
+                    )
                 if len(out) >= MAX_ITEMS:
                     return out
+        return out
+
+    def _thermal_zones(self) -> dict[str, Sensor]:
+        out: dict[str, Sensor] = {}
+        zones = [
+            z
+            for z in _children(self._sys / "class" / "thermal")
+            if re.match(r"^thermal_zone\d+$", z.name)
+        ]
+        for zone in sorted(zones, key=lambda z: int(z.name.removeprefix("thermal_zone"))):
+            temp = _celsius(zone / "temp")
+            kind = _name(_text(zone / "type") or "") or _name(zone.name)
+            if temp is None or not kind:
+                continue
+            # The trip points: the lowest passive or hot one is its high limit, the
+            # critical one its critical limit.
+            high: float | None = None
+            crit: float | None = None
+            for trip in _children(zone):
+                match = re.match(r"^trip_point_(\d+)_type$", trip.name)
+                if not match:
+                    continue
+                at = _limit(zone / f"trip_point_{match.group(1)}_temp")
+                kind_of = (_text(trip) or "").strip()
+                if at is None:
+                    continue
+                if kind_of in ("passive", "hot"):
+                    high = at if high is None else min(high, at)
+                elif kind_of == "critical":
+                    crit = at if crit is None else min(crit, at)
+            name = (
+                kind
+                if kind not in out
+                else _name(f"{kind} {zone.name.removeprefix('thermal_zone')}")
+            )
+            if name not in out:
+                out[name] = Sensor(temp, high, crit)
+            if len(out) >= MAX_ITEMS:
+                break
+        return out
         return out

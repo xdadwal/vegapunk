@@ -150,3 +150,11 @@ def test_expiry_text():
         verify.expiry_text(timedelta(hours=24)) == "Removed automatically 24 hours after the fix:"
     )
     assert verify.expiry_text(timedelta(hours=1)) == "Removed automatically 1 hour after the fix:"
+
+
+def test_running_hot_looks_back_as_far_as_the_rule_holds():
+    from vegapunk.fixes.verify import lookback
+    from vegapunk.options import Options
+
+    opts = Options.defaults()
+    assert lookback("running_hot:host", opts) == opts.rules.sustain

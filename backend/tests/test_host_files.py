@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from tests.hostroot import GIB, fake_statvfs, host_files, make_host, make_mounts, write
-from vegapunk.host.files import Filesystem, HostFiles
+from vegapunk.host.files import Filesystem, HostFiles, Sensor
 
 
 def test_public_surface_is_exactly_the_read_methods():
@@ -37,7 +37,42 @@ def test_reads_a_host(tmp_path):
     assert files.cpu_model() == "Intel(R) N100"
     assert files.disk_counters() == {"vda": (2000 * 512, 1000 * 512), "vdb": (200 * 512, 100 * 512)}
     assert files.net_counters() == {"eth0": (8_000, 4_000)}
-    assert files.temperatures() == {"coretemp Package id 0": 45.0, "coretemp 2": 41.5}
+    assert files.temperatures() == {
+        "coretemp Package id 0": Sensor(45.0, 80.0, 100.0),
+        "coretemp 2": Sensor(41.5, None, None),
+    }
+
+
+def test_thermal_zones_are_read_when_there_is_no_hwmon(tmp_path):
+    make_host(tmp_path)
+    sys = tmp_path / "sys"
+    for path in (sys / "class" / "hwmon").rglob("*"):
+        if path.is_file():
+            path.unlink()
+    zone = sys / "class" / "thermal" / "thermal_zone0"
+    write(zone / "type", "cpu-thermal\n")
+    write(zone / "temp", "61234\n")
+    write(zone / "trip_point_0_type", "passive\n")
+    write(zone / "trip_point_0_temp", "80000\n")
+    write(zone / "trip_point_1_type", "critical\n")
+    write(zone / "trip_point_1_temp", "90000\n")
+    other = sys / "class" / "thermal" / "thermal_zone1"
+    write(other / "type", "cpu-thermal\n")  # the same type twice gets its number
+    write(other / "temp", "40000\n")
+    write(sys / "class" / "thermal" / "cooling_device0" / "type", "fan\n")  # not a zone
+    files = HostFiles(tmp_path, mountinfo=tmp_path / "none")
+    assert files.temperatures() == {
+        "cpu-thermal": Sensor(61.234, 80.0, 90.0),
+        "cpu-thermal 1": Sensor(40.0, None, None),
+    }
+
+
+def test_thermal_zones_are_not_read_beside_hwmon(tmp_path):
+    make_host(tmp_path)
+    zone = tmp_path / "sys" / "class" / "thermal" / "thermal_zone0"
+    write(zone / "type", "acpitz\n")
+    write(zone / "temp", "50000\n")
+    assert "acpitz" not in HostFiles(tmp_path, mountinfo=tmp_path / "none").temperatures()
 
 
 def test_filesystems_are_real_ones_once_per_device_at_the_shortest_mount(tmp_path):
