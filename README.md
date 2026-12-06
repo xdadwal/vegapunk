@@ -88,7 +88,7 @@ It runs on your own AI provider. After you create the admin account, Vegapunk as
 
 ## Findings
 
-The agent looks for problems on its own, in two ways. A daily check (at the hour you choose in Settings) asks your AI provider to review every container and the host. When a simple rule fires (a restart loop, a memory kill, a container that stopped with an error or is unhealthy, sustained high CPU or memory, filling storage) its finding appears at once, with no AI provider needed; the agent then looks into it and fills in the diagnosis, or says why it couldn't, at most 20 times a day. Both send container logs and metrics to your AI provider. You can turn the daily check and investigation off separately in Settings, under Checks.
+The agent looks for problems on its own, in two ways. A daily check (at the hour you choose in Settings) asks your AI provider to review every container and the host. When a simple rule fires (a restart loop, a memory kill, a container that stopped with an error or is unhealthy, sustained high CPU or memory, filling storage, a temperature sensor past its own limit) its finding appears at once, with no AI provider needed; the agent then looks into it and fills in the diagnosis, or says why it couldn't, at most 20 times a day. Both send container logs and metrics to your AI provider. You can turn the daily check and investigation off separately in Settings, under Checks.
 
 Each finding has a diagnosis, the evidence it cites and a suggested fix in words. You can mark findings as reviewed. Vegapunk changes nothing on your host unless you approve a fix. Secrets are redacted from logs before they are sent, but redaction is best effort and does not catch every possible secret.
 

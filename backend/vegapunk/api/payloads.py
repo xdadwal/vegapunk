@@ -217,7 +217,9 @@ def host_detail_payload(
         "filesystems": filesystems,
         "disks": _named(values, "disk_read", "disk_write"),
         "interfaces": _named(values, "net_rx", "net_tx"),
-        "temperatures": _named(values, "temp"),
+        "temperatures": [
+            t for t in _named(values, "temp", "temp_high", "temp_crit") if t["temp"] is not None
+        ],
     }
 
 

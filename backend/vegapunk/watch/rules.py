@@ -30,6 +30,7 @@ Rule = Literal[
     "disk_filling",
     "container_down",
     "container_unhealthy",
+    "running_hot",
 ]
 
 
@@ -51,6 +52,7 @@ RULE_TITLES: dict[Rule, str] = {
     "disk_filling": "Storage is filling up",
     "container_down": "{name} stopped with an error",
     "container_unhealthy": "{name} is unhealthy",
+    "running_hot": "Host is running hot",
 }
 HOST = "host"
 
@@ -86,6 +88,7 @@ def evaluate(
     signals += _container_memory(conn, ts, interval, r)
     # One storage finding for the host: the measured disk first, else its fullest filesystem.
     signals += _disk(conn, ts, r) or _filesystems(conn, ts, interval, r)
+    signals += _running_hot(conn, ts, interval, r)
     return signals
 
 
@@ -215,16 +218,21 @@ def active_oom_keys(conn: sqlite3.Connection) -> set[str]:
 
 
 def _sustained(
-    samples: list[tuple[int, float | None]], now: int, interval: int, r: Any
+    samples: list[tuple[int, float | None]],
+    now: int,
+    interval: int,
+    r: Any,
+    high: float | None = None,
 ) -> float | None:
-    """The latest value if every sample over the last `sustain` is at least `high_percent`,
-    with enough coverage and no large gap; otherwise None. `samples` are (ts, percent), oldest
-    first."""
+    """The latest value if every sample over the last `sustain` is at least `high` (by default
+    `high_percent`), with enough coverage and no large gap; otherwise None. `samples` are
+    (ts, value), oldest first."""
+    line = r.high_percent if high is None else high
     start = now - int(r.sustain.total_seconds())
     window = [(t, v) for t, v in samples if start <= t <= now]
     if len(window) < COVERAGE * (r.sustain.total_seconds() / interval):
         return None
-    if any(v is None or v < r.high_percent for _, v in window):
+    if any(v is None or v < line for _, v in window):
         return None
     max_gap = MAX_GAP_INTERVALS * interval
     edges = [start] + [t for t, _ in window] + [now]
@@ -328,3 +336,47 @@ def _disk(conn: sqlite3.Connection, now: int, r: Any) -> list[Signal]:
         if pct >= r.disk_high_percent:
             return [_signal("disk_filling", "host", f"Storage at {pct:.0f}% used.")]
     return []
+
+
+def _running_hot(conn: sqlite3.Connection, now: int, interval: int, r: Any) -> list[Signal]:
+    """One signal for the host when a temperature sensor has stayed at or above its own limit
+    (its high limit, else its critical one) for `sustain`. A sensor that reports no limit
+    never fires: there is no number of our own to guess with."""
+    since = now - int(r.sustain.total_seconds())
+    rows = conn.execute(
+        "SELECT metric, instance, ts, value FROM host_series WHERE host_id = ? AND res = 0 "
+        "AND metric IN ('temp', 'temp_high', 'temp_crit') AND ts >= ? AND ts <= ? "
+        "ORDER BY ts",
+        (LOCAL_HOST_ID, since, now),
+    ).fetchall()
+    temps: dict[str, list[tuple[int, float | None]]] = {}
+    limits: dict[str, dict[str, float]] = {}
+    for row in rows:
+        if row["metric"] == "temp":
+            temps.setdefault(row["instance"], []).append((row["ts"], row["value"]))
+        else:  # the newest limit wins
+            limits.setdefault(row["instance"], {})[row["metric"]] = row["value"]
+    hot: list[tuple[float, str, float, float, str]] = []
+    for name, samples in temps.items():
+        own = limits.get(name, {})
+        kind = "high" if "temp_high" in own else "critical" if "temp_crit" in own else None
+        if kind is None:
+            continue
+        limit = own["temp_high"] if kind == "high" else own["temp_crit"]
+        temp = _sustained(samples, now, interval, r, high=limit)
+        if temp is not None:
+            hot.append((temp - limit, name, temp, limit, kind))
+    if not hot:
+        return []
+    hot.sort(key=lambda h: (-h[0], h[1]))
+    _, name, temp, limit, kind = hot[0]
+    more = len(hot) - 1
+    others = f" {more} more {'is' if more == 1 else 'are'} at or above its limit." if more else ""
+    return [
+        _signal(
+            "running_hot",
+            HOST,
+            f"Sensor {name[:80]} at {temp:.1f} °C, at or above its {kind} limit of "
+            f"{limit:.1f} °C for {_minutes(r.sustain)}.{others}",
+        )
+    ]

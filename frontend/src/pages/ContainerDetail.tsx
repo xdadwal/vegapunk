@@ -82,7 +82,7 @@ export default function ContainerDetail() {
       }
     >
       <Icon icon={Bot} />
-      {data.conversation_id ? 'Continue with the agent' : 'Ask agent about this container'}
+      {data.conversation_id ? 'Chat with agent' : 'Ask agent about this container'}
     </Link>
   )
   const running = !data?.removed && data?.state === 'running'

@@ -57,7 +57,8 @@ export type HostDetail = {
   /** Bytes per second. A rate is null until there are two readings to compare. */
   disks: { name: string; disk_read: number | null; disk_write: number | null }[]
   interfaces: { name: string; net_rx: number | null; net_tx: number | null }[]
-  temperatures: { name: string; temp: number }[]
+  /** °C, with the sensor's own high and critical limits when it reports them. */
+  temperatures: { name: string; temp: number; temp_high: number | null; temp_crit: number | null }[]
 }
 
 export type HostSeriesMetric =
@@ -482,6 +483,10 @@ export type ChatDetails = {
   priced: boolean
   context: { used: number | null; budget: number; compact_at: number }
   average_seconds: number | null
+  /** Tokens out per second of answering, tool calls included. */
+  tokens_per_second: number | null
+  /** The chat's title, read again after every answer (a new chat's title comes after its first). */
+  title: string
   first_at: string | null
   last_at: string | null
   keep_days: number

@@ -337,7 +337,7 @@ Vegapunk captures every 15 seconds from the moment it starts. Right after the fi
 
 ### Docker Desktop shows the wrong memory, storage or host name
 
-On Docker Desktop (Mac or Windows), containers run in a small Linux VM, and Vegapunk reports that VM: its host name (`docker-desktop`), its memory limit, its uptime, and the VM's disk image as Storage, which can be larger than your real disk. Container data is real. This is [known issue 1](known-issues.md#1-docker-desktop-reports-the-docker-vm-not-the-machine). On a Linux host the numbers are the machine's. The VM does not know your computer's name, so Vegapunk cannot read it: use "Rename" on the Host screen to show a name of your own instead of `docker-desktop`.
+On Docker Desktop (Mac or Windows), containers run in a small Linux VM, and Vegapunk reports that VM: its host name (`docker-desktop`), its memory limit, its uptime, and the VM's disk image as Storage, which can be larger than your real disk. Container data is real. This is [known issue 1](known-issues.md#1-docker-desktop-reports-the-docker-vm-not-the-machine). On a Linux host the numbers are the machine's. The VM does not know your computer's name, so Vegapunk cannot read it: use the pencil beside the name on the Host screen to show a name of your own instead of `docker-desktop`.
 
 ### Behind an HTTPS reverse proxy
 

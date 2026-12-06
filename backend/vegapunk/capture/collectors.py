@@ -227,7 +227,12 @@ class HostDetailCollector:
                 Reading("fs_total", fs.mount, fs.total),
                 Reading("fs_pct", fs.mount, round(fs.used / fs.total * 100, 2)),
             ]
-        out += [Reading("temp", name, value) for name, value in files.temperatures().items()]
+        for name, sensor in files.temperatures().items():
+            out.append(Reading("temp", name, sensor.temp))
+            if sensor.high is not None:
+                out.append(Reading("temp_high", name, sensor.high))
+            if sensor.crit is not None:
+                out.append(Reading("temp_crit", name, sensor.crit))
 
         elapsed = (now - self._at).total_seconds() if self._at is not None else 0.0
         cpu, disk, net = files.cpu_times(), files.disk_counters(), files.net_counters()

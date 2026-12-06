@@ -241,7 +241,7 @@ describe('Finding detail', () => {
     const cid = 'c/d'
     page({ 'GET /findings/f1': { body: findingDetail({ conversation_id: cid }) } })
     renderApp('/findings/f1')
-    const go = await screen.findByRole('link', { name: 'Continue with the agent' })
+    const go = await screen.findByRole('link', { name: 'Chat with agent' })
     expect(go).toHaveAttribute('href', '/agent?c=c%2Fd')
     expect(go).toHaveClass('vp-btn', 'vp-btn-secondary')
     expect(screen.getByText("You've already asked the agent about this finding.")).toHaveClass('page-note')
@@ -253,7 +253,7 @@ describe('Finding detail', () => {
     page({ 'GET /findings/f1': { body: findingDetail() } })
     renderApp('/findings/f1')
     await screen.findByRole('link', { name: 'Ask agent about this finding' })
-    expect(screen.queryByRole('link', { name: 'Continue with the agent' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Chat with agent' })).not.toBeInTheDocument()
     expect(screen.queryByText("You've already asked the agent about this finding.")).not.toBeInTheDocument()
   })
 

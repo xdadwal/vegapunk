@@ -209,7 +209,7 @@ export default function FindingDetail() {
         {data.conversation_id ? (
           <Link className="vp-btn vp-btn-secondary" to={`/agent?c=${encodeURIComponent(data.conversation_id)}`}>
             <Icon icon={Bot} />
-            Continue with the agent
+            Chat with agent
           </Link>
         ) : (
           <Link className="vp-btn vp-btn-secondary" to={`/agent?about=${encodeURIComponent(data.id)}`}>

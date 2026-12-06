@@ -16,10 +16,13 @@ type Props = {
   mono?: boolean
   /** Shown beside the title, such as a status badge. */
   meta?: ReactNode
+  /** The app's own addition: an in-place editor shown instead of the title, which stays the
+   * page's heading for screen readers. */
+  titleEdit?: ReactNode
 }
 
 /** The top of every page. Its title is the page's only <h1>. */
-export function PageHeader({ title, description, actions, breadcrumbs, mono, meta }: Props) {
+export function PageHeader({ title, description, actions, breadcrumbs, mono, meta, titleEdit }: Props) {
   return (
     <div className="vp-pagehead">
       {breadcrumbs && breadcrumbs.length > 0 && (
@@ -44,7 +47,10 @@ export function PageHeader({ title, description, actions, breadcrumbs, mono, met
       <div className="vp-pagehead-row">
         <div className="vp-pagehead-main">
           <div className="vp-pagehead-titleline">
-            <h1 className={mono ? 'vp-pagehead-title vp-mono' : 'vp-pagehead-title'}>{title}</h1>
+            <h1 className={titleEdit ? 'vp-sr-only' : mono ? 'vp-pagehead-title vp-mono' : 'vp-pagehead-title'}>
+              {title}
+            </h1>
+            {titleEdit}
             {meta}
           </div>
           {description && <p className="vp-pagehead-desc">{description}</p>}

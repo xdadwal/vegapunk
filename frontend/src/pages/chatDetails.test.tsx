@@ -12,6 +12,8 @@ const DETAILS: ChatDetails = {
   priced: true,
   context: { used: 18200, budget: 64000, compact_at: 0.85 },
   average_seconds: 74,
+  tokens_per_second: 28.4,
+  title: 'Why?',
   first_at: '2026-12-05T13:44:00Z',
   last_at: '2026-12-05T14:09:00Z',
   keep_days: 7,
@@ -51,7 +53,11 @@ describe('chat details', () => {
       'Tokens out': '2,100',
       Cost: '$0.0213',
     })
-    expect(rows(s, 'Answers')).toMatchObject({ Answers: '3 (1 failed)', 'Average time': '1 min 14 s' })
+    expect(rows(s, 'Answers')).toMatchObject({
+      Answers: '3 (1 failed)',
+      'Average time': '1 min 14 s',
+      Speed: '28.4 tokens/s',
+    })
   })
 
   it('names the configured model before the first answer, and says what is not known yet', () => {

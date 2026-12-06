@@ -564,6 +564,7 @@ def test_every_rule_has_a_title_naming_its_subject():
         "disk_filling",
         "container_down",
         "container_unhealthy",
+        "running_hot",
     }
 
 
@@ -623,3 +624,62 @@ def test_helpers_raise_no_signal_from_any_rule(conn):
         "high_memory",
         "container_unhealthy",
     }
+
+
+# running hot: a sensor at or above its own limit for `rules.sustain`
+
+
+def sensor_rows(conn, name, temps, *, high=None, crit=None, start=600, step=15, host_id=1):
+    ts = T - start
+    for t in temps:
+        rows = [("temp", t)] + [(m, v) for m, v in (("temp_high", high), ("temp_crit", crit)) if v]
+        for metric, value in rows:
+            conn.execute(
+                "INSERT INTO host_series (host_id, metric, instance, res, ts, value) "
+                "VALUES (?,?,?,0,?,?)",
+                (host_id, metric, name, ts, value),
+            )
+        ts += step
+    conn.commit()
+
+
+def test_a_sensor_at_its_high_limit_for_the_whole_window_runs_hot(conn):
+    sensor_rows(conn, "coretemp Package id 0", full(92.0), high=85.0, crit=100.0)
+    signals = [s for s in evaluate(conn, NOW) if s.rule == "running_hot"]
+    assert [(s.key, s.subject) for s in signals] == [("running_hot:host", "host")]
+    assert signals[0].summary == (
+        "Sensor coretemp Package id 0 at 92.0 °C, at or above its high limit of 85.0 °C for 10 min."
+    )
+    assert rule_title(signals[0]) == "Host is running hot"
+
+
+def test_without_a_high_limit_the_critical_one_counts(conn):
+    sensor_rows(conn, "cpu-thermal", full(91.0), crit=90.0)
+    [signal] = [s for s in evaluate(conn, NOW) if s.rule == "running_hot"]
+    assert "its critical limit of 90.0 °C" in signal.summary
+
+
+def test_a_sensor_without_limits_never_runs_hot(conn):
+    sensor_rows(conn, "nvme Composite", full(120.0))
+    assert "running_hot:host" not in keys(conn)
+
+
+def test_one_dip_below_the_limit_or_too_short_a_spell_does_not_fire(conn):
+    sensor_rows(conn, "a", full(92.0)[:-5] + [84.0] + full(92.0, 4), high=85.0)
+    sensor_rows(conn, "b", full(92.0, 10), high=85.0, start=135)
+    assert "running_hot:host" not in keys(conn)
+
+
+def test_several_hot_sensors_are_one_signal_naming_the_furthest_over(conn):
+    sensor_rows(conn, "a", full(87.0), high=85.0)
+    sensor_rows(conn, "b", full(99.0), high=90.0)
+    sensor_rows(conn, "c", full(70.0), high=85.0)
+    [signal] = [s for s in evaluate(conn, NOW) if s.rule == "running_hot"]
+    assert signal.summary.startswith("Sensor b at 99.0 °C")
+    assert signal.summary.endswith(" 1 more is at or above its limit.")
+
+
+def test_another_hosts_sensor_is_ignored(conn):
+    conn.execute("INSERT INTO hosts (id, key) VALUES (2, 'other')")
+    sensor_rows(conn, "a", full(99.0), high=85.0, host_id=2)
+    assert "running_hot:host" not in keys(conn)

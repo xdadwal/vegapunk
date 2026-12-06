@@ -38,6 +38,9 @@ type Props = {
   /** One line above the chart; by default it names the time zone of the axis, as the design
    * system asks ("Times in UTC"). */
   description?: string
+  /** Where the legend goes: beside the Table button (the design system's place), or under the
+   * plot, for a chart with many lines (the app's own addition). */
+  legend?: 'top' | 'bottom'
 }
 
 const TOP = 10
@@ -68,7 +71,16 @@ function useWidth() {
 }
 
 /** Lines over time. Readable by keyboard (arrow keys) and as a table. */
-export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateAxis = false, description }: Props) {
+export function TimeSeriesChart({
+  series,
+  unit,
+  label,
+  yMax,
+  height = 200,
+  dateAxis = false,
+  description,
+  legend = 'top',
+}: Props) {
   const [wrapRef, width] = useWidth()
   const [selected, setIndex] = useState<number | null>(null)
   const [asTable, setAsTable] = useState(false)
@@ -176,22 +188,24 @@ export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateA
   const tickCount = Math.max(2, Math.min(5, Math.floor(plotWidth / 110)))
   const xTicks = Array.from({ length: tickCount }, (_, k) => Math.round((k * (n - 1)) / (tickCount - 1)))
 
+  const legendList = (
+    <ul className="vp-legend" aria-label="Legend">
+      {series.map((s) => (
+        <li key={s.name}>
+          <span className="vp-key-line" style={{ background: s.color }} />
+          {s.name}
+        </li>
+      ))}
+    </ul>
+  )
+
   const header = (
     <div className="vp-chart-head">
       <div className="vp-chart-titles">
         <div className="vp-chart-desc">{description ?? `Times in ${zoneLabel()}`}</div>
       </div>
       <div className="vp-chart-tools">
-        {multi && (
-          <ul className="vp-legend" aria-label="Legend">
-            {series.map((s) => (
-              <li key={s.name}>
-                <span className="vp-key-line" style={{ background: s.color }} />
-                {s.name}
-              </li>
-            ))}
-          </ul>
-        )}
+        {multi && legend === 'top' && legendList}
         <Button size="sm" variant="ghost" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>
           {asTable ? 'Chart' : 'Table'}
         </Button>
@@ -344,6 +358,7 @@ export function TimeSeriesChart({ series, unit, label, yMax, height = 200, dateA
           {index !== null ? reading(index) : ''}
         </div>
       </div>
+      {multi && legend === 'bottom' && legendList}
     </div>
   )
 }

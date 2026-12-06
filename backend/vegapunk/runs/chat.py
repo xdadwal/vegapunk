@@ -55,11 +55,16 @@ def chat_details(
         if rows and price_in is not None and price_out is not None
         else None
     )
-    times = [
-        s
+    timed = [
+        (s, r["output_tokens"] or 0)
         for r in rows
         if r["outcome"] == "done" and (s := _seconds(r["started_at"], r["finished_at"])) is not None
     ]
+    times = [s for s, _ in timed]
+    # Tokens out per second of answering, over the answers that finished: the time includes
+    # the agent's tool calls, so it is how fast answers come, not the model's raw speed.
+    spent = sum(times)
+    per_second = round(sum(out for _, out in timed) / spent, 1) if timed and spent > 0 else None
     newest = rows[0] if rows else None
     context = next((r["context_tokens"] for r in rows if r["context_tokens"]), None)
     return {
@@ -73,6 +78,7 @@ def chat_details(
         "priced": price_in is not None and price_out is not None,
         "context": {"used": context, "budget": budget, "compact_at": compact_at},
         "average_seconds": round(sum(times) / len(times), 1) if times else None,
+        "tokens_per_second": per_second,
         "first_at": z(rows[-1]["started_at"]) if rows else None,
         "last_at": z(newest["finished_at"]) if newest else None,
         "keep_days": keep_days,
