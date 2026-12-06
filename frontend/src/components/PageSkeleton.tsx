@@ -90,9 +90,30 @@ export function FactsSkeleton({ rows }: { rows: number }) {
 /** A chart card: its title (known before the data) and the chart's body. */
 export function ChartSkeleton({ title, height }: { title: string; height?: number }) {
   return (
-    <div className="vp-card">
+    <div className="vp-card" aria-hidden="true">
       <h3 className="host-chart-title">{title}</h3>
       <ChartBodySkeleton height={height} />
+    </div>
+  )
+}
+
+/** Chart cards while their history loads, laid out by `className` as the real cards are (a
+ * stack, or `host-charts` for a pair). Busy and named; the cards are hidden. */
+export function ChartCardsLoading({
+  label,
+  titles,
+  className,
+}: {
+  label: string
+  titles: string[]
+  className: string
+}) {
+  return (
+    <div className={className} aria-busy="true">
+      <span className="vp-sr-only">Loading {label}</span>
+      {titles.map((t) => (
+        <ChartSkeleton key={t} title={t} />
+      ))}
     </div>
   )
 }
@@ -117,5 +138,71 @@ export function SectionSkeleton({ title, children }: { title: string; children: 
       <h2>{title}</h2>
       {children}
     </section>
+  )
+}
+
+/** A chat's opening turns: your question in its bubble on the right, the agent's answer below. */
+export function ChatMessagesSkeleton() {
+  return (
+    <>
+      <div className="vp-msg vp-msg-user">
+        <div className="vp-msg-bubble">
+          <Line height={24} width={220} />
+        </div>
+      </div>
+      <div className="vp-msg vp-msg-assistant">
+        <Line height={16} width={64} bone={8} />
+        <div className="vp-msg-body skel-msg-body">
+          <Line height={24} width="100%" />
+          <Line height={24} width="100%" />
+          <Line height={24} width="60%" />
+        </div>
+      </div>
+    </>
+  )
+}
+
+/** The message box and its Send button, at the composer's height (one line of text). */
+export function ComposerSkeleton() {
+  return (
+    <div className="vp-composer">
+      <Bone className="vp-bone-block skel-grow" height={42} />
+      <Bone className="vp-bone-block" width={42} height={42} />
+    </div>
+  )
+}
+
+/** A DetailsPanel with its title and sections of rows (and a meter where `meter` is set). */
+export function DetailsPanelSkeleton({
+  title,
+  sections,
+  className,
+}: {
+  title: string
+  sections: { title: string; rows?: number; meter?: boolean }[]
+  className?: string
+}) {
+  return (
+    <div className={cx('vp-panel', className)}>
+      <div className="vp-panel-head">
+        <span className="vp-panel-title">{title}</span>
+      </div>
+      {sections.map((sec) => (
+        <div key={sec.title} className="vp-panel-section">
+          <span className="vp-panel-label">{sec.title}</span>
+          {sec.meter && <Line height={36} width="100%" bone={6} />}
+          {(sec.rows ?? 0) > 0 && (
+            <div className="vp-panel-list">
+              {Array.from({ length: sec.rows ?? 0 }, (_, i) => (
+                <div key={i} className="vp-panel-row">
+                  <Line height={20} width={56} bone={8} />
+                  <Line height={20} width={i % 2 ? 72 : 96} bone={8} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
   )
 }

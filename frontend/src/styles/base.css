@@ -394,3 +394,19 @@ a.vp-btn {
   flex: none;
   opacity: 0.5; /* a sparkline is a thin line, not a filled box */
 }
+
+.skel-grow {
+  flex: 1;
+}
+
+.skel-msg-body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A chat's messages while it opens, spaced as the chat log spaces them. */
+.agent-history-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}

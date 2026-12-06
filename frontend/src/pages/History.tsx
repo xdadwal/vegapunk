@@ -221,11 +221,14 @@ export default function History() {
             status={loading ? undefined : <FilterCount shown={shown.length} total={all.length} />}
           >
             {searchInput}
-            {containers.length > 0 && (
+            {/* Shown while the list loads too (its choices come with it), so the bar doesn't change
+             * when the list arrives; after that, only when some chat is about a container. */}
+            {(loading || containers.length > 0) && (
               <Select
                 label="Container"
                 options={[{ value: '', label: 'Any container' }, ...containers.map((n) => ({ value: n, label: n }))]}
                 value={container}
+                disabled={loading}
                 onChange={(e) => setView({ container: e.target.value, page: '' })}
               />
             )}
