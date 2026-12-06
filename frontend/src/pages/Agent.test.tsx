@@ -51,6 +51,13 @@ function agentPage({ settings = CONFIGURED, chat, conversation, extra }: Options
 }
 
 const composer = () => screen.findByLabelText('Message the agent')
+/** The suggested questions shown above an empty chat, in order. */
+const suggestions = async () =>
+  within(await screen.findByRole('group', { name: 'Suggested' }))
+    .getAllByRole('button')
+    .map((b) => b.textContent)
+const suggestion = async (name: string) =>
+  within(await screen.findByRole('group', { name: 'Suggested' })).getByRole('button', { name })
 
 async function ask(text = 'Is anything wrong?') {
   const user = userEvent.setup()
@@ -606,9 +613,15 @@ describe('Agent page: about a host', () => {
   const HOST = { body: hostPayload({ name: 'Mac mini', hostname: 'docker-desktop', conversation_id: null }) }
   const QUESTION = 'How is this host doing, and is there anything I should look at?'
 
-  it('fills the box with a question, names the host and drops the param', async () => {
+  it('suggests questions about the host, leaves the box empty, names the host and drops the param', async () => {
     const { sent } = agentPage({ extra: { 'GET /hosts/local': HOST } }, '/agent?host=local')
-    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
+    expect(await suggestions()).toEqual([
+      QUESTION,
+      'What uses the most CPU and memory?',
+      'How much disk space is left?',
+      'Is it running hot?',
+    ])
+    expect(await composer()).toHaveValue('')
     await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent$/))
     const about = screen.getByTestId('agent-host')
     expect(about.closest('.agent-panel')).not.toBeNull() // in the chat details panel
@@ -667,8 +680,7 @@ describe('Agent page: about a host', () => {
       },
       '/agent?host=local',
     )
-    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(await suggestion(QUESTION))
     expect(await screen.findByText('It is fine.')).toBeVisible()
     expect(sent('POST /agent/chat')[0]).toEqual({ message: QUESTION, conversation_id: null, host: 'local' })
     expect(screen.getByTestId('agent-host')).toHaveTextContent('Mac mini')
@@ -689,22 +701,28 @@ describe('Agent page: about a container', () => {
   const WEB = { body: detailPayload({ name: 'web' }) }
   const QUESTION = "What's going on with this container, and what should I check first?"
 
-  it('fills the box with a question, sends nothing, and drops the param', async () => {
+  it('suggests questions about the container, leaves the box empty, sends nothing, and drops the param', async () => {
     const { sent } = agentPage({ extra: { 'GET /containers/web': WEB } }, '/agent?container=web')
-    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
+    expect(await suggestions()).toEqual([
+      QUESTION,
+      'Why did it restart or stop?',
+      'Are there errors in its recent logs?',
+      'Is its CPU and memory use normal?',
+    ])
+    expect(await composer()).toHaveValue('')
     await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent$/))
     expect(sent('POST /agent/chat')).toHaveLength(0)
   })
 
-  it('offers no general starter questions, while the container is looked up or after', async () => {
+  it('offers no suggestions while the container is looked up, then only its own', async () => {
     let answer: (reply: typeof WEB) => void = () => {}
     const slow = new Promise<typeof WEB>((resolve) => (answer = resolve))
     agentPage({ extra: { 'GET /containers/web': () => slow } }, '/agent?container=web')
     expect(await screen.findByRole('heading', { level: 1, name: 'Agent' })).toBeVisible()
     expect(screen.queryByRole('group', { name: 'Suggested' })).not.toBeInTheDocument()
     answer(WEB)
-    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
-    expect(screen.queryByRole('group', { name: 'Suggested' })).not.toBeInTheDocument()
+    expect(await suggestions()).not.toContain('Is anything wrong right now?')
+    expect(await suggestions()).toContain(QUESTION)
   })
 
   it('shows which container the conversation is about, with a link to it', async () => {
@@ -758,8 +776,7 @@ describe('Agent page: about a container', () => {
       },
       '/agent?container=web',
     )
-    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(await suggestion(QUESTION))
     expect(await screen.findByText('It is fine.')).toBeVisible()
     expect(sent('POST /agent/chat')[0]).toEqual({ message: QUESTION, conversation_id: null, container: 'web' })
     expect(screen.getByTestId('agent-container')).toHaveTextContent('web')
@@ -786,8 +803,7 @@ describe('Agent page: about a container', () => {
       },
       '/agent?container=web',
     )
-    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(await suggestion(QUESTION))
     expect(await screen.findByRole('alert')).toHaveTextContent('That container no longer exists.')
   })
 })
@@ -796,9 +812,10 @@ describe('Agent page: about a finding', () => {
   const FINDING = { body: findingDetail({ id: 'f1', title: 'web keeps restarting' }) }
   const QUESTION = "What's going on here, and what should I check first?"
 
-  it('fills the box with a question, sends nothing, and drops the param', async () => {
+  it('suggests questions about the finding, leaves the box empty, sends nothing, and drops the param', async () => {
     const { sent } = agentPage({ extra: { 'GET /findings/f1': FINDING } }, '/agent?about=f1')
-    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
+    expect(await suggestions()).toEqual([QUESTION, 'What caused this?', 'Is it still happening?', 'How can I fix it?'])
+    expect(await composer()).toHaveValue('')
     await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent$/))
     expect(sent('POST /agent/chat')).toHaveLength(0)
   })
@@ -852,8 +869,7 @@ describe('Agent page: about a finding', () => {
       },
       '/agent?about=7',
     )
-    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(await suggestion(QUESTION))
     await vi.waitFor(() => expect(sent('POST /agent/chat')).toHaveLength(1))
     expect(sent('POST /agent/chat')[0]).toEqual({ message: QUESTION, conversation_id: null, finding_id: 7 })
     expect(await screen.findByText('Look at its memory.')).toBeVisible()
@@ -872,8 +888,7 @@ describe('Agent page: about a finding', () => {
       },
       '/agent?about=7',
     )
-    await vi.waitFor(async () => expect(await composer()).toHaveValue(QUESTION))
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(await suggestion(QUESTION))
     expect(await screen.findByRole('alert')).toHaveTextContent('That finding no longer exists.')
     expect(await composer()).toHaveValue(QUESTION)
     expect(screen.queryByRole('article', { name: 'You' })).not.toBeInTheDocument()

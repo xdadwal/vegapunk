@@ -141,6 +141,10 @@ export type ContainerItem = {
   cpu_pct: number | null
   mem_used: number | null
   mem_limit: number | null
+  /** When an exited or dead container stopped; null while it runs, or when Docker didn't say. */
+  stopped_at: string | null
+  /** Its exit code while it is stopped; null while it runs. */
+  exit_code: number | null
   /** The linked repository, in lists: enough to name it and flag a newer release. */
   repo?: { owner: string; name: string; url: string; update: LinkedRepo['update'] }
 }
@@ -153,6 +157,12 @@ export type ContainerMetrics = {
     cpu_pct: number | null
     mem_used: number | null
     mem_limit: number | null
+    /** Bytes a second: network received and sent, disk read and written. Null where Docker
+     * gives no counters (host networking has no network counters) and on the first sample. */
+    net_rx: number | null
+    net_tx: number | null
+    disk_read: number | null
+    disk_write: number | null
   }[]
 }
 
@@ -161,6 +171,10 @@ export type ContainerDetail = ContainerItem & {
   conversation_id: string | null
   repo_link?: RepoLink
   now: string
+  /** The last capture that listed it, for "last sync". */
+  seen_at: string | null
+  /** Restarts Vegapunk saw in the last 24 hours (`restart_count` is Docker's lifetime total). */
+  restarts_24h: number
   metrics: ContainerMetrics
 }
 

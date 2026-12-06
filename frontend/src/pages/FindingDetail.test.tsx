@@ -101,12 +101,9 @@ describe('Finding detail', () => {
   it('passes an encoded id to the API', async () => {
     const { fetchMock } = page({ 'GET /findings/a%2Fb': { body: findingDetail({ id: 'a/b' }) } })
     renderApp('/findings/a%2Fb')
-    expect(await screen.findByRole('link', { name: 'Ask agent about this finding' })).toBeVisible()
+    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toBeVisible()
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/findings/a%2Fb')).toBe(true)
-    expect(screen.getByRole('link', { name: 'Ask agent about this finding' })).toHaveAttribute(
-      'href',
-      '/agent?about=a%2Fb',
-    )
+    expect(screen.getByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?about=a%2Fb')
   })
 
   it('marks an open finding as reviewed, flips the badge and hides the button', async () => {
@@ -232,7 +229,7 @@ describe('Finding detail', () => {
   it('has the Ask link with the right href', async () => {
     page({ 'GET /findings/f1': { body: findingDetail() } })
     renderApp('/findings/f1')
-    const ask = await screen.findByRole('link', { name: 'Ask agent about this finding' })
+    const ask = await screen.findByRole('link', { name: 'Chat with agent' })
     expect(ask).toHaveAttribute('href', '/agent?about=f1')
     expect(ask).toHaveClass('vp-btn', 'vp-btn-secondary')
   })
@@ -245,15 +242,13 @@ describe('Finding detail', () => {
     expect(go).toHaveAttribute('href', '/agent?c=c%2Fd')
     expect(go).toHaveClass('vp-btn', 'vp-btn-secondary')
     expect(screen.getByText("You've already asked the agent about this finding.")).toHaveClass('page-note')
-    expect(screen.queryByRole('link', { name: 'Ask agent about this finding' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Mark as reviewed' })).toBeVisible()
   })
 
   it('does not say it was asked about when no conversation exists', async () => {
     page({ 'GET /findings/f1': { body: findingDetail() } })
     renderApp('/findings/f1')
-    await screen.findByRole('link', { name: 'Ask agent about this finding' })
-    expect(screen.queryByRole('link', { name: 'Chat with agent' })).not.toBeInTheDocument()
+    await screen.findByRole('link', { name: 'Chat with agent' })
     expect(screen.queryByText("You've already asked the agent about this finding.")).not.toBeInTheDocument()
   })
 
@@ -261,7 +256,7 @@ describe('Finding detail', () => {
     page({ 'GET /findings/f1': { body: findingDetail() } })
     renderApp('/findings/f1')
     await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })
-    const ask = screen.getByRole('link', { name: 'Ask agent about this finding' })
+    const ask = screen.getByRole('link', { name: 'Chat with agent' })
     const mark = screen.getByRole('button', { name: 'Mark as reviewed' })
     expect(ask.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const crumb = within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', { name: 'Findings' })

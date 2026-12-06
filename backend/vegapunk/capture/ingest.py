@@ -93,9 +93,21 @@ def _store_container_sample(conn: sqlite3.Connection, ts: int, r: ContainerSampl
     # A sample for a container we have never listed is dropped rather than orphaned.
     conn.execute(
         "INSERT OR REPLACE INTO container_metrics "
-        "(container_id, res, ts, cpu_pct, mem_used, mem_limit) "
-        "SELECT ?, 0, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM containers WHERE id = ?)",
-        (r.container_id, ts, r.cpu_pct, r.mem_used, r.mem_limit, r.container_id),
+        "(container_id, res, ts, cpu_pct, mem_used, mem_limit, net_rx, net_tx, disk_read, "
+        "disk_write) SELECT ?, 0, ?, ?, ?, ?, ?, ?, ?, ? "
+        "WHERE EXISTS (SELECT 1 FROM containers WHERE id = ?)",
+        (
+            r.container_id,
+            ts,
+            r.cpu_pct,
+            r.mem_used,
+            r.mem_limit,
+            r.net_rx,
+            r.net_tx,
+            r.disk_read,
+            r.disk_write,
+            r.container_id,
+        ),
     )
 
 

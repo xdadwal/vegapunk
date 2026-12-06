@@ -604,3 +604,15 @@ button.vp-notif-btn:focus-visible { outline: 2px solid var(--ink); outline-offse
 .vp-panel-mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); }
 .vp-panel-hint { margin: var(--space-1) 0 0; font-size: 12px; line-height: 16px; color: var(--ink-muted); }
 .vp-panel-foot { margin-top: auto; padding-top: var(--space-4); border-top: 1px solid var(--line); font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+
+/* Charts with no data: same frame, axes and gridlines, with a centred message */
+.vp-chart-empty { position: absolute; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.vp-chart-empty-box { display: flex; flex-direction: column; align-items: center; gap: 2px; max-width: min(320px, 90%); padding: var(--space-1) var(--space-3); border-radius: var(--radius-sm); background: var(--surface-200); text-align: center; }
+.vp-chart-empty-title { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--ink); }
+.vp-chart-empty-text { font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+.vp-spark-empty-line { stroke: var(--line); stroke-width: 2; stroke-dasharray: 3 4; stroke-linecap: round; }
+.vp-spark-empty-text { fill: var(--ink-muted); font-size: 11px; font-family: var(--font-sans, "IBM Plex Sans", system-ui, sans-serif); }
+.vp-barlist-emptywrap { position: relative; }
+.vp-barlist-row-empty:hover { background: transparent; }
+.vp-barlist-ph { display: block; height: 8px; width: 60%; border-radius: var(--radius-sm); background: var(--line); }
+.vp-barlist-empty-track { display: block; flex: 1; height: 1px; background: var(--line); }

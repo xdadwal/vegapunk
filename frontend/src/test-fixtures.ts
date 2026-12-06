@@ -86,6 +86,8 @@ export function containerItem(over: Partial<ContainerItem> = {}): ContainerItem 
     cpu_pct: 5,
     mem_used: 512 * 1024 ** 2,
     mem_limit: GIB,
+    stopped_at: null,
+    exit_code: null,
     ...over,
   }
 }
@@ -96,6 +98,8 @@ export function detailPayload(over: Partial<ContainerDetail> = {}, range = '1h')
     ...containerItem(over),
     conversation_id: null,
     now: new Date().toISOString(),
+    seen_at: new Date(Date.now() - 4000).toISOString(),
+    restarts_24h: 0,
     ...over,
     metrics: {
       range,
@@ -105,6 +109,10 @@ export function detailPayload(over: Partial<ContainerDetail> = {}, range = '1h')
         cpu_pct: 1 + i,
         mem_used: (100 + i * 10) * 1024 ** 2,
         mem_limit: GIB,
+        net_rx: 2048 * (i + 1),
+        net_tx: 1024 * (i + 1),
+        disk_read: 0,
+        disk_write: 4096 * i,
       })),
     },
   }

@@ -1,11 +1,9 @@
 import { Bot, Clock, Cpu, MemoryStick, RefreshCw, RotateCw } from 'lucide-react'
-import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { ContainerRepo } from '../components/ContainerRepo'
-import { DescriptionList } from '../components/DescriptionList'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { OpenFindings } from '../components/OpenFindings'
@@ -16,21 +14,68 @@ import { Stat } from '../components/Stat'
 import { StatusBadge } from '../components/StatusBadge'
 import { containerLabel } from '../containerStatus'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
-import { RANGES } from '../ranges'
-import type { RangeId } from '../ranges'
+import type { ChartUnit } from '../components/TimeSeriesChart'
+import { rangeBounds, RANGES, useRange } from '../ranges'
 import { formatAgo, formatBytes, formatDayTime, formatUptime, percentValue, zoneLabel, errorText } from '../format'
 import type { ContainerDetail as Detail } from '../types'
 import { usePolling } from '../usePolling'
 import './overview.css'
+import './host.css'
+
+type Point = Detail['metrics']['points'][number]
+type Metric = Exclude<keyof Point, 'ts'>
+
+/** Whether the container gave any of these readings in the range: a container with host
+ * networking gets no Network section; one without block I/O stats at all, no Disk section. */
+function has(points: Point[], ...metrics: Metric[]): boolean {
+  return points.some((p) => metrics.some((m) => p[m] !== null))
+}
+
+/** One reading's history as a chart card, titled without the range (the tabs show it). */
+function Chart({
+  title,
+  phrase,
+  unit,
+  dateAxis,
+  bounds,
+  points,
+  pick,
+  color,
+}: {
+  title: string
+  phrase: string
+  unit: ChartUnit
+  dateAxis: boolean
+  /** The range's start and end, for an empty chart's time axis. */
+  bounds: { from: string; to: string }
+  points: Point[]
+  pick: Metric
+  color: string
+}) {
+  return (
+    <div className="vp-card">
+      <h3 className="host-chart-title">{title}</h3>
+      <TimeSeriesChart
+        label={`${title}, ${phrase}`}
+        unit={unit}
+        dateAxis={dateAxis}
+        {...bounds}
+        series={[{ name: title, color, points: points.map((p) => ({ ts: p.ts, value: p[pick] })) }]}
+      />
+    </div>
+  )
+}
 
 export default function ContainerDetail() {
   const { name = '' } = useParams()
-  const [range, setRange] = useState<RangeId>('1h')
+  const [range, setRange] = useRange()
   // A day or more of history changes slowly, so it is refreshed less often.
   const { data, error, loading, reload } = usePolling<Detail>(
     `/containers/${encodeURIComponent(name)}?range=${range}`,
     { intervalMs: range === '1h' ? 5000 : 30_000 },
   )
+  // The cards' trend lines show the last hour whatever range the charts are set to.
+  const lastHour = usePolling<Detail>(`/containers/${encodeURIComponent(name)}?range=1h`, { intervalMs: 5000 })
   const phrase = RANGES.find((r) => r.id === range)?.phrase ?? ''
   const crumbs = [{ label: 'Containers', to: '/containers' }, { label: name }]
 
@@ -70,42 +115,33 @@ export default function ContainerDetail() {
     )
   }
 
-  const now = data ? new Date(data.now) : null
+  // The container's own facts are the same at every range: while another range's history
+  // loads, the last hour's copy keeps the cards and the range tabs on screen.
+  const info = data ?? lastHour.data
+  const now = info ? new Date(info.now) : null
   // One conversation per container: carry it on if it exists, otherwise start it.
-  const askAgent = data && (
+  const askAgent = info && (
     <Link
       className="vp-btn vp-btn-secondary"
       to={
-        data.conversation_id
-          ? `/agent?c=${encodeURIComponent(data.conversation_id)}`
+        info.conversation_id
+          ? `/agent?c=${encodeURIComponent(info.conversation_id)}`
           : `/agent?container=${encodeURIComponent(name)}`
       }
     >
       <Icon icon={Bot} />
-      {data.conversation_id ? 'Chat with agent' : 'Ask agent about this container'}
+      {info.conversation_id ? 'Chat with agent' : 'Chat with agent'}
     </Link>
   )
-  const running = !data?.removed && data?.state === 'running'
-  const facts = data
-    ? [
-        { term: 'Image', value: data.image, mono: true },
-        {
-          term: 'State',
-          value: data.removed ? 'Removed' : data.health ? `${data.state} (${data.health})` : data.state,
-        },
-        {
-          term: 'Started',
-          value:
-            data.started_at && now
-              ? `${formatDayTime(data.started_at)} ${zoneLabel()} (${formatAgo(data.started_at, now)})`
-              : null,
-        },
-        {
-          term: 'Memory limit',
-          value: data.mem_limit !== null ? formatBytes(data.mem_limit) : data.mem_used !== null ? 'No limit' : null,
-        },
-      ]
-    : []
+  const running = !info?.removed && info?.state === 'running'
+  const stopped = !info?.removed && (info?.state === 'exited' || info?.state === 'dead')
+  // The image and the last sync under the name, as Host gives its count and last sync.
+  const description = info
+    ? [info.image, info.seen_at && now && `last sync ${formatAgo(info.seen_at, now)}`].filter(Boolean).join(' · ')
+    : undefined
+  const trend = (pick: 'cpu_pct' | 'mem_used') => lastHour.data?.metrics.points.map((p) => p[pick])
+  const dateAxis = range === '7d' || range === '30d'
+  const bounds = rangeBounds(range)
 
   return (
     <div className="page-stack">
@@ -113,112 +149,177 @@ export default function ContainerDetail() {
         title={name}
         mono
         breadcrumbs={crumbs}
-        meta={data && <StatusBadge status={data.status} label={containerLabel(data)} />}
+        description={description}
+        meta={info && <StatusBadge status={info.status} label={containerLabel(info)} />}
         actions={askAgent}
       />
-      <RangeTabs value={range} onChange={setRange} />
 
-      {loading || !data || !now ? (
+      {!info || !now ? (
         <Skeleton variant="block" height={200} label="Loading the container" />
       ) : (
         <>
           <OpenFindings subject={name} />
-          {data.removed && <Alert tone="info" title="This container was removed from the host." />}
-          {!data.removed && !running && (
-            <Alert
-              tone={data.status === 'offline' ? 'danger' : data.status === 'degraded' ? 'warning' : 'info'}
-              title="This container isn't running."
-            />
-          )}
+          {info.removed && <Alert tone="info" title="This container was removed from the host." />}
           {error && (
             <Alert tone="warning" title="Couldn't reach the server">
               Showing the last data we had.
             </Alert>
           )}
 
-          <div className="overview-stats">
+          <div className="overview-stats host-stats">
             <div className="vp-card">
-              <Stat label="CPU" icon={Cpu} value={percentValue(data.cpu_pct)} unit="%" />
+              <Stat
+                compact
+                label="CPU"
+                icon={Cpu}
+                value={percentValue(info.cpu_pct)}
+                unit="%"
+                trend={trend('cpu_pct')}
+                trendLabel="CPU trend, last hour"
+              />
             </div>
             <div className="vp-card">
               <Stat
+                compact
                 label="Memory used"
                 icon={MemoryStick}
-                value={data.mem_used === null ? null : formatBytes(data.mem_used)}
+                value={info.mem_used === null ? null : formatBytes(info.mem_used)}
                 hint={
-                  data.mem_used === null
+                  info.mem_used === null
                     ? undefined
-                    : data.mem_limit === null
+                    : info.mem_limit === null
                       ? 'no limit'
-                      : `of ${formatBytes(data.mem_limit)}`
+                      : `of ${formatBytes(info.mem_limit)}`
                 }
+                trend={trend('mem_used')}
+                trendLabel="Memory trend, last hour"
               />
-            </div>
-            <div className="vp-card">
-              <Stat label="Restarts" icon={RotateCw} value={data.restart_count} />
             </div>
             <div className="vp-card">
               <Stat
-                label="Uptime"
-                icon={Clock}
-                value={running && data.started_at ? formatUptime(data.started_at, now) : null}
+                compact
+                label="Restarts"
+                icon={RotateCw}
+                value={info.restart_count}
+                hint={info.restarts_24h > 0 ? `${info.restarts_24h} in the last 24 h` : 'none in the last 24 h'}
               />
+            </div>
+            <div className="vp-card">
+              {stopped ? (
+                <Stat
+                  compact
+                  label="Stopped"
+                  icon={Clock}
+                  value={info.stopped_at ? formatAgo(info.stopped_at, now) : null}
+                  hint={info.exit_code !== null && info.exit_code !== 0 ? `code ${info.exit_code}` : undefined}
+                />
+              ) : (
+                <Stat
+                  compact
+                  label="Uptime"
+                  icon={Clock}
+                  value={running && info.started_at ? formatUptime(info.started_at, now) : null}
+                  hint={
+                    running && info.started_at ? `since ${formatDayTime(info.started_at)} ${zoneLabel()}` : undefined
+                  }
+                />
+              )}
             </div>
           </div>
 
-          <div className="vp-card">
-            <DescriptionList label="Container facts" items={facts} />
-          </div>
-
-          {data.repo_link && (
+          {info.repo_link && (
             <section className="page-section" aria-labelledby="repo-h">
               <h2 id="repo-h">Repository</h2>
               <div className="vp-card">
-                <ContainerRepo container={name} link={data.repo_link} onChanged={() => void reload()} />
+                <ContainerRepo container={name} link={info.repo_link} onChanged={() => void reload()} />
               </div>
             </section>
           )}
 
-          <section className="page-section" aria-labelledby="cpu-h">
-            <h2 id="cpu-h">CPU, {phrase}</h2>
-            <div className="vp-card">
-              <TimeSeriesChart
-                label={`CPU, ${phrase}`}
-                unit="%"
-                dateAxis={range === '7d' || range === '30d'}
-                series={[
-                  {
-                    name: 'CPU',
-                    color: 'var(--chart-1)',
-                    points: data.metrics.points.map((p) => ({
-                      ts: p.ts,
-                      value: p.cpu_pct,
-                    })),
-                  },
-                ]}
-              />
-            </div>
+          <RangeTabs value={range} onChange={setRange} />
+          <section className="page-section" aria-labelledby="usage-h">
+            <h2 id="usage-h">CPU and memory</h2>
+            {loading || !data ? (
+              <Skeleton variant="block" height={200} label="Loading the charts" />
+            ) : (
+              <div className="page-stack">
+                <Chart
+                  title="CPU"
+                  phrase={phrase}
+                  unit="%"
+                  dateAxis={dateAxis}
+                  bounds={bounds}
+                  points={data.metrics.points}
+                  pick="cpu_pct"
+                  color="var(--chart-1)"
+                />
+                <Chart
+                  title="Memory used"
+                  phrase={phrase}
+                  unit="bytes"
+                  dateAxis={dateAxis}
+                  bounds={bounds}
+                  points={data.metrics.points}
+                  pick="mem_used"
+                  color="var(--chart-2)"
+                />
+              </div>
+            )}
           </section>
-          <section className="page-section" aria-labelledby="mem-h">
-            <h2 id="mem-h">Memory, {phrase}</h2>
-            <div className="vp-card">
-              <TimeSeriesChart
-                label={`Memory, ${phrase}`}
-                unit="bytes"
-                dateAxis={range === '7d' || range === '30d'}
-                series={[
-                  {
-                    name: 'Memory used',
-                    color: 'var(--chart-2)',
-                    points: data.metrics.points.map((p) => ({
-                      ts: p.ts,
-                      value: p.mem_used,
-                    })),
-                  },
-                ]}
-              />
-            </div>
-          </section>
+          {data && has(data.metrics.points, 'disk_read', 'disk_write') && (
+            <section className="page-section" aria-labelledby="disk-h">
+              <h2 id="disk-h">Disk</h2>
+              <div className="host-charts">
+                <Chart
+                  title="Disk reads"
+                  phrase={phrase}
+                  unit="bytes/s"
+                  dateAxis={dateAxis}
+                  bounds={bounds}
+                  points={data.metrics.points}
+                  pick="disk_read"
+                  color="var(--chart-3)"
+                />
+                <Chart
+                  title="Disk writes"
+                  phrase={phrase}
+                  unit="bytes/s"
+                  dateAxis={dateAxis}
+                  bounds={bounds}
+                  points={data.metrics.points}
+                  pick="disk_write"
+                  color="var(--chart-4)"
+                />
+              </div>
+            </section>
+          )}
+          {data && has(data.metrics.points, 'net_rx', 'net_tx') && (
+            <section className="page-section" aria-labelledby="net-h">
+              <h2 id="net-h">Network</h2>
+              <div className="host-charts">
+                <Chart
+                  title="Received"
+                  phrase={phrase}
+                  unit="bytes/s"
+                  dateAxis={dateAxis}
+                  bounds={bounds}
+                  points={data.metrics.points}
+                  pick="net_rx"
+                  color="var(--chart-5)"
+                />
+                <Chart
+                  title="Sent"
+                  phrase={phrase}
+                  unit="bytes/s"
+                  dateAxis={dateAxis}
+                  bounds={bounds}
+                  points={data.metrics.points}
+                  pick="net_tx"
+                  color="var(--chart-6)"
+                />
+              </div>
+            </section>
+          )}
         </>
       )}
     </div>

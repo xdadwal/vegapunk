@@ -1,5 +1,6 @@
 """Reads shared by the API routes."""
 
+import re
 import sqlite3
 from datetime import datetime
 
@@ -33,6 +34,7 @@ def item(row: sqlite3.Row, *, now: datetime, interval: int, removed: bool = Fals
         and row["m_ts"] is not None
         and row["m_ts"] >= now.timestamp() - STALE_AFTER_INTERVALS * interval
     )
+    stopped = not removed and row["state"] in ("exited", "dead")
     return {
         "id": row["id"],
         "name": row["name"],
@@ -46,7 +48,39 @@ def item(row: sqlite3.Row, *, now: datetime, interval: int, removed: bool = Fals
         "cpu_pct": row["m_cpu"] if fresh else None,
         "mem_used": row["m_mem"] if fresh else None,
         "mem_limit": row["m_limit"] if fresh else None,
+        # When a stopped container stopped, and how: only while it is stopped, so the exit of
+        # a container started again since is not shown as news.
+        "stopped_at": _stop_time(row["exit_marker"]) if stopped else None,
+        "exit_code": row["exit_code"] if stopped else None,
     }
+
+
+def _stop_time(marker: str | None) -> str | None:
+    """Docker's FinishedAt as an ISO time with a Z. Docker writes nanoseconds, which Python
+    reads only up to microseconds, so the fraction is cut to six digits; anything else that
+    doesn't read as a time is None."""
+    if not marker:
+        return None
+    try:
+        return z(re.sub(r"(\.\d{6})\d+", r"\1", marker))
+    except ValueError:
+        return None
+
+
+def restarts_in_a_day(conn: sqlite3.Connection, container_id: str, now: datetime) -> list:
+    """The restarts Vegapunk recorded for this Docker id in the 24 hours before `now`, newest
+    first: rows of `ts`, `restart_count` and `previous_count`. Keyed by Docker id, so a
+    recreated container starts from zero."""
+    return conn.execute(
+        "SELECT ts, restart_count, previous_count FROM container_restarts "
+        "WHERE container_id = ? AND ts >= ? ORDER BY ts DESC",
+        (container_id, int(now.timestamp()) - 86_400),
+    ).fetchall()
+
+
+def restart_total(rows: list) -> int:
+    """How many restarts those rows add up to (one record can cover several)."""
+    return sum(max(0, r["restart_count"] - r["previous_count"]) for r in rows)
 
 
 def live_container_rows(

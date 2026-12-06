@@ -121,6 +121,8 @@ class DockerCollector:
         self._docker = docker
         # Each running container's previous (container, host) CPU counters.
         self._cpu: dict[str, tuple[int, int]] = {}
+        # Each running container's previous network and disk byte counters, and when.
+        self._io: dict[str, tuple[datetime, IoCounters]] = {}
 
     def collect(self, now: datetime) -> list[Record]:
         info = self._docker.info()
@@ -157,15 +159,18 @@ class DockerCollector:
                 )
             )
             if state["Status"] == "running":
-                sample = self._sample(a["Id"], facts.mem_total, seen)
+                sample = self._sample(a["Id"], facts.mem_total, seen, now)
                 if sample is not None:
                     samples.append(sample)
 
         # Forget the counters of containers that are gone or no longer running.
         self._cpu = {cid: v for cid, v in self._cpu.items() if cid in seen}
+        self._io = {cid: v for cid, v in self._io.items() if cid in seen}
         return [facts, ContainerList(tuple(observations)), *samples]
 
-    def _sample(self, cid: str, host_mem_total: int, seen: set[str]) -> ContainerSample | None:
+    def _sample(
+        self, cid: str, host_mem_total: int, seen: set[str], now: datetime
+    ) -> ContainerSample | None:
         try:
             stats = self._docker.container_stats(cid)
         except DockerError:
@@ -181,12 +186,57 @@ class DockerCollector:
             self._cpu[cid] = counters
             seen.add(cid)
         memory = stats.get("memory_stats") or {}
+        io = io_counters(stats)
+        rates: list[float | None] = [None] * 4
+        before = self._io.get(cid)
+        if before is not None:
+            elapsed = (now - before[0]).total_seconds()
+            rates = [_rate(b, a, elapsed) for b, a in zip(before[1], io, strict=True)]
+        self._io[cid] = (now, io)
+        seen.add(cid)
         return ContainerSample(
             container_id=cid,
             cpu_pct=pct,
             mem_used=memory_used(memory),
             mem_limit=memory_limit(memory.get("limit"), host_mem_total),
+            net_rx=rates[0],
+            net_tx=rates[1],
+            disk_read=rates[2],
+            disk_write=rates[3],
         )
+
+
+IoCounters = tuple[int | None, int | None, int | None, int | None]
+
+
+def io_counters(stats: dict) -> IoCounters:
+    """A container's byte counters from Docker's stats: network received and sent (summed over
+    its interfaces) and disk read and written. None for what Docker doesn't report: no
+    `networks` with host networking, no `blkio_stats` at all."""
+    networks = stats.get("networks")
+    rx = tx = None
+    if isinstance(networks, dict) and networks:
+        rx = sum(int((n or {}).get("rx_bytes") or 0) for n in networks.values())
+        tx = sum(int((n or {}).get("tx_bytes") or 0) for n in networks.values())
+    blkio = stats.get("blkio_stats")
+    read = write = None
+    if isinstance(blkio, dict):
+        # A null or empty list is a container that hasn't touched a disk yet (cgroup v2 lists a
+        # device only once it is used); `docker stats` shows it as 0B / 0B, and so does this.
+        entries = blkio.get("io_service_bytes_recursive") or []
+        # cgroup v2 says "read"/"write", v1 "Read"/"Write" (and a "Total" left out here).
+        ops = [(str(e.get("op", "")).lower(), int(e.get("value") or 0)) for e in entries]
+        read = sum(v for op, v in ops if op == "read")
+        write = sum(v for op, v in ops if op == "write")
+    return rx, tx, read, write
+
+
+def _rate(before: int | None, after: int | None, elapsed: float) -> float | None:
+    """Bytes a second between two counter readings; None if either is missing, no time
+    passed, or the counter went backwards (the container's network or device was reset)."""
+    if before is None or after is None or elapsed <= 0 or after < before:
+        return None
+    return round((after - before) / elapsed, 2)
 
 
 class HostDetailCollector:

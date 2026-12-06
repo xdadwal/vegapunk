@@ -52,6 +52,14 @@ class ContainerSample:
     cpu_pct: float | None
     mem_used: int | None
     mem_limit: int | None
+    # Bytes a second over the last capture interval: network received and sent (all of its
+    # interfaces), and read from and written to disk. None on the first cycle, after a counter
+    # went backwards, and for a container Docker gives no counters for (host networking has no
+    # network counters of its own).
+    net_rx: float | None = None
+    net_tx: float | None = None
+    disk_read: float | None = None
+    disk_write: float | None = None
 
 
 # The readings a host can give beyond its three totals. Rates are per second; an instance

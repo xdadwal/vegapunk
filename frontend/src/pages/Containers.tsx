@@ -1,5 +1,4 @@
 import { Bot, Boxes, FilterX, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { Icon } from '../components/Icon'
@@ -17,11 +16,13 @@ import { Select } from '../components/Select'
 import { Skeleton } from '../components/Skeleton'
 import { StatusBadge } from '../components/StatusBadge'
 import { containerLabel } from '../containerStatus'
-import { errorText, formatBytes, formatPercent, formatUptime } from '../format'
+import { errorText, formatAgo, formatBytes, formatPercent, formatUptime } from '../format'
 import type { ContainerItem, Host, Status } from '../types'
 import { usePolling } from '../usePolling'
+import { oneOf, pageOf, pageParam, sortOf, sortParams, useUrlState } from '../useUrlState'
 import { CaptureAlerts } from './CaptureAlerts'
 import './overview.css'
+import './containers.css'
 
 const STATUS_OPTIONS = [
   { value: 'any', label: 'Any status' },
@@ -32,9 +33,21 @@ const STATUS_OPTIONS = [
 ]
 
 const PAGE = 10
+const STATUSES = STATUS_OPTIONS.map((o) => o.value) as ('any' | Status)[]
+const DEFAULT_SORT: Sort = { key: 'status', dir: 'asc' }
 
 // Worst first: what needs attention sorts to the top.
 const SEVERITY: Record<Status, number> = { offline: 0, degraded: 1, unknown: 2, online: 3 }
+
+/** Under a stopped container's status: "stopped 3 h ago · code 1", leaving out a clean exit's
+ * code 0. Nothing for a running container, or before the server's clock is known. */
+function stopLine(c: ContainerItem, now: Date | null) {
+  const parts = [
+    c.stopped_at && now ? `stopped ${formatAgo(c.stopped_at, now)}` : null,
+    c.exit_code !== null && c.exit_code !== 0 ? `code ${c.exit_code}` : null,
+  ].filter(Boolean)
+  return parts.length ? <span className="container-stop">{parts.join(' · ')}</span> : null
+}
 
 function columns(now: Date | null): Column<ContainerItem>[] {
   return [
@@ -44,7 +57,12 @@ function columns(now: Date | null): Column<ContainerItem>[] {
       header: 'Status',
       sortable: true,
       sortValue: (c) => SEVERITY[c.status],
-      render: (c) => <StatusBadge status={c.status} label={containerLabel(c)} />,
+      render: (c) => (
+        <>
+          <StatusBadge status={c.status} label={containerLabel(c)} />
+          {stopLine(c, now)}
+        </>
+      ),
     },
     { key: 'image', header: 'Image', mono: true, sortable: true, width: '25%', truncate: (c) => c.image },
     {
@@ -108,10 +126,11 @@ function columns(now: Date | null): Column<ContainerItem>[] {
 export default function Containers() {
   const list = usePolling<{ total: number; items: ContainerItem[] }>('/containers')
   const host = usePolling<Host>('/host')
-  const [query, setQuery] = useState('')
-  const [status, setStatus] = useState<'any' | Status>('any')
-  const [sort, setSort] = useState<Sort>({ key: 'status', dir: 'asc' })
-  const [page, setPage] = useState(0)
+  // Search, filter, sort and page live in the URL, so Back from a container shows the list as it was.
+  const [view, setView] = useUrlState({ q: '', status: 'any', sort: '', dir: '', page: '' })
+  const query = view.q
+  const status = oneOf(view.status, STATUSES, 'any')
+  const page = pageOf(view.page)
 
   if (list.loading) {
     return (
@@ -152,12 +171,10 @@ export default function Containers() {
       (!needle || c.name.toLowerCase().includes(needle) || c.image.toLowerCase().includes(needle)) &&
       (status === 'any' || c.status === status),
   )
-  const reset = () => {
-    setQuery('')
-    setStatus('any')
-    setPage(0)
-  }
+  const reset = () => setView({ q: '', status: 'any', page: '' })
   const cols = columns(host.data ? new Date(host.data.now) : null)
+  const sortable = cols.filter((c) => c.sortable).map((c) => c.key)
+  const sort = sortOf(view.sort, view.dir, sortable, DEFAULT_SORT)
   const sorted = sortRows(shown, cols, sort)
   // A reload or a delete can leave the page past the end: show the last one.
   const current = Math.min(page, Math.max(0, Math.ceil(sorted.length / PAGE) - 1))
@@ -200,19 +217,13 @@ export default function Containers() {
               autoComplete="off"
               spellCheck={false}
               value={query}
-              onChange={(e) => {
-                setQuery(e.target.value)
-                setPage(0)
-              }}
+              onChange={(e) => setView({ q: e.target.value, page: '' })}
             />
             <Select
               label="Status"
               options={STATUS_OPTIONS}
               value={status}
-              onChange={(e) => {
-                setStatus(e.target.value as 'any' | Status)
-                setPage(0)
-              }}
+              onChange={(e) => setView({ status: e.target.value, page: '' })}
             />
           </FilterBar>
           {shown.length === 0 ? (
@@ -236,17 +247,14 @@ export default function Containers() {
                 rowKey={(c) => c.id}
                 rowHref={(c) => `/containers/${encodeURIComponent(c.name)}`}
                 sort={sort}
-                onSortChange={(next) => {
-                  setSort(next)
-                  setPage(0)
-                }}
+                onSortChange={(next) => setView({ ...sortParams(next, DEFAULT_SORT), page: '' })}
               />
               <Pagination
                 className="table-pages"
                 total={sorted.length}
                 pageSize={PAGE}
                 page={current}
-                onPageChange={setPage}
+                onPageChange={(next) => setView({ page: pageParam(next) })}
                 label="Container pages"
                 itemLabel="containers"
               />

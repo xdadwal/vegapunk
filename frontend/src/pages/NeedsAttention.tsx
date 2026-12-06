@@ -1,5 +1,4 @@
 import { Bot, Check } from 'lucide-react'
-import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { Alert } from '../components/Alert'
@@ -11,12 +10,14 @@ import { ServiceRow } from '../components/ServiceRow'
 import { Tabs } from '../components/Tabs'
 import { formatAgo } from '../format'
 import type { ContainerItem, FindingList, Host, Status } from '../types'
+import { oneOf, pageOf, pageParam, useUrlState } from '../useUrlState'
 import { hostStatus } from './hostStatus'
 
 const PAGE_SIZE = 5
 const WORST_FIRST: Record<Status, number> = { offline: 0, degraded: 1, unknown: 2, online: 3 }
 
-type TabId = 'findings' | 'hosts' | 'containers'
+const TABS = ['findings', 'hosts', 'containers'] as const
+type TabId = (typeof TABS)[number]
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
@@ -36,8 +37,10 @@ type Props = {
  * shown: a tab with nothing in it says all is clear there, one whose list couldn't be read says
  * so, and one still loading shows nothing yet. */
 export function NeedsAttention({ host, findings, containers, now, findingsFailed, containersFailed }: Props) {
-  const [tab, setTab] = useState<TabId>('findings')
-  const [page, setPage] = useState(0)
+  // The tab and page live in the URL (`/?tab=containers&page=2`), so a link can open a tab and
+  // Back from a row shows it as it was.
+  const [view, setView] = useUrlState({ tab: 'findings', page: '' })
+  const tab = oneOf(view.tab, TABS, 'findings')
 
   const openFindings = findings?.items ?? []
   const status = hostStatus(host.capture.sources.host)
@@ -63,6 +66,8 @@ export function NeedsAttention({ host, findings, containers, now, findingsFailed
     containers: !known.containers && Boolean(containersFailed),
   }
 
+  // A page past the end (a list that shrank, or a hand-edited link) shows the last one.
+  const page = Math.min(pageOf(view.page), Math.max(0, Math.ceil(counts[tab] / PAGE_SIZE) - 1))
   const from = page * PAGE_SIZE
   const to = from + PAGE_SIZE
   const lead: Record<TabId, string> = {
@@ -97,10 +102,7 @@ export function NeedsAttention({ host, findings, containers, now, findingsFailed
         label="Needs attention"
         idBase="attention"
         value={tab}
-        onChange={(id) => {
-          setTab(id)
-          setPage(0)
-        }}
+        onChange={(id) => setView({ tab: id, page: '' })}
         tabs={[
           { id: 'findings', label: 'Findings', note: note('findings') },
           { id: 'hosts', label: 'Hosts', note: note('hosts') },
@@ -114,7 +116,7 @@ export function NeedsAttention({ host, findings, containers, now, findingsFailed
             total={counts[tab]}
             pageSize={PAGE_SIZE}
             page={page}
-            onPageChange={setPage}
+            onPageChange={(next) => setView({ page: pageParam(next) })}
             label={{ findings: 'Findings pages', hosts: 'Host pages', containers: 'Container pages' }[tab]}
             itemLabel={tab}
           />

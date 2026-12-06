@@ -214,7 +214,7 @@ export default function FindingDetail() {
         ) : (
           <Link className="vp-btn vp-btn-secondary" to={`/agent?about=${encodeURIComponent(data.id)}`}>
             <Icon icon={Bot} />
-            Ask agent about this finding
+            Chat with agent
           </Link>
         )}
         {status === 'open' && (

@@ -31,7 +31,7 @@ import {
   zoneLabel,
   errorText,
 } from '../format'
-import { RANGES } from '../ranges'
+import { rangeBounds, RANGES, useRange } from '../ranges'
 import type { RangeId } from '../ranges'
 import type { Host, HostDetail, HostMetrics, HostSeries, HostSeriesMetric, Source } from '../types'
 
@@ -127,13 +127,12 @@ type HistoryProps = {
   all?: boolean
   /** The legend's name for an instance. */
   nameOf?: (instance: string) => string
-  legend?: 'top' | 'bottom'
   /** The line above the chart, in place of "Times in UTC" (say the zone in it too). */
   description?: string
 }
 
 /** One metric's history as a chart card. */
-function History({ host, metric, range, title, unit, yMax, all, nameOf, legend, description }: HistoryProps) {
+function History({ host, metric, range, title, unit, yMax, all, nameOf, description }: HistoryProps) {
   const { data, error } = usePolling<HostSeries>(
     `/hosts/${encodeURIComponent(host)}/series?metric=${metric}&range=${range}`,
     { intervalMs: range === '1h' ? 15_000 : 60_000 },
@@ -149,8 +148,8 @@ function History({ host, metric, range, title, unit, yMax, all, nameOf, legend, 
           unit={unit}
           yMax={yMax}
           dateAxis={range === '7d' || range === '30d'}
+          {...rangeBounds(range)}
           series={chartLines(data, all, nameOf)}
-          legend={legend}
           description={description}
         />
       ) : error ? (
@@ -289,7 +288,7 @@ function RenameHost({ host, current, reported, onDone }: RenameProps) {
 
 export default function HostPage() {
   const { host: key = '' } = useParams()
-  const [range, setRange] = useState<RangeId>('1h')
+  const [range, setRange] = useRange()
   const [renaming, setRenaming] = useState(false)
   // After renaming, focus goes back to the pencil that opened it.
   const pencil = useRef<HTMLButtonElement>(null)
@@ -434,7 +433,7 @@ export default function HostPage() {
               }
             >
               <Icon icon={Bot} />
-              {h.conversation_id ? 'Chat with agent' : 'Ask agent about this host'}
+              {h.conversation_id ? 'Chat with agent' : 'Chat with agent'}
             </Link>
           </>
         }
@@ -534,7 +533,7 @@ export default function HostPage() {
       <RangeTabs value={range} onChange={setRange} />
       <section className="page-section" aria-labelledby="host-cpu-h">
         <h2 id="host-cpu-h">CPU and memory</h2>
-        {/* Every core, so full width with the legend under the plot. */}
+        {/* Every core, so full width. */}
         <History
           host={key}
           metric="cpu_core"
@@ -544,7 +543,6 @@ export default function HostPage() {
           yMax={100}
           all
           nameOf={(core) => `Core ${core}`}
-          legend="bottom"
           description={
             h.cpu_count !== null && h.cpu_count > SERIES_MAX
               ? `The ${SERIES_MAX} busiest of ${h.cpu_count} cores. Times in ${zoneLabel()}.`
@@ -560,6 +558,7 @@ export default function HostPage() {
                 unit="%"
                 yMax={100}
                 dateAxis={dateAxis}
+                {...rangeBounds(range)}
                 series={[
                   {
                     name: 'Memory',

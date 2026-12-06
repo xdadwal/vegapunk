@@ -21,6 +21,7 @@ import { Skeleton } from '../components/Skeleton'
 import { formatDayTime, zoneLabel, errorText } from '../format'
 import type { Conversation } from '../types'
 import { usePolling } from '../usePolling'
+import { pageOf, pageParam, sortOf, sortParams, useUrlState } from '../useUrlState'
 import './history.css'
 import './overview.css'
 
@@ -54,17 +55,20 @@ function aboutText(c: Conversation): string {
   return ''
 }
 
+const DEFAULT_SORT: Sort = { key: 'updated_at', dir: 'desc' }
+
 export default function History() {
   const { request } = useAuth()
   const list = usePolling<{ items: Conversation[] }>('/agent/conversations', { intervalMs: 30_000 })
-  const [query, setQuery] = useState('')
-  const [container, setContainer] = useState('')
+  // Search, filter, sort and page live in the URL, so Back from a chat shows the list as it was.
+  const [view, setView] = useUrlState({ q: '', container: '', sort: '', dir: '', page: '' })
+  const query = view.q
+  const container = view.container
+  const page = pageOf(view.page)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [deleted, setDeleted] = useState<Set<string>>(new Set())
   const [failure, setFailure] = useState<string | null>(null)
-  const [sort, setSort] = useState<Sort>({ key: 'updated_at', dir: 'desc' })
-  const [page, setPage] = useState(0)
 
   async function remove(id: string) {
     setBusy(id)
@@ -140,11 +144,7 @@ export default function History() {
     (c) =>
       (!text || c.title.toLowerCase().includes(text.toLowerCase())) && (!container || c.container_name === container),
   )
-  const reset = () => {
-    setQuery('')
-    setContainer('')
-    setPage(0)
-  }
+  const reset = () => setView({ q: '', container: '', page: '' })
   const columns: Column<Conversation>[] = [
     { key: 'title', header: 'Title', sortable: true, width: '45%', truncate: (c) => c.title },
     { key: 'about', header: 'About', render: about, width: '30%', truncate: aboutText },
@@ -181,6 +181,12 @@ export default function History() {
       ),
     },
   ]
+  const sort = sortOf(
+    view.sort,
+    view.dir,
+    columns.filter((c) => c.sortable).map((c) => c.key),
+    DEFAULT_SORT,
+  )
   const sorted = sortRows(shown, columns, sort)
 
   // A reload or a delete can leave the page past the end: show the last one.
@@ -216,20 +222,14 @@ export default function History() {
               autoComplete="off"
               spellCheck={false}
               value={query}
-              onChange={(e) => {
-                setQuery(e.target.value)
-                setPage(0)
-              }}
+              onChange={(e) => setView({ q: e.target.value, page: '' })}
             />
             {containers.length > 0 && (
               <Select
                 label="Container"
                 options={[{ value: '', label: 'Any container' }, ...containers.map((n) => ({ value: n, label: n }))]}
                 value={container}
-                onChange={(e) => {
-                  setContainer(e.target.value)
-                  setPage(0)
-                }}
+                onChange={(e) => setView({ container: e.target.value, page: '' })}
               />
             )}
           </FilterBar>
@@ -254,17 +254,14 @@ export default function History() {
                 rowKey={(c) => c.id}
                 rowHref={(c) => `/agent?c=${encodeURIComponent(c.id)}`}
                 sort={sort}
-                onSortChange={(next) => {
-                  setSort(next)
-                  setPage(0)
-                }}
+                onSortChange={(next) => setView({ ...sortParams(next, DEFAULT_SORT), page: '' })}
               />
               <Pagination
                 className="table-pages"
                 total={sorted.length}
                 pageSize={PAGE}
                 page={current}
-                onPageChange={setPage}
+                onPageChange={(next) => setView({ page: pageParam(next) })}
                 label="Chat pages"
                 itemLabel="chats"
               />

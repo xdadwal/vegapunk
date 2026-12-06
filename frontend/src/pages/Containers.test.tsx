@@ -103,6 +103,20 @@ describe('Containers', () => {
     expect(names()).toEqual(['busy', 'web', 'cache', 'db'])
   })
 
+  it("says under a stopped container's status when it stopped, and its exit code unless 0", async () => {
+    const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
+    list([
+      WEB,
+      { ...DB, stopped_at: ago(3), exit_code: 1 },
+      containerItem({ id: '9', name: 'job', state: 'exited', status: 'offline', stopped_at: ago(50), exit_code: 0 }),
+    ])
+    renderApp('/containers')
+    await screen.findByRole('table', { name: 'Containers' })
+    expect(within(rowOf('db')).getByText('stopped 3 h ago · code 1')).toHaveClass('container-stop')
+    expect(within(rowOf('job')).getByText('stopped 2 days ago')).toBeVisible()
+    expect(rowOf('web').querySelector('.container-stop')).toBeNull()
+  })
+
   it('offers Ask agent on a container that is not running', async () => {
     list()
     renderApp('/containers')
@@ -244,6 +258,33 @@ describe('Containers', () => {
     renderApp('/containers')
     expect(await screen.findByText("Can't reach Docker")).toBeVisible()
     expect(screen.getByRole('link', { name: 'web' })).toBeVisible()
+  })
+
+  it('keeps search, filter and sort in the URL, and leaves an untouched list at its plain address', async () => {
+    list([WEB, CACHE, DB, containerItem({ id: '4', name: 'busy', cpu_pct: 80 })])
+    renderApp('/containers', { probe: true })
+    await screen.findByRole('table', { name: 'Containers' })
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/containers$/)
+    await userEvent.click(screen.getByRole('button', { name: 'CPU' }))
+    await pickOption(screen.getByRole('combobox', { name: 'Status' }), 'Running')
+    expect(screen.getByTestId('location')).toHaveTextContent('/containers?sort=cpu_pct&dir=desc&status=online')
+  })
+
+  it('opens filtered, sorted and paged from the URL, ignoring values it does not know', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => containerItem({ id: `w${i}`, name: `web-${i + 10}` }))
+    list([...many, DB])
+    renderApp('/containers?status=online&sort=name&dir=desc&page=2')
+    await screen.findByRole('table', { name: 'Containers' })
+    expect(selectValue(screen.getByRole('combobox', { name: 'Status' }))).toBe('online')
+    expect(names()).toEqual(['web-11', 'web-10'])
+  })
+
+  it('treats values it does not know as the defaults', async () => {
+    list()
+    renderApp('/containers?status=nonsense&sort=nope&dir=up&page=x')
+    await screen.findByRole('table', { name: 'Containers' })
+    expect(selectValue(screen.getByRole('combobox', { name: 'Status' }))).toBe('any')
+    expect(names()).toEqual(['db', 'cache', 'web'])
   })
 
   it('links each row to its detail page', async () => {

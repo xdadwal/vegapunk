@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -157,6 +157,65 @@ def test_first_cycle_has_no_cpu_second_cycle_does():
     assert split(collector.collect(NOW))[2]["a"].cpu_pct is None
     docker.stats_by_id["a"] = stats(150, 1_500)
     assert split(collector.collect(NOW))[2]["a"].cpu_pct == pytest.approx(10.0)
+
+
+def io_stats(rx, tx, read, write, op_case=str.lower):
+    """Docker stats with network counters on two interfaces and block I/O by operation
+    (cgroup v2 says "read"/"write"; v1 says "Read"/"Write" and adds "Total")."""
+    out = stats(100, 1_000)
+    out["networks"] = {
+        "eth0": {"rx_bytes": rx, "tx_bytes": tx},
+        "eth1": {"rx_bytes": 0, "tx_bytes": 0},
+    }
+    out["blkio_stats"] = {
+        "io_service_bytes_recursive": [
+            {"major": 8, "minor": 0, "op": op_case("read"), "value": read},
+            {"major": 8, "minor": 0, "op": op_case("write"), "value": write},
+            {"major": 8, "minor": 0, "op": "Total", "value": read + write},
+        ]
+    }
+    return out
+
+
+def test_network_and_disk_counters_become_rates_on_the_second_cycle():
+    docker = FakeDocker([attrs("a", "web")], {"a": io_stats(1_000, 500, 4_000, 8_000)})
+    collector = DockerCollector(docker)
+    first = split(collector.collect(NOW))[2]["a"]
+    assert (first.net_rx, first.net_tx, first.disk_read, first.disk_write) == (None,) * 4
+    docker.stats_by_id["a"] = io_stats(4_000, 2_000, 19_000, 8_000, op_case=str.title)
+    later = split(collector.collect(NOW + timedelta(seconds=15)))[2]["a"]
+    assert (later.net_rx, later.net_tx) == (200.0, 100.0)  # bytes a second, interfaces summed
+    assert (later.disk_read, later.disk_write) == (1_000.0, 0.0)
+
+
+def test_a_counter_that_went_backwards_gives_no_rate():
+    docker = FakeDocker([attrs("a", "web")], {"a": io_stats(9_000, 9_000, 9_000, 9_000)})
+    collector = DockerCollector(docker)
+    collector.collect(NOW)
+    docker.stats_by_id["a"] = io_stats(10, 9_500, 9_000, 9_000)
+    later = split(collector.collect(NOW + timedelta(seconds=10)))[2]["a"]
+    assert (later.net_rx, later.net_tx) == (None, 50.0)
+
+
+def test_a_container_without_its_own_network_or_disk_counters_has_no_rates():
+    """Host networking gives no `networks`; no `blkio_stats` at all means no disk counters."""
+    docker = FakeDocker([attrs("a", "web")], {"a": stats(100, 1_000)})
+    collector = DockerCollector(docker)
+    collector.collect(NOW)
+    docker.stats_by_id["a"] = stats(150, 1_500)
+    later = split(collector.collect(NOW + timedelta(seconds=15)))[2]["a"]
+    assert (later.net_rx, later.net_tx, later.disk_read, later.disk_write) == (None,) * 4
+
+
+def test_an_empty_block_io_list_is_no_disk_traffic_yet():
+    """On cgroup v2 a container that has not touched a disk has a null list, which
+    `docker stats` shows as 0B / 0B: it is zero, not unknown."""
+    quiet = dict(stats(100, 1_000), blkio_stats={"io_service_bytes_recursive": None})
+    docker = FakeDocker([attrs("a", "web")], {"a": quiet})
+    collector = DockerCollector(docker)
+    collector.collect(NOW)
+    later = split(collector.collect(NOW + timedelta(seconds=15)))[2]["a"]
+    assert (later.disk_read, later.disk_write) == (0.0, 0.0)
 
 
 def test_container_names_lose_their_leading_slash_and_start_time_is_parsed():

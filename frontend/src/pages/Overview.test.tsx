@@ -392,6 +392,37 @@ describe('Overview needs attention', () => {
     expect(screen.queryByRole('link', { name: 'gone' })).not.toBeInTheDocument()
   })
 
+  it('keeps the Needs attention tab and page in the URL', async () => {
+    const items = Array.from({ length: 7 }, (_, i) =>
+      containerItem({ id: `d${i}`, name: `down${i}`, status: 'offline' }),
+    )
+    withHost(hostPayload(), { 'GET /containers': ctrs(items) })
+    renderApp('/', { probe: true })
+    await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
+    await userEvent.click(screen.getByRole('tab', { name: /Containers/ }))
+    await userEvent.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/?tab=containers&page=2')
+  })
+
+  it('opens on the tab and page the URL names', async () => {
+    const items = Array.from({ length: 7 }, (_, i) =>
+      containerItem({ id: `d${i}`, name: `down${i}`, status: 'offline' }),
+    )
+    withHost(hostPayload(), { 'GET /containers': ctrs(items) })
+    renderApp('/?tab=containers&page=2')
+    await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    expect(screen.getByRole('tab', { name: /Containers/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(panel()).getAllByRole('row')).toHaveLength(2)
+  })
+
+  it('opens on Findings for a tab it does not know', async () => {
+    withHost(hostPayload())
+    renderApp('/?tab=nope')
+    await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    expect(screen.getByRole('tab', { name: /Findings/ })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('shows the host as a card when it is not reporting, linked to its page', async () => {
     const quiet = {
       ...SOURCE_OK,

@@ -39,7 +39,7 @@ function hostPage(over: Parameters<typeof stubApi>[0] = {}, path = '/hosts/local
     ...seriesRoutes(),
     ...over,
   })
-  renderApp(path)
+  renderApp(path, { probe: true })
   return api
 }
 
@@ -322,6 +322,20 @@ describe('Host page', () => {
     expect(card.queryByText('sde')).not.toBeInTheDocument() // the fifth, and the quietest
   })
 
+  it('keeps the range in the URL', async () => {
+    hostPage({ 'GET /hosts/local/metrics?range=7d': { body: metricsPayload() }, ...seriesRoutes('7d') })
+    await userEvent.click(await screen.findByRole('tab', { name: '7 d' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/hosts/local?range=7d')
+  })
+
+  it('opens on the range the URL names', async () => {
+    hostPage(
+      { 'GET /hosts/local/metrics?range=7d': { body: metricsPayload() }, ...seriesRoutes('7d') },
+      '/hosts/local?range=7d',
+    )
+    expect(await screen.findByRole('img', { name: 'CPU per core, last 7 days' })).toBeVisible()
+  })
+
   it('reloads the charts for another range', async () => {
     const { fetchMock } = hostPage({
       'GET /hosts/local/metrics?range=7d': { body: metricsPayload() },
@@ -406,16 +420,12 @@ describe('Host page', () => {
 
   it('offers to ask the agent about the host, or to continue', async () => {
     hostPage()
-    expect(await screen.findByRole('link', { name: 'Ask agent about this host' })).toHaveAttribute(
-      'href',
-      '/agent?host=local',
-    )
+    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?host=local')
   })
 
   it('offers to continue the conversation the host already has', async () => {
     hostPage({ 'GET /hosts/local': { body: hostPayload({ conversation_id: 'c 1' }) } })
     expect(await screen.findByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?c=c%201')
-    expect(screen.queryByRole('link', { name: 'Ask agent about this host' })).not.toBeInTheDocument()
   })
 
   it('shows the name given to the host, with the name it reports beside it', async () => {

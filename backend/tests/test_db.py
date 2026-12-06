@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 28
+LATEST = 29
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -377,3 +377,27 @@ def test_migration_26_keeps_fixes_and_steps(tmp_path):
     conn.execute("DELETE FROM fixes WHERE id = ?", (done,))
     assert conn.execute("SELECT count(*) FROM fix_steps").fetchone()[0] == 0
     assert conn.execute("SELECT fix_id FROM agent_runs").fetchone()[0] is None
+
+
+def test_migration_29_adds_container_io_and_keeps_samples(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 28)
+    conn.execute(
+        "INSERT INTO container_metrics (container_id, res, ts, cpu_pct, mem_used, mem_limit) "
+        "VALUES ('a', 0, 100, 5.0, 10, NULL)"
+    )
+    conn.commit()
+    assert migrate(conn) == LATEST
+    row = dict(conn.execute("SELECT * FROM container_metrics").fetchone())
+    assert row == {
+        "container_id": "a",
+        "res": 0,
+        "ts": 100,
+        "cpu_pct": 5.0,
+        "mem_used": 10,
+        "mem_limit": None,
+        "net_rx": None,
+        "net_tx": None,
+        "disk_read": None,
+        "disk_write": None,
+    }
