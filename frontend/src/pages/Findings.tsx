@@ -10,7 +10,7 @@ import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { DataTable } from '../components/DataTable'
 import { sortRows, timeValue } from '../components/table'
-import type { Column, Sort } from '../components/table'
+import type { Column } from '../components/table'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Input } from '../components/Input'
@@ -24,6 +24,7 @@ import { useToast } from '../components/toast-context'
 import { formatClockSafe, formatHour, errorText } from '../format'
 import type { FindingChecks, FindingItem, FindingList, FindingStatus, Status } from '../types'
 import { usePolling } from '../usePolling'
+import { oneOf, pageOf, pageParam, sortOf, sortParams, useUrlState } from '../useUrlState'
 import './findings.css'
 import './overview.css'
 
@@ -41,6 +42,8 @@ const BADGE: Record<FindingStatus, { status: Status; label: string }> = {
   resolved: { status: 'online', label: 'Resolved' },
   reviewed: { status: 'unknown', label: 'Reviewed' },
 }
+
+const STATUSES = STATUS_OPTIONS.map((o) => o.value) as ('any' | FindingStatus)[]
 
 const RANK: Record<FindingStatus, number> = { open: 0, resolved: 1, reviewed: 2 }
 
@@ -89,11 +92,18 @@ export default function Findings() {
   const { request } = useAuth()
   const toast = useToast()
   const list = usePolling<FindingList>('/findings')
-  const [query, setQuery] = useState('')
-  const [status, setStatus] = useState<'any' | FindingStatus>('any')
-  const [page, setPage] = useState(0)
+  // Search, filter, sort and page live in the URL, so Back from a finding shows the list as it was.
+  const [view, setView] = useUrlState({ q: '', status: 'any', sort: '', dir: '', page: '' })
+  const query = view.q
+  const status = oneOf(view.status, STATUSES, 'any')
+  const page = pageOf(view.page)
   // Server order (newest first) until a column is picked.
-  const [sort, setSort] = useState<Sort | null>(null)
+  const sort = sortOf(
+    view.sort,
+    view.dir,
+    COLUMNS.filter((c) => c.sortable).map((c) => c.key),
+    null,
+  )
   const [starting, setStarting] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
 
@@ -155,11 +165,7 @@ export default function Findings() {
   const last = Math.max(0, Math.ceil(sorted.length / PAGE_SIZE) - 1)
   const current = Math.min(page, last)
   const visible = sorted.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
-  const reset = () => {
-    setQuery('')
-    setStatus('any')
-    setPage(0)
-  }
+  const reset = () => setView({ q: '', status: 'any', page: '' })
   const settings = <Link to="/settings">Settings</Link>
   const description = checks.last_run_at
     ? `What the agent noticed in container logs, metrics and storage · last scheduled check ${formatClockSafe(checks.last_run_at)}`
@@ -223,19 +229,13 @@ export default function Findings() {
               autoComplete="off"
               spellCheck={false}
               value={query}
-              onChange={(e) => {
-                setQuery(e.target.value)
-                setPage(0)
-              }}
+              onChange={(e) => setView({ q: e.target.value, page: '' })}
             />
             <Select
               label="Status"
               options={STATUS_OPTIONS}
               value={status}
-              onChange={(e) => {
-                setStatus(e.target.value as 'any' | FindingStatus)
-                setPage(0)
-              }}
+              onChange={(e) => setView({ status: e.target.value, page: '' })}
             />
           </FilterBar>
           {shown.length === 0 ? (
@@ -259,10 +259,7 @@ export default function Findings() {
                 rowKey={(f) => f.id}
                 rowHref={(f) => `/findings/${encodeURIComponent(f.id)}`}
                 sort={sort}
-                onSortChange={(next) => {
-                  setSort(next)
-                  setPage(0)
-                }}
+                onSortChange={(next) => setView({ ...sortParams(next, null), page: '' })}
               />
               <Pagination
                 className="table-pages"
@@ -270,7 +267,7 @@ export default function Findings() {
                 pageSize={PAGE_SIZE}
                 total={shown.length}
                 itemLabel="findings"
-                onPageChange={setPage}
+                onPageChange={(next) => setView({ page: pageParam(next) })}
               />
             </>
           )}

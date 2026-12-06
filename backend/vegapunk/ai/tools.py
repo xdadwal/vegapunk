@@ -28,7 +28,7 @@ from vegapunk.api.payloads import (
     host_series_payload,
     utcnow,
 )
-from vegapunk.api.queries import container_row_by_name
+from vegapunk.api.queries import container_row_by_name, restart_total, restarts_in_a_day
 from vegapunk.db import connect
 from vegapunk.github.access import NoRepo, RepoAccess
 from vegapunk.github.client import GitHubError
@@ -116,13 +116,8 @@ def _how_it_stopped(conn: sqlite3.Connection, container_id: str, now: datetime) 
     row = conn.execute(
         "SELECT exit_code, oom_killed, exit_marker FROM containers WHERE id = ?", (container_id,)
     ).fetchone()
-    since = int(now.timestamp()) - 86_400
-    restarts = conn.execute(
-        "SELECT ts, restart_count, previous_count FROM container_restarts "
-        "WHERE container_id = ? AND ts >= ? ORDER BY ts DESC",
-        (container_id, since),
-    ).fetchall()
-    count = sum(max(0, r["restart_count"] - r["previous_count"]) for r in restarts)
+    restarts = restarts_in_a_day(conn, container_id, now)
+    count = restart_total(restarts)
     last = [from_ts(r["ts"]) for r in restarts[:RESTARTS_SHOWN]]
     return {
         "exit_code": row["exit_code"] if row else None,

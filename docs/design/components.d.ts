@@ -447,6 +447,8 @@ export declare function Stat(props: StatProps): React.ReactElement;
 
 export interface SparklineProps {
   values: Array<number | null>;
+  /** Shown at the end of a dashed line when there are fewer than two values. Default "No data" */
+  emptyTitle?: string;
   width?: number;
   height?: number;
   /** Color slot for the end dot (default 1) */
@@ -468,6 +470,13 @@ export interface TimeSeries {
 }
 export interface TimeSeriesChartProps {
   series: TimeSeries[];
+  /** No-data state: heading centred over the empty plot. Default "No data yet" */
+  emptyTitle?: string;
+  /** No-data state: one short line under emptyTitle */
+  emptyText?: string;
+  /** No-data state: start and end of the time range (ms), so the time labels still show */
+  from?: number;
+  to?: number;
   /** Names what is plotted; the only label a single series gets */
   title: string;
   description?: string;
@@ -488,6 +497,12 @@ export declare function TimeSeriesChart(props: TimeSeriesChartProps): React.Reac
 
 export interface BarListProps {
   items: Array<{ id?: string; label: string; value: number; display?: string }>;
+  /** No-data state: heading centred over the empty rows. Default "No data yet" */
+  emptyTitle?: string;
+  emptyText?: string;
+  /** No-data state: number of empty rows (default 4), or real row names to show with empty bars */
+  emptyRows?: number;
+  emptyLabels?: string[];
   title?: string;
   /** Labels in mono (service and host names) */
   mono?: boolean;

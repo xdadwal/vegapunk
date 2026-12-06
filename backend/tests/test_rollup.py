@@ -86,6 +86,19 @@ def test_rollup_covers_container_metrics_per_container(conn):
     assert rows == {"a": 20.0, "b": 50.0}
 
 
+def test_rollup_averages_network_and_disk_rates(conn):
+    for i, (rx, write) in enumerate(((100.0, None), (300.0, 50.0))):
+        t = T + timedelta(seconds=15 * i)
+        obs = ContainerObservation("a", "a", "img", "running", None, 0, t)
+        sample = ContainerSample("a", 1.0, 100, None, rx, 10.0, None, write)
+        ingest(conn, t, [ContainerList((obs,)), sample])
+    rollup(conn, T + timedelta(minutes=1))
+    row = conn.execute(
+        "SELECT net_rx, net_tx, disk_read, disk_write FROM container_metrics WHERE res = 300"
+    ).fetchone()
+    assert tuple(row) == (200.0, 10.0, None, 50.0)
+
+
 def test_empty_buckets_write_nothing(conn):
     rollup(conn, T + timedelta(minutes=1))
     assert host_rows(conn, 300) == []

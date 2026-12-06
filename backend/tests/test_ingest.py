@@ -77,7 +77,16 @@ def test_container_that_returns_is_no_longer_removed(conn):
 def test_samples_are_stored_raw(conn):
     ingest(conn, T0, [ContainerList((obs("a", "web"),)), ContainerSample("a", 5.0, 100, 1_000)])
     row = conn.execute("SELECT * FROM container_metrics").fetchone()
-    assert tuple(row) == ("a", 0, int(T0.timestamp()), 5.0, 100, 1_000)
+    assert tuple(row)[:6] == ("a", 0, int(T0.timestamp()), 5.0, 100, 1_000)
+
+
+def test_network_and_disk_rates_are_stored_with_the_sample(conn):
+    sample = ContainerSample("a", 5.0, 100, None, 200.0, 100.0, None, 4_096.5)
+    ingest(conn, T0, [ContainerList((obs("a", "web"),)), sample])
+    row = conn.execute(
+        "SELECT net_rx, net_tx, disk_read, disk_write FROM container_metrics"
+    ).fetchone()
+    assert tuple(row) == (200.0, 100.0, None, 4_096.5)
 
 
 def test_a_sample_listed_before_its_container_is_still_stored(conn):

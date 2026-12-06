@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Gauge } from 'lucide-react'
 
+import { formatTime } from '../format'
 import { Sparkline } from './Sparkline'
 import { Stat } from './Stat'
 import { StatusBadge } from './StatusBadge'
@@ -41,11 +42,17 @@ describe('Stat', () => {
 })
 
 describe('Sparkline', () => {
-  it('draws nothing for fewer than two points', () => {
-    const { container } = render(<Sparkline values={[1]} label="x" />)
-    expect(container.querySelector('svg')).toBeNull()
-    const none = render(<Sparkline values={[null, null, 4]} label="x" />)
-    expect(none.container.querySelector('svg')).toBeNull()
+  it('keeps its size with a dashed line and "No data" for fewer than two values', () => {
+    for (const values of [[], [1], [null, null, 4]]) {
+      const { container, unmount } = render(<Sparkline values={values} label="CPU, last hour" />)
+      const svg = screen.getByRole('img', { name: 'CPU, last hour: No data' })
+      expect(svg).toHaveAttribute('width', '96')
+      expect(svg).toHaveAttribute('height', '32')
+      expect(container.querySelector('.vp-spark-empty-line')).not.toBeNull()
+      expect(screen.getByText('No data')).toBeInTheDocument()
+      expect(container.querySelector('.vp-spark-dot')).toBeNull()
+      unmount()
+    }
   })
 
   it('breaks the line at missing values', () => {
@@ -130,10 +137,42 @@ describe('TimeSeriesChart', () => {
     expect(screen.getByText('2.0 GiB')).toBeVisible()
   })
 
-  it('shows an empty message with no points', () => {
-    render(<TimeSeriesChart series={[{ name: 'CPU', color: 'x', points: [] }]} unit="%" label="CPU" />)
-    expect(screen.getByText('No data for this range yet.')).toBeVisible()
+  it('keeps its frame with no points and says nothing has been recorded yet', () => {
+    const { container } = render(
+      <TimeSeriesChart series={[{ name: 'CPU', color: 'x', points: [] }]} unit="%" label="CPU" />,
+    )
+    const message = screen.getByRole('status')
+    expect(message).toHaveTextContent('No data yet')
+    expect(message).toHaveTextContent('Readings appear here after the next capture.')
+    expect(message.querySelector('.vp-chart-empty-box .vp-chart-empty-title')).toHaveTextContent('No data yet')
+    expect(container.querySelector('.vp-chart')).toHaveClass('vp-chart-is-empty')
+    expect(container.querySelectorAll('.vp-chart-grid')).toHaveLength(4)
+    expect(container.querySelectorAll('.vp-chart-base')).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Table' })).not.toBeInTheDocument()
+  })
+
+  it('labels an empty y axis from yMax, else with 0 alone', () => {
+    const empty = [{ name: 'CPU', color: 'x', points: [] }]
+    const { unmount } = render(<TimeSeriesChart series={empty} unit="%" label="CPU" yMax={100} />)
+    for (const tick of ['0.0%', '25%', '50%', '75%', '100%']) expect(screen.getByText(tick)).toBeInTheDocument()
+    unmount()
+    const { container } = render(<TimeSeriesChart series={empty} unit="bytes/s" label="Disk" />)
+    expect([...container.querySelectorAll('.vp-chart-tick')].map((t) => t.textContent)).toEqual(['0 B/s'])
+  })
+
+  it('labels an empty time axis over the range it is given', () => {
+    const empty = [{ name: 'CPU', color: 'x', points: [] }]
+    render(<TimeSeriesChart series={empty} unit="%" label="CPU" from={T(0)} to={T(60)} />)
+    expect(screen.getByText(formatTime(T(0)))).toBeInTheDocument()
+    expect(screen.getByText(formatTime(T(60)))).toBeInTheDocument()
+  })
+
+  it('takes its own empty title and line', () => {
+    const empty = [{ name: 'CPU', color: 'x', points: [] }]
+    render(
+      <TimeSeriesChart series={empty} unit="%" label="CPU" emptyTitle="Not running" emptyText="Start it to see CPU." />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Not runningStart it to see CPU.')
   })
 
   it('shows the empty message when every value is missing', () => {
@@ -148,12 +187,50 @@ describe('TimeSeriesChart', () => {
       },
     ]
     render(<TimeSeriesChart series={series} unit="%" label="CPU" />)
-    expect(screen.getByText('No data for this range yet.')).toBeVisible()
+    expect(screen.getByRole('status')).toHaveTextContent('No data yet')
+    // The points' own times label the axis.
+    expect(screen.getByText(formatTime(T(0)))).toBeInTheDocument()
+  })
+
+  it('shows the empty message when every value is zero, in every series', () => {
+    const zero = (name: string) => ({
+      name,
+      color: 'x',
+      points: [
+        { ts: T(0), value: 0 },
+        { ts: T(5), value: null },
+        { ts: T(10), value: 0 },
+      ],
+    })
+    render(<TimeSeriesChart series={[zero('Reads'), zero('Writes')]} unit="bytes/s" label="Disk" />)
+    const message = screen.getByRole('status')
+    expect(message).toHaveTextContent(/^No activity in this range$/)
+    expect(screen.queryByRole('list', { name: 'Legend' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'Disk' })).not.toBeInTheDocument()
+  })
+
+  it('draws a chart that has a single value above zero', () => {
+    const series = [
+      {
+        name: 'Reads',
+        color: 'x',
+        points: [
+          { ts: T(0), value: 0 },
+          { ts: T(5), value: 512 },
+        ],
+      },
+    ]
+    render(<TimeSeriesChart series={series} unit="bytes/s" label="Disk" />)
+    expect(screen.getByRole('img', { name: 'Disk' })).toBeInTheDocument()
   })
 
   it('labels the series in a legend when there are several', () => {
     render(<TimeSeriesChart series={SERIES} unit="%" label="CPU and memory" />)
     const legend = screen.getByRole('list', { name: 'Legend' })
+    // Always under the plot, never in the header beside the Table button.
+    expect(legend.closest('.vp-chart-head')).toBeNull()
+    const plot = document.querySelector('.vp-chart-plot') as HTMLElement
+    expect(plot.compareDocumentPosition(legend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(legend).getByText('CPU')).toBeVisible()
     expect(within(legend).getByText('Memory')).toBeVisible()
   })

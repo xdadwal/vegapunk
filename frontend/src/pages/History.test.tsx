@@ -32,6 +32,7 @@ const ITEMS: Conversation[] = [
 function historyPage(
   items: Conversation[] | (() => Conversation[]) = ITEMS,
   extra: Parameters<typeof stubApi>[0] = {},
+  path = '/agent/history',
 ) {
   const api = stubApi({
     'GET /setup/status': { body: { admin_created: true } },
@@ -40,7 +41,7 @@ function historyPage(
       typeof items === 'function' ? () => ({ body: { items: items() } }) : { body: { items } },
     ...extra,
   })
-  renderApp('/agent/history')
+  renderApp(path, { probe: true })
   return api
 }
 
@@ -132,6 +133,33 @@ describe('History', () => {
     historyPage()
     await conversations()
     expect(screen.queryByLabelText('Container')).not.toBeInTheDocument()
+  })
+
+  it('keeps the container filter and sort in the URL', async () => {
+    historyPage([
+      { ...ITEMS[0], container_name: 'web' },
+      { ...ITEMS[1], container_name: 'db' },
+    ])
+    await conversations()
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/agent\/history$/)
+    await pickOption(screen.getByLabelText('Container'), 'web')
+    await userEvent.click(screen.getByRole('button', { name: 'Title' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/agent/history?container=web&sort=title&dir=asc')
+  })
+
+  it('opens filtered and sorted from the URL', async () => {
+    historyPage(
+      [
+        { ...ITEMS[0], container_name: 'web' },
+        { ...ITEMS[1], container_name: 'db' },
+        { ...ITEMS[2], container_name: 'web' },
+      ],
+      {},
+      '/agent/history?container=web&sort=title&dir=desc',
+    )
+    await conversations()
+    expect(selectValue(screen.getByLabelText('Container'))).toBe('web')
+    expect(rows()).toEqual(['Why is pihole restarting?', 'Is anything wrong right now?'])
   })
 
   it('sorts by title when asked', async () => {

@@ -1,0 +1,8 @@
+/* Under a stopped container's status badge: when it stopped and its exit code. */
+.container-stop {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}

@@ -45,17 +45,34 @@ import './agent.css'
 import './overview.css'
 
 /** Questions offered while a conversation is empty, as the prototype does. */
+// Suggested questions above an empty chat, one set for each thing a chat can be about. Clicking
+// one sends it; the box itself starts empty in every case.
 const STARTERS = [
   'Is anything wrong right now?',
   'What restarted or crashed today?',
   'What uses the most CPU and memory?',
   'How much disk space is left?',
 ]
+// The server gives the agent the finding, container or host itself, so a question need not name it.
+const FINDING_STARTERS = [
+  "What's going on here, and what should I check first?",
+  'What caused this?',
+  'Is it still happening?',
+  'How can I fix it?',
+]
+const CONTAINER_STARTERS = [
+  "What's going on with this container, and what should I check first?",
+  'Why did it restart or stop?',
+  'Are there errors in its recent logs?',
+  'Is its CPU and memory use normal?',
+]
+const HOST_STARTERS = [
+  'How is this host doing, and is there anything I should look at?',
+  'What uses the most CPU and memory?',
+  'How much disk space is left?',
+  'Is it running hot?',
+]
 const MAX_MESSAGE = 4_000
-// The server gives the agent the finding itself, so the question need not repeat it.
-const STARTER = "What's going on here, and what should I check first?"
-const HOST_STARTER = 'How is this host doing, and is there anything I should look at?'
-const CONTAINER_STARTER = "What's going on with this container, and what should I check first?"
 const PANEL_KEY = 'vegapunk.chatDetails'
 const WIDE = '(min-width: 1100px)'
 
@@ -205,7 +222,6 @@ export default function Agent() {
   const sentAt = useRef(0)
   const followRef = useRef<(id: string) => AbortController>(() => new AbortController())
   const requestRef = useRef(request)
-  const hasSent = useRef(false) // something was sent from this page
   useEffect(() => {
     requestRef.current = request
   }, [request])
@@ -277,8 +293,8 @@ export default function Agent() {
   }, [cParam, ownId, attempt])
 
   // Arriving from a finding (?about=<id>). If it already has a conversation, open that one.
-  // Otherwise the next message starts one about it: put a question in the box (never sent, and
-  // only into an empty box on a page where nothing has been sent). An unknown id does nothing.
+  // Otherwise the next message starts one about it, and the suggestions are about it too (the
+  // box stays empty). An unknown id does nothing.
   useEffect(() => {
     if (!aboutParam || cParam) return
     let ignore = false
@@ -290,7 +306,6 @@ export default function Agent() {
           return
         }
         setAbout({ kind: 'finding', id: String(finding.id), title: finding.title })
-        if (!hasSent.current) setDraft((current) => (current === '' ? STARTER : current))
         setParams(
           (current) => {
             const next = new URLSearchParams(current)
@@ -322,7 +337,6 @@ export default function Agent() {
           return
         }
         setAbout({ kind: 'container', name: container.name })
-        if (!hasSent.current) setDraft((current) => (current === '' ? CONTAINER_STARTER : current))
         setParams(
           (current) => {
             const next = new URLSearchParams(current)
@@ -353,7 +367,6 @@ export default function Agent() {
           return
         }
         setAbout({ kind: 'host', key: hostParam, name: host.name || host.hostname })
-        if (!hasSent.current) setDraft((current) => (current === '' ? HOST_STARTER : current))
         setParams(
           (current) => {
             const next = new URLSearchParams(current)
@@ -560,7 +573,6 @@ export default function Agent() {
     }
     setDraftError(null)
     setNotice(null)
-    hasSent.current = true
     const before = messages
     const conversationId = ownId ?? cParam
     const findingId = !conversationId && about?.kind === 'finding' ? findingNumber(about.id) : undefined
@@ -692,10 +704,18 @@ export default function Agent() {
     )
   }
 
-  // General questions only for a general conversation: not about a finding, container or host,
-  // which brings its own question and is still being looked up while its parameter is set.
-  const general = about === null && !aboutParam && !containerParam && !hostParam
-  const starters = general && messages.length === 0 && !loadingHistory && !streaming && !blocked
+  // Suggestions for what the chat is about: none while a finding, container or host named in the
+  // address is still being looked up, so the general ones never flash first.
+  const lookingUp = about === null && (!!aboutParam || !!containerParam || !!hostParam)
+  const suggested =
+    about?.kind === 'finding'
+      ? FINDING_STARTERS
+      : about?.kind === 'container'
+        ? CONTAINER_STARTERS
+        : about?.kind === 'host'
+          ? HOST_STARTERS
+          : STARTERS
+  const starters = !lookingUp && messages.length === 0 && !loadingHistory && !streaming && !blocked
   const composer = (
     <div className="agent-composer">
       {starters && (
@@ -703,7 +723,7 @@ export default function Agent() {
           <span id="agent-starters-label" className="agent-starters-label">
             Suggested
           </span>
-          {STARTERS.map((q) => (
+          {suggested.map((q) => (
             <Button key={q} size="sm" variant="ghost" onClick={() => void send(q)}>
               {q}
             </Button>

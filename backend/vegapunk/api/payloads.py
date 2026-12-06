@@ -15,6 +15,8 @@ from vegapunk.api.queries import (
     from_ts,
     item,
     live_container_rows,
+    restart_total,
+    restarts_in_a_day,
     z,
 )
 from vegapunk.capture.collectors import DETAIL_SOURCE, SOURCES
@@ -288,13 +290,25 @@ def container_payload(
         table="container_metrics",
         key_sql="container_id = ?",
         key_params=(row["id"],),
-        columns=("cpu_pct", "mem_used", "mem_limit"),
+        columns=(
+            "cpu_pct",
+            "mem_used",
+            "mem_limit",
+            "net_rx",
+            "net_tx",
+            "disk_read",
+            "disk_write",
+        ),
         range_=range_,
         raw_interval=interval,
     )
     return {
         **item(row, now=now, interval=interval, removed=removed),
         "now": z(now),  # the server's clock, for "started 3 h ago" and uptime
+        # The last listing that had it, for the page's "last sync".
+        "seen_at": z(row["last_seen_at"]),
+        # The restarts of the last 24 hours, which say more than Docker's lifetime count.
+        "restarts_24h": restart_total(restarts_in_a_day(conn, row["id"], now)),
         "metrics": {"range": range_, "resolution_seconds": resolution, "points": points},
     }
 

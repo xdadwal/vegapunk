@@ -38,9 +38,15 @@ type Props = {
   /** One line above the chart; by default it names the time zone of the axis, as the design
    * system asks ("Times in UTC"). */
   description?: string
-  /** Where the legend goes: beside the Table button (the design system's place), or under the
-   * plot, for a chart with many lines (the app's own addition). */
-  legend?: 'top' | 'bottom'
+  /** Start and end of the range shown (ISO times), so an empty chart still labels its time
+   * axis. Without them it uses its points' own times, if it has any. */
+  from?: string
+  to?: string
+  /** The empty state's heading and line under it. By default "No data yet" and "Readings
+   * appear here after the next capture." when nothing was recorded, and "No activity in this
+   * range" alone when every value is zero (that case is the app's own addition). */
+  emptyTitle?: string
+  emptyText?: string
 }
 
 const TOP = 10
@@ -79,7 +85,10 @@ export function TimeSeriesChart({
   height = 200,
   dateAxis = false,
   description,
-  legend = 'top',
+  from,
+  to,
+  emptyTitle,
+  emptyText,
 }: Props) {
   const [wrapRef, width] = useWidth()
   const [selected, setIndex] = useState<number | null>(null)
@@ -89,10 +98,82 @@ export function TimeSeriesChart({
   const n = times.length
   const values = series.flatMap((s) => s.points.map((p) => p.value)).filter((v): v is number => v !== null)
 
-  if (values.length === 0) {
+  const fmtValue = FORMAT[unit]
+  // Axis ticks over days name the day; everywhere a single point is read, the time too.
+  const fmtAxis = (iso: string) => (dateAxis ? formatDay(iso) : formatTime(iso))
+  const plotWidth = Math.max(10, width - LEFT - RIGHT)
+  const plotHeight = height - TOP - BOTTOM
+  const tickCount = Math.max(2, Math.min(5, Math.floor(plotWidth / 110)))
+
+  // Nothing to draw: no values at all, or only zeros (a disk or a network nobody used in the
+  // range). As the design system draws it, the chart keeps its frame, gridlines and labels,
+  // and a short message sits over the plot.
+  if (values.every((v) => v === 0)) {
+    const idle = values.length > 0
+    const title = emptyTitle ?? (idle ? 'No activity in this range' : 'No data yet')
+    const text = emptyText ?? (idle ? undefined : 'Readings appear here after the next capture.')
+    const yLabels = [0, 1, 2, 3, 4].map((k) => (yMax ? fmtValue((yMax * k) / 4) : k === 0 ? fmtValue(0) : ''))
+    const start = from ?? times[0]
+    const end = to ?? times[n - 1]
+    const span = start && end ? new Date(end).getTime() - new Date(start).getTime() : 0
+    const xLabels =
+      start && end && span > 0
+        ? Array.from({ length: tickCount }, (_, k) =>
+            new Date(new Date(start).getTime() + (span * k) / (tickCount - 1)).toISOString(),
+          )
+        : []
     return (
-      <div className="vp-chart">
-        <p className="vp-stat-hint">No data for this range yet.</p>
+      <div className="vp-chart vp-chart-is-empty">
+        <div className="vp-chart-head">
+          <div className="vp-chart-titles">
+            <div className="vp-chart-desc">{description ?? `Times in ${zoneLabel()}`}</div>
+          </div>
+        </div>
+        <div ref={wrapRef} className="vp-chart-plot" style={{ height }}>
+          <svg className="vp-chart-svg" width={width} height={height} aria-hidden="true" focusable="false">
+            {[0, 1, 2, 3, 4].map((k) => {
+              const y = Math.round(TOP + plotHeight - (plotHeight * k) / 4) + 0.5
+              return (
+                <g key={k}>
+                  <line
+                    x1={LEFT}
+                    x2={LEFT + plotWidth}
+                    y1={y}
+                    y2={y}
+                    className={k === 0 ? 'vp-chart-base' : 'vp-chart-grid'}
+                  />
+                  {yLabels[k] && (
+                    <text x={LEFT - 8} y={y} className="vp-chart-tick" textAnchor="end" dominantBaseline="middle">
+                      {yLabels[k]}
+                    </text>
+                  )}
+                </g>
+              )
+            })}
+            {xLabels.map((iso, k) => (
+              <text
+                key={k}
+                x={LEFT + (plotWidth * k) / (xLabels.length - 1)}
+                y={height - 8}
+                className="vp-chart-tick"
+                textAnchor={k === 0 ? 'start' : k === xLabels.length - 1 ? 'end' : 'middle'}
+              >
+                {fmtAxis(iso)}
+              </text>
+            ))}
+          </svg>
+          <div
+            className="vp-chart-empty"
+            role="status"
+            aria-label={`${label}: ${title}`}
+            style={{ left: LEFT, right: RIGHT, top: TOP, height: plotHeight }}
+          >
+            <div className="vp-chart-empty-box">
+              <div className="vp-chart-empty-title">{title}</div>
+              {text && <div className="vp-chart-empty-text">{text}</div>}
+            </div>
+          </div>
+        </div>
       </div>
     )
   }
@@ -100,13 +181,8 @@ export function TimeSeriesChart({
   // A refresh can bring fewer points than the one being read; keep the selection in range.
   const index = selected === null ? null : Math.min(selected, n - 1)
 
-  const fmtValue = FORMAT[unit]
-  // Axis ticks over days name the day; everywhere a single point is read, the time too.
-  const fmtAxis = (iso: string) => (dateAxis ? formatDay(iso) : formatTime(iso))
   const fmtTime = (iso: string) => (dateAxis ? formatDayTime(iso) : formatTime(iso))
   const top = yMax ?? niceMax(Math.max(...values))
-  const plotHeight = height - TOP - BOTTOM
-  const plotWidth = Math.max(10, width - LEFT - RIGHT)
   const t0 = new Date(times[0]).getTime()
   const t1 = new Date(times[n - 1]).getTime()
   const xOf = (i: number) => LEFT + (n > 1 ? (new Date(times[i]).getTime() - t0) / (t1 - t0 || 1) : 0.5) * plotWidth
@@ -185,9 +261,10 @@ export function TimeSeriesChart({
     setIndex(Math.max(0, Math.min(n - 1, next)))
   }
 
-  const tickCount = Math.max(2, Math.min(5, Math.floor(plotWidth / 110)))
   const xTicks = Array.from({ length: tickCount }, (_, k) => Math.round((k * (n - 1)) / (tickCount - 1)))
 
+  // The legend sits under the plot on every chart (owner, 2026-12-06; the design system puts
+  // it beside the Table button).
   const legendList = (
     <ul className="vp-legend" aria-label="Legend">
       {series.map((s) => (
@@ -205,7 +282,6 @@ export function TimeSeriesChart({
         <div className="vp-chart-desc">{description ?? `Times in ${zoneLabel()}`}</div>
       </div>
       <div className="vp-chart-tools">
-        {multi && legend === 'top' && legendList}
         <Button size="sm" variant="ghost" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>
           {asTable ? 'Chart' : 'Table'}
         </Button>
@@ -358,7 +434,7 @@ export function TimeSeriesChart({
           {index !== null ? reading(index) : ''}
         </div>
       </div>
-      {multi && legend === 'bottom' && legendList}
+      {multi && legendList}
     </div>
   )
 }

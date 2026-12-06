@@ -3,6 +3,8 @@ from datetime import timedelta
 import pytest
 
 from tests.helpers import listing, now, obs, sample
+from vegapunk.capture.ingest import ingest
+from vegapunk.capture.records import ContainerObservation, ContainerSample
 
 
 def test_containers_require_sign_in(client):
@@ -53,7 +55,39 @@ def test_item_shape_and_current_values(signed_in, conn):
         "cpu_pct": 12.5,
         "mem_used": 300,
         "mem_limit": 1_000,
+        "stopped_at": None,
+        "exit_code": None,
     }
+
+
+def stopped(cid, name, state, marker, code):
+    return ContainerObservation(
+        cid, name, "img:1", state, None, 0, None, exit_marker=marker, exit_code=code
+    )
+
+
+def test_a_stopped_container_says_when_it_stopped_and_its_exit_code(signed_in, conn):
+    listing(
+        conn,
+        now(),
+        stopped("1", "db", "exited", "2026-12-06T10:00:00.123456789Z", 1),
+        stopped("2", "old", "dead", "2026-12-05T09:30:00Z", 0),
+        stopped("3", "bad", "exited", "not a time", 2),
+    )
+    items = {i["name"]: i for i in signed_in.get("/api/containers").json()["items"]}
+    assert (items["db"]["stopped_at"], items["db"]["exit_code"]) == (
+        "2026-12-06T10:00:00.123456Z",
+        1,
+    )
+    assert (items["old"]["stopped_at"], items["old"]["exit_code"]) == ("2026-12-05T09:30:00Z", 0)
+    assert (items["bad"]["stopped_at"], items["bad"]["exit_code"]) == (None, 2)
+
+
+def test_a_running_container_carries_no_earlier_exit(signed_in, conn):
+    """A container that exited once and was started again: its old exit is not news."""
+    listing(conn, now(), stopped("1", "web", "running", "2026-12-06T10:00:00Z", 1))
+    (item,) = signed_in.get("/api/containers").json()["items"]
+    assert (item["stopped_at"], item["exit_code"]) == (None, None)
 
 
 def test_null_limit_and_cpu_are_passed_through(signed_in, conn):
@@ -110,6 +144,43 @@ def test_detail_by_name_with_metrics(signed_in, conn):
     metrics = body["metrics"]
     assert (metrics["range"], metrics["resolution_seconds"]) == ("1h", 30)
     assert [(p["cpu_pct"], p["mem_used"]) for p in metrics["points"]] == [(1.0, 10), (3.0, 30)]
+    assert {"net_rx", "net_tx", "disk_read", "disk_write"} <= set(metrics["points"][0])
+
+
+def test_detail_points_carry_network_and_disk_rates(signed_in, conn):
+    t = now()
+    listing(conn, t, obs("a", "web"))
+    ingest(
+        conn,
+        t - timedelta(seconds=5),
+        [ContainerSample("a", 1.0, 10, None, 200.0, 100.0, 0.0, 50.0)],
+    )
+    (point,) = signed_in.get("/api/containers/web").json()["metrics"]["points"]
+    assert (point["net_rx"], point["net_tx"], point["disk_read"], point["disk_write"]) == (
+        200.0,
+        100.0,
+        0.0,
+        50.0,
+    )
+
+
+def test_detail_says_when_the_container_was_last_seen_and_its_restarts_today(signed_in, conn):
+    """`seen_at` is the last listing that had it (the page's "last sync"); `restarts_24h`
+    counts the restarts Vegapunk saw in the last 24 hours, not Docker's lifetime total."""
+    t = now()
+    ts = int(t.timestamp())
+    listing(conn, t - timedelta(seconds=30), obs("a", "web", restarts=5))
+    listing(conn, t - timedelta(seconds=15), obs("a", "web", restarts=5))
+    for at, count, previous in ((ts - 600, 7, 5), (ts - 60, 8, 7), (ts - 2 * 86_400, 5, 1)):
+        conn.execute(
+            "INSERT INTO container_restarts (container_id, ts, restart_count, previous_count) "
+            "VALUES ('a', ?, ?, ?)",
+            (at, count, previous),
+        )
+    conn.commit()
+    body = signed_in.get("/api/containers/web").json()
+    assert body["seen_at"] == (t - timedelta(seconds=15)).isoformat().replace("+00:00", "Z")
+    assert body["restarts_24h"] == 3  # two restarts, then one; the one two days ago is out
 
 
 def test_detail_carries_the_servers_clock(signed_in, conn):

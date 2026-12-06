@@ -46,9 +46,11 @@ def rollup(conn: sqlite3.Connection, now: datetime) -> None:
         )
         conn.execute(
             "INSERT OR REPLACE INTO container_metrics "
-            "(container_id, res, ts, cpu_pct, mem_used, mem_limit) "
+            "(container_id, res, ts, cpu_pct, mem_used, mem_limit, net_rx, net_tx, disk_read, "
+            "disk_write) "
             "SELECT container_id, ?, ts / ? * ?, AVG(cpu_pct), "
-            "CAST(ROUND(AVG(mem_used)) AS INTEGER), CAST(ROUND(AVG(mem_limit)) AS INTEGER) "
+            "CAST(ROUND(AVG(mem_used)) AS INTEGER), CAST(ROUND(AVG(mem_limit)) AS INTEGER), "
+            "AVG(net_rx), AVG(net_tx), AVG(disk_read), AVG(disk_write) "
             "FROM container_metrics WHERE res = 0 AND ts >= ? AND ts <= ? "
             "GROUP BY container_id, ts / ?",
             (BUCKET, BUCKET, BUCKET, start, end, BUCKET),

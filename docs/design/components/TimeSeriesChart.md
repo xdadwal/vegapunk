@@ -19,4 +19,8 @@ Lines over time on one axis: CPU per host, network throughput, temperatures.
 - The chart is focusable: arrow keys, Home and End move the crosshair, and each reading is announced. Escape clears it.
 - **Table** switches to a table of every value. It is always available because three light-theme colors (aqua, yellow, magenta) are below 3:1 against white, so the table and legend are the backup for anyone who can't tell lines apart.
 
+**No data**
+- With no series, or only `null` values, the chart keeps its frame: title, description, the five gridlines and baseline, y labels (from `yMax`; otherwise just `0`) and, when you pass `from` and `to` (timestamps), the time labels for that range. A message sits centred over the plot.
+- `emptyTitle` (default "No data yet") says what is missing; `emptyText` says why or what will fill it ("Readings appear here once an agent reports in."). Keep both short and neutral, with no colour. The Table toggle and legend are hidden.
+
 Put the chart in a card with `space-4` padding. For live data, update the points in place; don't show a skeleton on each refresh.

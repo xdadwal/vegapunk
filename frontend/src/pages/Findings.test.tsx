@@ -34,6 +34,32 @@ describe('Findings', () => {
     expect(await screen.findByText(label)).toBeInTheDocument()
   })
 
+  it('keeps search, filter and sort in the URL', async () => {
+    show(findingList([OPEN, RESOLVED, REVIEWED]))
+    renderApp('/findings', { probe: true })
+    await screen.findByRole('table', { name: 'Findings' })
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/findings$/)
+    await pickOption(screen.getByRole('combobox', { name: 'Status' }), 'Resolved')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Search findings' }), 'disk')
+    expect(screen.getByTestId('location')).toHaveTextContent('/findings?status=resolved&q=disk')
+    expect(titles()).toEqual(['Disk was filling'])
+  })
+
+  it('opens filtered from the URL, ignoring a status it does not know', async () => {
+    show(findingList([OPEN, RESOLVED, REVIEWED]))
+    renderApp('/findings?status=reviewed')
+    await screen.findByRole('table', { name: 'Findings' })
+    expect(selectValue(screen.getByRole('combobox', { name: 'Status' }))).toBe('reviewed')
+    expect(titles()).toEqual(['db was killed'])
+  })
+
+  it('shows everything for a status it does not know', async () => {
+    show(findingList([OPEN, RESOLVED, REVIEWED]))
+    renderApp('/findings?status=nonsense&sort=nope')
+    await screen.findByRole('table', { name: 'Findings' })
+    expect(titles()).toHaveLength(3)
+  })
+
   it('says nothing about the agent once it has a diagnosis', async () => {
     show(findingList([findingItem({ agent_state: 'done' })]))
     renderApp('/findings')
