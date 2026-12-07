@@ -30,7 +30,7 @@ describe('Finding detail', () => {
     expect(screen.getByText('Needs you')).toBeVisible()
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
     expect(within(crumbs).getByRole('link', { name: 'Findings' })).toHaveAttribute('href', '/findings')
-    expect(within(crumbs).getByText('web · web')).toBeVisible()
+    expect(within(crumbs).getByText('web')).toBeVisible()
     expect(screen.getByText(/^on web · since 3:00 PM UTC · Found by investigation$/)).toBeVisible()
     for (const name of ['Diagnosis', 'Evidence', 'Suggested fix']) {
       expect(screen.getByRole('heading', { level: 2, name })).toBeVisible()
@@ -133,6 +133,37 @@ describe('Finding detail', () => {
     await user.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
     await screen.findByText('Reviewed')
     expect(sent('POST /findings/f1/review')).toEqual([{ reason: 'nightly backup job' }])
+  })
+
+  it('reads the finding again once reviewed, so the reason shows at once', async () => {
+    let reviewed = false
+    page({
+      'GET /findings/f1': () => ({
+        body: reviewed ? findingDetail({ status: 'reviewed', review_reason: 'nightly backup job' }) : findingDetail(),
+      }),
+      'POST /findings/f1/review': () => {
+        reviewed = true
+        return { status: 204 }
+      },
+    })
+    renderApp('/findings/f1')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Why? (optional)'), 'nightly backup job')
+    await user.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
+    // Well before the next 30-second poll.
+    expect(await screen.findByText('Your reason: nightly backup job', {}, { timeout: 2000 })).toBeVisible()
+  })
+
+  it('puts Chat with agent in the header, and Mark as reviewed under the fix, before Agent runs', async () => {
+    page({ 'GET /findings/f1': { body: findingDetail() } })
+    renderApp('/findings/f1')
+    const chat = await screen.findByRole('link', { name: 'Chat with agent' })
+    expect(chat.closest('.vp-pagehead')).not.toBeNull()
+    const mark = screen.getByRole('button', { name: 'Mark as reviewed' })
+    const fix = screen.getByRole('heading', { level: 2, name: 'Suggested fix' })
+    const runs = screen.getByRole('heading', { level: 2, name: 'Agent runs' })
+    expect(fix.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(mark.compareDocumentPosition(runs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('starts Why? empty on another finding, not with a reason typed for the last one', async () => {
@@ -241,15 +272,7 @@ describe('Finding detail', () => {
     const go = await screen.findByRole('link', { name: 'Chat with agent' })
     expect(go).toHaveAttribute('href', '/agent?c=c%2Fd')
     expect(go).toHaveClass('vp-btn', 'vp-btn-secondary')
-    expect(screen.getByText("You've already asked the agent about this finding.")).toHaveClass('page-note')
     expect(screen.getByRole('button', { name: 'Mark as reviewed' })).toBeVisible()
-  })
-
-  it('does not say it was asked about when no conversation exists', async () => {
-    page({ 'GET /findings/f1': { body: findingDetail() } })
-    renderApp('/findings/f1')
-    await screen.findByRole('link', { name: 'Chat with agent' })
-    expect(screen.queryByText("You've already asked the agent about this finding.")).not.toBeInTheDocument()
   })
 
   it('puts the breadcrumb, the Ask link and Mark as reviewed in that focus order', async () => {

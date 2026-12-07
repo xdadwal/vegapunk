@@ -21,6 +21,31 @@ describe('AgentText', () => {
     expect(screen.getByText('second')).toBeVisible()
   })
 
+  it('sets double-starred text in bold, with code inside it, and leaves a lone pair as text', () => {
+    const { container } = render(<AgentText text="**Host `nas-01`** is fine, 2 ** 3 is not bold." />)
+    const bold = container.querySelector('strong') as HTMLElement
+    expect(bold).toHaveTextContent('Host nas-01')
+    expect(screen.getByText('nas-01').tagName).toBe('CODE')
+    expect(container.querySelectorAll('strong')).toHaveLength(1)
+    expect(container).toHaveTextContent('2 ** 3 is not bold.')
+  })
+
+  it('makes a list of the item lines under a line of text in the same paragraph', () => {
+    const { container } = render(<AgentText text={'**Host**\n- CPU fine\n- disk fine\nAll good.'} />)
+    expect(container.querySelectorAll('ul > li')).toHaveLength(2)
+    expect(container.querySelectorAll('p')).toHaveLength(2)
+    expect(container.firstElementChild?.tagName).toBe('P')
+  })
+
+  it('keeps a fenced block as written, in mono, and drops an empty one', () => {
+    const { container } = render(<AgentText text={'Before.\n\n```json\n{\n\n  "a": 1\n}\n```\n\n```\n```\nAfter.'} />)
+    const pre = container.querySelectorAll('pre')
+    expect(pre).toHaveLength(1)
+    expect(pre[0].textContent).toBe('{\n\n  "a": 1\n}')
+    expect(container).not.toHaveTextContent('```')
+    expect(screen.getByText('After.')).toBeVisible()
+  })
+
   it('sets backticked text in mono', () => {
     render(<AgentText text="Run `docker ps` on `nas-01`." />)
     expect(screen.getByText('docker ps')).toHaveClass('vp-mono')

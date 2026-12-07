@@ -1,11 +1,13 @@
 """Agent runs: the list, one run with its events, and token use. Read-only."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 
+from vegapunk.ai.operator import step_label, step_parts
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.runs import store
@@ -144,6 +146,20 @@ async def usage(conn: Db, _: Admin_) -> dict:
     return await run_in_threadpool(read)
 
 
+def _labelled(event: dict) -> dict:
+    """A tool call with what it did in plain words, as the chat says it ("Read the details of
+    `web`"), and as a subject and a short phrase, to group a run's steps by what they read.
+    Its stored arguments may be cut short, so they are read only if they parse."""
+    if event["kind"] != "tool_call":
+        return event
+    try:
+        args = json.loads(event["text"] or "{}")
+    except ValueError:
+        args = {}
+    subject, short = step_parts(event["name"], args)
+    return {**event, "label": step_label(event["name"], args), "subject": subject, "short": short}
+
+
 @router.get("/{run_id}")
 async def get_run(run_id: str, conn: Db, _: Admin_) -> dict:
     rid = _run_id(run_id)
@@ -154,7 +170,7 @@ async def get_run(run_id: str, conn: Db, _: Admin_) -> dict:
             return None
         events = run.pop("events")
         item = _with_extras(conn, [run])[0]
-        item["events"] = events
+        item["events"] = [_labelled(e) for e in events]
         return item
 
     run = await run_in_threadpool(read)

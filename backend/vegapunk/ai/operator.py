@@ -246,6 +246,59 @@ def step_label(name: Any, args: Any, max_lines: int | None = None) -> str:
         return "Ran a tool"
 
 
+HOST_SUBJECT = "Host"
+
+_SHORT_RANGE = {"1h": "1 h", "6h": "6 h", "24h": "24 h", "7d": "7 d", "30d": "30 d"}
+
+_SHORT = {
+    "host_overview": "overview",
+    "list_containers": "container list",
+    "host_details": "details",
+    "container_details": "details",
+    "container_history": "history",
+    "repo_info": "repository",
+    "repo_issues": "issues",
+    "repo_files": "repository files",
+    "repo_file": "a repository file",
+    "repo_search": "code search",
+    "recall_tool_output": "earlier output",
+    "docker_cleanup": "Docker clean-up",
+    "host_command": "command",
+    "request_root": "root request",
+}
+
+_HOST_TOOLS = {"host_overview", "list_containers", "host_details", "host_metrics", "host_history"}
+
+
+def step_parts(name: Any, args: Any, max_lines: int | None = None) -> tuple[str | None, str]:
+    """A tool call as what it was about and a short phrase, to group a run's steps: ("web",
+    "200 log lines"), ("Host", "24 h metrics"). The subject is a container's name, "Host" for
+    the host's own tools, or None (an action, earlier output). Never raises, as `step_label`."""
+    try:
+        if max_lines is None:
+            max_lines = Options.defaults().tools.max_log_lines
+        args = args if isinstance(args, dict) else {}
+        target = _name(args)
+        span = args.get("range", "1h")
+        span = _SHORT_RANGE.get(span, "1 h") if isinstance(span, str) else "1 h"
+        subject = HOST_SUBJECT if name in _HOST_TOOLS else target
+        match name:
+            case "host_metrics" | "container_metrics":
+                return subject, f"{span} metrics"
+            case "host_history":
+                metric = args.get("metric")
+                what = _HOST_METRIC.get(metric) if isinstance(metric, str) else None
+                return subject, f"{span} of {what or 'a reading'}"
+            case "container_logs":
+                return subject, f"{_lines(args, max_lines)} log lines"
+            case "container_action":
+                action = args.get("action")
+                return None, str(action)[:20] if isinstance(action, str) and action else "action"
+        return subject, _SHORT.get(name, str(name)[:40]) if isinstance(name, str) else "a tool"
+    except Exception:
+        return None, "a tool"
+
+
 class _StoreOnlyProvider:
     """Lets an Agent read and delete stored conversations with no AI provider configured."""
 

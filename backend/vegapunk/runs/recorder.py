@@ -92,6 +92,7 @@ class RunRecorder:
         subject: str | None = None,
         keep_events: bool = True,
         fields: dict | None = None,
+        on_demand: bool = False,
     ) -> None:
         self._db_path = db_path
         # What the run's thinking fields ask for, recorded with it.
@@ -102,6 +103,7 @@ class RunRecorder:
         self._fix_id = fix_id
         self._conversation_id = conversation_id
         self._subject = subject
+        self._on_demand = on_demand  # a check started with "Run check now"
         self._keep_events = keep_events  # chat and titles keep their usage only
         self.run_id: int | None = None
         self._buffer: list[RunEvent] = []
@@ -160,6 +162,7 @@ class RunRecorder:
                 now=now,
                 thinking=self._thinking,
                 effort=self._effort,
+                on_demand=self._on_demand,
             ),
         )
 

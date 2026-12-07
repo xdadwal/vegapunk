@@ -1,4 +1,4 @@
-import type { RunKind } from '../types'
+import type { AgentRun, RunKind } from '../types'
 
 const KIND_WORDS: Record<RunKind, string> = {
   check: 'Daily check',
@@ -11,6 +11,12 @@ const KIND_WORDS: Record<RunKind, string> = {
 
 export function kindWord(kind: RunKind): string {
   return KIND_WORDS[kind] ?? kind
+}
+
+/** What a run is called: a check started with "Run check now" is an "On-demand check", so it
+ * is never taken for the daily one. */
+export function runWord(run: Pick<AgentRun, 'kind' | 'on_demand'>): string {
+  return run.kind === 'check' && run.on_demand ? 'On-demand check' : kindWord(run.kind)
 }
 
 /** Thousands separators, or a dash for a count the run never recorded. */

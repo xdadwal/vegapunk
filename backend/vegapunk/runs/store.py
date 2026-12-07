@@ -80,15 +80,17 @@ def start_run(
     now: datetime,
     thinking: str | None = None,
     effort: str | None = None,
+    on_demand: bool = False,
 ) -> int:
     """`thinking` and `effort`: what the run's request fields asked for (`reasoning.describe`),
-    None where the model's default was left."""
+    None where the model's default was left. `on_demand`: a check the administrator started,
+    not the daily schedule."""
     if kind not in KINDS:
         raise ValueError(f"unknown run kind: {kind}")
     with transaction(conn):
         cur = conn.execute(
             "INSERT INTO agent_runs (kind, finding_id, fix_id, conversation_id, subject, model, "
-            "started_at, thinking, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "started_at, thinking, effort, on_demand) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 kind,
                 finding_id,
@@ -99,6 +101,7 @@ def start_run(
                 z(now),
                 thinking if thinking in THINKING else None,
                 effort if effort in EFFORTS else None,
+                1 if on_demand and kind == "check" else 0,
             ),
         )
         return int(cur.lastrowid)  # type: ignore[arg-type]
@@ -212,7 +215,7 @@ _COLUMNS = (
     "r.id, r.kind, r.finding_id, r.fix_id, r.conversation_id, r.subject, r.model, "
     "r.started_at, r.finished_at, r.outcome, r.error, r.requests, r.input_tokens, "
     "r.output_tokens, r.cached_tokens, r.reasoning_tokens, r.context_tokens, r.thinking, "
-    "r.effort, "
+    "r.effort, r.on_demand, "
     "(SELECT count(*) FROM agent_run_events e WHERE e.run_id = r.id "
     "AND e.kind = 'tool_call') AS tool_calls"
 )
@@ -245,7 +248,9 @@ def list_runs(
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY r.started_at DESC, r.id DESC LIMIT ?"
-    return [dict(r) for r in conn.execute(sql, (*args, limit))]
+    return [
+        {**dict(r), "on_demand": bool(r["on_demand"])} for r in conn.execute(sql, (*args, limit))
+    ]
 
 
 def get_run(conn: sqlite3.Connection, run_id: int) -> dict | None:
@@ -254,6 +259,7 @@ def get_run(conn: sqlite3.Connection, run_id: int) -> dict | None:
     if row is None:
         return None
     run = dict(row)
+    run["on_demand"] = bool(run["on_demand"])
     run["events"] = [
         dict(e)
         for e in conn.execute(

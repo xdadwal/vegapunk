@@ -453,11 +453,17 @@ class Runner:
 
     # ---- one investigation
     async def _run(
-        self, config: AiConfig, focus: Signal | None, opts: Options | None = None
+        self,
+        config: AiConfig,
+        focus: Signal | None,
+        opts: Options | None = None,
+        *,
+        on_demand: bool = False,
     ) -> bool:
         """Run one investigation and store what it found. False when the provider turned
         out to be unusable (rejected key, no structured answers). `opts` are the tick's
-        options; None (a check run now) reads the settings file."""
+        options; None (a check run now) reads the settings file. `on_demand`: a check the
+        administrator started, recorded so it is not taken for the daily one."""
         key, trigger = (focus.key, "watch") if focus else (CHECK_KEY, "scheduled")
         now = self._clock()
         opts = opts if opts is not None else current_options(self._options)
@@ -517,6 +523,7 @@ class Runner:
             finding_id=about,
             subject=focus.subject if focus else None,
             fields=getattr(config, "fields", None),
+            on_demand=on_demand and focus is None,
         )
         self._run_recorder = recorder
         try:
@@ -742,7 +749,7 @@ class Runner:
 
         async def check():
             try:
-                await self._run(config, None)
+                await self._run(config, None, on_demand=True)
             except Exception:
                 log.exception("The check hit a problem")
             finally:
