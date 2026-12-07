@@ -560,7 +560,7 @@ def test_a_failed_investigation_ends_failed(world, monkeypatch):
     assert kinds(run) == ["request", "error"]
 
 
-def test_the_daily_check_is_a_check_run(world):
+def test_a_check_started_now_is_a_check_run_marked_on_demand(world):
     provider = FakeProvider([Turn.text("Nothing wrong."), report()])
 
     async def go():
@@ -576,6 +576,8 @@ def test_the_daily_check_is_a_check_run(world):
         None,
         "done",
     )
+    # "Run check now", not the daily schedule: the Findings page names them apart.
+    assert run["on_demand"] is True
 
 
 def add_finding(settings):

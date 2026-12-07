@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
-/** A backtick pair around text is code; anything else, stray backticks included, is text. */
-function inline(text: string, keyPrefix: string): ReactNode[] {
+/** Backticks around text make code; anything else, stray backticks included, is text. */
+function code(text: string, keyPrefix: string): ReactNode[] {
   return text.split(/(`[^`\n]+`)/).map((part, i) =>
     part.length > 2 && part.startsWith('`') && part.endsWith('`') ? (
       <code key={`${keyPrefix}${i}`} className="vp-mono">
@@ -13,32 +13,75 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
   )
 }
 
+/** Double asterisks around text make it bold (code may sit inside); a lone pair is text. */
+function inline(text: string, keyPrefix: string): ReactNode[] {
+  return text
+    .split(/(\*\*[^*\n]+?\*\*)/)
+    .map((part, i) =>
+      part.length > 4 && part.startsWith('**') && part.endsWith('**') ? (
+        <strong key={`${keyPrefix}b${i}`}>{code(part.slice(2, -2), `${keyPrefix}b${i}-`)}</strong>
+      ) : (
+        code(part, `${keyPrefix}${i}-`)
+      ),
+    )
+}
+
 /** One line of model text with `code` set in mono. React text, never HTML. */
 export function AgentInline({ text }: { text: string }) {
   return <>{inline(text, 'i')}</>
 }
 
-type Block = { kind: 'p' | 'ul' | 'ol'; lines: string[] }
+type Block = { kind: 'p' | 'ul' | 'ol' | 'pre'; lines: string[] }
+
+const BULLET = /^\s*[-*] /
+const NUMBER = /^\s*\d+[.)] /
+const FENCE = /^\s*```/
+
+/** A paragraph's lines, split where they change between text, `- ` items and `1. ` items, so
+ * a bold line with a list under it is a line and a list. */
+function linesOf(lines: string[]): Block[] {
+  const blocks: Block[] = []
+  for (const line of lines) {
+    const kind = BULLET.test(line) ? 'ul' : NUMBER.test(line) ? 'ol' : 'p'
+    const text = kind === 'ul' ? line.replace(BULLET, '') : kind === 'ol' ? line.replace(NUMBER, '') : line
+    const last = blocks[blocks.length - 1]
+    if (last && last.kind === kind) last.lines.push(text)
+    else blocks.push({ kind, lines: [text] })
+  }
+  return blocks
+}
 
 function blocksOf(text: string): Block[] {
-  return text
-    .replace(/\r\n/g, '\n')
-    .split(/\n{2,}/)
-    .map((block): Block | null => {
-      const lines = block.split('\n').filter((line) => line.trim() !== '')
-      if (lines.length === 0) return null
-      if (lines.every((line) => /^\s*[-*] /.test(line)))
-        return { kind: 'ul', lines: lines.map((line) => line.replace(/^\s*[-*] /, '')) }
-      if (lines.every((line) => /^\s*\d+[.)] /.test(line)))
-        return { kind: 'ol', lines: lines.map((line) => line.replace(/^\s*\d+[.)] /, '')) }
-      return { kind: 'p', lines }
-    })
-    .filter((block): block is Block => block !== null)
+  const blocks: Block[] = []
+  let para: string[] = []
+  let fence: string[] | null = null
+  const endPara = () => {
+    blocks.push(...linesOf(para))
+    para = []
+  }
+  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+    if (fence) {
+      // Inside ``` fences the lines are kept as they are, blank ones included.
+      if (FENCE.test(line)) {
+        if (fence.some((l) => l.trim() !== '')) blocks.push({ kind: 'pre', lines: fence })
+        fence = null
+      } else fence.push(line)
+    } else if (FENCE.test(line)) {
+      endPara()
+      fence = []
+    } else if (line.trim() === '') endPara()
+    else para.push(line)
+  }
+  // An unclosed fence (an answer still streaming) shows what it has so far.
+  if (fence && fence.some((l) => l.trim() !== '')) blocks.push({ kind: 'pre', lines: fence })
+  endPara()
+  return blocks
 }
 
 /**
  * The model's plain text as safe React elements: blank lines make paragraphs, `- ` lines a
- * list, `1. ` lines a numbered list, and `backticks` mono. It is never parsed as HTML, so a
+ * list, `1. ` lines a numbered list (inside a paragraph too), ``` fences a block of code,
+ * `backticks` mono and `**stars**` bold. It is never parsed as HTML, so a
  * log line cannot inject markup. With `caret`, a streaming caret sits at the end of the
  * last paragraph or list item, never on a line of its own.
  */
@@ -49,6 +92,13 @@ export function AgentText({ text, caret = false }: { text: string; caret?: boole
     <>
       {blocks.map((block, b) => {
         const isLast = b === blocks.length - 1
+        if (block.kind === 'pre')
+          return (
+            <pre key={b} className="vp-mono agent-pre">
+              {block.lines.join('\n')}
+              {caret && isLast && tail}
+            </pre>
+          )
         if (block.kind === 'p')
           return (
             <p key={b}>

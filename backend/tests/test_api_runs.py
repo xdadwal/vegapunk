@@ -84,6 +84,26 @@ def test_detail_has_events_and_404s(db, signed_in):
         (1, "answer", None, "b"),
     ]
     assert run["event_count"] == 2
+    # A tool call carries what it did in plain words; other events don't.
+    assert [e.get("label") for e in run["events"]] == ["Ran t", None]
+
+
+def test_a_tool_call_is_labelled_in_plain_words_even_when_its_arguments_were_cut(db, signed_in):
+    rid = store.start_run(db, "check", model="m", now=NOW)
+    store.add_events(
+        db,
+        rid,
+        [
+            RunEvent("tool_call", '{"name":"web"}', name="container_details", at=NOW),
+            RunEvent("tool_call", '{"name":"we', name="container_logs", at=NOW),
+        ],
+    )
+    events = signed_in.get(f"/api/agent-runs/{rid}").json()["events"]
+    assert [e["label"] for e in events] == ["Read the details of `web`", "Ran container_logs"]
+    assert [(e["subject"], e["short"]) for e in events] == [
+        ("web", "details"),
+        (None, "100 log lines"),
+    ]
     for bad in ("999", "0", "abc", "-1", "9" * 30):
         r = signed_in.get(f"/api/agent-runs/{bad}")
         assert r.status_code == 404 and r.json()["detail"] == "No such run."

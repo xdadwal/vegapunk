@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 29
+LATEST = 30
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -401,3 +401,16 @@ def test_migration_29_adds_container_io_and_keeps_samples(tmp_path):
         "disk_read": None,
         "disk_write": None,
     }
+
+
+def test_migration_30_marks_existing_runs_as_not_on_demand(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 29)
+    conn.execute(
+        "INSERT INTO agent_runs (kind, model, started_at) "
+        "VALUES ('check', 'm', '2026-12-07T00:00:00Z')"
+    )
+    conn.commit()
+    assert migrate(conn) == LATEST
+    row = conn.execute("SELECT kind, on_demand FROM agent_runs").fetchone()
+    assert (row["kind"], row["on_demand"]) == ("check", 0)

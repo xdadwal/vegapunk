@@ -17,7 +17,7 @@ import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
-import { Select } from '../components/Select'
+import { Tabs } from '../components/Tabs'
 import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
 import { useToast } from '../components/toast-context'
@@ -30,11 +30,13 @@ import './overview.css'
 
 const PAGE_SIZE = 10
 
-const STATUS_OPTIONS = [
-  { value: 'any', label: 'Any status' },
-  { value: 'open', label: 'Needs you' },
-  { value: 'resolved', label: 'Resolved' },
-  { value: 'reviewed', label: 'Reviewed' },
+// One tab per status, in the order they matter: what needs you, what you reviewed, what stopped.
+// An empty tab reads like Overview's Needs attention: "All clear" / "No open findings." for the
+// first, the same layout for the others.
+const TABS: { id: FindingStatus; label: string; emptyTitle: string; emptyText: string }[] = [
+  { id: 'open', label: 'Needs you', emptyTitle: 'All clear', emptyText: 'No open findings.' },
+  { id: 'reviewed', label: 'Reviewed', emptyTitle: 'None reviewed', emptyText: 'No reviewed findings.' },
+  { id: 'resolved', label: 'Resolved', emptyTitle: 'None resolved', emptyText: 'No resolved findings.' },
 ]
 
 const BADGE: Record<FindingStatus, { status: Status; label: string }> = {
@@ -43,17 +45,13 @@ const BADGE: Record<FindingStatus, { status: Status; label: string }> = {
   reviewed: { status: 'unknown', label: 'Reviewed' },
 }
 
-const STATUSES = STATUS_OPTIONS.map((o) => o.value) as ('any' | FindingStatus)[]
-
-const RANK: Record<FindingStatus, number> = { open: 0, resolved: 1, reviewed: 2 }
+const STATUSES = TABS.map((t) => t.id)
 
 const COLUMNS: Column<FindingItem>[] = [
   { key: 'title', header: 'Finding', sortable: true, width: '40%', truncate: (f) => f.title },
   {
     key: 'status',
     header: 'Status',
-    sortable: true,
-    sortValue: (f) => RANK[f.status],
     render: (f) => (
       <div className="finding-status">
         <StatusBadge status={BADGE[f.status].status} label={BADGE[f.status].label} />
@@ -63,14 +61,8 @@ const COLUMNS: Column<FindingItem>[] = [
   },
   { key: 'subject', header: 'Subject', mono: true, sortable: true },
   {
-    key: 'conversation',
-    header: 'Agent',
-    render: (f) =>
-      f.conversation_id ? <Link to={`/agent?c=${encodeURIComponent(f.conversation_id)}`}>Agent chat</Link> : '—',
-  },
-  {
     key: 'first_seen_at',
-    header: 'Found',
+    header: 'Found at',
     align: 'right',
     sortable: true,
     defaultDir: 'desc',
@@ -93,11 +85,11 @@ export default function Findings() {
   const toast = useToast()
   const list = usePolling<FindingList>('/findings')
   // Search, filter, sort and page live in the URL, so Back from a finding shows the list as it was.
-  const [view, setView] = useUrlState({ q: '', status: 'any', sort: '', dir: '', page: '' })
+  const [view, setView] = useUrlState({ q: '', status: 'open', sort: '', dir: '', page: '' })
   const query = view.q
-  const status = oneOf(view.status, STATUSES, 'any')
+  const status = oneOf(view.status, STATUSES, 'open')
   const page = pageOf(view.page)
-  // Server order (newest first) until a column is picked.
+  // No sort until a column is picked: then grouped by status (see `sorted` below).
   const sort = sortOf(
     view.sort,
     view.dir,
@@ -124,30 +116,20 @@ export default function Findings() {
     void list.reload()
   }
 
-  const reset = () => setView({ q: '', status: 'any', page: '' })
+  // Reset clears the search; the tab is where you are, not a filter.
+  const reset = () => setView({ q: '', page: '' })
 
   // The same filters while loading and after, so the page doesn't move when the list arrives.
   function filters(count?: ReactNode) {
     return (
-      <FilterBar
-        resetLabel="Reset search and filters"
-        active={query !== '' || status !== 'any'}
-        onReset={reset}
-        status={count}
-      >
+      <FilterBar resetLabel="Reset search" active={query !== ''} onReset={reset} status={count}>
         <Input
           label="Search findings"
-          placeholder="title or container"
+          placeholder="Search by title or container"
           autoComplete="off"
           spellCheck={false}
           value={query}
           onChange={(e) => setView({ q: e.target.value, page: '' })}
-        />
-        <Select
-          label="Status"
-          options={STATUS_OPTIONS}
-          value={status}
-          onChange={(e) => setView({ status: e.target.value, page: '' })}
         />
       </FilterBar>
     )
@@ -180,11 +162,15 @@ export default function Findings() {
   const checks = list.data?.checks
   const text = query.trim()
   const needle = text.toLowerCase()
-  const shown = items.filter(
-    (f) =>
-      (!needle || f.title.toLowerCase().includes(needle) || f.subject.toLowerCase().includes(needle)) &&
-      (status === 'any' || f.status === status),
+  const matching = items.filter(
+    (f) => !needle || f.title.toLowerCase().includes(needle) || f.subject.toLowerCase().includes(needle),
   )
+  // Each tab counts what the search leaves in it, so a search shows which tabs hold a match.
+  const count = (id: FindingStatus) => matching.filter((f) => f.status === id).length
+  const tab = TABS.find((t) => t.id === status) ?? TABS[0]
+  const inTab = items.filter((f) => f.status === status)
+  const shown = matching.filter((f) => f.status === status)
+  // Newest first, as the server sends them, until a column is picked.
   const sorted = sortRows(shown, COLUMNS, sort)
   const last = Math.max(0, Math.ceil(sorted.length / PAGE_SIZE) - 1)
   const current = Math.min(page, last)
@@ -200,9 +186,9 @@ export default function Findings() {
         title="Findings"
         description={description}
         actions={
-          <Button loading={starting} disabled={!checks || checks.running} onClick={() => void runCheck()}>
+          <Button loading={starting || checks?.running} disabled={!checks} onClick={() => void runCheck()}>
             <Icon icon={Activity} />
-            Run check now
+            {starting || checks?.running ? 'Checking…' : 'Run check now'}
           </Button>
         }
       />
@@ -240,51 +226,70 @@ export default function Findings() {
         </EmptyState>
       ) : (
         <>
-          {filters(loading ? undefined : <FilterCount shown={shown.length} total={items.length} />)}
-          {loading ? (
-            <DataTable caption="Findings" columns={COLUMNS} rows={[]} rowKey={(f) => f.id} loading />
-          ) : shown.length === 0 ? (
-            <EmptyState
-              kind="no-results"
-              compact
-              title="No findings match"
-              action={
-                <Button size="sm" onClick={reset}>
-                  <Icon icon={FilterX} />
-                  Reset search and filters
-                </Button>
-              }
-            />
-          ) : (
-            <>
-              <DataTable
-                caption="Findings"
-                columns={COLUMNS}
-                rows={visible}
-                rowKey={(f) => f.id}
-                rowHref={(f) => `/findings/${encodeURIComponent(f.id)}`}
-                sort={sort}
-                onSortChange={(next) => setView({ ...sortParams(next, null), page: '' })}
+          <Tabs
+            label="Findings by status"
+            idBase="findings"
+            value={status}
+            onChange={(id) => setView({ status: id, page: '', sort: '', dir: '' })}
+            tabs={TABS.map((t) => ({ id: t.id, label: t.label, note: loading ? undefined : String(count(t.id)) }))}
+          />
+          {filters(loading ? undefined : <FilterCount shown={shown.length} total={inTab.length} />)}
+          <div
+            className={!loading && inTab.length === 0 ? 'findings-panel attention-panel-message' : 'findings-panel'}
+            role="tabpanel"
+            id={`findings-panel-${status}`}
+            aria-labelledby={`findings-tab-${status}`}
+          >
+            {loading ? (
+              <DataTable caption="Findings" columns={COLUMNS} rows={[]} rowKey={(f) => f.id} loading />
+            ) : inTab.length === 0 ? (
+              <EmptyState compact headingLevel={3} icon={Check} title={tab.emptyTitle}>
+                {tab.emptyText}
+              </EmptyState>
+            ) : shown.length === 0 ? (
+              <EmptyState
+                kind="no-results"
+                compact
+                title={`No findings match “${text}”`}
+                action={
+                  <Button size="sm" onClick={reset}>
+                    <Icon icon={FilterX} />
+                    Reset search
+                  </Button>
+                }
               />
-              <Pagination
-                className="table-pages"
-                page={current}
-                pageSize={PAGE_SIZE}
-                total={shown.length}
-                itemLabel="findings"
-                onPageChange={(next) => setView({ page: pageParam(next) })}
-              />
-            </>
-          )}
+            ) : (
+              <>
+                <DataTable
+                  caption="Findings"
+                  columns={COLUMNS}
+                  rows={visible}
+                  rowKey={(f) => f.id}
+                  rowHref={(f) => `/findings/${encodeURIComponent(f.id)}`}
+                  sort={sort}
+                  onSortChange={(next) => setView({ ...sortParams(next, null), page: '' })}
+                />
+                <Pagination
+                  className="table-pages"
+                  page={current}
+                  pageSize={PAGE_SIZE}
+                  total={shown.length}
+                  itemLabel="findings"
+                  onPageChange={(next) => setView({ page: pageParam(next) })}
+                />
+              </>
+            )}
+          </div>
         </>
       )}
       <section className="page-section" aria-labelledby="checks-h">
-        <h2 id="checks-h">Daily checks</h2>
+        <h2 id="checks-h">Recent system checks</h2>
         <AgentRunList
           query="kind=check&limit=30"
-          label="daily checks"
-          emptyTitle="No daily checks recorded yet."
+          label="system checks"
+          emptyTitle="No system checks recorded yet."
           refreshKey={`${checks?.last_run_at ?? ''}:${checks?.running ?? false}`}
+          pollWhile={starting || Boolean(checks?.running)}
         />
       </section>
     </div>

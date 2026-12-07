@@ -62,6 +62,11 @@ describe('Containers', () => {
     expect(container.querySelectorAll('table[aria-busy="true"] .vp-tr-skel')).toHaveLength(5)
     // The filters are already in place, so nothing moves when the list arrives.
     expect(screen.getByRole('textbox', { name: 'Search containers' })).toBeVisible()
+    // Search fields say what they search, as History's does ("Search by chat title").
+    expect(screen.getByRole('textbox', { name: 'Search containers' })).toHaveAttribute(
+      'placeholder',
+      'Search by name or image',
+    )
     await waitFor(() => expect(pending.length).toBeGreaterThan(0))
     for (const answer of pending) answer({ body: { total: 1, items: [WEB] } })
     expect(await screen.findByRole('table', { name: 'Containers' })).toBeVisible()

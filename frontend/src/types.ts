@@ -468,11 +468,25 @@ export type AgentRun = {
   event_count: number
   tool_calls: number
   cost: number | null
-  /** Daily checks only; null while it runs. */
+  /** Checks only; null while it runs. */
   findings_raised?: number | null
+  /** A check started with "Run check now" rather than by the daily schedule. */
+  on_demand?: boolean
 }
 
-export type AgentRunEvent = { position: number; at: string; kind: RunEventKind; name: string | null; text: string }
+export type AgentRunEvent = {
+  position: number
+  at: string
+  kind: RunEventKind
+  name: string | null
+  text: string
+  /** A tool call's step in plain words ("Read the details of `web`"); absent on other events. */
+  label?: string
+  /** A tool call's subject: a container's name, "Host", or null for an action or earlier output. */
+  subject?: string | null
+  /** A tool call as a short phrase ("200 log lines"), to group steps by subject. */
+  short?: string
+}
 
 export type AgentRunDetail = AgentRun & { events: AgentRunEvent[] }
 

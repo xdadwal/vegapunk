@@ -144,7 +144,7 @@ export default function Containers() {
       >
         <Input
           label="Search containers"
-          placeholder="name or image"
+          placeholder="Search by name or image"
           autoComplete="off"
           spellCheck={false}
           value={query}

@@ -67,7 +67,13 @@
   padding: 0 var(--space-4) var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.run-body > .vp-alert,
+.run-body > .run-fold[open] {
+  align-self: stretch;
 }
 
 .usage {
@@ -94,5 +100,203 @@
 .usage-stats .vp-stat-value {
   font-size: 20px;
   line-height: 26px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* An opened run: what it found and the agent's notes first, its steps and raw log folded. */
+.run-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.run-part-title {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.run-text {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink);
+  max-width: 72ch;
+}
+
+.run-text p,
+.run-text ul,
+.run-text ol {
+  margin: 0 0 var(--space-2);
+}
+
+.run-text > :last-child {
+  margin-bottom: 0;
+}
+
+.run-text ul,
+.run-text ol {
+  padding-left: var(--space-6);
+}
+
+.run-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+
+.run-fold > summary {
+  list-style: none;
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--ink-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.run-fold > summary:hover {
+  color: var(--ink);
+}
+
+.run-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.run-fold-arrow {
+  flex: none;
+  transition: transform var(--m-out) var(--ease);
+}
+
+.run-fold[open] .run-fold-arrow {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-fold-arrow {
+    transition: none;
+  }
+}
+
+.run-fold-body {
+  margin-top: var(--space-2);
+}
+
+.run-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* Each subject is a row of the list's columns (a subgrid, so it stays a list item): the
+ * subject, its step count, then what was read, cut to one line while folded. */
+.run-step-group {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+}
+
+.run-step-head {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  column-gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  margin: 0 calc(-1 * var(--space-2));
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-step-head:hover {
+  background: var(--surface-200);
+}
+
+.run-step-subject {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 600;
+}
+
+.run-step-count {
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.run-step-what {
+  color: var(--ink-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* An opened subject's calls as a timeline: a dot for each, joined by a line, the call's time
+ * at the right. */
+.run-timeline {
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: var(--space-1) 0 var(--space-2);
+  padding: 0 0 0 var(--space-6);
+  max-width: 72ch;
+}
+
+.run-timeline-item {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: 0 0 var(--space-2) var(--space-6);
+  color: var(--ink);
+}
+
+.run-timeline-item:last-child {
+  padding-bottom: 0;
+}
+
+.run-timeline-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--surface-100);
+  border: 1.5px solid var(--ink-muted);
+  box-sizing: border-box;
+}
+
+.run-timeline-item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 3.25px;
+  top: 14px;
+  bottom: -6px; /* down to the next call's dot */
+  width: 1.5px;
+  background: var(--ink-muted);
+  opacity: 0.5;
+}
+
+.run-timeline-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.run-timeline-time {
+  flex: none;
+  color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }

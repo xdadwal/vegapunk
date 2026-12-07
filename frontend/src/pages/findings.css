@@ -106,3 +106,17 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Mark as reviewed and its optional reason, under the fix. */
+.finding-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The list under the status tabs. */
+.findings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}

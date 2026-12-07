@@ -70,6 +70,7 @@ export default function FindingDetail() {
         why.trim() ? { method: 'POST', body: { reason: why.trim() } } : { method: 'POST' },
       )
       setReviewed(id)
+      void reload() // so the reason just given shows at once, not at the next poll
     } catch (e) {
       setFailure(e instanceof ApiError ? e.detail : "Couldn't reach the server.")
     }
@@ -123,7 +124,6 @@ export default function FindingDetail() {
 
   const status: FindingStatus = reviewed === data.id && data.status === 'open' ? 'reviewed' : data.status
   const badge = BADGE[status]
-  const firstWord = data.title.split(/\s+/)[0]
   const trigger = data.trigger === 'scheduled' ? 'scheduled check' : 'investigation'
   const hasLog = data.evidence.some((line) => line.source === 'log')
 
@@ -131,9 +131,23 @@ export default function FindingDetail() {
     <div className="page-stack">
       <PageHeader
         title={data.title}
-        breadcrumbs={[{ label: 'Findings', to: '/findings' }, { label: `${data.subject} · ${firstWord}` }]}
+        breadcrumbs={[{ label: 'Findings', to: '/findings' }, { label: data.subject }]}
         meta={<StatusBadge status={badge.status} label={badge.label} />}
         description={`on ${data.subject} · since ${formatClockSafe(data.first_seen_at)} · Found by ${trigger}`}
+        actions={
+          // One chat per finding: carry it on if it exists, otherwise start it.
+          <Link
+            className="vp-btn vp-btn-secondary"
+            to={
+              data.conversation_id
+                ? `/agent?c=${encodeURIComponent(data.conversation_id)}`
+                : `/agent?about=${encodeURIComponent(data.id)}`
+            }
+          >
+            <Icon icon={Bot} />
+            Chat with agent
+          </Link>
+        }
       />
       {error && (
         <Alert tone="warning" title="Couldn't reach the server">
@@ -180,6 +194,24 @@ export default function FindingDetail() {
             onProposed={() => setProposing(true)}
           />
         </section>
+        {/* Closing the finding, right after what can be done about it, not under the agent's runs. */}
+        {failure && <Alert tone="danger" title={failure} />}
+        {status === 'open' && (
+          <div className="finding-review">
+            <Input
+              label="Why? (optional)"
+              hint="Sent with Mark as reviewed. The agent reads it in later runs about this container, so it doesn't raise the same thing again."
+              value={why}
+              maxLength={200}
+              onChange={(e) => setWhy({ id, text: e.target.value })}
+            />
+            <div className="finding-actions">
+              <Button loading={marking} onClick={() => void markReviewed()}>
+                Mark as reviewed
+              </Button>
+            </div>
+          </div>
+        )}
         <section className="page-section" aria-labelledby="runs-h">
           <h2 id="runs-h">Agent runs</h2>
           <AgentRunList
@@ -194,35 +226,6 @@ export default function FindingDetail() {
         <p className="page-note">This stopped on its own at {formatClockSafe(data.resolved_at)}.</p>
       )}
       {status === 'reviewed' && data.review_reason && <p className="page-note">Your reason: {data.review_reason}</p>}
-      {failure && <Alert tone="danger" title={failure} />}
-      {data.conversation_id && <p className="page-note">You&apos;ve already asked the agent about this finding.</p>}
-      {status === 'open' && (
-        <Input
-          label="Why? (optional)"
-          hint="Sent with Mark as reviewed. The agent reads it in later runs about this container, so it doesn't raise the same thing again."
-          value={why}
-          maxLength={200}
-          onChange={(e) => setWhy({ id, text: e.target.value })}
-        />
-      )}
-      <div className="finding-actions">
-        {data.conversation_id ? (
-          <Link className="vp-btn vp-btn-secondary" to={`/agent?c=${encodeURIComponent(data.conversation_id)}`}>
-            <Icon icon={Bot} />
-            Chat with agent
-          </Link>
-        ) : (
-          <Link className="vp-btn vp-btn-secondary" to={`/agent?about=${encodeURIComponent(data.id)}`}>
-            <Icon icon={Bot} />
-            Chat with agent
-          </Link>
-        )}
-        {status === 'open' && (
-          <Button loading={marking} onClick={() => void markReviewed()}>
-            Mark as reviewed
-          </Button>
-        )}
-      </div>
     </div>
   )
 }

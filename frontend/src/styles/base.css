@@ -410,3 +410,17 @@ a.vp-btn {
   flex-direction: column;
   gap: var(--space-6);
 }
+
+/* A ``` block in the agent's text (chat answers, run notes): mono, kept as written, scrolling
+ * sideways rather than stretching the page. */
+.agent-pre {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-200);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre;
+  overflow-x: auto;
+}

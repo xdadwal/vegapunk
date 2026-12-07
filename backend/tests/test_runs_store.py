@@ -302,3 +302,12 @@ def test_a_finding_resolved_long_ago_then_reviewed_counts_from_the_review(conn):
     conn.commit()
     prune_all(conn, T)
     assert _ids(conn) == {rid}
+
+
+def test_a_check_records_whether_it_was_started_on_demand(conn):
+    daily = store.start_run(conn, "check", model="m", now=T)
+    asked = store.start_run(conn, "check", model="m", now=T + timedelta(minutes=1), on_demand=True)
+    other = store.start_run(conn, "investigation", model="m", now=T, on_demand=True)
+    by_id = {r["id"]: r["on_demand"] for r in store.list_runs(conn)}
+    assert by_id == {daily: False, asked: True, other: False}  # only a check can be on demand
+    assert store.get_run(conn, asked)["on_demand"] is True

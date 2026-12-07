@@ -35,11 +35,37 @@ const EVENTS = [
 ]
 
 describe('AgentRunList', () => {
+  it('keeps reading while told to, so a run recorded a moment later appears without a reload', async () => {
+    let reads = 0
+    stubApi({
+      'GET /agent-runs?kind=check&limit=30': () => ({
+        body: { runs: ++reads < 2 ? [] : [agentRun({ id: 9, kind: 'check', on_demand: true, outcome: null })] },
+      }),
+    })
+    render(
+      <AuthContext.Provider value={auth}>
+        <AgentRunList query="kind=check&limit=30" label="system checks" emptyTitle="None yet." pollWhile />
+      </AuthContext.Provider>,
+    )
+    expect(await screen.findByText('None yet.')).toBeVisible()
+    // The next read, about two seconds on, finds the check that has just been recorded.
+    expect(await screen.findByText('On-demand check', {}, { timeout: 4000 })).toBeVisible()
+  })
+
   it('opens a run that is still going and shows its steps as they come, until it ends', async () => {
     let step = 0
     const events = [
       { position: 0, at: '2026-11-26T15:01:02Z', kind: 'request', name: null, text: 'Check the host' },
-      { position: 1, at: '2026-11-26T15:01:03Z', kind: 'tool_call', name: 'list_containers', text: '{}' },
+      {
+        position: 1,
+        at: '2026-11-26T15:01:03Z',
+        kind: 'tool_call',
+        name: 'list_containers',
+        text: '{}',
+        label: 'Read the status of the containers',
+        subject: 'Host',
+        short: 'container list',
+      },
     ]
     const live = () => (step >= 2 ? { outcome: 'done', ended_at: '2026-11-26T15:01:09Z' } : { outcome: null })
     show(
@@ -52,9 +78,11 @@ describe('AgentRunList', () => {
       },
       'kind=check',
     )
-    expect(await screen.findByText('Check the host')).toBeVisible()
+    // While it runs it says so, and its steps are open to be watched as they come.
+    expect(await screen.findByText('Working… its findings show here when it ends.')).toBeVisible()
     expect(screen.getByText('Running')).toBeVisible()
-    expect(await screen.findByText('→ list_containers({})', {}, { timeout: 4000 })).toBeVisible()
+    const steps = await screen.findByRole('list', { name: 'Steps' }, { timeout: 4000 })
+    expect(steps).toHaveTextContent('Host1 stepcontainer list')
     expect(await screen.findByText('Done', {}, { timeout: 5000 })).toBeVisible()
   }, 15_000)
 
@@ -151,6 +179,8 @@ describe('AgentRunList', () => {
     expect(fetchMock.mock.calls.some(([u]) => u === '/api/agent-runs/7')).toBe(false)
     await userEvent.click(head)
     expect(head).toHaveAttribute('aria-expanded', 'true')
+    // The raw log is folded under the summary: open it.
+    await userEvent.click(await screen.findByText('Raw log'))
     const log = await screen.findByRole('log', { name: 'Investigation · times in UTC' })
     expect(within(log).getByText('→ container_logs({"name":"web"})')).toBeVisible()
     expect(within(log).getByText('← container_logs: fatal: out of memory')).toBeVisible()
@@ -161,6 +191,133 @@ describe('AgentRunList', () => {
     expect(screen.queryByRole('log')).not.toBeInTheDocument()
   })
 
+  it("puts what a check found and the agent's notes first, with its steps and raw log folded", async () => {
+    show(
+      {
+        'GET /agent-runs?kind=check': { body: { runs: [agentRun({ id: 3, kind: 'check' })] } },
+        'GET /agent-runs/3': {
+          body: {
+            ...agentRun({ id: 3, kind: 'check' }),
+            events: [
+              { position: 0, at: '2026-11-26T15:01:02Z', kind: 'request', name: null, text: 'Run the check.' },
+              {
+                position: 1,
+                at: '2026-11-26T15:01:03Z',
+                kind: 'tool_call',
+                name: 'container_details',
+                text: '{"name":"web"}',
+                label: 'Read the details of `web`',
+                subject: 'web',
+                short: 'details',
+              },
+              { position: 2, at: '2026-11-26T15:01:04Z', kind: 'tool_result', name: 'container_details', text: '{}' },
+              {
+                position: 3,
+                at: '2026-11-26T15:01:05Z',
+                kind: 'notes',
+                name: null,
+                text: '**Host** is fine.\n\n- `web` restarted twice',
+              },
+              {
+                position: 4,
+                at: '2026-11-26T15:01:06Z',
+                kind: 'answer',
+                name: null,
+                text: '{"findings":[{"subject":"web","title":"Web keeps restarting"}]}',
+              },
+            ],
+          },
+        },
+      },
+      'kind=check',
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /^Daily check/ }))
+    const result = (await screen.findByRole('heading', { name: 'Result' })).closest('section') as HTMLElement
+    expect(result).toHaveTextContent('Reported 1 finding:')
+    expect(result).toHaveTextContent('web: Web keeps restarting')
+    const notes = screen.getByRole('heading', { name: "Agent's notes" }).closest('section') as HTMLElement
+    expect(within(notes).getByText('Host').tagName).toBe('STRONG')
+    expect(within(notes).getByText('web').tagName).toBe('CODE')
+    // Steps and the raw log are folded until asked for.
+    expect(screen.queryByRole('list', { name: 'Steps' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('log')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByText('Steps · 1'))
+    const steps = screen.getByRole('list', { name: 'Steps' })
+    expect(within(steps).getByText('web')).toHaveClass('vp-mono')
+    expect(steps).toHaveTextContent('web1 stepdetails')
+    // A subject opens to each of its calls in full.
+    const group = within(steps).getByRole('button', { name: 'web, 1 step' })
+    expect(group).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(group)
+    expect(group).toHaveAttribute('aria-expanded', 'true')
+    const timeline = within(steps).getByRole('list', { name: 'Steps for web, times in UTC' })
+    expect(timeline).toHaveTextContent('Read the details of web')
+    expect(within(timeline).getByText('3:01:03 PM')).toHaveAttribute('datetime', '2026-11-26T15:01:03Z')
+    expect(
+      within(steps)
+        .getAllByText('web')
+        .map((e) => e.tagName),
+    ).toEqual(['SPAN', 'CODE'])
+  })
+
+  it('groups steps by what they read, subjects in first-read order, the rest last, repeats once', async () => {
+    const call = (position: number, subject: string | null, short: string) => ({
+      position,
+      at: '2026-11-26T15:01:02Z',
+      kind: 'tool_call',
+      name: 'x',
+      text: '{}',
+      subject,
+      short,
+    })
+    show({
+      'GET /agent-runs?finding_id=1': { body: { runs: [agentRun()] } },
+      'GET /agent-runs/7': {
+        body: {
+          ...agentRun(),
+          events: [
+            call(0, 'Host', 'overview'),
+            call(1, null, 'earlier output'),
+            call(2, 'web', 'details'),
+            call(3, 'Host', '24 h metrics'),
+            call(4, 'web', '200 log lines'),
+            call(5, 'web', 'details'),
+          ],
+        },
+      },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: /Investigation/ }))
+    await userEvent.click(await screen.findByText('Steps · 6'))
+    const rows = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'Host2 stepsoverview · 24 h metrics',
+      'web3 stepsdetails · 200 log lines',
+      'Other1 stepearlier output',
+    ])
+    expect(within(rows[0]).getByText('Host')).not.toHaveClass('vp-mono')
+    expect(within(rows[1]).getByText('web')).toHaveClass('vp-mono')
+  })
+
+  it.each([
+    ['{"findings":[]}', 'No problems found.'],
+    ['{"fix":{"kind":"container","summary":"Restart `web`.","prompt":"p"}}', 'Proposed a fix: Restart web.'],
+    ['{"fix":null}', 'No fix proposed.'],
+    ['Restarted web; it answers again.', 'Restarted web; it answers again.'],
+  ])('says in words what the answer %s was', async (answer, words) => {
+    show({
+      'GET /agent-runs?finding_id=1': { body: { runs: [agentRun()] } },
+      'GET /agent-runs/7': {
+        body: {
+          ...agentRun(),
+          events: [{ position: 0, at: '2026-11-26T15:01:02Z', kind: 'answer', name: null, text: answer }],
+        },
+      },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: /Investigation/ }))
+    const result = (await screen.findByRole('heading', { name: 'Result' })).closest('section') as HTMLElement
+    expect(result).toHaveTextContent(words)
+  })
+
   it('opens with the keyboard', async () => {
     show({
       'GET /agent-runs?finding_id=1': { body: { runs: [agentRun()] } },
@@ -169,7 +326,7 @@ describe('AgentRunList', () => {
     const head = await screen.findByRole('button', { name: /Investigation/ })
     head.focus()
     await userEvent.keyboard('{Enter}')
-    expect(await screen.findByRole('log')).toBeVisible()
+    expect(await screen.findByText('Raw log')).toBeVisible()
   })
 
   it('shows the run error and daily check findings reported, with a dash when unknown', async () => {
