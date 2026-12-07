@@ -231,7 +231,7 @@ def my_sessions(
     expires = sessions.expires_at(conn, token, opts) if token else None
     return {
         "expires_at": expires.isoformat() if expires else None,
-        "others": sessions.count_others(conn, token, _now()),
+        "others": sessions.count_others(conn, token, _now(), opts),
         "session_lifetime": int(opts.sign_in.session_lifetime.total_seconds()),
         "max_failures": MAX_FAILURES,
         "lockout": int(LOCKOUT.total_seconds()),

@@ -112,3 +112,23 @@ def test_sign_out_others_keeps_this_sign_in(signed_in, settings):
 
 def test_sign_out_others_needs_the_request_header(signed_in):
     assert signed_in.post("/api/me/sessions/sign-out-others").status_code == 403
+
+
+def test_sessions_leaves_out_sign_ins_older_than_a_shortened_lifetime(signed_in, settings):
+    from datetime import UTC, datetime, timedelta
+
+    from vegapunk.auth.sessions import count_others
+    from vegapunk.db import connect
+    from vegapunk.options import Options
+
+    with TestClient(create_app(settings)) as other:
+        assert other.post("/api/auth/sign-in", json=OK).status_code == 204
+    conn = connect(settings.db_path)
+    try:
+        later = datetime.now(UTC) + timedelta(hours=2)
+        opts = Options.defaults()
+        assert count_others(conn, None, later, opts) == 2  # both still valid at 30 days
+        short = opts.replace({"sign_in.session_lifetime": timedelta(hours=1)})
+        assert count_others(conn, None, later, short) == 0  # both now too old to be used
+    finally:
+        conn.close()

@@ -226,4 +226,24 @@ describe('Profile', () => {
     expect(await screen.findByText('None')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Sign out other sign-ins' })).toBeDisabled()
   })
+
+  it('reads the sign-in count again after a password change', async () => {
+    let others = 1
+    signedIn({
+      'GET /me/sessions': () => ({ body: { ...SESSIONS, others } }),
+      'POST /me/password': () => {
+        others = 0
+        return { status: 204 }
+      },
+      'GET /me': () => ({ body: { ...ADMIN, password_changed_at: others === 0 ? '2026-12-07T09:00:00Z' : null } }),
+    })
+    renderApp('/profile')
+    const user = userEvent.setup()
+    expect(await screen.findByText('1 other browser')).toBeVisible()
+    await user.type(screen.getByLabelText('Current password'), 'correct horse')
+    await user.type(screen.getByLabelText('New password'), 'battery staple')
+    await user.type(screen.getByLabelText('Confirm new password'), 'battery staple')
+    await user.click(screen.getByRole('button', { name: 'Change password' }))
+    expect(await screen.findByText('None')).toBeVisible()
+  })
 })

@@ -49,14 +49,22 @@ def session_is_valid(
     return datetime.fromisoformat(row["expires_at"]) > now and created + lifetime > now
 
 
-def count_others(conn: sqlite3.Connection, token: str | None, now: datetime) -> int:
-    """Sessions other than `token` that have not expired by their stored expiry."""
+def count_others(
+    conn: sqlite3.Connection, token: str | None, now: datetime, options: Options | None = None
+) -> int:
+    """Sessions other than `token` that are still valid, by the same rule as
+    `session_is_valid`: before their stored expiry and younger than the current lifetime."""
     keep = _digest(token) if token else ""
-    row = conn.execute(
-        "SELECT count(*) AS n FROM sessions WHERE token_hash != ? AND expires_at > ?",
-        (keep, now.isoformat()),
-    ).fetchone()
-    return int(row["n"])
+    lifetime = _limits(options).session_lifetime
+    rows = conn.execute(
+        "SELECT created_at, expires_at FROM sessions WHERE token_hash != ?", (keep,)
+    ).fetchall()
+    return sum(
+        1
+        for r in rows
+        if datetime.fromisoformat(r["expires_at"]) > now
+        and datetime.fromisoformat(r["created_at"]) + lifetime > now
+    )
 
 
 def expires_at(

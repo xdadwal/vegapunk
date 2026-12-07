@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router'
 
@@ -248,6 +248,13 @@ function SessionsCard({ admin }: { admin: Admin }) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+
+  // A password change signs every other browser out: read the count again once it has.
+  const changed = admin.password_changed_at
+  const { reload } = sessions
+  useEffect(() => {
+    if (changed) void reload()
+  }, [changed, reload])
 
   async function signOutOthers() {
     setBusy(true)
