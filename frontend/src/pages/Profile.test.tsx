@@ -246,4 +246,33 @@ describe('Profile', () => {
     await user.click(screen.getByRole('button', { name: 'Change password' }))
     expect(await screen.findByText('None')).toBeVisible()
   })
+
+  it('tells password managers which account the new password is for', async () => {
+    signedIn()
+    renderApp('/profile')
+    const current = await screen.findByLabelText('Current password')
+    const form = current.closest('form') as HTMLFormElement
+    const account = form.querySelector('input[autocomplete="username"]') as HTMLInputElement
+    expect(account).not.toBeVisible()
+    expect(account).toHaveValue(ADMIN.username)
+    expect(current).toHaveAttribute('autocomplete', 'current-password')
+    for (const label of ['New password', 'Confirm new password']) {
+      const field = screen.getByLabelText(label)
+      expect(field).toHaveAttribute('autocomplete', 'new-password')
+      expect(field).toHaveAttribute('passwordrules', 'minlength: 10;')
+    }
+  })
+
+  it('turns the passwords back into password fields before sending', async () => {
+    signedIn({ 'POST /me/password': () => new Promise(() => {}) as never })
+    renderApp('/profile')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('switch', { name: 'Show passwords' }))
+    await user.type(screen.getByLabelText('Current password'), 'correct horse')
+    await user.type(screen.getByLabelText('New password'), 'battery staple')
+    await user.type(screen.getByLabelText('Confirm new password'), 'battery staple')
+    expect(screen.getByLabelText('New password')).toHaveAttribute('type', 'text')
+    await user.click(screen.getByRole('button', { name: 'Change password' }))
+    expect(screen.getByLabelText('New password')).toHaveAttribute('type', 'password')
+  })
 })

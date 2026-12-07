@@ -152,4 +152,21 @@ describe('Setup', () => {
     expect(screen.getByLabelText('Password')).toHaveAccessibleDescription('Use at least 10 characters.')
     expect(sent('POST /setup/admin')).toHaveLength(0)
   })
+
+  it('marks the new password for password managers and keeps them out of the setup token', async () => {
+    stubApi({ 'GET /setup/status': { body: { admin_created: false, token_required: true } } })
+    renderApp('/')
+    const token = await screen.findByLabelText('Setup token')
+    expect(token).toHaveAttribute('autocomplete', 'off')
+    expect(token).toHaveAttribute('data-1p-ignore')
+    expect(token).toHaveAttribute('data-lpignore', 'true')
+    expect(token).toHaveAttribute('data-bwignore')
+    expect(screen.getByLabelText('Username')).toHaveAttribute('autocomplete', 'username')
+    for (const label of ['Password', 'Confirm password']) {
+      const field = screen.getByLabelText(label)
+      expect(field).toHaveAttribute('autocomplete', 'new-password')
+      expect(field).toHaveAttribute('minlength', '10')
+      expect(field).toHaveAttribute('passwordrules', 'minlength: 10;')
+    }
+  })
 })

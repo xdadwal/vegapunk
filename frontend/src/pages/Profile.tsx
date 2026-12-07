@@ -9,6 +9,7 @@ import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { Input } from '../components/Input'
+import { passwordRules } from '../components/passwordRules'
 import { PageHeader } from '../components/PageHeader'
 import { Skeleton } from '../components/Skeleton'
 import { Switch } from '../components/Switch'
@@ -114,6 +115,8 @@ function DetailsForm({ admin }: { admin: Admin }) {
         {failure && <Alert tone="danger" title={failure.detail} />}
         <Input
           label="Display name"
+          name="display-name"
+          autoComplete="nickname"
           value={displayName}
           onChange={(e) => setDisplayName(e.target.value)}
           onBlur={() => setErrors((e) => ({ ...e, displayName: nameError(displayName) }))}
@@ -122,7 +125,9 @@ function DetailsForm({ admin }: { admin: Admin }) {
         />
         <Input
           label="Username"
+          name="username"
           mono
+          autoComplete="username"
           autoCapitalize="none"
           spellCheck={false}
           value={username}
@@ -144,7 +149,7 @@ function DetailsForm({ admin }: { admin: Admin }) {
   )
 }
 
-function PasswordForm() {
+function PasswordForm({ username }: { username: string }) {
   const { request, setAdmin } = useAuth()
   const toast = useToast()
   const [current, setCurrent] = useState('')
@@ -169,6 +174,8 @@ function PasswordForm() {
     setFailure(null)
     setErrors(found)
     if (found.current || found.next || found.confirm) return
+    // Password fields again before sending, so a password manager sees what to save.
+    setShown(false)
 
     setBusy(true)
     try {
@@ -198,9 +205,12 @@ function PasswordForm() {
     <section className="vp-card profile-section" aria-labelledby="password-h">
       <h2 id="password-h">Password</h2>
       <form className="profile-form" onSubmit={submit} noValidate>
+        {/* The account this password belongs to, for password managers (not shown). */}
+        <input hidden type="text" name="username" autoComplete="username" value={username} readOnly />
         {failure && <Alert tone="danger" title={failure.detail} />}
         <Input
           label="Current password"
+          name="current-password"
           type={type}
           autoComplete="current-password"
           value={current}
@@ -210,8 +220,11 @@ function PasswordForm() {
         />
         <Input
           label="New password"
+          name="new-password"
           type={type}
           autoComplete="new-password"
+          minLength={MIN_PASSWORD}
+          {...passwordRules(MIN_PASSWORD)}
           value={next}
           onChange={(e) => setNext(e.target.value)}
           onBlur={() => next && setErrors((e) => ({ ...e, next: nextError(next) }))}
@@ -220,8 +233,11 @@ function PasswordForm() {
         />
         <Input
           label="Confirm new password"
+          name="confirm-password"
           type={type}
           autoComplete="new-password"
+          minLength={MIN_PASSWORD}
+          {...passwordRules(MIN_PASSWORD)}
           value={confirm}
           onChange={(e) => setConfirm(e.target.value)}
           onBlur={() => confirm && setErrors((e) => ({ ...e, confirm: confirmError(confirm) }))}
@@ -329,7 +345,7 @@ export default function Profile() {
       <div className="profile profile-columns">
         <div className="profile-column">
           <DetailsForm admin={state.admin} />
-          <PasswordForm />
+          <PasswordForm username={state.admin.username} />
         </div>
         <div className="profile-column">
           <SessionsCard admin={state.admin} />

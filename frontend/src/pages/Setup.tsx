@@ -6,6 +6,7 @@ import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
+import { passwordRules } from '../components/passwordRules'
 import { SetupSteps } from './setupSteps'
 import './auth.css'
 
@@ -77,8 +78,14 @@ export default function Setup() {
           {tokenRequired && (
             <Input
               label="Setup token"
+              name="setup-token"
               mono
               autoComplete="off"
+              // Not a login field: password managers that ignore autocomplete="off" skip it.
+              data-1p-ignore=""
+              data-lpignore="true"
+              data-bwignore=""
+              data-form-type="other"
               autoCapitalize="none"
               spellCheck={false}
               value={token}
@@ -89,6 +96,7 @@ export default function Setup() {
           )}
           <Input
             label="Username"
+            name="username"
             mono
             autoComplete="username"
             autoCapitalize="none"
@@ -100,8 +108,11 @@ export default function Setup() {
           />
           <Input
             label="Password"
+            name="new-password"
             type="password"
             autoComplete="new-password"
+            minLength={MIN_PASSWORD}
+            {...passwordRules(MIN_PASSWORD)}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             hint={`At least ${MIN_PASSWORD} characters.`}
@@ -109,8 +120,11 @@ export default function Setup() {
           />
           <Input
             label="Confirm password"
+            name="confirm-password"
             type="password"
             autoComplete="new-password"
+            minLength={MIN_PASSWORD}
+            {...passwordRules(MIN_PASSWORD)}
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
             error={errors.confirm}

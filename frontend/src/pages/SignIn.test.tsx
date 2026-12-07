@@ -96,4 +96,16 @@ describe('Sign in', () => {
     expect(await screen.findByText(/browser didn't keep the session/)).toBeVisible()
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
   })
+
+  it('names its fields the way password managers look for them', async () => {
+    stubApi({ ...SIGNED_OUT, 'GET /me': { status: 401, body: { detail: 'Not signed in.' } } })
+    renderApp('/')
+    const username = await screen.findByLabelText('Username')
+    const password = screen.getByLabelText('Password')
+    expect(username.closest('form')).toBe(password.closest('form'))
+    expect(username).toHaveAttribute('name', 'username')
+    expect(username).toHaveAttribute('autocomplete', 'username')
+    expect(password).toHaveAttribute('name', 'password')
+    expect(password).toHaveAttribute('autocomplete', 'current-password')
+  })
 })

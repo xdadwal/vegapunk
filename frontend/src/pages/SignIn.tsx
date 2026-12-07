@@ -59,6 +59,7 @@ export default function SignIn() {
           {other && <Alert tone="danger" title={failure.detail} />}
           <Input
             label="Username"
+            name="username"
             mono
             autoComplete="username"
             autoCapitalize="none"
@@ -68,6 +69,7 @@ export default function SignIn() {
           />
           <Input
             label="Password"
+            name="password"
             type="password"
             autoComplete="current-password"
             value={password}
