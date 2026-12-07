@@ -1,6 +1,6 @@
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from vegapunk.auth.passwords import hash_password
 
@@ -18,6 +18,8 @@ class Admin:
     display_name: str
     password_hash: str
     created_at: datetime
+    # When the password was last changed; None if never since the account was made.
+    password_changed_at: datetime | None = None
 
 
 def _from_row(row: sqlite3.Row) -> Admin:
@@ -26,6 +28,11 @@ def _from_row(row: sqlite3.Row) -> Admin:
         display_name=row["display_name"],
         password_hash=row["password_hash"],
         created_at=datetime.fromisoformat(row["created_at"]),
+        password_changed_at=(
+            datetime.fromisoformat(row["password_changed_at"])
+            if row["password_changed_at"]
+            else None
+        ),
     )
 
 
@@ -62,5 +69,9 @@ def update_admin(
     return admin
 
 
-def set_password(conn: sqlite3.Connection, password: str) -> None:
-    conn.execute("UPDATE admin SET password_hash = ? WHERE id = 1", (hash_password(password),))
+def set_password(conn: sqlite3.Connection, password: str, now: datetime | None = None) -> None:
+    """Set a new password and record when (`now`, else the current time)."""
+    conn.execute(
+        "UPDATE admin SET password_hash = ?, password_changed_at = ? WHERE id = 1",
+        (hash_password(password), (now or datetime.now(UTC)).isoformat()),
+    )

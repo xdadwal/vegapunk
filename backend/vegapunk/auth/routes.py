@@ -6,11 +6,12 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
+from vegapunk.api.security import AppHeader
 from vegapunk.auth import admin as admin_store
 from vegapunk.auth import sessions, setup_token
 from vegapunk.auth.admin import MIN_PASSWORD_LENGTH, USERNAME_PATTERN, Admin
 from vegapunk.auth.passwords import hash_password, verify_password
-from vegapunk.auth.sessions import MAX_FAILURES
+from vegapunk.auth.sessions import LOCKOUT, MAX_FAILURES
 from vegapunk.db import get_db, transaction
 from vegapunk.options import Options, app_options
 
@@ -78,11 +79,15 @@ class AdminOut(BaseModel):
     username: str
     display_name: str
     created_at: datetime
+    password_changed_at: datetime | None = None
 
     @classmethod
     def of(cls, admin: Admin) -> "AdminOut":
         return cls(
-            username=admin.username, display_name=admin.display_name, created_at=admin.created_at
+            username=admin.username,
+            display_name=admin.display_name,
+            created_at=admin.created_at,
+            password_changed_at=admin.password_changed_at,
         )
 
 
@@ -209,6 +214,37 @@ def change_password(
     if not verify_password(body.current_password, admin.password_hash):
         raise HTTPException(400, "Your current password doesn't match.")
     with transaction(conn):
-        admin_store.set_password(conn, body.new_password)
+        admin_store.set_password(conn, body.new_password, _now())
+        sessions.delete_all_sessions(conn, except_token=token)
+    return Response(status_code=204)
+
+
+@router.get("/me/sessions")
+def my_sessions(
+    conn: Db,
+    request: Request,
+    _: Annotated[Admin, Depends(require_admin)],
+    token: Annotated[str | None, Depends(session_token)],
+) -> dict:
+    """This sign-in's end, the other sign-ins still open, and the sign-in limits."""
+    opts = app_options(request.app)
+    expires = sessions.expires_at(conn, token, opts) if token else None
+    return {
+        "expires_at": expires.isoformat() if expires else None,
+        "others": sessions.count_others(conn, token, _now(), opts),
+        "session_lifetime": int(opts.sign_in.session_lifetime.total_seconds()),
+        "max_failures": MAX_FAILURES,
+        "lockout": int(LOCKOUT.total_seconds()),
+    }
+
+
+@router.post("/me/sessions/sign-out-others", status_code=204, dependencies=[AppHeader])
+def sign_out_others(
+    conn: Db,
+    _: Annotated[Admin, Depends(require_admin)],
+    token: Annotated[str | None, Depends(session_token)],
+) -> Response:
+    """End every sign-in but this one."""
+    with transaction(conn):
         sessions.delete_all_sessions(conn, except_token=token)
     return Response(status_code=204)

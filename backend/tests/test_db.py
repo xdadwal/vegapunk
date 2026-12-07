@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 30
+LATEST = 31
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -414,3 +414,16 @@ def test_migration_30_marks_existing_runs_as_not_on_demand(tmp_path):
     assert migrate(conn) == LATEST
     row = conn.execute("SELECT kind, on_demand FROM agent_runs").fetchone()
     assert (row["kind"], row["on_demand"]) == ("check", 0)
+
+
+def test_migration_31_adds_password_changed_at_and_keeps_the_admin(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 30)
+    conn.execute(
+        "INSERT INTO admin (id, username, display_name, password_hash, created_at) "
+        "VALUES (1, 'admin', 'Admin', 'h', '2026-12-07T00:00:00+00:00')"
+    )
+    conn.commit()
+    assert migrate(conn) == LATEST
+    row = conn.execute("SELECT username, password_changed_at FROM admin").fetchone()
+    assert (row["username"], row["password_changed_at"]) == ("admin", None)

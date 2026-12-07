@@ -1,6 +1,12 @@
 import { createContext, useContext } from 'react'
 
-export type Admin = { username: string; display_name: string; created_at: string }
+export type Admin = {
+  username: string
+  display_name: string
+  created_at: string
+  /** When the password was last changed; null if never since the account was made. */
+  password_changed_at?: string | null
+}
 
 export type AuthState =
   | { status: 'loading' }
