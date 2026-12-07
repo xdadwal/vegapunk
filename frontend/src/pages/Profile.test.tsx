@@ -1,12 +1,21 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { ADMIN, renderApp, stubApi } from '../test-utils'
+
+const SESSIONS = {
+  expires_at: '2026-12-26T15:00:00Z',
+  others: 2,
+  session_lifetime: 30 * 86400,
+  max_failures: 5,
+  lockout: 900,
+}
 
 function signedIn(extra: Parameters<typeof stubApi>[0] = {}) {
   return stubApi({
     'GET /setup/status': { body: { admin_created: true } },
     'GET /me': { body: ADMIN },
+    'GET /me/sessions': { body: SESSIONS },
     ...extra,
   })
 }
@@ -22,7 +31,7 @@ describe('Profile', () => {
     await user.clear(name)
     await user.type(name, 'Akira')
     await user.click(screen.getByRole('button', { name: 'Save details' }))
-    expect(await screen.findByText('Details saved')).toBeVisible()
+    expect((await screen.findAllByText('Details saved'))[0]).toBeVisible()
     expect(sent('PATCH /me')).toEqual([{ display_name: 'Akira', username: 'admin' }])
     expect(screen.getByRole('button', { name: /Akira/ })).toBeVisible()
   })
@@ -47,7 +56,8 @@ describe('Profile', () => {
   it("shows the server's message when saving fails", async () => {
     signedIn({ 'PATCH /me': { networkError: true } })
     renderApp('/profile')
-    await userEvent.click(await screen.findByRole('button', { name: 'Save details' }))
+    await userEvent.type(await screen.findByLabelText('Display name'), 'x')
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }))
     expect(await screen.findByText("Couldn't reach the server.")).toBeVisible()
   })
 
@@ -59,7 +69,7 @@ describe('Profile', () => {
     await user.type(screen.getByLabelText('New password'), 'battery staple')
     await user.type(screen.getByLabelText('Confirm new password'), 'battery staple')
     await user.click(screen.getByRole('button', { name: 'Change password' }))
-    expect(await screen.findByText('Password changed. Other sessions were signed out.')).toBeVisible()
+    expect((await screen.findAllByText('Password changed'))[0]).toBeVisible()
     expect(sent('POST /me/password')).toEqual([{ current_password: 'correct horse', new_password: 'battery staple' }])
     expect(screen.getByLabelText('Current password')).toHaveValue('')
     expect(screen.getByLabelText('New password')).toHaveValue('')
@@ -115,7 +125,8 @@ describe('Profile', () => {
       },
     })
     renderApp('/profile')
-    await userEvent.click(await screen.findByRole('button', { name: 'Save details' }))
+    await userEvent.type(await screen.findByLabelText('Display name'), 'x')
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }))
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeVisible()
   })
 
@@ -130,5 +141,89 @@ describe('Profile', () => {
     await user.click(screen.getByRole('button', { name: 'Change password' }))
     expect(screen.getByLabelText('New password')).toHaveAccessibleDescription('Use at least 10 characters.')
     expect(sent('POST /me/password')).toHaveLength(0)
+  })
+
+  it('marks unsaved details as edited, and Reset puts them back', async () => {
+    signedIn()
+    renderApp('/profile')
+    const user = userEvent.setup()
+    const save = await screen.findByRole('button', { name: 'Save details' })
+    expect(save).toBeDisabled()
+    expect(screen.getByRole('heading', { name: 'Details' })).toBeVisible()
+    await user.type(screen.getByLabelText('Display name'), '!')
+    expect(screen.getByRole('heading', { name: /^Details\s*· edited$/ })).toBeVisible()
+    expect(save).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(screen.getByLabelText('Display name')).toHaveValue(ADMIN.display_name)
+    expect(save).toBeDisabled()
+  })
+
+  it('checks a field when you leave it', async () => {
+    signedIn()
+    renderApp('/profile')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('New password'), 'short')
+    await user.tab()
+    expect(screen.getByLabelText('New password')).toHaveAccessibleDescription('Use at least 10 characters.')
+    await user.clear(screen.getByLabelText('Username'))
+    await user.type(screen.getByLabelText('Username'), 'Not Valid')
+    await user.tab()
+    expect(screen.getByLabelText('Username')).toHaveAccessibleDescription(
+      'Use 1 to 32 lowercase letters, numbers, dashes or underscores.',
+    )
+  })
+
+  it('shows and hides the passwords', async () => {
+    signedIn()
+    renderApp('/profile')
+    const user = userEvent.setup()
+    const next = await screen.findByLabelText('New password')
+    expect(next).toHaveAttribute('type', 'password')
+    await user.click(screen.getByRole('switch', { name: 'Show passwords' }))
+    expect(next).toHaveAttribute('type', 'text')
+    expect(screen.getByLabelText('Current password')).toHaveAttribute('type', 'text')
+  })
+
+  it('says how to reset a forgotten password', async () => {
+    signedIn()
+    renderApp('/profile')
+    expect(await screen.findByText('docker exec -it vegapunk python -m vegapunk reset-password')).toBeVisible()
+  })
+
+  it('shows the account, this sign-in and the sign-in limits', async () => {
+    signedIn()
+    renderApp('/profile')
+    const facts = await screen.findByText('Other sign-ins')
+    const list = facts.closest('dl') as HTMLElement
+    expect(list).toHaveTextContent('Password last changedNot since the account was created')
+    expect(list).toHaveTextContent('This sign-in endsDec 26, 3:00 PM UTC')
+    expect(list).toHaveTextContent('Other sign-ins2 other browsers')
+    expect(
+      screen.getByText((_, el) => el?.tagName === 'P' && /A sign-in lasts 30 days/.test(el.textContent ?? '')),
+    ).toHaveTextContent('After 5 wrong passwords in a row, sign-in pauses for 15 minutes.')
+    expect(screen.getByRole('link', { name: 'change it in Settings, Limits' })).toHaveAttribute(
+      'href',
+      '/settings?tab=limits',
+    )
+  })
+
+  it('signs out the other sign-ins after asking', async () => {
+    let others = 2
+    const { sent } = signedIn({
+      'GET /me/sessions': () => ({ body: { ...SESSIONS, others } }),
+      'POST /me/sessions/sign-out-others': () => {
+        others = 0
+        return { status: 204 }
+      },
+    })
+    renderApp('/profile')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Sign out other sign-ins' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Sign out other sign-ins?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out other sign-ins' }))
+    expect((await screen.findAllByText('Other sign-ins signed out'))[0]).toBeVisible()
+    expect(sent('POST /me/sessions/sign-out-others')).toHaveLength(1)
+    expect(await screen.findByText('None')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Sign out other sign-ins' })).toBeDisabled()
   })
 })

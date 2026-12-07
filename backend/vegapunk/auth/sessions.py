@@ -49,6 +49,29 @@ def session_is_valid(
     return datetime.fromisoformat(row["expires_at"]) > now and created + lifetime > now
 
 
+def count_others(conn: sqlite3.Connection, token: str | None, now: datetime) -> int:
+    """Sessions other than `token` that have not expired by their stored expiry."""
+    keep = _digest(token) if token else ""
+    row = conn.execute(
+        "SELECT count(*) AS n FROM sessions WHERE token_hash != ? AND expires_at > ?",
+        (keep, now.isoformat()),
+    ).fetchone()
+    return int(row["n"])
+
+
+def expires_at(
+    conn: sqlite3.Connection, token: str, options: Options | None = None
+) -> datetime | None:
+    """When this session ends: its stored expiry, or sooner if the lifetime was shortened."""
+    row = conn.execute(
+        "SELECT created_at, expires_at FROM sessions WHERE token_hash = ?", (_digest(token),)
+    ).fetchone()
+    if row is None:
+        return None
+    by_lifetime = datetime.fromisoformat(row["created_at"]) + _limits(options).session_lifetime
+    return min(datetime.fromisoformat(row["expires_at"]), by_lifetime)
+
+
 def delete_session(conn: sqlite3.Connection, token: str) -> None:
     conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_digest(token),))
 

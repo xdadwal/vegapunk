@@ -37,7 +37,7 @@ def reset_password(read_password: Callable[[str], str]) -> int:
                 f"The password must be at least {admin_store.MIN_PASSWORD_LENGTH} characters."
             )
         with transaction(conn):
-            admin_store.set_password(conn, password)
+            admin_store.set_password(conn, password, datetime.now(UTC))
             sessions.delete_all_sessions(conn)
             sessions.clear_failures(conn)
     finally:

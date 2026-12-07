@@ -70,3 +70,45 @@ def test_profile_routes_require_sign_in(client):
     assert client.patch("/api/me", json={}).status_code == 401
     body = {"current_password": "a", "new_password": "b" * 10}
     assert client.post("/api/me/password", json=body).status_code == 401
+    assert client.get("/api/me/sessions").status_code == 401
+    r = client.post("/api/me/sessions/sign-out-others", headers={"X-Requested-With": "vegapunk"})
+    assert r.status_code == 401
+
+
+def test_me_says_when_the_password_was_last_changed(signed_in):
+    assert signed_in.get("/api/me").json()["password_changed_at"] is None  # never since setup
+    signed_in.post(
+        "/api/me/password",
+        json={"current_password": "correct horse", "new_password": "battery staple"},
+    )
+    assert signed_in.get("/api/me").json()["password_changed_at"] is not None
+
+
+def test_sessions_counts_other_sign_ins_and_gives_the_limits(signed_in, settings):
+    body = signed_in.get("/api/me/sessions").json()
+    assert body["others"] == 0
+    assert body["expires_at"] is not None
+    assert (body["session_lifetime"], body["max_failures"], body["lockout"]) == (
+        30 * 86400,
+        5,
+        900,
+    )
+    with TestClient(create_app(settings)) as other:
+        assert other.post("/api/auth/sign-in", json=OK).status_code == 204
+        assert signed_in.get("/api/me/sessions").json()["others"] == 1
+
+
+def test_sign_out_others_keeps_this_sign_in(signed_in, settings):
+    with TestClient(create_app(settings)) as other:
+        assert other.post("/api/auth/sign-in", json=OK).status_code == 204
+        r = signed_in.post(
+            "/api/me/sessions/sign-out-others", headers={"X-Requested-With": "vegapunk"}
+        )
+        assert r.status_code == 204
+        assert other.get("/api/me").status_code == 401
+    assert signed_in.get("/api/me").status_code == 200
+    assert signed_in.get("/api/me/sessions").json()["others"] == 0
+
+
+def test_sign_out_others_needs_the_request_header(signed_in):
+    assert signed_in.post("/api/me/sessions/sign-out-others").status_code == 403
