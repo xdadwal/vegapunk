@@ -17,9 +17,14 @@ async function fetchOnce<T>(request: Request, path: string): Promise<Result<T>> 
 
 type State<T> = { path: string; data?: T; error: ApiError | null; loaded: boolean }
 
+/** How long a first load may take before the page stops showing its skeleton (design system: about 10 s). */
+export const SLOW_MS = 10_000
+export const SLOW_DETAIL = "The server hasn't answered in 10 seconds. It may be starting or busy."
+
 /**
  * Loads `path` and reloads it every `intervalMs`. Keeps the last good data when a later
- * call fails, never has two requests in flight, and pauses while the tab is hidden.
+ * call fails, never has two requests in flight, and pauses while the tab is hidden. A first load
+ * with no answer after `SLOW_MS` ends as an error, so no skeleton stays up forever.
  */
 export function usePolling<T>(path: string, options: { intervalMs?: number } = {}) {
   const { intervalMs = 5000 } = options
@@ -53,6 +58,16 @@ export function usePolling<T>(path: string, options: { intervalMs?: number } = {
 
     runRef.current = run
     void run()
+    // A first load that hangs ends the skeleton with an error the page already knows how to show;
+    // the request keeps going, and its data replaces the error when it arrives.
+    const slow = setTimeout(() => {
+      if (ignore) return
+      setState((previous) =>
+        previous.path === path && previous.loaded
+          ? previous
+          : { path, error: new ApiError(0, SLOW_DETAIL), loaded: true },
+      )
+    }, SLOW_MS)
     const timer = setInterval(() => {
       if (!document.hidden) void run()
     }, intervalMs)
@@ -62,6 +77,7 @@ export function usePolling<T>(path: string, options: { intervalMs?: number } = {
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       ignore = true
+      clearTimeout(slow)
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }

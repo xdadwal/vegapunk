@@ -25,7 +25,7 @@ import type { DetailsItem, DetailsSection } from '../components/DetailsPanel'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
-import { Skeleton } from '../components/Skeleton'
+import { ChatMessagesSkeleton, ComposerSkeleton, DetailsPanelSkeleton } from '../components/PageSkeleton'
 import { Textarea } from '../components/Textarea'
 import { applyEvent, finish, fromStored } from '../chatState'
 import type { Msg } from '../chatState'
@@ -43,6 +43,13 @@ import { usePolling } from '../usePolling'
 import { chatSections } from './chatDetails'
 import './agent.css'
 import './overview.css'
+
+/** Chat details' sections while the page loads: Model, Context (its meter) and Usage. */
+const PANEL_SKELETON = [
+  { title: 'Model', rows: 2 },
+  { title: 'Context', meter: true },
+  { title: 'Usage', rows: 3 },
+]
 
 /** Questions offered while a conversation is empty, as the prototype does. */
 // Suggested questions above an empty chat, one set for each thing a chat can be about. Clicking
@@ -674,11 +681,34 @@ export default function Agent() {
     />
   )
 
+  // The page as it will be: the thread with its message box, and Chat details beside it (open
+  // or closed as it was left). Message shapes only when a chat is being opened.
   if (settings.loading) {
     return (
-      <div className="page-stack">
+      <div className="page-stack agent-page">
         {header}
-        <Skeleton variant="block" height={240} label="Loading the agent" />
+        <div className="agent-body" aria-busy="true">
+          <span className="vp-sr-only">Loading the agent</span>
+          <div className="agent-thread" aria-hidden="true">
+            <div className="vp-chat">
+              <div className="vp-chat-log">{cParam !== null && <ChatMessagesSkeleton />}</div>
+              <div className="vp-chat-composer">
+                <div className="agent-composer">
+                  <ComposerSkeleton />
+                  <p className="agent-disclaimer">Vegapunk is powered by an LLM and can make mistakes.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="agent-side" aria-hidden="true">
+            <div className="vp-btn vp-btn-ghost agent-panel-toggle" />
+            <div className={panelOpen ? 'agent-panel-slot agent-panel-open' : 'agent-panel-slot'}>
+              <div className="agent-panel-inner">
+                <DetailsPanelSkeleton className="agent-panel" title="Chat details" sections={PANEL_SKELETON} />
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     )
   }
@@ -799,7 +829,10 @@ export default function Agent() {
         <div className="agent-thread">
           <ChatThread composer={composer}>
             {loadingHistory ? (
-              <Skeleton variant="text" lines={4} label="Loading the chat" />
+              <div className="agent-history-loading" aria-busy="true">
+                <span className="vp-sr-only">Loading the chat</span>
+                <ChatMessagesSkeleton />
+              </div>
             ) : messages.length === 0 ? (
               <EmptyState title="Start a chat" icon={Bot} compact>
                 {about || aboutParam || containerParam || hostParam

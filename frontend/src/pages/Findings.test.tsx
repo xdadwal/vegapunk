@@ -120,7 +120,7 @@ describe('Findings', () => {
   it('keeps the order the server sends', async () => {
     show(findingList([OPEN, REVIEWED, RESOLVED]))
     renderApp('/findings')
-    await screen.findAllByRole('row')
+    await screen.findByRole('table', { name: 'Findings' })
     expect(titles()).toEqual(['web keeps restarting', 'db was killed', 'Disk was filling'])
   })
 
@@ -128,7 +128,7 @@ describe('Findings', () => {
     show(findingList([OPEN, RESOLVED, REVIEWED]))
     renderApp('/findings')
     const user = userEvent.setup()
-    await screen.findAllByRole('row')
+    await screen.findByRole('table', { name: 'Findings' })
     await user.type(screen.getByLabelText('Search findings'), 'DISK')
     expect(titles()).toEqual(['Disk was filling'])
     await user.clear(screen.getByLabelText('Search findings'))
@@ -148,7 +148,7 @@ describe('Findings', () => {
     show(findingList(many))
     renderApp('/findings')
     const user = userEvent.setup()
-    await screen.findAllByRole('row')
+    await screen.findByRole('table', { name: 'Findings' })
     expect(titles()).toHaveLength(10)
     const pages = screen.getByRole('navigation', { name: 'Pages' })
     expect(pages).toHaveTextContent('1–10 of 12 findings')
@@ -266,7 +266,7 @@ describe('Findings', () => {
     const { container } = renderApp('/findings')
     expect(await screen.findByRole('heading', { name: 'Findings' })).toBeVisible()
     expect(screen.getByText('Loading findings')).toHaveClass('vp-sr-only')
-    expect(container.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
+    expect(container.querySelectorAll('table[aria-busy="true"] .vp-tr-skel')).toHaveLength(5)
   })
 
   it('keeps the list, not the placeholders, while it refreshes', async () => {

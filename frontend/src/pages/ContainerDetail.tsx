@@ -9,7 +9,14 @@ import { Icon } from '../components/Icon'
 import { OpenFindings } from '../components/OpenFindings'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
-import { Skeleton } from '../components/Skeleton'
+import {
+  ChartCardsLoading,
+  ChartSkeleton,
+  PageSkeleton,
+  SectionSkeleton,
+  StatSkeleton,
+  TabsSkeleton,
+} from '../components/PageSkeleton'
 import { Stat } from '../components/Stat'
 import { StatusBadge } from '../components/StatusBadge'
 import { containerLabel } from '../containerStatus'
@@ -155,7 +162,31 @@ export default function ContainerDetail() {
       />
 
       {!info || !now ? (
-        <Skeleton variant="block" height={200} label="Loading the container" />
+        <PageSkeleton label="Loading the container">
+          <div className="overview-stats host-stats">
+            <StatSkeleton trend hint={false} />
+            <StatSkeleton trend />
+            <StatSkeleton />
+            <StatSkeleton />
+          </div>
+          <TabsSkeleton count={RANGES.length} width={24} />
+          <SectionSkeleton title="CPU and memory">
+            <ChartSkeleton title="CPU" />
+            <ChartSkeleton title="Memory used" />
+          </SectionSkeleton>
+          <SectionSkeleton title="Disk">
+            <div className="host-charts">
+              <ChartSkeleton title="Disk reads" />
+              <ChartSkeleton title="Disk writes" />
+            </div>
+          </SectionSkeleton>
+          <SectionSkeleton title="Network">
+            <div className="host-charts">
+              <ChartSkeleton title="Received" />
+              <ChartSkeleton title="Sent" />
+            </div>
+          </SectionSkeleton>
+        </PageSkeleton>
       ) : (
         <>
           <OpenFindings subject={name} />
@@ -240,7 +271,11 @@ export default function ContainerDetail() {
           <section className="page-section" aria-labelledby="usage-h">
             <h2 id="usage-h">CPU and memory</h2>
             {loading || !data ? (
-              <Skeleton variant="block" height={200} label="Loading the charts" />
+              <ChartCardsLoading
+                className="page-stack"
+                label={`CPU and memory, ${phrase}`}
+                titles={['CPU', 'Memory used']}
+              />
             ) : (
               <div className="page-stack">
                 <Chart
@@ -266,58 +301,70 @@ export default function ContainerDetail() {
               </div>
             )}
           </section>
-          {data && has(data.metrics.points, 'disk_read', 'disk_write') && (
+          {has((data ?? info).metrics.points, 'disk_read', 'disk_write') && (
             <section className="page-section" aria-labelledby="disk-h">
               <h2 id="disk-h">Disk</h2>
-              <div className="host-charts">
-                <Chart
-                  title="Disk reads"
-                  phrase={phrase}
-                  unit="bytes/s"
-                  dateAxis={dateAxis}
-                  bounds={bounds}
-                  points={data.metrics.points}
-                  pick="disk_read"
-                  color="var(--chart-3)"
+              {data ? (
+                <div className="host-charts">
+                  <Chart
+                    title="Disk reads"
+                    phrase={phrase}
+                    unit="bytes/s"
+                    dateAxis={dateAxis}
+                    bounds={bounds}
+                    points={data.metrics.points}
+                    pick="disk_read"
+                    color="var(--chart-3)"
+                  />
+                  <Chart
+                    title="Disk writes"
+                    phrase={phrase}
+                    unit="bytes/s"
+                    dateAxis={dateAxis}
+                    bounds={bounds}
+                    points={data.metrics.points}
+                    pick="disk_write"
+                    color="var(--chart-4)"
+                  />
+                </div>
+              ) : (
+                <ChartCardsLoading
+                  className="host-charts"
+                  label={`Disk, ${phrase}`}
+                  titles={['Disk reads', 'Disk writes']}
                 />
-                <Chart
-                  title="Disk writes"
-                  phrase={phrase}
-                  unit="bytes/s"
-                  dateAxis={dateAxis}
-                  bounds={bounds}
-                  points={data.metrics.points}
-                  pick="disk_write"
-                  color="var(--chart-4)"
-                />
-              </div>
+              )}
             </section>
           )}
-          {data && has(data.metrics.points, 'net_rx', 'net_tx') && (
+          {has((data ?? info).metrics.points, 'net_rx', 'net_tx') && (
             <section className="page-section" aria-labelledby="net-h">
               <h2 id="net-h">Network</h2>
-              <div className="host-charts">
-                <Chart
-                  title="Received"
-                  phrase={phrase}
-                  unit="bytes/s"
-                  dateAxis={dateAxis}
-                  bounds={bounds}
-                  points={data.metrics.points}
-                  pick="net_rx"
-                  color="var(--chart-5)"
-                />
-                <Chart
-                  title="Sent"
-                  phrase={phrase}
-                  unit="bytes/s"
-                  dateAxis={dateAxis}
-                  bounds={bounds}
-                  points={data.metrics.points}
-                  pick="net_tx"
-                  color="var(--chart-6)"
-                />
-              </div>
+              {data ? (
+                <div className="host-charts">
+                  <Chart
+                    title="Received"
+                    phrase={phrase}
+                    unit="bytes/s"
+                    dateAxis={dateAxis}
+                    bounds={bounds}
+                    points={data.metrics.points}
+                    pick="net_rx"
+                    color="var(--chart-5)"
+                  />
+                  <Chart
+                    title="Sent"
+                    phrase={phrase}
+                    unit="bytes/s"
+                    dateAxis={dateAxis}
+                    bounds={bounds}
+                    points={data.metrics.points}
+                    pick="net_tx"
+                    color="var(--chart-6)"
+                  />
+                </div>
+              ) : (
+                <ChartCardsLoading className="host-charts" label={`Network, ${phrase}`} titles={['Received', 'Sent']} />
+              )}
             </section>
           )}
         </>

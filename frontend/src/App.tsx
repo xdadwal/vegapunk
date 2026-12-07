@@ -3,7 +3,7 @@ import { Navigate, Route, Routes } from 'react-router'
 import { AuthProvider } from './auth/AuthProvider'
 import { useAuth } from './auth/auth-context'
 import { AppLayout } from './components/AppLayout'
-import { Spinner } from './components/Spinner'
+import { Skeleton } from './components/Skeleton'
 import { ToastProvider } from './components/Toast'
 import ContainerDetail from './pages/ContainerDetail'
 import Agent from './pages/Agent'
@@ -25,10 +25,11 @@ function AppRoutes() {
 
   switch (state.status) {
     case 'loading':
+      // Not yet known whether the shell or the sign-in page comes next: a neutral box of lines in
+      // the middle, as the design system asks for a page load (a Skeleton, not a spinner).
       return (
-        <div className="page-center" role="status">
-          <Spinner size={20} />
-          &nbsp;Loading…
+        <div className="page-center">
+          <Skeleton className="page-center-box" variant="text" lines={3} label="Connecting to Vegapunk" />
         </div>
       )
     case 'error':

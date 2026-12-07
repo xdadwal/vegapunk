@@ -21,14 +21,18 @@ type Props<Row> = {
    * `sortRows`, and take changes from `onSortChange`. */
   sort?: Sort | null
   onSortChange?: (sort: Sort) => void
+  /** The first load: skeleton rows in place of `rows`, and the table is busy. Not for refreshes. */
+  loading?: boolean
+  /** How many skeleton rows while loading; match what usually loads (default 5). */
+  loadingRows?: number
   /** A compact EmptyState, shown when there are no rows. */
   empty?: ReactNode
   maxHeight?: number
   className?: string
 }
 
-/** The design system's DataTable: sortable columns, the name as each row's header, and rows that
- * open their page. Row selection and bulk actions are left out: nothing here acts on many rows. */
+/** The design system's DataTable: sortable columns, the name as each row's header, rows that
+ * open their page, and skeleton rows for a first load. Row selection and bulk actions are left out: nothing here acts on many rows. */
 export function DataTable<Row>({
   columns,
   rows,
@@ -39,11 +43,15 @@ export function DataTable<Row>({
   sort: controlled,
   onSortChange,
   empty,
+  loading = false,
+  loadingRows = 5,
   maxHeight,
   className,
 }: Props<Row>) {
   const [own, setOwn] = useState<Sort | null>(defaultSort)
   const sort = controlled !== undefined ? controlled : own
+  // The Skeleton's rule: a loading region is named for what is coming; its shapes are hidden.
+  const name = loading ? `Loading ${caption.toLowerCase()}` : caption
   const view = controlled !== undefined ? rows : sortRows(rows, columns, sort)
 
   function setSort(next: Sort) {
@@ -83,10 +91,10 @@ export function DataTable<Row>({
         style={maxHeight ? { maxHeight } : undefined}
         tabIndex={0}
         role="region"
-        aria-label={caption}
+        aria-label={name}
       >
-        <table className="vp-table">
-          <caption className="vp-sr-only">{caption}</caption>
+        <table className="vp-table" aria-busy={loading || undefined}>
+          <caption className="vp-sr-only">{name}</caption>
           <thead>
             <tr>
               {columns.map((c) => (
@@ -111,7 +119,20 @@ export function DataTable<Row>({
             </tr>
           </thead>
           <tbody>
-            {view.length === 0 ? (
+            {loading ? (
+              Array.from({ length: Math.max(1, loadingRows) }, (_, i) => (
+                <tr key={`sk${i}`} className="vp-tr-skel" aria-hidden="true">
+                  {columns.map((c, ci) => (
+                    <td key={c.key} className={c.align === 'right' ? 'vp-td-right' : undefined}>
+                      <span
+                        className={cx('vp-bone', c.align === 'right' && 'vp-bone-right')}
+                        style={{ width: ci === 0 ? 120 : 64, height: 10 }}
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))
+            ) : view.length === 0 ? (
               <tr>
                 <td colSpan={columns.length} className="vp-td-empty">
                   {empty}

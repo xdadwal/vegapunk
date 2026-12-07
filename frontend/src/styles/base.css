@@ -381,3 +381,32 @@ a.vp-btn {
 .vp-chat-log {
   position: relative;
 }
+
+/* Page skeletons (`components/PageSkeleton.tsx`): a bone centred in a box of its text's line
+ * height, so a loading card is as tall as the card that replaces it. */
+.skel-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.skel-spark {
+  flex: none;
+  opacity: 0.5; /* a sparkline is a thin line, not a filled box */
+}
+
+.skel-grow {
+  flex: 1;
+}
+
+.skel-msg-body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A chat's messages while it opens, spaced as the chat log spaces them. */
+.agent-history-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}

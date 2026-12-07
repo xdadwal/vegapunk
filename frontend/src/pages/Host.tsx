@@ -14,7 +14,15 @@ import { Icon } from '../components/Icon'
 import { OpenFindings } from '../components/OpenFindings'
 import { PageHeader } from '../components/PageHeader'
 import { RangeTabs } from '../components/RangeTabs'
-import { Skeleton } from '../components/Skeleton'
+import {
+  ChartLoading,
+  ChartSkeleton,
+  FactsSkeleton,
+  PageSkeleton,
+  SectionSkeleton,
+  StatSkeleton,
+  TabsSkeleton,
+} from '../components/PageSkeleton'
 import { StatusBadge } from '../components/StatusBadge'
 import { Stat } from '../components/Stat'
 import { TimeSeriesChart } from '../components/TimeSeriesChart'
@@ -157,7 +165,7 @@ function History({ host, metric, range, title, unit, yMax, all, nameOf, descript
           The numbers above still update. It tries again on its own.
         </EmptyState>
       ) : (
-        <Skeleton variant="block" height={200} label={`Loading ${label}`} />
+        <ChartLoading label={label} />
       )}
     </div>
   )
@@ -329,7 +337,35 @@ export default function HostPage() {
     return (
       <div className="page-stack">
         <PageHeader title="Host" />
-        <Skeleton variant="block" count={2} label="Loading the host" />
+        <PageSkeleton label="Loading the host">
+          <div className="overview-stats host-stats">
+            <StatSkeleton hint={false} />
+            <StatSkeleton trend hint={false} />
+            <StatSkeleton trend />
+            <StatSkeleton trend />
+            <StatSkeleton />
+          </div>
+          <div className="vp-card">
+            <div className="host-facts">
+              <div>
+                <h2 className="host-facts-title">System</h2>
+                <FactsSkeleton rows={5} />
+              </div>
+              <div>
+                <h2 className="host-facts-title">Hardware</h2>
+                <FactsSkeleton rows={4} />
+              </div>
+            </div>
+          </div>
+          <TabsSkeleton count={RANGES.length} width={24} />
+          <SectionSkeleton title="CPU and memory">
+            <ChartSkeleton title="CPU per core" />
+            <div className="host-charts">
+              <ChartSkeleton title="Memory used" />
+              <ChartSkeleton title="Load, 1 min" />
+            </div>
+          </SectionSkeleton>
+        </PageSkeleton>
       </div>
     )
   }
@@ -572,7 +608,7 @@ export default function HostPage() {
                 The numbers above still update. It tries again on its own.
               </EmptyState>
             ) : (
-              <Skeleton variant="block" height={200} label={`Loading Memory used, ${phrase}`} />
+              <ChartLoading label={`Memory used, ${phrase}`} />
             )}
           </div>
           {d?.load && (

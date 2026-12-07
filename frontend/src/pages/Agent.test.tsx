@@ -1465,3 +1465,22 @@ describe('Agent page: Stop and reattach edge cases', () => {
     expect(await screen.findByRole('button', { name: 'Send' })).toBeEnabled()
   })
 })
+
+describe('Agent: first load', () => {
+  it('lays out the thread, the message box and Chat details while the settings load', async () => {
+    agentPage({ settings: undefined, extra: { 'GET /settings/ai': () => new Promise<never>(() => {}) } })
+    expect(await screen.findByText('Loading the agent')).toHaveClass('vp-sr-only')
+    const body = document.querySelector('.agent-body[aria-busy="true"]') as HTMLElement
+    expect(body.querySelector('.agent-thread .vp-chat-composer .vp-composer .vp-bone')).not.toBeNull()
+    expect(body.querySelector('.agent-side .vp-panel')).toHaveTextContent('Chat details')
+    // A new chat has no messages to stand in for.
+    expect(body.querySelector('.vp-chat-log .vp-msg')).toBeNull()
+  })
+
+  it('shows message shapes while a saved chat opens', async () => {
+    agentPage({ conversation: () => new Promise<never>(() => {}) }, `/agent?c=${CID}`)
+    expect(await screen.findByText('Loading the chat')).toHaveClass('vp-sr-only')
+    expect(document.querySelector('.vp-chat-log .vp-msg-user .vp-bone')).not.toBeNull()
+    expect(document.querySelector('.vp-chat-log .vp-msg-assistant .vp-bone')).not.toBeNull()
+  })
+})

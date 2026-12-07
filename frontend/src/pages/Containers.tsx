@@ -1,4 +1,5 @@
 import { Bot, Boxes, FilterX, RefreshCw } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import { Icon } from '../components/Icon'
@@ -13,7 +14,6 @@ import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
 import { Select } from '../components/Select'
-import { Skeleton } from '../components/Skeleton'
 import { StatusBadge } from '../components/StatusBadge'
 import { containerLabel } from '../containerStatus'
 import { errorText, formatAgo, formatBytes, formatPercent, formatUptime } from '../format'
@@ -131,17 +131,36 @@ export default function Containers() {
   const query = view.q
   const status = oneOf(view.status, STATUSES, 'any')
   const page = pageOf(view.page)
+  const reset = () => setView({ q: '', status: 'any', page: '' })
 
-  if (list.loading) {
+  // The same filters while loading and after, so the page doesn't move when the list arrives.
+  function filters(count?: ReactNode) {
     return (
-      <div className="page-stack">
-        <PageHeader title="Containers" />
-        <Skeleton variant="service" count={5} label="Loading containers" />
-      </div>
+      <FilterBar
+        resetLabel="Reset search and filters"
+        active={query !== '' || status !== 'any'}
+        onReset={reset}
+        status={count}
+      >
+        <Input
+          label="Search containers"
+          placeholder="name or image"
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(e) => setView({ q: e.target.value, page: '' })}
+        />
+        <Select
+          label="Status"
+          options={STATUS_OPTIONS}
+          value={status}
+          onChange={(e) => setView({ status: e.target.value, page: '' })}
+        />
+      </FilterBar>
     )
   }
 
-  if (!list.data) {
+  if (!list.loading && !list.data) {
     return (
       <div className="page-stack">
         <PageHeader title="Containers" />
@@ -161,7 +180,10 @@ export default function Containers() {
     )
   }
 
-  const items = list.data.items
+  // While the first list loads, the page is already laid out: header, filters and the table's
+  // skeleton rows. The filters are the same element before and after, so typing isn't lost.
+  const loading = list.loading
+  const items = list.data?.items ?? []
   const dockerRead = host.data?.capture.sources.docker.last_success_at != null
   const running = items.filter((c) => c.status === 'online').length
   const text = query.trim()
@@ -171,7 +193,6 @@ export default function Containers() {
       (!needle || c.name.toLowerCase().includes(needle) || c.image.toLowerCase().includes(needle)) &&
       (status === 'any' || c.status === status),
   )
-  const reset = () => setView({ q: '', status: 'any', page: '' })
   const cols = columns(host.data ? new Date(host.data.now) : null)
   const sortable = cols.filter((c) => c.sortable).map((c) => c.key)
   const sort = sortOf(view.sort, view.dir, sortable, DEFAULT_SORT)
@@ -183,7 +204,11 @@ export default function Containers() {
     <div className="page-stack">
       <PageHeader
         title="Containers"
-        description={`${items.length} Docker ${items.length === 1 ? 'container' : 'containers'} · ${running} running`}
+        description={
+          loading
+            ? undefined
+            : `${items.length} Docker ${items.length === 1 ? 'container' : 'containers'} · ${running} running`
+        }
       />
       {list.error && (
         <Alert tone="warning" title="Couldn't reach the server">
@@ -192,7 +217,7 @@ export default function Containers() {
       )}
       {host.data && <CaptureAlerts capture={host.data.capture} />}
 
-      {items.length === 0 ? (
+      {!loading && items.length === 0 ? (
         // "Docker has none" and "Docker was never read" are different facts.
         dockerRead ? (
           <EmptyState title="No containers" icon={Boxes}>
@@ -205,28 +230,10 @@ export default function Containers() {
         )
       ) : (
         <>
-          <FilterBar
-            resetLabel="Reset search and filters"
-            active={query !== '' || status !== 'any'}
-            onReset={reset}
-            status={<FilterCount shown={shown.length} total={items.length} />}
-          >
-            <Input
-              label="Search containers"
-              placeholder="name or image"
-              autoComplete="off"
-              spellCheck={false}
-              value={query}
-              onChange={(e) => setView({ q: e.target.value, page: '' })}
-            />
-            <Select
-              label="Status"
-              options={STATUS_OPTIONS}
-              value={status}
-              onChange={(e) => setView({ status: e.target.value, page: '' })}
-            />
-          </FilterBar>
-          {shown.length === 0 ? (
+          {filters(loading ? undefined : <FilterCount shown={shown.length} total={items.length} />)}
+          {loading ? (
+            <DataTable caption="Containers" columns={cols} rows={[]} rowKey={(c) => c.id} loading />
+          ) : shown.length === 0 ? (
             <EmptyState
               kind="no-results"
               compact

@@ -406,3 +406,17 @@ describe('Container detail', () => {
     expect(within(screen.getByText('Uptime').closest('.vp-stat') as HTMLElement).getByText('—')).toBeVisible()
   })
 })
+
+describe('Container detail: first load', () => {
+  it('shows the page in grey: cards, then CPU and memory, Disk and Network chart cards', async () => {
+    detail({ 'GET /containers/web?range=1h': () => new Promise<never>(() => {}) })
+    renderApp('/containers/web')
+    expect(await screen.findByText('Loading the container')).toHaveClass('vp-sr-only')
+    const region = document.querySelector('[aria-busy="true"]') as HTMLElement
+    expect(region.querySelectorAll('.overview-stats .vp-stat')).toHaveLength(4)
+    const headings = [...region.querySelectorAll('h2')].map((h) => h.textContent)
+    expect(headings).toEqual(['CPU and memory', 'Disk', 'Network'])
+    const charts = [...region.querySelectorAll('.host-chart-title')].map((h) => h.textContent)
+    expect(charts).toEqual(['CPU', 'Memory used', 'Disk reads', 'Disk writes', 'Received', 'Sent'])
+  })
+})

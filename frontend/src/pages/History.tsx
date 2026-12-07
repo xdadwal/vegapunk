@@ -17,7 +17,6 @@ import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
 import { Select } from '../components/Select'
-import { Skeleton } from '../components/Skeleton'
 import { formatDayTime, zoneLabel, errorText } from '../format'
 import type { Conversation } from '../types'
 import { usePolling } from '../usePolling'
@@ -103,48 +102,6 @@ export default function History() {
     />
   )
 
-  if (list.loading) {
-    return (
-      <div className="page-stack">
-        {header}
-        <Skeleton variant="service" count={5} label="Loading chats" />
-      </div>
-    )
-  }
-
-  if (!list.data) {
-    return (
-      <div className="page-stack">
-        {header}
-        <EmptyState
-          kind="error"
-          title="Couldn't load chats"
-          action={
-            <Button onClick={() => void list.reload()}>
-              <Icon icon={RefreshCw} />
-              Try again
-            </Button>
-          }
-        >
-          {errorText(list.error?.detail, 'Your chats are not affected.')}
-        </EmptyState>
-      </div>
-    )
-  }
-
-  const all = list.data.items.filter((c) => !deleted.has(c.id))
-  const asking = confirming === null ? undefined : all.find((c) => c.id === confirming)
-  const text = query.trim()
-  // The containers conversations were started from, to filter by; a pick no longer in the list
-  // (its conversations deleted) stays offered so the filter can be seen and cleared.
-  const containers = [...new Set([...all.flatMap((c) => (c.container_name ? [c.container_name] : [])), container])]
-    .filter(Boolean)
-    .sort()
-  const shown = all.filter(
-    (c) =>
-      (!text || c.title.toLowerCase().includes(text.toLowerCase())) && (!container || c.container_name === container),
-  )
-  const reset = () => setView({ q: '', container: '', page: '' })
   const columns: Column<Conversation>[] = [
     { key: 'title', header: 'Title', sortable: true, width: '45%', truncate: (c) => c.title },
     { key: 'about', header: 'About', render: about, width: '30%', truncate: aboutText },
@@ -187,6 +144,53 @@ export default function History() {
     columns.filter((c) => c.sortable).map((c) => c.key),
     DEFAULT_SORT,
   )
+  const reset = () => setView({ q: '', container: '', page: '' })
+  const searchInput = (
+    <Input
+      label="Search chats"
+      placeholder="Search by chat title"
+      autoComplete="off"
+      spellCheck={false}
+      value={query}
+      onChange={(e) => setView({ q: e.target.value, page: '' })}
+    />
+  )
+
+  if (!list.loading && !list.data) {
+    return (
+      <div className="page-stack">
+        {header}
+        <EmptyState
+          kind="error"
+          title="Couldn't load chats"
+          action={
+            <Button onClick={() => void list.reload()}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
+        >
+          {errorText(list.error?.detail, 'Your chats are not affected.')}
+        </EmptyState>
+      </div>
+    )
+  }
+
+  // While the first list loads, the page is already laid out: header, search and the table's
+  // skeleton rows. The search is the same element before and after, so typing isn't lost.
+  const loading = list.loading
+  const all = (list.data?.items ?? []).filter((c) => !deleted.has(c.id))
+  const asking = confirming === null ? undefined : all.find((c) => c.id === confirming)
+  const text = query.trim()
+  // The containers conversations were started from, to filter by; a pick no longer in the list
+  // (its conversations deleted) stays offered so the filter can be seen and cleared.
+  const containers = [...new Set([...all.flatMap((c) => (c.container_name ? [c.container_name] : [])), container])]
+    .filter(Boolean)
+    .sort()
+  const shown = all.filter(
+    (c) =>
+      (!text || c.title.toLowerCase().includes(text.toLowerCase())) && (!container || c.container_name === container),
+  )
   const sorted = sortRows(shown, columns, sort)
 
   // A reload or a delete can leave the page past the end: show the last one.
@@ -196,7 +200,7 @@ export default function History() {
       {header}
       {failure && <Alert tone="danger" title={failure} />}
 
-      {all.length === 0 ? (
+      {!loading && all.length === 0 ? (
         <EmptyState
           title="No chats yet"
           icon={HistoryIcon}
@@ -214,26 +218,24 @@ export default function History() {
             resetLabel="Reset search and filters"
             active={query !== '' || container !== ''}
             onReset={reset}
-            status={<FilterCount shown={shown.length} total={all.length} />}
+            status={loading ? undefined : <FilterCount shown={shown.length} total={all.length} />}
           >
-            <Input
-              label="Search chats"
-              placeholder="Search by chat title"
-              autoComplete="off"
-              spellCheck={false}
-              value={query}
-              onChange={(e) => setView({ q: e.target.value, page: '' })}
-            />
-            {containers.length > 0 && (
+            {searchInput}
+            {/* Shown while the list loads too (its choices come with it), so the bar doesn't change
+             * when the list arrives; after that, only when some chat is about a container. */}
+            {(loading || containers.length > 0) && (
               <Select
                 label="Container"
                 options={[{ value: '', label: 'Any container' }, ...containers.map((n) => ({ value: n, label: n }))]}
                 value={container}
+                disabled={loading}
                 onChange={(e) => setView({ container: e.target.value, page: '' })}
               />
             )}
           </FilterBar>
-          {shown.length === 0 ? (
+          {loading ? (
+            <DataTable caption="Chats" columns={columns} rows={[]} rowKey={(c) => c.id} sort={sort} loading />
+          ) : shown.length === 0 ? (
             <EmptyState
               kind="no-results"
               compact

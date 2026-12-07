@@ -92,7 +92,10 @@ describe('History', () => {
   it('shows placeholder rows before the first list arrives', async () => {
     historyPage(ITEMS, { 'GET /agent/conversations': () => new Promise<never>(() => {}) })
     expect(await screen.findByText('Loading chats')).toHaveClass('vp-sr-only')
-    expect(document.querySelector('[aria-busy="true"] .vp-service')).not.toBeNull()
+    expect(document.querySelectorAll('table[aria-busy="true"] .vp-tr-skel')).toHaveLength(5)
+    // The search and the container filter are already in place; the filter waits for its choices.
+    expect(screen.getByRole('textbox', { name: 'Search chats' })).toBeVisible()
+    expect(screen.getByRole('combobox', { name: 'Container' })).toBeDisabled()
   })
 
   it('pages through conversations ten at a time, with long titles cut to fit', async () => {

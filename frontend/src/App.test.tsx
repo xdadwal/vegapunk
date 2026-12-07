@@ -58,9 +58,11 @@ describe('App', () => {
     expect(await screen.findByText("Couldn't load Vegapunk")).toBeVisible()
   })
 
-  it('tells people it is loading, not blank', () => {
+  it('tells people it is loading, not blank, with placeholder lines and no spinner', () => {
     stubApi({ 'GET /setup/status': () => new Promise<never>(() => {}) })
-    renderApp('/')
-    expect(screen.getByRole('status')).toHaveTextContent('Loading')
+    const { container } = renderApp('/')
+    expect(screen.getByText('Connecting to Vegapunk')).toHaveClass('vp-sr-only')
+    expect(container.querySelector('[aria-busy="true"] .vp-bone')).not.toBeNull()
+    expect(container.querySelector('.vp-spinner')).toBeNull()
   })
 })

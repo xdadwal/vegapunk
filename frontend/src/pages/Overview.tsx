@@ -5,7 +5,7 @@ import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
-import { Skeleton } from '../components/Skeleton'
+import { Bone, PageSkeleton, SectionSkeleton, StatSkeleton, TabsSkeleton } from '../components/PageSkeleton'
 import { Stat } from '../components/Stat'
 import { formatAgo, formatBytes, percentValue as percent, errorText } from '../format'
 import type { ContainerItem, FindingList, Host, HostMetrics, Source } from '../types'
@@ -41,7 +41,22 @@ export default function Overview() {
     return (
       <div className="page-stack">
         <PageHeader title="Overview" />
-        <Skeleton variant="block" count={2} label="Loading the overview" />
+        <PageSkeleton label="Loading the overview">
+          <div className="overview-stats">
+            <StatSkeleton />
+            <StatSkeleton hint={false} />
+            <StatSkeleton trend hint={false} />
+            <StatSkeleton trend />
+            <StatSkeleton trend />
+          </div>
+          <SectionSkeleton title="Needs attention">
+            <TabsSkeleton count={3} width={72} />
+            <div className="attention-panel">
+              <Bone className="vp-bone-block" width="100%" height={64} />
+              <Bone className="vp-bone-block" width="100%" height={64} />
+            </div>
+          </SectionSkeleton>
+        </PageSkeleton>
       </div>
     )
   }
