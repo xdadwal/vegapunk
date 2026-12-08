@@ -1,6 +1,6 @@
 # Host fixes
 
-A host fix lets the agent change the host itself, not only a container: free space on a disk, clear an old log, create a missing config file a container needs. When you approve one, an executor agent runs shell commands on the host, one at a time, **as the user who installed Vegapunk**. Anything that needs root, the agent can only ask for: you decide each such command yourself, in the browser. Vegapunk records each command with its exit code and output.
+A host fix lets the agent change the host itself, not only a container: free space on a disk, clear an old log, create a missing config file a container needs. When you approve one, an executor agent runs shell commands on the host, one at a time, **as the user who installed Vegapunk**. Anything that needs root, the agent can only ask for: you decide each such command yourself, in the browser. Vegapunk records each command with its exit code and output. For a click-by-click walkthrough, see [Approve a fix that needs root](guide/fixes.md#approve-a-fix-that-needs-root).
 
 ## One identity
 
@@ -15,7 +15,7 @@ A host fix lets the agent change the host itself, not only a container: free spa
 ## How it works
 
 1. A finding gets a fix of kind `host`, from an investigation or from "Propose a fix". Its card says **Run this fix on the host?** and shows a summary and the prompt the executor will follow ("What the agent will be told"). Read the prompt: it is what runs, and you can edit it.
-2. You approve it. Host fixes ask at every agent permission level: Auto-fix never approves one, and at Observe only none can be approved.
+2. You approve it with **Apply fix to the host** (or decline with **Not now**). Host fixes ask at every agent permission level: Auto-fix never approves one, and at Observe only none can be approved.
 3. The executor reads with the same tools as chat and has two tools for the host:
    - `host_command(command)` runs a command **as the user**.
    - `request_root(command, reason)` runs nothing. It stores a request for a command that needs root, with a one-line reason (200 characters at most). There is no limit on the number of requests; only the run's own step and time limits apply.
@@ -54,7 +54,7 @@ A host fix also gets the finding's **earlier fixes**: each earlier host fix's li
 
 ## Verification
 
-When a fix ends `done` and its finding is a rule's and still open (storage filling up, high load), Vegapunk watches the rule's signal, as for container fixes. A finding that was resolved or reviewed while the fix ran is not verified. There is no rollback: a host command can't be undone by Vegapunk.
+When a fix ends `done` and its finding is a rule's and still open (storage filling up, high CPU or memory, a host running hot), Vegapunk watches the rule's signal, as for container fixes. A finding that was resolved or reviewed while the fix ran is not verified. There is no rollback: a host command can't be undone by Vegapunk.
 
 ## What this does and doesn't protect
 

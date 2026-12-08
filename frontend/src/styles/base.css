@@ -424,3 +424,14 @@ a.vp-btn {
   white-space: pre;
   overflow-x: auto;
 }
+
+/* Agent-written text drawn by AgentText outside a chat message (a finding's diagnosis and
+   suggested fix, a fix's summary and report): its paragraphs and lists sit close, with no
+   margin above the first or below the last. */
+.agent-blocks > :is(p, ul, ol, pre) {
+  margin: 0;
+}
+
+.agent-blocks > * + * {
+  margin-top: var(--space-2);
+}

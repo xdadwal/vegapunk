@@ -54,3 +54,12 @@ describe('Open findings on the Host page', () => {
     expect(screen.queryByRole('group', { name: 'Open findings' })).not.toBeInTheDocument()
   })
 })
+
+describe('Open findings: Markdown the agent wrote', () => {
+  it('sets the code in a title in mono, with no backticks', async () => {
+    hostPage([findingItem({ id: 'f1', subject: 'host', title: '`/var` is filling up' })])
+    const group = await screen.findByRole('group', { name: 'Open findings' })
+    expect(within(group).getByText('/var').tagName).toBe('CODE')
+    expect(group).not.toHaveTextContent('`')
+  })
+})

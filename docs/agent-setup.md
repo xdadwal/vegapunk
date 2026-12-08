@@ -60,4 +60,4 @@ Read `docker compose logs --tail 60 vegapunk` first; most problems say what is w
 | Setup token not shown | `docker logs vegapunk 2>&1 \| grep "Setup token"`. If the account already exists, there is no token: sign in. |
 | Forgot the password | `docker exec -it vegapunk python -m vegapunk reset-password` (interactive: the person types it). |
 
-The full [install guide](install.md) covers configuration, backups, upgrading and uninstalling.
+The full [install guide](install.md) covers configuration, backups, upgrading and uninstalling. Point the person at [Using Vegapunk](guide/README.md) for what to do once they are signed in.

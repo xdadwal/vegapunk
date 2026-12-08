@@ -5,6 +5,7 @@ import { Link, useParams } from 'react-router'
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
 import { AgentRunList } from '../components/AgentRuns'
+import { AgentInline, AgentText } from '../components/AgentText'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -133,7 +134,7 @@ export default function FindingDetail() {
   return (
     <div className="page-stack">
       <PageHeader
-        title={data.title}
+        title={<AgentInline text={data.title} />}
         breadcrumbs={[{ label: 'Findings', to: '/findings' }, { label: data.subject }]}
         meta={<StatusBadge status={badge.status} label={badge.label} />}
         description={`on ${data.subject} · since ${formatClockSafe(data.first_seen_at)} · Found by ${trigger}`}
@@ -161,7 +162,9 @@ export default function FindingDetail() {
         <section className="page-section" aria-labelledby="diagnosis-h">
           <h2 id="diagnosis-h">Diagnosis</h2>
           <AgentStateNote state={data.agent_state} />
-          <p className="finding-text">{data.diagnosis}</p>
+          <div className="finding-text agent-blocks">
+            <AgentText text={data.diagnosis} />
+          </div>
           {data.agent_state === 'done' && (
             <p className="page-note">
               Written by the agent, which can be wrong. Check the diagnosis and the suggested fix against the evidence.
@@ -186,7 +189,9 @@ export default function FindingDetail() {
         </section>
         <section className="page-section" aria-labelledby="fix-h">
           <h2 id="fix-h">Suggested fix</h2>
-          <p className="finding-text">{data.suggested_fix || "The agent didn't suggest a fix."}</p>
+          <div className="finding-text agent-blocks">
+            <AgentText text={data.suggested_fix || "The agent didn't suggest a fix."} />
+          </div>
           <p className="page-note">Vegapunk changes nothing unless you approve a fix below.</p>
           <FixPanel
             findingId={data.id}

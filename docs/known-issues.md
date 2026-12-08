@@ -38,9 +38,9 @@ Everything was run against Docker Desktop, where the Docker socket is open to ev
 
 Layout, charts at real widths and phone width are covered by tests only. The user has seen the Overview, but the drawer, charts on phones and keyboard use of the account menu and chart have not been checked by eye.
 
-### 4. "Old values are hidden after 45 s" not observed live
+### 4. "Old values are hidden after three missed captures" not observed live
 
-Covered by unit tests. A live run did not wait long enough to see a stale container's values disappear.
+A container's values are hidden once its newest reading is older than three capture intervals (90 seconds at the default 30). Covered by unit tests. A live run did not wait long enough to see a stale container's values disappear.
 
 ### 5. Backend test warning
 
@@ -48,11 +48,11 @@ Covered by unit tests. A live run did not wait long enough to see a stale contai
 
 ### 6. The agent has been tried with one local model only
 
-Milestone 3 was verified against a scripted fake OpenAI-compatible server over real HTTP, which exercises logpose's real code path. Since then it has been run with one local model, Gemma through Docker Model Runner. No hosted provider has been tried: how well other models use the tools, how long answers take, and how a given provider words its errors are unchecked.
+Milestone 3 was verified against a scripted fake OpenAI-compatible server over real HTTP, which exercises logpose's real code path. Since then it has been run with one local model, Gemma through Docker Model Runner, and one hosted provider, Z.ai's GLM 5.3 Flash, which the maintainer's own instance uses for chat, checks, investigations and fixes. Other providers and models haven't been tried: how well they use the tools, how long answers take, and how they word their errors are unchecked.
 
 ### 7. Thresholds are not tunable (resolved)
 
-Resolved: the watch rules' thresholds (restarts and their window, high CPU and memory and how long it lasts, storage used) are settings in `[rules]`, under "Problems" in Settings > Limits. Storage warns only at its threshold; the disk trend rule was removed on 2026-12-03.
+Resolved: the watch rules' thresholds (restarts and their window, high CPU and memory and how long it lasts, storage used) are settings in `[rules]`, under Problems in Settings > Limits. Storage warns only at its threshold; the disk trend rule was removed on 2026-12-03.
 
 ### 8. Findings have been tried with one local model only
 
@@ -105,13 +105,13 @@ With rootless Docker as the daemon the helper can't enter the real host. Vegapun
 - **The list of repositories a GitHub token was given** is worked out, because GitHub has no call for it: a public repository is listed only if the token can list its collaborators. A repository you selected for the token but cannot push to (read-only access in an organisation) fails that test and is left out; add it with "Other…". A classic token lists everything its owner can see.
 - **Every time is UTC.** Screens, the agent's answers and host commands all use UTC, and there is no setting to show another zone. Text inside a container's log lines is that app's own and may be in another zone; the time Docker puts at the start of each line is UTC. The daily check runs on the hour or the half hour, UTC.
 - **Thinking and effort are measured, not known.** Providers don't say what a model supports and usually ignore a field they don't know, so Test connection tries each known field and keeps one only if the model's reasoning clearly changes. One sample per field: a model can occasionally measure differently on another day (Re-check runs it again). A provider that hides its reasoning and reports no reasoning tokens is judged from its output tokens. A provider that changes a model behind the same name can make a measurement stale; if it then refuses the field, the AI provider tab says so. The check takes about 3 minutes on a local model (measured: Gemma 4 through Docker Model Runner found the on/off switch and no effort control, 2026-12-02); Z.ai's GLM 5.3 Flash measured with the on/off switch (`thinking`; Off still leaves a token-sized thought) and effort levels.
-- **Dark theme only.**
+- **Dark theme only.** The design system has a light theme, but the app doesn't offer it.
 - **A stopped or failed answer leaves its question in History without an answer.** The next message sends two questions in a row, which providers accept.
 - **No per-message times in the chat.** logpose messages carry no timestamps; History shows when each chat last changed.
 - **Redaction of secrets is best effort.** It catches common shapes of secret, not every possible one.
 - **The API key's encryption key sits beside the database.** It protects a copied database, not someone who can read the whole data folder.
 - **One answer at a time**, server-wide, with at most 30 model turns and 50 lookups each by default (Settings > Limits, Chat).
-- **An answer keeps running after the browser leaves**, until it ends, hits its limits by default; see Settings > Limits or someone presses Stop, so a model you are billed for keeps working meanwhile. A sync log read already under way when Stop is pressed finishes in the background.
+- **An answer keeps running after the browser leaves**, until it ends, hits its limits (Settings > Limits, Chat) or someone presses Stop, so a model you are billed for keeps working meanwhile. A sync log read already under way when Stop is pressed finishes in the background.
 - **A reattached answer replays merged text.** A reader who joins late gets the text so far as one event; past 5,000 events, step events are no longer kept for late readers (live readers still get them).
 - **Chats keep the log lines the agent read** (redacted) in `conversations.db` until the chat is deleted. After a year with no new message its messages are hidden (the chat stays listed in History), not erased.
-- **Long chats rely on logpose's own context handling,** which summarises when a provider rejects an over-long request.
+- **Long chats are summarised.** Once a chat's input reaches 85% of the context budget (64,000 tokens by default), logpose summarises older turns down to 60%; earlier long tool results are sent as pointers the agent can follow. Set Settings > Limits, Model context, to your model's real window. A summary can drop a detail the agent read earlier.

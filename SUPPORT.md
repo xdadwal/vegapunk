@@ -1,10 +1,11 @@
 # Getting help
 
-Vegapunk is a pre-release project with one maintainer, answering in spare time. Here is where to go, so your question reaches the right place.
+Vegapunk is a young project (0.1.0, its first release) with one maintainer, answering in spare time. Here is where to go, so your question reaches the right place.
 
 ## Read first
 
 - [README](README.md): what Vegapunk is and the quick start.
+- [Using Vegapunk](docs/guide/README.md): walkthroughs of the web interface, and [troubleshooting](docs/guide/troubleshooting.md).
 - [Install guide](docs/install.md): configuration, backups, upgrading and [troubleshooting](docs/install.md#troubleshooting).
 - [Known issues](docs/known-issues.md): problems that are already known, and deliberate limits.
 - [Socket proxy](docs/socket-proxy.md), if you use it.

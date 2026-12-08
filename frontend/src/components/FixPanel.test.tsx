@@ -857,3 +857,28 @@ describe('FixPanel', () => {
     })
   })
 })
+
+describe('FixPanel: Markdown the agent wrote', () => {
+  it('sets code and bold in the summary and the report, with no markers left', () => {
+    stubApi({})
+    show(fixFixture({ summary: 'Stop `jobs` until **its config** exists.' }))
+    const card = screen.getByRole('group', { name: 'Apply this fix to web?' })
+    expect(within(card).getByText('jobs').tagName).toBe('CODE')
+    expect(within(card).getByText('its config').tagName).toBe('STRONG')
+    expect(card).not.toHaveTextContent(/`|\*\*/)
+  })
+
+  it('renders an ended fix’s report the same way', () => {
+    stubApi({})
+    show(
+      fixFixture({
+        status: 'done',
+        summary: 'Restart `web`.',
+        report: 'Restarted `web`; it is healthy.',
+        steps: [RESTART],
+      }),
+    )
+    expect(screen.getAllByText('web', { selector: 'code' }).length).toBeGreaterThanOrEqual(2)
+    expect(document.querySelector('.fix-panel')?.textContent).not.toContain('`')
+  })
+})

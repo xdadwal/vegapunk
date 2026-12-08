@@ -26,16 +26,56 @@ Vegapunk follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html
 
 **Upgrades are forward-only.** An older version refuses a database written by a newer one, so going back means restoring a backup taken before the upgrade ([Upgrading](install.md#upgrading)).
 
-## Checklist
+## Cutting a release
 
-1. Before the first release, enable private vulnerability reporting (repository Settings → Code security) and check it with `gh api repos/xdadwal/vegapunk/private-vulnerability-reporting`, which must report `{"enabled":true}`. `SECURITY.md` tells people to report vulnerabilities that way, and the file is public as soon as a branch containing it is pushed, so do this before pushing a branch that contains `SECURITY.md` (the repository owner does this).
-2. Merge the work into `main` (the repository owner does this). For 0.1.0 that is the whole milestone 1 to 5 stack of pull requests.
-3. Check that CI is green on `main`.
-4. Set the same version in `backend/pyproject.toml` and `frontend/package.json` (from `frontend/`: `npm version X.Y.Z --no-git-tag-version`, which also updates `frontend/package-lock.json`; then run `uv lock` in `backend/`). Commit `backend/uv.lock` with the other files: it records Vegapunk's own version, and `uv sync --locked` (used by the Docker build) fails when it is out of date.
-5. In `CHANGELOG.md`, move the entries under `## [Unreleased]` to a new heading for the version and date (`## [X.Y.Z] - YYYY-MM-DD`), and leave `## [Unreleased]` empty above it.
-6. Commit (or merge through a pull request if `main` is protected), then tag: `git tag -a vX.Y.Z -m "Vegapunk X.Y.Z"`.
-7. Push the commit and the tag: `git push origin main vX.Y.Z` (or, if `main` is protected, merge the commit through a pull request and push only the tag).
-8. Create the GitHub release for the tag and paste in that version's section of `CHANGELOG.md`.
+A release is cut in three steps: prepare it with a script, merge it, tag it. The tag starts a workflow that checks everything and creates the GitHub release.
+
+### Before the first release
+
+Private vulnerability reporting must be on (repository Settings → Code security). Check it with `gh api repos/xdadwal/vegapunk/private-vulnerability-reporting`, which must report `{"enabled":true}`. It is already on. `SECURITY.md` tells people to report vulnerabilities that way.
+
+### 1. Prepare
+
+1. Check that the entries for this release are under `## [Unreleased]` in `CHANGELOG.md`, and that CI is green on `main`.
+2. Check the [dependencies updated by hand](#dependencies-updated-by-hand).
+3. On a branch, run `make release VERSION=X.Y.Z` (or `sh scripts/release.sh X.Y.Z`). It needs `git`, `uv` and `npm`, a clean tree, and a version like `1.2.3` or `1.2.3-rc.1`. It:
+   - sets the version in `backend/pyproject.toml`, `frontend/package.json` and `frontend/package-lock.json`, and runs `uv lock` so `backend/uv.lock` matches (the Docker build fails on a stale lock file);
+   - moves the `## [Unreleased]` entries under `## [X.Y.Z] - <today, UTC>` and leaves `## [Unreleased]` empty;
+   - refuses a bad version, an existing tag, uncommitted changes and an empty Unreleased section.
+
+   It commits, tags and pushes nothing. If `CHANGELOG.md` already has a section for that version (0.1.0 had one from before it was released), the Unreleased entries are merged into it: each `### Added`, `### Changed`, `### Fixed`, `### Removed` or `### Security` list goes to the top of the same heading in that section, a heading it lacks is added at its end, and the section gets today's date. Only the newest version's section can be reused.
+4. Review `git diff`, commit, and open a pull request. Merge it once CI is green.
+
+### 2. Tag
+
+From an up-to-date `main`:
+
+```
+git tag -a vX.Y.Z -m "Vegapunk X.Y.Z"
+git push origin vX.Y.Z
+```
+
+### 3. What the workflow does
+
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`:
+
+1. **verify** checks that the tag matches the version in `backend/pyproject.toml`, `frontend/package.json`, `frontend/package-lock.json` and `backend/uv.lock`, and that `CHANGELOG.md` has entries for it.
+2. **ci** runs the whole of `ci.yml`: lint, tests with coverage, the frontend build, and the image build with the smoke test.
+3. **release** (only if both passed) creates the GitHub release with `gh release create`. The notes are that version's changelog section, from `scripts/release-notes.sh`. A version that starts with `0.` or has a suffix such as `-rc.1` is marked as a pre-release.
+
+Nothing is built or pushed to a registry. The release is the tag, the notes and the source.
+
+### If the workflow fails
+
+Read the failed job, then undo the tag and try again:
+
+```
+git push origin --delete vX.Y.Z
+git tag -d vX.Y.Z
+gh release delete vX.Y.Z --yes    # only if the release was already created
+```
+
+Fix the problem with a pull request (a version file that is out of step, a failing test, an empty changelog section), merge it, and tag again. Do not move a tag that someone may already have used: if the release was public for a while, publish a patch version instead.
 
 ## Dependencies updated by hand
 

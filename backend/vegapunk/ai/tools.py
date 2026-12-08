@@ -211,13 +211,15 @@ def build_tools(
     repos: RepoAccess | None = None,
     options: Options | None = None,
     secret: str | None = None,
+    exclude_finding_id: int | None = None,
 ) -> list[ToolDef]:
     """`host_mounted` says whether this Vegapunk was given the host's read-only mounts, so
     the host tools can say why they have nothing instead of looking broken. `repos` opens a
     container's linked GitHub repository; without it the repository tools say GitHub isn't
     available. `options` are the run's options (read when the run started), for the
     `tools.*` caps; the defaults without them. `secret` is the API key, scrubbed by value from
-    what `container_history` returns."""
+    what `container_history` returns. `exclude_finding_id` is the finding a run is looking
+    into, left out of `container_history` so the agent never takes it for another one."""
     caps = (options or Options.defaults()).tools
     max_chars, max_log_lines = caps.max_chars, caps.max_log_lines
     max_log_bytes, max_containers = caps.max_log_bytes, MAX_CONTAINERS
@@ -287,7 +289,14 @@ def build_tools(
             name: The container's name, as shown by list_containers.
         """
         with _connection(db_path) as conn:
-            return history.history_json(conn, name, now=utcnow(), secret=secret, cap=max_chars)
+            return history.history_json(
+                conn,
+                name,
+                now=utcnow(),
+                secret=secret,
+                cap=max_chars,
+                exclude_finding_id=exclude_finding_id,
+            )
 
     @tool
     def container_metrics(name: str, range: Range = "1h") -> dict | str:

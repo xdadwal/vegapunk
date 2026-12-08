@@ -379,3 +379,29 @@ describe('AgentRunList', () => {
     expect(await screen.findByText('No agent runs recorded for this finding yet.')).toBeVisible()
   })
 })
+
+describe('AgentRuns: Markdown the agent wrote', () => {
+  it('sets the code in a reported finding title in mono', async () => {
+    show({
+      'GET /agent-runs?finding_id=1': { body: { runs: [agentRun({ id: 9, kind: 'investigation' })] } },
+      'GET /agent-runs/9': {
+        body: {
+          ...agentRun({ id: 9, kind: 'investigation' }),
+          events: [
+            {
+              position: 0,
+              at: '2026-11-26T15:01:06Z',
+              kind: 'answer',
+              name: null,
+              text: '{"findings":[{"subject":"jobs","title":"`jobs` keeps restarting"}]}',
+            },
+          ],
+        },
+      },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: /^Investigation/ }))
+    const result = (await screen.findByRole('heading', { name: 'Result' })).closest('section') as HTMLElement
+    expect(within(result).getByText('jobs', { selector: 'code' })).toBeVisible()
+    expect(result).not.toHaveTextContent('`')
+  })
+})

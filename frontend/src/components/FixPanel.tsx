@@ -6,6 +6,7 @@ import { useAuth } from '../auth/auth-context'
 import { formatDayTime, zoneLabel } from '../format'
 import type { AgentSettings, Fix, FixRequest, FixStatus, FixStep, Host, Status, Verification } from '../types'
 import { ActionApproval } from './ActionApproval'
+import { AgentText } from './AgentText'
 import { Alert } from './Alert'
 import { Button } from './Button'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -505,7 +506,11 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const where = target(fix)
   const approvedBy =
     fix.approved_by === 'auto-fix' ? 'Approved by Auto-fix' : fix.approved_by === 'you' ? 'Approved by you' : null
-  const report = fix.report && <p className="vp-alert-text">{fix.report}</p>
+  const report = fix.report && (
+    <div className="vp-alert-text agent-blocks">
+      <AgentText text={fix.report} />
+    </div>
+  )
 
   return (
     <div className="fix-panel">
@@ -513,7 +518,11 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         <h3 className="fix-heading">Fix</h3>
         <StatusBadge status={badge.status} label={badge.label} />
       </div>
-      {(!asks || waitingFix) && <p className="finding-text">{fix.summary}</p>}
+      {(!asks || waitingFix) && (
+        <div className="finding-text agent-blocks">
+          <AgentText text={fix.summary} />
+        </div>
+      )}
       {proposed && fix.repeats && (
         <Alert tone="warning" title={`Same as an earlier fix ${REPEATED[fix.repeats.outcome]}`}>
           That fix ended on {formatDayTime(fix.repeats.at)} ({zoneLabel()}). Check what is different before you apply
@@ -614,7 +623,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           }
           dismissedText="Not applied. Nothing ran."
         >
-          {fix.summary}
+          <AgentText text={fix.summary} />
         </ActionApproval>
       )}
       <ConfirmDialog

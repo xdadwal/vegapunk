@@ -93,3 +93,14 @@ describe('AgentText', () => {
     expect(container.textContent).toHaveLength(50_000)
   })
 })
+
+describe('plainAgentText', () => {
+  it('takes out inline code and bold markers, keeping stray ones', async () => {
+    const { plainAgentText } = await import('./agentPlain')
+    expect(plainAgentText('`jobs` keeps **restarting** at `/etc/jobs/config.yaml`')).toBe(
+      'jobs keeps restarting at /etc/jobs/config.yaml',
+    )
+    expect(plainAgentText('a lone ` and ** stay')).toBe('a lone ` and ** stay')
+    expect(plainAgentText('plain')).toBe('plain')
+  })
+})

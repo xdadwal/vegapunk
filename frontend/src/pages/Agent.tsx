@@ -16,6 +16,7 @@ import { Link, useSearchParams } from 'react-router'
 import { followAnswer, streamChat } from './../agentStream'
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { AgentInline } from '../components/AgentText'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { ChatMessage } from '../components/ChatMessage'
@@ -107,7 +108,7 @@ type Notice = { tone: 'warning' | 'danger'; text: string }
 /** The details panel's first section: the chat's title, then what it is about, linked to its
  * page. Left out while there is neither (a new chat before its first answer). */
 function aboutSection(about: About | null, title: string | null | undefined): DetailsSection[] {
-  const items: DetailsItem[] = title ? [{ label: 'Title', value: title }] : []
+  const items: DetailsItem[] = title ? [{ label: 'Title', value: <AgentInline text={title} /> }] : []
   if (about) items.push(aboutRow(about))
   return items.length ? [{ title: 'About', items }] : []
 }
@@ -139,7 +140,9 @@ function aboutRow(about: About): DetailsItem {
           label: 'Finding',
           value: (
             <span data-testid="agent-finding">
-              <Link to={`/findings/${encodeURIComponent(about.id)}`}>{about.title ?? 'View finding'}</Link>
+              <Link to={`/findings/${encodeURIComponent(about.id)}`}>
+                {about.title ? <AgentInline text={about.title} /> : 'View finding'}
+              </Link>
             </span>
           ),
         }

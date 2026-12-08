@@ -380,3 +380,24 @@ describe('Finding detail', () => {
     expect(await screen.findByText('No agent runs recorded for this finding yet.')).toBeVisible()
   })
 })
+
+describe('Finding detail: Markdown the agent wrote', () => {
+  it('sets inline code and bold in the title, diagnosis and suggested fix, with no markers left', async () => {
+    page({
+      'GET /findings/f1': {
+        body: findingDetail({
+          title: '`jobs` keeps restarting',
+          diagnosis: 'It exits with **code 1**.\n\nThe file `/etc/jobs/config.yaml` is missing.',
+          suggested_fix: 'Mount `config.yaml`.',
+        }),
+      },
+    })
+    renderApp('/findings/f1')
+    const heading = await screen.findByRole('heading', { level: 1, name: 'jobs keeps restarting' })
+    expect(within(heading).getByText('jobs').tagName).toBe('CODE')
+    expect(screen.getByText('code 1').tagName).toBe('STRONG')
+    expect(screen.getByText('/etc/jobs/config.yaml').tagName).toBe('CODE')
+    expect(screen.getByText('config.yaml').tagName).toBe('CODE')
+    expect(document.querySelector('.finding-article')?.textContent).not.toMatch(/`|\*\*/)
+  })
+})

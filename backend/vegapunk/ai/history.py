@@ -395,10 +395,13 @@ def history_json(
     now: datetime,
     secret: str | None,
     cap: int = TOOL_CAP,
+    exclude_finding_id: int | None = None,
 ) -> dict | str:
     """One container's findings and fixes of the last 30 days, with titles and summaries,
     for the `container_history` tool: within 8,000 characters (or `cap`, the tools' own
-    limit, when lower), redacted and scrubbed. A string when `name` is not a container."""
+    limit, when lower), redacted and scrubbed. A string when `name` is not a container.
+    `exclude_finding_id` leaves out that finding and its fixes: the one a run is looking into,
+    which it must not take for another."""
     if name == HOST_SUBJECT:
         return "container_history takes a container's name, not the host."
     known = conn.execute(
@@ -407,6 +410,7 @@ def history_json(
     if known is None:
         return f"No container named {_line(name, 80)} is known."
     since = z(now - WINDOW)
+    exclude = -1 if exclude_finding_id is None else exclude_finding_id
 
     def clean(value, limit) -> str:
         return _cut(_scrub(_text(value), secret).strip(), limit) if value else ""
@@ -424,9 +428,9 @@ def history_json(
         for f in conn.execute(
             "SELECT id, key, trigger, status, title, first_seen_at, resolved_at, reviewed_at, "
             "review_reason "
-            "FROM findings WHERE subject = ? AND last_seen_at >= ? "
+            "FROM findings WHERE subject = ? AND last_seen_at >= ? AND id != ? "
             "ORDER BY first_seen_at DESC, id DESC LIMIT 20",
-            (name, since),
+            (name, since, exclude),
         )
     ]
     fixes = []
@@ -435,8 +439,8 @@ def history_json(
         "x.verification, "
         "x.rollback_container, x.created_at, x.decided_at, x.finished_at, x.reject_reason "
         "FROM fixes x JOIN findings f ON f.id = x.finding_id "
-        "WHERE f.subject = ? AND x.created_at >= ? ORDER BY x.id DESC LIMIT 20",
-        (name, since),
+        "WHERE f.subject = ? AND x.created_at >= ? AND f.id != ? ORDER BY x.id DESC LIMIT 20",
+        (name, since, exclude),
     ):
         steps = _steps(conn, x["id"])
         fixes.append(

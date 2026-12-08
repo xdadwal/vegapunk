@@ -1,6 +1,6 @@
 // Records the frames of the README walkthrough (demo.gif) from a running Vegapunk demo instance.
 // Usage (from a directory where `playwright` is installed):
-//   VP_URL=http://localhost:18200 VP_USER=demo VP_PASS=... VP_FINDING=1 \
+//   VP_URL=http://localhost:18200 VP_USER=demo VP_PASS=... VP_FINDING=1 [VP_QUESTION=...] \
 //   VP_FRAMES=/tmp/vp-frames node make-demo.mjs
 // then assemble the GIF with make-demo.py. CHROME_PATH may point at a Chrome/Chromium binary.
 // The finding (VP_FINDING) must not have a conversation yet: the tour asks the agent about it.
@@ -89,17 +89,16 @@ await settle()
 await frame(2600, 'finding detail')
 
 // 6. Ask the agent about it
-await page.getByRole('link', { name: 'Ask agent about this finding' }).click()
+await page.getByRole('link', { name: 'Ask agent' }).first().click()
 await page.waitForURL('**/agent**')
 await settle()
 await frame(1800, 'agent with finding context')
 
 // 7. Send, keep a few frames while it works, then the answer
-const question = process.env.VP_QUESTION
-if (question) {
-  await page.getByLabel('Message the agent').fill(question)
-  await frame(1400, 'question typed')
-}
+// A new chat starts with an empty box and suggested questions, so the tour types one.
+const question = env('VP_QUESTION', 'Why does this keep happening, and what should I change?')
+await page.getByLabel('Message the agent').fill(question)
+await frame(1400, 'question typed')
 await page.getByRole('button', { name: 'Send' }).click()
 const started = Date.now()
 const stopButton = page.getByRole('button', { name: 'Stop' })

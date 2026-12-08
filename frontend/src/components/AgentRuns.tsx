@@ -68,7 +68,7 @@ function resultOf(events: AgentRunEvent[]): ReactNode {
             <li key={i}>
               {typeof f.subject === 'string' && f.subject && <span className="vp-mono">{f.subject}</span>}
               {typeof f.subject === 'string' && f.subject && ': '}
-              {f.title}
+              <AgentInline text={f.title} />
             </li>
           ))}
         </ul>
