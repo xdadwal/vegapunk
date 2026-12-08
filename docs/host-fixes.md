@@ -24,7 +24,7 @@ A host fix lets the agent change the host itself, not only a container: free spa
 
 ## Root commands: you decide each one
 
-A fix that is waiting lists **Needs your approval**: one card per request with the command in mono, "as root", and the agent's reason. For each you can:
+A fix that is waiting lists **Needs your approval**: one card per request, numbered in the order the agent asked ("Command 2 of 3"), with the command in mono, "as root", and the agent's reason. Commands are decided one at a time, in that order: only the next one can be run, edited or skipped, later ones wait for it, and earlier ones show how they ended. If the one before didn't exit 0, the next card says so, and you decide whether to go on. **Skip the rest** ends the sequence at once. For the next command you can:
 
 - **Run as root.** A dialog names the host ("Run as root on `<host>`?"), shows the exact command, and has a **Time limit**: 1 minute (default), 2, 5 or 10 minutes. The command and everything it started are stopped at that limit.
 - **Edit** the command first. The edited command is checked and marked edited, and it is what runs. The card always shows the whole command exactly as it will run: nothing in it is hidden or shortened, even text that looks like a secret (that is only hidden from the AI provider).

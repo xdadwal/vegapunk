@@ -260,6 +260,9 @@ class Executor:
         used = command if command is not None else found["command"]
         claimed = store.start_request(conn, request_id, command=used, timeout=timeout, now=now)
         if claimed is None:
+            ahead = store.blocker(conn, request_id)
+            if ahead is not None:
+                raise RequestConflict(store.out_of_turn(*ahead))
             raise RequestConflict("This request has already been decided.")
         # From here on the request is `running`: whatever fails, the `finally` finishes it
         # and settles the fix, so a database error never leaves it (or its fix) stuck.

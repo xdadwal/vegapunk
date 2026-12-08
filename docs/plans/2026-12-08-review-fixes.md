@@ -67,3 +67,26 @@ Docs (lead): AGENTS.md (capture interval default 30 s, `HostShell.stop_probes`, 
 `docs/host-fixes.md` (D1), `docs/install.md` (interval, D5), `CHANGELOG.md`.
 
 Checks: `make check`.
+
+## Addendum: root requests in sequence (owner, 2026-12-08)
+
+A waiting host fix showed all its pending requests at once, and any could be run first, so the
+administrator could run them out of order. Requests now form one sequence.
+
+- **S1. Order is the order the agent asked** (`command_requests.id`), `decision` requests included.
+  The Fix panel lists every request of the fix, numbered ("1 of 3"), with each earlier one's outcome
+  (ran: exit code; skipped: by whom), so the whole sequence is visible.
+- **S2. Only the next one can be decided.** Run, Edit and Skip are offered only on the first pending
+  request; later ones show "Waits for command N". The server enforces it: run or skip of a request
+  with an earlier pending one in the same fix is 409 "Run or skip command N first."
+- **S3. After a failure, ask before going on.** When the previous request ran and did not exit 0
+  (or was refused, stopped, or interrupted), the next card says so ("Command N failed: exit code X.
+  Check its output before running this one.") and still needs its own Run. "Skip the rest"
+  (`POST /api/fixes/{id}/requests/skip-rest`, app header, behind a ConfirmDialog) skips every pending
+  request of the fix (`skipped_by` admin) and settles it.
+- **S4. The agent is told** (the `request_root` tool's description and the default `fix` prompt):
+  requests run one at a time in the order it asks them, the administrator may stop after any, so ask
+  them in the order they must run, one command per request, and don't ask a later step that depends
+  on an earlier one's output it hasn't seen. Edited prompts in the database are not rewritten.
+- Unchanged: per-command approval, Observe only, the 24 h expiry, closing on resolve or review,
+  Stop, the decision point.

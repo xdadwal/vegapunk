@@ -246,8 +246,11 @@ def build_action_tools(
     def request_root(command: str, reason: str) -> str:
         """Ask the administrator to run one shell command as root on the host. It runs
         nothing now: the administrator sees the exact command and your reason and decides.
-        If the fix has requests when you finish, it waits for the decision. Use it only for
-        what needs root, and never write sudo.
+        If the fix has requests when you finish, it waits for the decision. Requests run one
+        at a time, in the order you ask them, and the administrator may stop after any of
+        them: ask them in the order they must run, one command per request, and don't ask for
+        a later step that depends on the output of an earlier one you haven't seen. Use it
+        only for what needs root, and never write sudo.
 
         Args:
             command: The exact shell command to run as root.

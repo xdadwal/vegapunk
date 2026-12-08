@@ -87,6 +87,7 @@ def req(env, fix, rid):
 def test_routes_need_sign_in_and_the_header(client):
     assert client.post("/api/fixes/1/requests/1/run").status_code == 401
     assert client.post("/api/fixes/1/requests/1/skip").status_code == 401
+    assert client.post("/api/fixes/1/requests/skip-rest").status_code == 401
 
 
 def test_the_header_is_required(env):
@@ -314,6 +315,7 @@ def test_requests_are_in_the_payload_exactly_as_stored(env):
     assert set(r) == {
         "id", "command", "decided_command", "edited", "reason", "as_root", "source", "state",
         "created_at", "decided_at", "timeout", "step_position", "folder", "skipped_by",
+        "position", "total", "waits_for", "after_failure",
     }  # fmt: skip
     assert r["edited"] is True and r["decided_command"] == "ls -l" and r["state"] == "ran"
     # The administrator sees what was asked, secret and all: redaction is for the provider.
@@ -462,12 +464,14 @@ def test_a_value_error_from_a_run_is_not_a_409(env, monkeypatch):
         env.post(url(fix, rid, "run"))
 
 
-def test_skipping_while_another_command_runs_leaves_the_fix_waiting(env):
+def test_skipping_the_rest_while_a_command_runs_leaves_the_fix_waiting(env):
     fix, [a, b] = waiting(env, n=2)
     assert store.start_request(env.conn, a, command="cmd0", timeout=60, now=NOW)
     r = env.post(url(fix, b, "skip"))
+    assert r.status_code == 409 and r.json()["detail"] == "Command 1 is still running."
+    r = env.post(f"/api/fixes/{fix}/requests/skip-rest")
     assert r.status_code == 200 and r.json()["status"] == "waiting"
-    assert req(env, fix, b)["state"] == "skipped"
+    assert req(env, fix, b)["state"] == "skipped" and req(env, fix, b)["skipped_by"] == "admin"
     store.finish_request(env.conn, a, None)
     assert env.app.state.executor._settle_write(env.conn, fix, None, NOW) == "failed"
 
@@ -497,3 +501,138 @@ def test_extra_body_fields_are_ignored(env):
     r = env.post(url(fix, rid, "run"), json={"as_root": True, "source": "agent"})
     assert r.status_code == 200
     assert env.shell.calls[0][2]["as_root"] is False
+
+
+# Requests in sequence: only the first one not decided yet can be run or skipped.
+
+
+def test_a_later_request_is_409_until_the_earlier_one_is_decided(env):
+    fix, [a, b, c] = waiting(env, n=3)
+    for verb in ("run", "skip"):
+        r = env.post(url(fix, b, verb))
+        assert r.status_code == 409 and r.json()["detail"] == "Run or skip command 1 first."
+    assert env.shell.calls == [] and req(env, fix, b)["state"] == "pending"
+    # Out of turn is a conflict before bad input or the permission level is looked at.
+    assert env.post(url(fix, c, "run"), json={"timeout": 900}).status_code == 409
+    assert env.post(url(fix, a, "skip")).status_code == 200
+    r = env.post(url(fix, c, "run"))
+    assert r.status_code == 409 and r.json()["detail"] == "Run or skip command 2 first."
+    assert env.post(url(fix, b, "run")).status_code == 200
+    assert env.post(url(fix, c, "run")).json()["status"] == "done"
+    assert [x[0] for x in env.shell.calls] == ["cmd1", "cmd2"]
+
+
+def test_the_store_claims_only_in_turn(env):
+    fix, [a, b] = waiting(env, n=2)
+    assert store.start_request(env.conn, b, command="cmd1", timeout=60, now=NOW) is None
+    assert (
+        store.claim_request(env.conn, b, state="skipped", command=None, timeout=None, now=NOW)
+        is None
+    )
+    assert store.blocker(env.conn, b) == (1, "pending") and store.blocker(env.conn, a) is None
+    assert store.start_request(env.conn, a, command="cmd0", timeout=60, now=NOW)
+    assert store.blocker(env.conn, b) == (1, "running")
+    assert (
+        store.claim_request(env.conn, b, state="skipped", command=None, timeout=None, now=NOW)
+        is None
+    )
+    store.finish_request(env.conn, a, None)
+    assert store.claim_request(env.conn, b, state="skipped", command=None, timeout=None, now=NOW)
+
+
+def test_the_executor_refuses_a_request_out_of_turn(env):
+    from vegapunk.fixes.execute import RequestConflict
+
+    fix, [a, b] = waiting(env, n=2)
+    with pytest.raises(RequestConflict, match="Run or skip command 1 first."):
+        env.app.state.executor._run_locked(env.conn, fix, b, None, 60)
+    assert env.shell.calls == [] and req(env, fix, b)["state"] == "pending"
+
+
+def test_a_decision_request_takes_its_place_in_the_order(env):
+    fix, [a] = waiting(env)
+    conn = env.conn
+    conn.execute("UPDATE fixes SET status = 'running' WHERE id = ?", (fix,))
+    d = add_request(conn, fix, "ls /", "decide", as_root=False, source="decision", now=NOW)
+    c = add_request(conn, fix, "cmd2", "why", as_root=True, source="agent", now=NOW)
+    conn.execute("UPDATE fixes SET status = 'waiting' WHERE id = ?", (fix,))
+    assert env.post(url(fix, a, "run")).status_code == 200
+    r = env.post(url(fix, c, "run"))
+    assert r.status_code == 409 and r.json()["detail"] == "Run or skip command 2 first."
+    views = env.post(url(fix, d, "run")).json()["requests"]
+    assert [v["source"] for v in views] == ["agent", "decision", "agent"]
+    assert env.shell.calls[1][2]["as_root"] is False
+    assert env.post(url(fix, c, "run")).status_code == 200
+
+
+def test_skip_rest_skips_every_pending_request_and_settles(env):
+    fix, [a, b, c] = waiting(env, n=3)
+    assert env.post(url(fix, a, "run")).status_code == 200
+    r = env.post(f"/api/fixes/{fix}/requests/skip-rest")
+    assert r.status_code == 200 and r.json()["status"] == "done"
+    assert [req(env, fix, x)["state"] for x in (a, b, c)] == ["ran", "skipped", "skipped"]
+    assert {req(env, fix, x)["skipped_by"] for x in (b, c)} == {"admin"}
+    assert len(env.shell.calls) == 1
+    r = env.post(f"/api/fixes/{fix}/requests/skip-rest")
+    assert r.status_code == 409 and r.json()["detail"] == "This fix isn't waiting for a decision."
+
+
+def test_skip_rest_needs_the_header_a_fix_and_something_pending(env):
+    fix, [rid] = waiting(env)
+    assert env.post("/api/fixes/999/requests/skip-rest").status_code == 404
+    del env.headers["X-Requested-With"]
+    assert env.post(f"/api/fixes/{fix}/requests/skip-rest").status_code == 403
+    env.headers["X-Requested-With"] = "vegapunk"
+    assert store.start_request(env.conn, rid, command="cmd0", timeout=60, now=NOW)
+    r = env.post(f"/api/fixes/{fix}/requests/skip-rest")
+    assert r.status_code == 409 and r.json()["detail"] == "No command is waiting for a decision."
+
+
+def test_the_payload_numbers_requests_and_says_what_waits(env):
+    fix, [a, b, c] = waiting(env, n=3)
+    views = env.get(f"/api/findings/{store.get(env.conn, fix)['finding_id']}").json()["fix"][
+        "requests"
+    ]
+    assert [(v["position"], v["total"], v["waits_for"]) for v in views] == [
+        (1, 3, None),
+        (2, 3, 1),
+        (3, 3, 1),
+    ]
+    assert all(v["after_failure"] is None for v in views)
+    env.shell.result = ShellResult(2, "no such file")
+    views = env.post(url(fix, a, "run")).json()["requests"]
+    assert views[0]["state"] == "ran" and views[0]["after_failure"] is None
+    assert views[1]["waits_for"] is None
+    assert views[1]["after_failure"] == {"position": 1, "outcome": "exit", "exit_code": 2}
+    assert views[2]["waits_for"] == 2 and views[2]["after_failure"] is None
+    env.shell.result = ShellResult(0, "fine")
+    views = env.post(url(fix, b, "run")).json()["requests"]
+    assert views[2]["after_failure"] is None and views[2]["waits_for"] is None
+
+
+@pytest.mark.parametrize(
+    ("verdict", "outcome"), [(Verdict("refuse", "no"), "refused"), (Verdict("ask"), "refused")]
+)
+def test_a_refused_command_is_a_failure_for_the_next(env, verdict, outcome):
+    fix, [a, b] = waiting(env, n=2)
+    env.decider.verdict = verdict
+    views = env.post(url(fix, a, "run")).json()["requests"]
+    assert views[1]["after_failure"] == {"position": 1, "outcome": outcome, "exit_code": None}
+
+
+def test_an_interrupted_or_stopped_command_is_a_failure_for_the_next(env):
+    fix, [a, b, c] = waiting(env, n=3)
+    assert store.start_request(env.conn, a, command="cmd0", timeout=60, now=NOW)
+    store.interrupt_requests(env.conn, NOW)
+    finding = store.get(env.conn, fix)["finding_id"]
+    views = env.get(f"/api/findings/{finding}").json()["fix"]["requests"]
+    assert views[1]["after_failure"]["outcome"] == "interrupted"
+    env.shell.result = ShellResult(None, "", stopped=True)
+    views = env.post(url(fix, b, "run")).json()["requests"]
+    assert views[2]["after_failure"]["outcome"] == "stopped"
+
+
+def test_a_skipped_request_before_is_not_a_failure(env):
+    fix, [a, b] = waiting(env, n=2)
+    views = env.post(url(fix, a, "skip")).json()["requests"]
+    assert views[1]["after_failure"] is None and views[1]["waits_for"] is None

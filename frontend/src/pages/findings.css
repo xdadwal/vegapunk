@@ -120,3 +120,12 @@
   flex-direction: column;
   gap: var(--space-4);
 }
+
+.fix-request-order {
+  margin: 0;
+  font-weight: 600;
+}
+
+.fix-request-decided {
+  background: var(--surface-100);
+}

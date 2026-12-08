@@ -343,6 +343,17 @@ export type FixRequest = {
   step_position: number | null
   folder: string | null
   skipped_by?: 'admin' | 'auto' | null
+  /** 1-based place in the order the agent asked, and how many the fix has. */
+  position: number
+  total: number
+  /** A pending request after the next one: the position of the request it waits for. */
+  waits_for: number | null
+  /** The next request, when the one just before it ran and didn't exit 0. */
+  after_failure: {
+    position: number
+    outcome: 'exit' | 'refused' | 'stopped' | 'interrupted' | 'failed'
+    exit_code: number | null
+  } | null
 }
 
 export type Verification = 'pending' | 'verified' | 'not_verified' | 'not_applicable'
