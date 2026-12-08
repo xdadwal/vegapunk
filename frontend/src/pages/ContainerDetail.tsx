@@ -137,7 +137,7 @@ export default function ContainerDetail() {
       }
     >
       <Icon icon={Bot} />
-      Chat with agent
+      Ask agent
     </Link>
   )
   const running = !info?.removed && info?.state === 'running'

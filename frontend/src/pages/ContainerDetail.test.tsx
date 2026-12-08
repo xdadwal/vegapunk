@@ -111,13 +111,13 @@ describe('Container detail', () => {
   it('offers to ask the agent about the container', async () => {
     detail({ 'GET /containers/web?range=1h': { body: detailPayload({ name: 'web' }) } })
     renderApp('/containers/web')
-    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?container=web')
+    expect(await screen.findByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent?container=web')
   })
 
   it('offers to continue the conversation the container already has', async () => {
     detail({ 'GET /containers/web?range=1h': { body: detailPayload({ name: 'web', conversation_id: 'c 1' }) } })
     renderApp('/containers/web')
-    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?c=c%201')
+    expect(await screen.findByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent?c=c%201')
   })
 
   it('offers no agent link for a container that does not exist', async () => {

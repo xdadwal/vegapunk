@@ -148,7 +148,7 @@ export default function FindingDetail() {
             }
           >
             <Icon icon={Bot} />
-            Chat with agent
+            Ask agent
           </Link>
         }
       />

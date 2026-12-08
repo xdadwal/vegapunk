@@ -324,7 +324,7 @@ describe('History', () => {
   it('shows the empty state with a way to start', async () => {
     historyPage([])
     expect(await screen.findByText('No chats yet')).toBeVisible()
-    expect(screen.getByRole('link', { name: 'Ask the agent' })).toHaveAttribute('href', '/agent')
+    expect(screen.getByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent')
     expect(screen.queryByLabelText('Search chats')).not.toBeInTheDocument()
   })
 

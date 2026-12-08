@@ -420,12 +420,12 @@ describe('Host page', () => {
 
   it('offers to ask the agent about the host, or to continue', async () => {
     hostPage()
-    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?host=local')
+    expect(await screen.findByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent?host=local')
   })
 
   it('offers to continue the conversation the host already has', async () => {
     hostPage({ 'GET /hosts/local': { body: hostPayload({ conversation_id: 'c 1' }) } })
-    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?c=c%201')
+    expect(await screen.findByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent?c=c%201')
   })
 
   it('shows the name given to the host, with the name it reports beside it', async () => {
