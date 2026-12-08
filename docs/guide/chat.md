@@ -40,6 +40,7 @@ The thin strip on the panel's left edge hides and shows it; Vegapunk remembers y
 2. **Search by chat title**, or pick a **Container** to see the chats about it. Click a column to sort.
 3. Click a title to open the chat and carry on.
 4. The trash icon deletes a chat after a confirmation (**Delete chat**). This removes what it holds, including the log lines the agent read.
+5. To delete several at once, tick the box beside each chat (**Select <title>**), or the box in the header to tick every chat on the page. A bar above the table shows how many are selected. Click **Delete N chats**, check the list in **Delete N chats?** and confirm with **Delete N chats**. This can't be undone. Changing the search, the **Container**, the sort or the page clears the selection, and so does **Reset search and filters**. If some chats can't be deleted, they stay selected and the page says how many.
 
 **New chat**, on the Agent page, starts a fresh general chat.
 

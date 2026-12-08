@@ -370,3 +370,87 @@ describe('History: Markdown the agent wrote', () => {
     expect(screen.getByRole('alertdialog', { name: 'Delete “About: jobs keeps restarting”?' })).toBeVisible()
   })
 })
+
+describe('History: bulk delete', () => {
+  const url = (n: number) => `DELETE /agent/conversations/${id(n)}`
+  const box = (title: string) => screen.getByRole('checkbox', { name: `Select ${title}` })
+
+  it('lists the chosen chats, deletes each with the app header, and clears the selection', async () => {
+    let items = [...ITEMS]
+    const { sent, fetchMock } = historyPage(() => items, {
+      [url(1)]: () => {
+        items = items.filter((c) => c.id !== id(1))
+        return { status: 204 }
+      },
+      [url(3)]: { status: 404, body: { detail: 'Not found' } },
+    })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Free up space on tank' })
+    await user.click(box('Why is pihole restarting?'))
+    await user.click(box('Is anything wrong right now?'))
+    expect(screen.getByText('2 selected')).toHaveAttribute('aria-live', 'polite')
+    await user.click(screen.getByRole('button', { name: 'Delete 2 chats' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete 2 chats?' })
+    expect(within(dialog).getByText('Why is pihole restarting?')).toBeVisible()
+    expect(within(dialog).getByText('Is anything wrong right now?')).toBeVisible()
+    expect(within(dialog).queryByText('Free up space on tank')).not.toBeInTheDocument()
+    expect(sent(url(1))).toHaveLength(0)
+    await user.click(within(dialog).getByRole('button', { name: 'Delete 2 chats' }))
+    await vi.waitFor(() => expect(rows()).toEqual(['Free up space on tank']))
+    expect(sent(url(1))).toHaveLength(1)
+    expect(sent(url(3))).toHaveLength(1) // a 404 counts as deleted
+    const call = fetchMock.mock.calls.find(([u, init]) => init?.method === 'DELETE' && u.endsWith(id(1)))!
+    expect(new Headers(call[1]!.headers).get('X-Requested-With')).toBe('vegapunk')
+    expect(await screen.findByText('Deleted 2 chats')).toBeVisible()
+    expect(screen.queryByText(/couldn't delete/i)).not.toBeInTheDocument()
+    expect(box('Free up space on tank')).not.toBeChecked()
+  })
+
+  it('keeps the chats that failed selected and says how many', async () => {
+    historyPage(ITEMS, {
+      [url(1)]: { status: 204 },
+      [url(2)]: { status: 500, body: { detail: 'Request failed (500)' } },
+    })
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Free up space on tank' })
+    await user.click(box('Why is pihole restarting?'))
+    await user.click(box('Free up space on tank'))
+    await user.click(screen.getByRole('button', { name: 'Delete 2 chats' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete 2 chats' }))
+    expect(await screen.findByText(/Couldn't delete 1 chat\./)).toBeVisible()
+    expect(box('Free up space on tank')).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Delete 1 chat' })).toBeVisible()
+  })
+
+  it('cuts a long list at ten titles', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      ...ITEMS[0],
+      id: String(i).padStart(32, 'a'),
+      title: `Chat ${String(i).padStart(2, '0')}`,
+      updated_at: `2026-11-${String(10 + i).padStart(2, '0')}T10:00:00Z`,
+    }))
+    historyPage(many)
+    const user = userEvent.setup()
+    await conversations()
+    await user.click(screen.getByRole('checkbox', { name: 'Select all' }))
+    await user.click(screen.getByRole('button', { name: 'Delete 10 chats' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete 10 chats?' })
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(10)
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByRole('checkbox', { name: 'Select all' })).not.toBeChecked()
+    expect(screen.queryByRole('button', { name: /^Delete \d+ chats?$/ })).not.toBeInTheDocument()
+  })
+
+  it('clears the selection when the search changes', async () => {
+    historyPage()
+    const user = userEvent.setup()
+    await conversations()
+    await user.click(box('Why is pihole restarting?'))
+    expect(screen.getByRole('button', { name: 'Delete 1 chat' })).toBeVisible()
+    await user.type(screen.getByRole('textbox', { name: 'Search chats' }), 'tank')
+    expect(screen.queryByRole('button', { name: /^Delete \d+ chats?$/ })).not.toBeInTheDocument()
+    await user.clear(screen.getByRole('textbox', { name: 'Search chats' }))
+    expect(box('Why is pihole restarting?')).not.toBeChecked()
+  })
+})

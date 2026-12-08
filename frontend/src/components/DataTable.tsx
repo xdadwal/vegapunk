@@ -1,8 +1,9 @@
 import { ChevronDown } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { Link } from 'react-router'
 
+import { Button } from './Button'
 import { cx } from './cx'
 import { Icon } from './Icon'
 import { sortRows, valueOf } from './table'
@@ -29,10 +30,22 @@ type Props<Row> = {
   empty?: ReactNode
   maxHeight?: number
   className?: string
+  /** Adds a checkbox to each row and a select-all for the rows shown (controlled: `selected` and
+   * `onSelectionChange`). Off by default; today only History uses it. */
+  selectable?: boolean
+  /** The selected row keys. */
+  selected?: string[]
+  onSelectionChange?: (keys: string[]) => void
+  /** Buttons for the bar while rows are selected; receives the selected keys. */
+  bulkActions?: (keys: string[]) => ReactNode
+  /** Names a row for its checkbox ("Select <name>"); defaults to the first column's text value. */
+  rowLabel?: (row: Row) => string
+  /** Drops the bar's own Clear button; use under a FilterBar, whose Reset clears the selection. */
+  hideClear?: boolean
 }
 
 /** The design system's DataTable: sortable columns, the name as each row's header, rows that
- * open their page, and skeleton rows for a first load. Row selection and bulk actions are left out: nothing here acts on many rows. */
+ * open their page, skeleton rows for a first load and, where a page turns it on, row selection with bulk actions. */
 export function DataTable<Row>({
   columns,
   rows,
@@ -47,12 +60,33 @@ export function DataTable<Row>({
   loadingRows = 5,
   maxHeight,
   className,
+  selectable = false,
+  selected = [],
+  onSelectionChange,
+  bulkActions,
+  rowLabel,
+  hideClear = false,
 }: Props<Row>) {
   const [own, setOwn] = useState<Sort | null>(defaultSort)
   const sort = controlled !== undefined ? controlled : own
   // The Skeleton's rule: a loading region is named for what is coming; its shapes are hidden.
   const name = loading ? `Loading ${caption.toLowerCase()}` : caption
   const view = controlled !== undefined ? rows : sortRows(rows, columns, sort)
+
+  const keys = view.map(rowKey)
+  const chosen = selected.filter((k) => keys.includes(k)).length
+  const allOn = keys.length > 0 && chosen === keys.length
+  const allRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (allRef.current) allRef.current.indeterminate = chosen > 0 && !allOn
+  })
+  const labelOf = (row: Row) => rowLabel?.(row) ?? String(valueOf(columns[0], row) ?? '')
+  function toggle(key: string, on: boolean) {
+    onSelectionChange?.(on ? [...selected.filter((k) => k !== key), key] : selected.filter((k) => k !== key))
+  }
+  function toggleAll(on: boolean) {
+    onSelectionChange?.(on ? [...new Set([...selected, ...keys])] : selected.filter((k) => !keys.includes(k)))
+  }
 
   function setSort(next: Sort) {
     setOwn(next)
@@ -86,6 +120,23 @@ export function DataTable<Row>({
 
   return (
     <div className={cx('vp-table-wrap', className)}>
+      {selectable && (
+        <div className={cx('vp-bulkbar', selected.length > 0 && 'vp-bulkbar-on')}>
+          {selected.length > 0 && (
+            <>
+              <span className="vp-bulkbar-count" role="status" aria-live="polite">
+                {selected.length} selected
+              </span>
+              <div className="vp-bulkbar-actions">{bulkActions?.(selected)}</div>
+              {!hideClear && (
+                <Button size="sm" variant="quiet" onClick={() => onSelectionChange?.([])}>
+                  Clear
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      )}
       <div
         className="vp-table-scroll"
         style={maxHeight ? { maxHeight } : undefined}
@@ -97,6 +148,21 @@ export function DataTable<Row>({
           <caption className="vp-sr-only">{name}</caption>
           <thead>
             <tr>
+              {selectable && (
+                <th scope="col" className="vp-td-check">
+                  <label className="vp-check-hit">
+                    <input
+                      ref={allRef}
+                      type="checkbox"
+                      className="vp-check"
+                      aria-label="Select all"
+                      checked={allOn}
+                      disabled={loading || keys.length === 0}
+                      onChange={(e) => toggleAll(e.target.checked)}
+                    />
+                  </label>
+                </th>
+              )}
               {columns.map((c) => (
                 <th
                   key={c.key}
@@ -122,6 +188,11 @@ export function DataTable<Row>({
             {loading ? (
               Array.from({ length: Math.max(1, loadingRows) }, (_, i) => (
                 <tr key={`sk${i}`} className="vp-tr-skel" aria-hidden="true">
+                  {selectable && (
+                    <td className="vp-td-check">
+                      <span className="vp-bone" style={{ width: 16, height: 16 }} />
+                    </td>
+                  )}
                   {columns.map((c, ci) => (
                     <td key={c.key} className={c.align === 'right' ? 'vp-td-right' : undefined}>
                       <span
@@ -134,7 +205,7 @@ export function DataTable<Row>({
               ))
             ) : view.length === 0 ? (
               <tr>
-                <td colSpan={columns.length} className="vp-td-empty">
+                <td colSpan={columns.length + (selectable ? 1 : 0)} className="vp-td-empty">
                   {empty}
                 </td>
               </tr>
@@ -144,9 +215,22 @@ export function DataTable<Row>({
                 return (
                   <tr
                     key={rowKey(row)}
-                    className={href ? 'vp-tr-link' : undefined}
+                    className={cx(href && 'vp-tr-link', selected.includes(rowKey(row)) && 'vp-tr-on') || undefined}
                     onClick={href ? rowClick : undefined}
                   >
+                    {selectable && (
+                      <td className="vp-td-check">
+                        <label className="vp-check-hit">
+                          <input
+                            type="checkbox"
+                            className="vp-check"
+                            aria-label={`Select ${labelOf(row)}`}
+                            checked={selected.includes(rowKey(row))}
+                            onChange={(e) => toggle(rowKey(row), e.target.checked)}
+                          />
+                        </label>
+                      </td>
+                    )}
                     {columns.map((c, i) => {
                       let content = c.render ? c.render(row) : (valueOf(c, row) as ReactNode)
                       if (i === 0 && href) {

@@ -15,6 +15,7 @@ import type { Column, Sort } from '../components/table'
 import { EmptyState } from '../components/EmptyState'
 import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Icon } from '../components/Icon'
+import { useToast } from '../components/toast-context'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
@@ -63,6 +64,9 @@ function aboutText(c: Conversation): string {
   return ''
 }
 
+/** "3 chats", "1 chat". */
+const count = (n: number) => `${n} ${n === 1 ? 'chat' : 'chats'}`
+
 const DEFAULT_SORT: Sort = { key: 'updated_at', dir: 'desc' }
 
 export default function History() {
@@ -77,6 +81,42 @@ export default function History() {
   const [busy, setBusy] = useState<string | null>(null)
   const [deleted, setDeleted] = useState<Set<string>>(new Set())
   const [failure, setFailure] = useState<string | null>(null)
+  const toast = useToast()
+  // The chats ticked for a bulk delete. Not URL state: it is cleared whenever the rows shown change.
+  const [picked, setPicked] = useState<string[]>([])
+  const [bulkOpen, setBulkOpen] = useState(false)
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const change = (patch: Parameters<typeof setView>[0]) => {
+    setPicked([])
+    setView(patch)
+  }
+
+  async function removeSelected(ids: string[]) {
+    setBulkBusy(true)
+    setFailure(null)
+    const gone: string[] = []
+    const failed: string[] = []
+    for (const id of ids) {
+      try {
+        await request(`/agent/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
+        gone.push(id)
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404)
+          gone.push(id) // already gone
+        else failed.push(id)
+      }
+    }
+    setDeleted((current) => new Set([...current, ...gone]))
+    setPicked(failed)
+    setBulkOpen(false)
+    setBulkBusy(false)
+    if (gone.length > 0) {
+      toast.show({ tone: 'success', title: `Deleted ${gone.length} ${gone.length === 1 ? 'chat' : 'chats'}` })
+      void list.reload()
+    }
+    if (failed.length > 0)
+      setFailure(`Couldn't delete ${failed.length} ${failed.length === 1 ? 'chat' : 'chats'}. They are still selected.`)
+  }
 
   async function remove(id: string) {
     setBusy(id)
@@ -161,7 +201,7 @@ export default function History() {
     columns.filter((c) => c.sortable).map((c) => c.key),
     DEFAULT_SORT,
   )
-  const reset = () => setView({ q: '', container: '', page: '' })
+  const reset = () => change({ q: '', container: '', page: '' })
   const searchInput = (
     <Input
       label="Search chats"
@@ -169,7 +209,7 @@ export default function History() {
       autoComplete="off"
       spellCheck={false}
       value={query}
-      onChange={(e) => setView({ q: e.target.value, page: '' })}
+      onChange={(e) => change({ q: e.target.value, page: '' })}
     />
   )
 
@@ -197,6 +237,9 @@ export default function History() {
   // skeleton rows. The search is the same element before and after, so typing isn't lost.
   const loading = list.loading
   const all = (list.data?.items ?? []).filter((c) => !deleted.has(c.id))
+  // Chats that left the list (deleted elsewhere, or by the 30 s refresh) drop out of the selection.
+  const selection = picked.filter((id) => all.some((c) => c.id === id))
+  const selectedChats = selection.flatMap((id) => all.find((c) => c.id === id) ?? [])
   const asking = confirming === null ? undefined : all.find((c) => c.id === confirming)
   const text = query.trim()
   // The containers conversations were started from, to filter by; a pick no longer in the list
@@ -248,7 +291,7 @@ export default function History() {
                 options={[{ value: '', label: 'Any container' }, ...containers.map((n) => ({ value: n, label: n }))]}
                 value={container}
                 disabled={loading}
-                onChange={(e) => setView({ container: e.target.value, page: '' })}
+                onChange={(e) => change({ container: e.target.value, page: '' })}
               />
             )}
           </FilterBar>
@@ -275,19 +318,47 @@ export default function History() {
                 rowKey={(c) => c.id}
                 rowHref={(c) => `/agent?c=${encodeURIComponent(c.id)}`}
                 sort={sort}
-                onSortChange={(next) => setView({ ...sortParams(next, DEFAULT_SORT), page: '' })}
+                onSortChange={(next) => change({ ...sortParams(next, DEFAULT_SORT), page: '' })}
+                selectable
+                selected={selection}
+                onSelectionChange={setPicked}
+                rowLabel={(c) => plainAgentText(c.title)}
+                hideClear
+                bulkActions={() => (
+                  <Button variant="danger" size="sm" onClick={() => setBulkOpen(true)}>
+                    <Icon icon={Trash2} />
+                    {`Delete ${count(selection.length)}`}
+                  </Button>
+                )}
               />
               <Pagination
                 className="table-pages"
                 total={sorted.length}
                 pageSize={PAGE}
                 page={current}
-                onPageChange={(next) => setView({ page: pageParam(next) })}
+                onPageChange={(next) => change({ page: pageParam(next) })}
                 label="Chat pages"
                 itemLabel="chats"
               />
             </>
           )}
+          <ConfirmDialog
+            open={bulkOpen && selection.length > 0}
+            title={`Delete ${count(selection.length)}?`}
+            confirmLabel={`Delete ${count(selection.length)}`}
+            tone="danger"
+            busy={bulkBusy}
+            onCancel={() => !bulkBusy && setBulkOpen(false)}
+            onConfirm={() => void removeSelected(selection)}
+          >
+            <ul className="history-bulk-list">
+              {selectedChats.slice(0, 10).map((c) => (
+                <li key={c.id}>{plainAgentText(c.title)}</li>
+              ))}
+              {selectedChats.length > 10 && <li>and {selectedChats.length - 10} more</li>}
+            </ul>
+            Their messages, and the log lines the agent read for them, are deleted. This can't be undone.
+          </ConfirmDialog>
           <ConfirmDialog
             open={asking !== undefined}
             title={`Delete “${plainAgentText(asking?.title ?? '')}”?`}

@@ -97,3 +97,84 @@ describe('DataTable', () => {
     expect(screen.getByText('Nothing here').closest('td')).toHaveAttribute('colspan', '4')
   })
 })
+
+describe('DataTable selection', () => {
+  function selectable(onChange = vi.fn(), selected: string[] = []) {
+    render(
+      <MemoryRouter>
+        <DataTable
+          caption="Containers"
+          columns={COLUMNS}
+          rows={ROWS}
+          rowKey={(r) => r.name}
+          selectable
+          selected={selected}
+          onSelectionChange={onChange}
+          bulkActions={(keys) => <button type="button">Remove {keys.length}</button>}
+          hideClear
+        />
+      </MemoryRouter>,
+    )
+    return onChange
+  }
+
+  it('is off by default: no checkboxes and no bar', () => {
+    table()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(document.querySelector('.vp-bulkbar')).toBeNull()
+  })
+
+  it('labels each checkbox and reports a choice', async () => {
+    const onChange = selectable()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select db' }))
+    expect(onChange).toHaveBeenCalledWith(['db'])
+    expect(screen.getAllByRole('checkbox')).toHaveLength(4)
+  })
+
+  it('shows the count and actions in the bar, marks rows, and hides Clear under a filter bar', () => {
+    selectable(vi.fn(), ['web', 'db'])
+    expect(screen.getByRole('status')).toHaveTextContent('2 selected')
+    expect(screen.getByRole('button', { name: 'Remove 2' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Select web' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select web' }).closest('tr')).toHaveClass('vp-tr-on')
+    expect(document.querySelector('.vp-bulkbar')).toHaveClass('vp-bulkbar-on')
+  })
+
+  it('selects all rows shown, is indeterminate for some, and clears', async () => {
+    const onChange = selectable(vi.fn(), ['web'])
+    const all = screen.getByRole('checkbox', { name: 'Select all' }) as HTMLInputElement
+    expect(all.indeterminate).toBe(true)
+    expect(all).not.toBeChecked()
+    await userEvent.click(all)
+    expect(onChange).toHaveBeenCalledWith(expect.arrayContaining(['web', 'db', 'cache']))
+  })
+
+  it('unticks everything when all are selected and select-all is clicked', async () => {
+    const onChange = selectable(vi.fn(), ['web', 'db', 'cache'])
+    const all = screen.getByRole('checkbox', { name: 'Select all' }) as HTMLInputElement
+    expect(all).toBeChecked()
+    expect(all.indeterminate).toBe(false)
+    await userEvent.click(all)
+    expect(onChange).toHaveBeenCalledWith([])
+  })
+
+  it('offers Clear when it is not under a filter bar', async () => {
+    const onChange = vi.fn()
+    render(
+      <MemoryRouter>
+        <DataTable
+          caption="Containers"
+          columns={COLUMNS}
+          rows={ROWS}
+          rowKey={(r) => r.name}
+          selectable
+          selected={['web']}
+          onSelectionChange={onChange}
+        />
+      </MemoryRouter>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(onChange).toHaveBeenCalledWith([])
+  })
+})
