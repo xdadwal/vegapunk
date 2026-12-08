@@ -158,10 +158,12 @@ describe('FixPanel', () => {
     expect(screen.getByText('Edited by you')).toBeVisible()
   })
 
-  it('rejects with Not now', async () => {
+  it('rejects with Not now, then Reject fix', async () => {
     const { sent } = stubApi({ 'POST /fixes/7/reject': { status: 204 } })
     const onChange = show(fixFixture())
     await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
+    expect(sent('POST /fixes/7/reject')).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Reject fix' }))
     await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
     expect(sent('POST /fixes/7/reject')).toHaveLength(1)
   })
@@ -481,14 +483,19 @@ describe('FixPanel', () => {
     expect(screen.queryByText(/Same as an earlier fix/)).not.toBeInTheDocument()
   })
 
-  it('has an optional Why? field with a hint, sent with Not now', async () => {
+  it('shows the optional Why? field only after Not now, focused, and sends it with Reject fix', async () => {
     const { sent } = stubApi({ 'POST /fixes/7/reject': { status: 204 } })
     const onChange = show(fixFixture())
     const user = userEvent.setup()
-    const field = screen.getByLabelText('Why? (optional)')
-    expect(field).toHaveAccessibleDescription(/The agent reads it in later runs about this container/)
-    await user.type(field, 'nightly backup job')
+    expect(screen.queryByLabelText('Why? (optional)')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Not now' }))
+    const field = screen.getByLabelText('Why? (optional)')
+    expect(field).toHaveFocus()
+    expect(field).toHaveAccessibleDescription(
+      /Sent with Reject fix\. The agent reads it in later runs about this container/,
+    )
+    expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled()
+    await user.type(field, 'nightly backup job{Enter}')
     expect(sent('POST /fixes/7/reject')).toEqual([{ reason: 'nightly backup job' }])
     expect(onChange).toHaveBeenCalled()
   })
@@ -497,21 +504,39 @@ describe('FixPanel', () => {
     stubApi({})
     const panel = (fix: Fix) => frame(<FixPanel findingId="f1" findingOpen fix={fix} onChange={vi.fn()} />)
     const { rerender } = render(panel(fixFixture()))
-    await userEvent.setup().type(screen.getByLabelText('Why? (optional)'), 'typed for fix 7')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Not now' }))
+    await user.type(screen.getByLabelText('Why? (optional)'), 'typed for fix 7')
     rerender(panel(fixFixture({ id: 8 })))
+    expect(screen.queryByLabelText('Why? (optional)')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Not now' }))
     expect(screen.getByLabelText('Why? (optional)')).toHaveValue('')
   })
 
   it('sends no body when Why? is left empty', async () => {
     const { sent } = stubApi({ 'POST /fixes/7/reject': { status: 204 } })
     show(fixFixture())
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Not now' }))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Not now' }))
+    await user.click(screen.getByRole('button', { name: 'Reject fix' }))
     expect(sent('POST /fixes/7/reject')).toEqual([undefined])
   })
 
-  it('limits the reason to 200 characters', () => {
+  it('Cancel closes Why? and sends nothing', async () => {
+    const { sent } = stubApi({ 'POST /fixes/7/reject': { status: 204 } })
+    show(fixFixture())
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Not now' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('Why? (optional)')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Not now' })).toBeEnabled()
+    expect(sent('POST /fixes/7/reject')).toHaveLength(0)
+  })
+
+  it('limits the reason to 200 characters', async () => {
     stubApi({})
     show(fixFixture())
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Not now' }))
     expect(screen.getByLabelText('Why? (optional)')).toHaveAttribute('maxlength', '200')
   })
 

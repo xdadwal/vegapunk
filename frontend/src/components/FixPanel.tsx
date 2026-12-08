@@ -359,6 +359,12 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const [asking, setAsking] = useState(false)
   // Tied to the fix it was typed for, like `draft`: a later fix starts with an empty field.
   const [whyDraft, setWhy] = useState<{ id: number; text: string } | null>(null)
+  // Not now opens the optional Why? field for that fix; Reject fix sends it.
+  const [rejecting, setRejecting] = useState<number | null>(null)
+  const whyRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (rejecting !== null) whyRef.current?.focus()
+  }, [rejecting])
   const [kept, setKept] = useState<'rollback' | 'discard' | null>(null)
   const waitingNow = fix?.status === 'waiting' && (fix.requests ?? []).some((r) => r.state === 'pending')
   const context = useWaitingContext(waitingNow, request)
@@ -441,6 +447,13 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const asks = state === 'pending' || state === 'running'
   const text = draft && draft.id === fix.id ? draft.text : fix.prompt
   const why = whyDraft && whyDraft.id === fix.id ? whyDraft.text : ''
+  const askWhy = proposed && rejecting === fix.id
+  const reject = () =>
+    void run(
+      'reject',
+      `${base}/reject`,
+      why.trim() ? { method: 'POST', body: { reason: why.trim() } } : { method: 'POST' },
+    )
   // Approve runs the saved prompt: an unsaved edit would not be what the agent follows.
   const unsaved = text !== fix.prompt
   const base = `/fixes/${fix.id}`
@@ -461,15 +474,6 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           That fix ended on {formatDayTime(fix.repeats.at)} ({zoneLabel()}). Check what is different before you apply
           this one.
         </Alert>
-      )}
-      {proposed && (
-        <Input
-          label="Why? (optional)"
-          hint={`Sent with Not now. The agent reads it in later runs about ${fix.kind === 'host' ? 'this host' : 'this container'}, so it doesn't propose the same thing again.`}
-          value={why}
-          maxLength={200}
-          onChange={(e) => setWhy({ id: fix.id, text: e.target.value })}
-        />
       )}
       {waitingFix && pending.length > 0 && (
         <section className="fix-requests" aria-labelledby={`fix-requests-${fix.id}`}>
@@ -504,7 +508,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           actionLabel={`Apply fix to ${where}`}
           runningLabel="Applying…"
           approveDisabled={busy !== null || !fix.can_approve || unsaved}
-          dismissDisabled={busy !== null}
+          dismissDisabled={busy !== null || askWhy}
           hint={
             proposed
               ? (fix.cannot_approve ??
@@ -512,13 +516,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
               : undefined
           }
           onApprove={asks ? () => void run('approve', `${base}/approve`, { method: 'POST' }) : undefined}
-          onDismiss={() =>
-            void run(
-              'reject',
-              `${base}/reject`,
-              why.trim() ? { method: 'POST', body: { reason: why.trim() } } : { method: 'POST' },
-            )
-          }
+          onDismiss={() => setRejecting(fix.id)}
           result={fix.kind === 'container' ? <>Applied the fix to {name(fix)}.</> : <>Applied the fix to {where}.</>}
           resultDetail={
             <>
@@ -545,6 +543,33 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         >
           {fix.summary}
         </ActionApproval>
+      )}
+      {askWhy && (
+        <form
+          className="fix-reject"
+          aria-label="Reject this fix"
+          onSubmit={(e) => {
+            e.preventDefault()
+            reject()
+          }}
+        >
+          <Input
+            ref={whyRef}
+            label="Why? (optional)"
+            hint={`Sent with Reject fix. The agent reads it in later runs about ${fix.kind === 'host' ? 'this host' : 'this container'}, so it doesn't propose the same thing again.`}
+            value={why}
+            maxLength={200}
+            onChange={(e) => setWhy({ id: fix.id, text: e.target.value })}
+          />
+          <div className="fix-actions">
+            <Button type="submit" variant="secondary" loading={busy === 'reject'} disabled={busy !== null}>
+              Reject fix
+            </Button>
+            <Button type="button" variant="ghost" disabled={busy !== null} onClick={() => setRejecting(null)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
       )}
       {fix.status === 'rejected' && fix.reject_reason && <p className="page-note">Your reason: {fix.reject_reason}</p>}
       {approvedBy && !proposed && <p className="page-note">{approvedBy}</p>}
