@@ -35,7 +35,9 @@ export function OpenFindings({ subject }: Props) {
           Open since {formatClockSafe(f.first_seen_at)}.
         </Alert>
       ))}
-      {open.length > SHOWN && <Link to="/findings">See all {open.length} open findings</Link>}
+      {open.length > SHOWN && (
+        <Link to={`/findings?subject=${encodeURIComponent(subject)}`}>See all {open.length} open findings</Link>
+      )}
     </div>
   )
 }

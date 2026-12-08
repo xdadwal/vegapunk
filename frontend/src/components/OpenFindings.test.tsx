@@ -42,7 +42,10 @@ describe('Open findings on the Host page', () => {
     hostPage(['a', 'b', 'c', 'd'].map((id) => findingItem({ id, subject: 'host', title: `Finding ${id}` })))
     const group = await screen.findByRole('group', { name: 'Open findings' })
     expect(within(group).getAllByRole('alert')).toHaveLength(3)
-    expect(within(group).getByRole('link', { name: 'See all 4 open findings' })).toHaveAttribute('href', '/findings')
+    expect(within(group).getByRole('link', { name: 'See all 4 open findings' })).toHaveAttribute(
+      'href',
+      '/findings?subject=host',
+    )
   })
 
   it('shows nothing when there are none', async () => {

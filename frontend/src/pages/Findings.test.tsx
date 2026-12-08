@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { agentRun, findingItem, findingList } from '../test-fixtures'
-import { ADMIN, renderApp, stubApi } from '../test-utils'
+import { ADMIN, pickOption, renderApp, selectValue, stubApi } from '../test-utils'
 import type { FindingList } from '../types'
 
 const OPEN = findingItem({ id: 'a', title: 'web keeps restarting', subject: 'web' })
@@ -131,10 +131,28 @@ describe('Findings', () => {
     await user.click(screen.getByRole('tab', { name: /Resolved/ }))
     expect(titles()).toEqual(['Disk was filling'])
     await user.click(screen.getByRole('tab', { name: /Needs you/ }))
-    const resets = screen.getAllByRole('button', { name: 'Reset search' })
+    const resets = screen.getAllByRole('button', { name: 'Reset search and filters' })
     expect(resets).toHaveLength(2) // the FilterBar's, and the no-match state's own
     await user.click(resets[1])
     expect(titles()).toEqual(['web keeps restarting'])
+  })
+
+  it('filters to one subject from the URL, counts it on every tab, and resets', async () => {
+    const OTHER = findingItem({ id: 'd', title: 'web-2 is slow', subject: 'web-2' })
+    show(findingList([OPEN, OTHER, RESOLVED, REVIEWED]))
+    renderApp('/findings?subject=web', { probe: true })
+    await screen.findByRole('table', { name: 'Findings' })
+    // Exactly that subject: web, not web-2.
+    expect(titles()).toEqual(['web keeps restarting'])
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Needs you1', 'Reviewed0', 'Resolved0'])
+    const field = screen.getByRole('combobox', { name: 'Subject' })
+    expect(selectValue(field)).toBe('web')
+    await pickOption(field, 'Host')
+    expect(screen.getByTestId('location')).toHaveTextContent('/findings?subject=host')
+    expect(screen.getByText('No findings about Host here')).toBeVisible()
+    await userEvent.click(screen.getAllByRole('button', { name: 'Reset search and filters' })[0])
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/findings$/)
+    expect(titles()).toEqual(['web keeps restarting', 'web-2 is slow'])
   })
 
   it('pages ten at a time', async () => {
