@@ -515,3 +515,18 @@ def test_a_host_findings_retry_gets_its_failed_runs_notes_and_no_container_histo
     conn.commit()
     row = conn.execute("SELECT id, agent_state FROM findings WHERE id = ?", (fid,)).fetchone()
     assert "fixes" not in Runner._history_for(conn, signal, row, NOW, None)
+
+
+def test_history_json_leaves_out_the_finding_a_run_looks_into(conn):
+    from tests.helpers import listing, obs
+
+    listing(conn, NOW, obs("c1", "web"))
+    other = finding(conn, key="dns:web", title="Other one")
+    own = finding(conn, title="Own one")
+    fix(conn, own, summary="Own fix")
+    fix(conn, other, summary="Other fix")
+    out = history.history_json(conn, "web", now=NOW, secret=None, exclude_finding_id=own)
+    dumped = json.dumps(out)
+    assert "Other one" in dumped and "Other fix" in dumped
+    assert "Own one" not in dumped and "Own fix" not in dumped
+    assert "Own one" in json.dumps(history.history_json(conn, "web", now=NOW, secret=None))

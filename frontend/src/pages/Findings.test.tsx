@@ -369,3 +369,16 @@ describe('Findings', () => {
     expect(await screen.findByText('No system checks recorded yet.')).toBeVisible()
   })
 })
+
+describe('Findings: Markdown the agent wrote', () => {
+  it('shows a title with its code set in mono, a plain tooltip, and finds it by its plain words', async () => {
+    show(findingList([findingItem({ id: 'm', title: '`jobs` keeps **restarting**', subject: 'jobs' })]))
+    renderApp('/findings')
+    const cell = await screen.findByRole('rowheader', { name: 'jobs keeps restarting' })
+    expect(within(cell).getByText('jobs').tagName).toBe('CODE')
+    expect(within(cell).getByText('restarting').tagName).toBe('STRONG')
+    expect(cell).toHaveAttribute('title', 'jobs keeps restarting')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Search findings' }), 'jobs keeps')
+    expect(titles()).toEqual(['jobs keeps restarting'])
+  })
+})

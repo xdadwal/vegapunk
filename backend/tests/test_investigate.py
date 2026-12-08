@@ -810,3 +810,96 @@ def test_the_host_line_reaches_the_checks_prompt():
     )
     assert "Host: Test. Commands run as alice." in system
     assert "Host: Test" not in build_investigation_prompt(None, Prompts.defaults())
+
+
+# ---- phase 2 sees phase 1's log lines in full, so it can cite them
+LONG_LOGS = [f"{T2} worker {n}: open /etc/jobs/config.yaml: no such file" for n in range(60)]
+
+
+def test_phase_two_gets_the_logs_in_full_not_a_pointer(world):
+    """Seen on a demo: phase 1's long container_logs result reached phase 2 as a logpose
+    pointer, and the agent cited nothing ("the log output I read was stored")."""
+    docker = FakeDocker({"a": LONG_LOGS})
+    line = LONG_LOGS[-1].split(" ", 1)[1]
+    fake = FakeOpenAI(script=[logs_call("web"), NOTES, report(finding(lines=[line]))])
+    (draft,) = check(world, fake, docker)
+    assert texts(draft) == [line]
+    (logs,) = fake.tool_message_texts(2)
+    assert len(logs) > Options.defaults().context.pointer_min_chars
+    assert "tool output stored" not in logs and line in logs
+
+
+def test_a_line_read_back_with_recall_is_evidence(world):
+    fake = FakeOpenAI(
+        script=[
+            logs_call("web"),
+            NOTES,
+            {
+                "tool_calls": [
+                    {"id": "call_2", "name": RECALL_TOOL, "arguments": {"call_id": "call_1"}}
+                ]
+            },
+            report(finding(lines=["database is locked"])),
+        ]
+    )
+    (draft,) = check(world, fake)
+    assert texts(draft) == ["database is locked"]
+
+
+def test_a_recalled_page_keeps_only_whole_lines():
+    from vegapunk.watch.investigate import _whole_page
+
+    page = (
+        "ked, half a line\n"
+        f"{T2} a whole line here\n"
+        f"{T2} cut off in the mid"
+        '\n\n[Showing characters 10-60 of 900. Call recall_tool_output("call_1", offset=60) '
+        "to read more.]"
+    )
+    assert _whole_page(page, 10) == f"{T2} a whole line here"
+    assert _whole_page(f"{T2} first\n{T2} last", 0) == f"{T2} first\n{T2} last"
+
+
+def test_the_finding_looked_into_is_left_out_of_container_history(world):
+    from vegapunk.watch.findings import FindingDraft, upsert_finding
+
+    conn = connect(world.db_path)
+    try:
+        other = upsert_finding(
+            conn,
+            FindingDraft("web", "Other one", "d", "f", ()),
+            key="dns:web",
+            trigger="watch",
+            now=now(),
+        )
+        own = upsert_finding(
+            conn,
+            FindingDraft("web", "Own one", "d", "f", ()),
+            key="restart_loop:web",
+            trigger="watch",
+            now=now(),
+        )
+    finally:
+        conn.close()
+    assert other != own
+    fake = FakeOpenAI(
+        script=[
+            {
+                "tool_calls": [
+                    {"id": "h1", "name": "container_history", "arguments": {"name": "web"}}
+                ]
+            },
+            NOTES,
+            report(),
+        ]
+    )
+    with serve(create_app(fake)) as url:
+        config = AiConfig(base_url=f"{url}/v1", model="test-model", instructions="", api_key=KEY)
+        factory = investigation_agent_factory(
+            config=config, settings=world, docker=FakeDocker({}), started_at=now(), host=HOST
+        )
+        asyncio.run(
+            investigate(factory, focus=None, open_findings=[], subjects=ALL, finding_id=own)
+        )
+    (told,) = fake.tool_message_texts(1)
+    assert "Other one" in told and "Own one" not in told

@@ -7,7 +7,9 @@ import { Icon } from './Icon'
 type Crumb = { label: string; to?: string }
 
 type Props = {
-  title: string
+  /** Plain text, or inline elements (the app's own widening: agent-written titles keep their
+   * inline code and bold). */
+  title: ReactNode
   description?: string
   actions?: ReactNode
   /** The last crumb is the current page and is not a link. */

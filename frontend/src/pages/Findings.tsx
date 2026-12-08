@@ -4,6 +4,8 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError } from '../api'
+import { plainAgentText } from '../components/agentPlain'
+import { AgentInline } from '../components/AgentText'
 import { useAuth } from '../auth/auth-context'
 import { Icon } from '../components/Icon'
 import { AgentRunList } from '../components/AgentRuns'
@@ -49,7 +51,15 @@ const BADGE: Record<FindingStatus, { status: Status; label: string }> = {
 const STATUSES = TABS.map((t) => t.id)
 
 const COLUMNS: Column<FindingItem>[] = [
-  { key: 'title', header: 'Finding', sortable: true, width: '40%', truncate: (f) => f.title },
+  {
+    key: 'title',
+    header: 'Finding',
+    sortable: true,
+    width: '40%',
+    render: (f) => <AgentInline text={f.title} />,
+    sortValue: (f) => plainAgentText(f.title),
+    truncate: (f) => plainAgentText(f.title),
+  },
   {
     key: 'status',
     header: 'Status',
@@ -186,7 +196,7 @@ export default function Findings() {
   const matching = items.filter(
     (f) =>
       (!subject || f.subject === subject) &&
-      (!needle || f.title.toLowerCase().includes(needle) || f.subject.toLowerCase().includes(needle)),
+      (!needle || plainAgentText(f.title).toLowerCase().includes(needle) || f.subject.toLowerCase().includes(needle)),
   )
   // Every subject with a finding, the host first; a pick with none left stays offered so the
   // filter can be seen and cleared.

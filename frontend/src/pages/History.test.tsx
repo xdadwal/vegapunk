@@ -348,3 +348,25 @@ describe('History', () => {
     expect(within(nav).getByRole('link', { name: 'Agent' })).toHaveAttribute('aria-current', 'page')
   })
 })
+
+describe('History: Markdown the agent wrote', () => {
+  it('sets code in chat and finding titles in mono, and keeps labels and dialogs plain', async () => {
+    historyPage([
+      {
+        id: id(4),
+        title: 'About: `jobs` keeps restarting',
+        updated_at: '2026-01-02T15:12:00Z',
+        finding_id: 4,
+        finding_title: '`jobs` keeps restarting',
+      },
+    ])
+    await conversations()
+    const row = items()[0]
+    expect(within(row).getAllByText('jobs', { selector: 'code' })).toHaveLength(2)
+    expect(row).not.toHaveTextContent('`')
+    expect(within(row).getByRole('rowheader')).toHaveAttribute('title', 'About: jobs keeps restarting')
+    const remove = within(row).getByRole('button', { name: 'Delete “About: jobs keeps restarting”' })
+    await userEvent.click(remove)
+    expect(screen.getByRole('alertdialog', { name: 'Delete “About: jobs keeps restarting”?' })).toBeVisible()
+  })
+})

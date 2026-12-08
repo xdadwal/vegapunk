@@ -14,6 +14,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 - **A folder name can't carry instructions.** The project folder that Vegapunk reads from a container's Compose label is given to the agent only as a plain path and marked as data.
 
 ### Fixed
+- **Agent text reads cleanly, and investigations cite their logs.** Finding titles, diagnoses and fixes show the agent's formatting (code, bold) instead of raw backticks. An investigation now quotes the log lines it read as evidence (it used to lose them between its two steps), and no longer mistakes the finding it is investigating for another one.
 - **Root commands in order.** A fix's root commands are listed in the order the agent asked for them and decided one at a time: only the next can be run or skipped, a failed command is pointed out before the next one, and Skip the rest ends the sequence. The agent is told to ask them in the order they must run.
 - **Findings for one container.** Findings has a Subject filter, and "See all open findings" on a container's or the host's page opens Findings filtered to it. The Review button on those findings is readable again.
 - **Reasons are asked in a pop-up.** Clicking Not now on a fix, or Mark as reviewed on a finding, opens a small dialog with the optional "Why?" field, ready to type in; Enter confirms. The fields no longer sit on the page all the time.

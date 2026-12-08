@@ -72,6 +72,8 @@ TITLE_ANSWER_CAP = 1_000  # characters of the answer kept for naming the convers
 TITLE_SCRATCH_PREFIX = "vegapunk-check-title-"
 # logpose adds this read-only tool itself: it pages back through an earlier long tool result.
 RECALL_TOOL = "recall_tool_output"
+# A pointer threshold no tool output reaches: every output is sent in full.
+NO_POINTERS = 1 << 40
 
 CONVERSATION_ID = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
 _RANGE_PHRASE = {
@@ -102,6 +104,7 @@ def build_agent(
     tool_timeout: float | None = None,
     title: bool = False,
     context: Any | None = None,
+    pointers: bool = True,
 ) -> Agent:
     """An agent for the saved provider, with tracing off and every limit stated.
 
@@ -109,6 +112,9 @@ def build_agent(
     None leaves it out (a check keeps no session). `tool_timeout` None leaves logpose's own
     limit in place. `context` (the options' `context` group) sets how much input logpose
     keeps; None leaves logpose's own defaults (a title, one short request).
+    `pointers` False sends every earlier tool output in full, whatever
+    `context.pointer_min_chars` says: for a check-shaped run, whose second phase must quote
+    the first phase's log lines exactly (a pointer leaves it nothing to copy from).
     """
     kwargs: dict[str, Any] = {
         "model": config.model,
@@ -136,6 +142,8 @@ def build_agent(
             "compaction_target": context.compact_to,
             "pointer_min_chars": context.pointer_min_chars,
         }
+    if not pointers:
+        kwargs["pointer_min_chars"] = NO_POINTERS
     # Thinking and effort: only the shapes measured for this server and model.
     fields = getattr(config, "title_fields" if title else "fields", None)
     if fields:

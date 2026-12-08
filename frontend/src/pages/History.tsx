@@ -4,6 +4,8 @@ import { Link } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { plainAgentText } from '../components/agentPlain'
+import { AgentInline } from '../components/AgentText'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -28,7 +30,14 @@ const PAGE = 10
 
 /** What a conversation is about: a finding, a container or the host, if anything. */
 function about(c: Conversation) {
-  if (c.finding_id !== null) return c.finding_title ? `Finding: ${c.finding_title}` : 'A finding'
+  if (c.finding_id !== null)
+    return c.finding_title ? (
+      <>
+        Finding: <AgentInline text={c.finding_title} />
+      </>
+    ) : (
+      'A finding'
+    )
   if (c.container_name)
     return (
       <>
@@ -48,7 +57,7 @@ function about(c: Conversation) {
 
 /** The same, as plain text for the cell's tooltip. */
 function aboutText(c: Conversation): string {
-  if (c.finding_id !== null) return c.finding_title ? `Finding: ${c.finding_title}` : 'A finding'
+  if (c.finding_id !== null) return c.finding_title ? `Finding: ${plainAgentText(c.finding_title)}` : 'A finding'
   if (c.container_name) return `Container ${c.container_name}`
   if (c.host_key) return c.host_name ? `Host ${c.host_name}` : 'The host'
   return ''
@@ -103,7 +112,15 @@ export default function History() {
   )
 
   const columns: Column<Conversation>[] = [
-    { key: 'title', header: 'Title', sortable: true, width: '45%', truncate: (c) => c.title },
+    {
+      key: 'title',
+      header: 'Title',
+      sortable: true,
+      width: '45%',
+      render: (c) => <AgentInline text={c.title} />,
+      sortValue: (c) => plainAgentText(c.title),
+      truncate: (c) => plainAgentText(c.title),
+    },
     { key: 'about', header: 'About', render: about, width: '30%', truncate: aboutText },
     {
       key: 'updated_at',
@@ -129,7 +146,7 @@ export default function History() {
           loading={busy === c.id}
           disabled={busy !== null}
           className="row-delete"
-          aria-label={`Delete “${c.title}”`}
+          aria-label={`Delete “${plainAgentText(c.title)}”`}
           title="Delete chat"
           onClick={() => setConfirming(c.id)}
         >
@@ -189,7 +206,8 @@ export default function History() {
     .sort()
   const shown = all.filter(
     (c) =>
-      (!text || c.title.toLowerCase().includes(text.toLowerCase())) && (!container || c.container_name === container),
+      (!text || plainAgentText(c.title).toLowerCase().includes(text.toLowerCase())) &&
+      (!container || c.container_name === container),
   )
   const sorted = sortRows(shown, columns, sort)
 
@@ -272,7 +290,7 @@ export default function History() {
           )}
           <ConfirmDialog
             open={asking !== undefined}
-            title={`Delete “${asking?.title ?? ''}”?`}
+            title={`Delete “${plainAgentText(asking?.title ?? '')}”?`}
             confirmLabel="Delete chat"
             tone="danger"
             busy={busy !== null}

@@ -1515,3 +1515,15 @@ describe('Agent: first load', () => {
     expect(document.querySelector('.vp-chat-log .vp-msg-assistant .vp-bone')).not.toBeNull()
   })
 })
+
+describe('Agent page: Markdown the agent wrote', () => {
+  it('sets the code in the finding title in Chat details in mono, with no backticks', async () => {
+    agentPage(
+      { extra: { 'GET /findings/7': { body: findingDetail({ id: '7', title: '`jobs` keeps restarting' }) } } },
+      '/agent?about=7',
+    )
+    const about = await screen.findByTestId('agent-finding')
+    expect(within(about).getByText('jobs', { selector: 'code' })).toBeInTheDocument()
+    expect(about).toHaveTextContent(/^jobs keeps restarting$/)
+  })
+})

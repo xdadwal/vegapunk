@@ -1,6 +1,7 @@
 import { Bot, Check } from 'lucide-react'
 import { Link } from 'react-router'
 
+import { AgentInline } from '../components/AgentText'
 import { Alert } from '../components/Alert'
 import { EmptyState } from '../components/EmptyState'
 import { HostCard } from '../components/HostCard'
@@ -141,7 +142,7 @@ export function NeedsAttention({ host, findings, containers, now, findingsFailed
             <Alert
               key={f.id}
               tone="info"
-              title={f.title}
+              title={<AgentInline text={f.title} />}
               action={
                 <Link className="vp-btn vp-btn-secondary vp-btn-sm" to={`/findings/${encodeURIComponent(f.id)}`}>
                   Open finding

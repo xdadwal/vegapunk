@@ -3,12 +3,15 @@
 The run has two phases in one in-memory conversation. First the agent investigates with its
 tools and writes its conclusions in plain text, asked for no shape: asked for structured output
 from the start, some providers answer at once without calling a single tool. Then a fixed
-follow-up asks for the answer in the required shape.
+follow-up asks for the answer in the required shape. The agent is built with logpose's
+pointers off, so the second phase sees the first phase's tool output in full: a pointer in
+place of the logs would leave it no lines to copy as evidence.
 
 The model may only cite log lines. Every cited line is checked against the redacted
-`container_logs` output the tools returned during this run, for the finding's own container,
-and is kept only if it is one whole line of it. Nothing here is stored: the runner stores the
-drafts, adding the rule's own fact line to a finding about the signal's subject.
+`container_logs` output the tools returned during this run (or a page of it read back with
+`recall_tool_output`), for the finding's own container, and is kept only if it is one whole
+line of it. Nothing here is stored: the runner stores the drafts, adding the
+rule's own fact line to a finding about the signal's subject.
 """
 
 import asyncio
@@ -82,6 +85,8 @@ _STAMPED = re.compile(
     r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})) (.*)$"
 )
 _OMITTED = "[earlier output omitted:"  # limit_text's note; the line after it is cut
+# logpose's note at the end of a recalled page that stops before the output's end.
+_RECALL_MORE = re.compile(r"\n\n\[Showing characters \d+-\d+ of \d+\. Call [^\n]*\]$")
 
 AgentFactory = Callable[..., Agent]
 
@@ -150,8 +155,12 @@ class InvestigationAgentFactory:
         fixes: str = "",
         approvable: str = "",
         host_tools: str = "",
+        finding_id: int | None = None,
     ) -> Agent:
-        """With `finding`, the agent is asked for a fix to that finding instead of a check."""
+        """With `finding`, the agent is asked for a fix to that finding instead of a check.
+        `finding_id` (else `finding`'s id) is the finding the run is about: its tools leave it
+        out of a container's history, so the agent never reports it as another finding."""
+        about = finding.get("id") if finding is not None else finding_id
         checks = self.options.checks
         system = (
             build_proposal_prompt(
@@ -188,6 +197,7 @@ class InvestigationAgentFactory:
                 repos=self.repos,
                 options=self.options,
                 secret=self.config.api_key,
+                exclude_finding_id=about if isinstance(about, int) else None,
             ),
             on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), checks.max_lookups),
             max_iterations=checks.max_steps,
@@ -196,6 +206,8 @@ class InvestigationAgentFactory:
             db_path=db_path,
             session_ttl=None,
             context=self.options.context,
+            # Both phases are one run: phase 2 must see phase 1's log lines to cite them.
+            pointers=False,
         )
 
 
@@ -281,8 +293,12 @@ async def investigate(
     fixes: str = "",
     approvable: str = "",
     host_tools: str = "",
+    finding_id: int | None = None,
 ) -> list[FindingDraft]:
     """Run one check and return its verified drafts (an empty list when nothing is wrong).
+
+    `finding_id` is the open finding an investigation looks into (its rule's finding), kept
+    out of what the agent's tools show of the container's past.
 
     `subjects` are the names a finding may be about: the current containers and "host".
     `secret` is the API key, removed from any error text; it comes from the factory made by
@@ -294,11 +310,7 @@ async def investigate(
     prompts = prompts_for(agent_factory)
     open_subjects = sorted({str(f["subject"]) for f in open_findings if f.get("subject")})
     reads: dict[str, list[str]] = {}
-
-    def keep_logs(name: str, args: dict, content: str) -> None:
-        target = args.get("name")
-        if name == LOGS_TOOL and isinstance(target, str):
-            reads.setdefault(target, []).append(content)
+    keep_logs = _log_reader(reads)
 
     output = await run_structured(
         agent_factory,
@@ -314,6 +326,8 @@ async def investigate(
         fixes=fixes,
         approvable=approvable,
         host_tools=host_tools,
+        # Only when there is one: a plain factory (as in tests) need not take it.
+        **({"finding_id": finding_id} if finding_id is not None else {}),
     )
     if not isinstance(output, CheckReport):
         raise InvestigationError("error", "The check ended without an answer.")
@@ -334,7 +348,7 @@ async def run_structured(
     *,
     answer_request: str,
     secret: str | None,
-    on_result: Callable[[str, dict, str], None] | None = None,
+    on_result: Callable[[str, dict, str, str], None] | None = None,
     recorder: RunRecorder | None = None,
     **factory_kwargs: Any,
 ) -> BaseModel | None:
@@ -346,8 +360,8 @@ async def run_structured(
     pass the agent's one gate (`checks.max_lookups` for the whole run); `checks.max_steps` and
     logpose's own run timeout apply to each phase, and `checks.time_limit` also bounds both
     phases together.
-    `on_result(tool name, arguments, text)` sees each tool result that did not fail, in either
-    phase. Errors become InvestigationError, with `secret` scrubbed from them.
+    `on_result(tool name, arguments, text, call id)` sees each tool result that did not fail,
+    in either phase. Errors become InvestigationError, with `secret` scrubbed from them.
     `recorder`, when given, sees every event of both phases (the first phase's final text as
     the agent's notes, the second's as its answer) and the error a run ends with; it is
     flushed after each phase. Its caller ends it."""
@@ -376,7 +390,7 @@ async def _run_structured(
     *,
     answer_request: str,
     secret: str | None,
-    on_result: Callable[[str, dict, str], None] | None,
+    on_result: Callable[[str, dict, str, str], None] | None,
     recorder: RunRecorder | None,
     **factory_kwargs: Any,
 ) -> BaseModel | None:
@@ -414,7 +428,7 @@ async def _run_structured(
                             if call is None or event.is_error or not isinstance(event.content, str):
                                 continue
                             if on_result is not None:
-                                on_result(call[1], call[2], event.content)
+                                on_result(call[1], call[2], event.content, call[0])
                         elif isinstance(event, RunEnd):
                             result = event.result.output
                 if recorder is not None:
@@ -461,6 +475,37 @@ async def _run_structured(
                 with contextlib.suppress(Exception):
                     await agent.aclose()
     return output
+
+
+def _log_reader(reads: dict[str, list[str]]) -> Callable[[str, dict, str, str], None]:
+    """An `on_result` that keeps each `container_logs` result under its container's name, and
+    a page of one read back with `recall_tool_output` too: what the agent recalls it has read.
+    A recalled page keeps only its whole lines (one cut at its start or end is dropped)."""
+    logs_calls: dict[str, str] = {}  # call id -> container name
+
+    def keep(name: str, args: dict, content: str, call_id: str) -> None:
+        if name == LOGS_TOOL:
+            target = args.get("name")
+            if isinstance(target, str):
+                logs_calls[call_id] = target
+                reads.setdefault(target, []).append(content)
+        elif name == RECALL_TOOL:
+            target = logs_calls.get(str(args.get("call_id")))
+            if target is not None:
+                reads.setdefault(target, []).append(_whole_page(content, args.get("offset")))
+
+    return keep
+
+
+def _whole_page(page: str, offset: Any) -> str:
+    """The whole lines of one `recall_tool_output` page."""
+    body = _RECALL_MORE.sub("", page)
+    rows = body.split("\n")
+    if body != page:
+        rows = rows[:-1]  # more follows: the page ends inside a line
+    if isinstance(offset, int) and offset > 0:
+        rows = rows[1:]  # the page starts inside a line
+    return "\n".join(rows)
 
 
 def _take(pending: list[tuple[str, str, dict]], id: str) -> tuple[str, str, dict] | None:

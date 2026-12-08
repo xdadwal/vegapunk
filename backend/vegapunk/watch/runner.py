@@ -203,6 +203,7 @@ class Runner:
         self._run_options: Options | None = None  # the options of the run in progress
         self._run_recorder: RunRecorder | None = None  # the record of the run in progress
         self._run_sections: dict[str, str] = {}  # the history the run in progress is shown
+        self._run_finding: int | None = None  # the finding the run in progress looks into
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -512,10 +513,6 @@ class Runner:
                 conn, key, trigger, now, focus.marker if focus else None
             )
             open_now = findings.list_findings(conn, status="open", query=None)
-            if focus is not None:
-                # Only findings the agent has diagnosed: a placeholder (the focus's own among
-                # them) has no diagnosis to say "what changed since" about.
-                open_now = [f for f in open_now if f["agent_state"] == "done"]
             about = None
             sections: dict[str, str] = {}
             if focus is None:
@@ -530,6 +527,9 @@ class Runner:
                     (focus.key,),
                 ).fetchone()
                 about = row["id"] if row else None
+                # Only findings the agent has diagnosed: a placeholder has no diagnosis to say
+                # "what changed since" about. Never the focus's own: it is not another one.
+                open_now = [f for f in open_now if f["agent_state"] == "done" and f["id"] != about]
                 sections = self._history_for(
                     conn, focus, row, now, getattr(config, "api_key", None)
                 )
@@ -541,6 +541,7 @@ class Runner:
 
         run_id, open_now, subjects, about, sections = await self._db(begin)
         self._run_sections = sections
+        self._run_finding = about
         recorder = RunRecorder(
             self._settings.db_path,
             "investigation" if focus else "check",
@@ -559,6 +560,7 @@ class Runner:
         finally:
             self._run_recorder = None
             self._run_sections = {}
+            self._run_finding = None
 
     @staticmethod
     def _history_for(conn, focus: Signal, row, now: datetime, secret) -> dict[str, str]:
@@ -757,6 +759,7 @@ class Runner:
             open_findings=open_findings,
             subjects=subjects,
             recorder=self._run_recorder,
+            finding_id=self._run_finding,
             **self._run_sections,
         )
 

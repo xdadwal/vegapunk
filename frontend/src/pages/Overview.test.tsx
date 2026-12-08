@@ -452,3 +452,16 @@ describe('Overview needs attention', () => {
     expect(within(panel()).getByText('The host is reporting.')).toBeVisible()
   })
 })
+
+describe('Needs attention: Markdown the agent wrote', () => {
+  it('sets the code in a finding title in mono, with no backticks', async () => {
+    withHost(hostPayload(), {
+      'GET /findings?status=open': {
+        body: findingList([findingItem({ id: 'f/1', title: '`jobs` keeps restarting', subject: 'jobs' })]),
+      },
+    })
+    renderApp('/')
+    const code = await screen.findByText('jobs', { selector: '.vp-alert-title code' })
+    expect(code.closest('.vp-alert-title')).toHaveTextContent(/^jobs keeps restarting$/)
+  })
+})

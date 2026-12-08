@@ -2245,3 +2245,31 @@ def test_no_host_line_when_host_commands_cannot_run(world, signals):
 
     run(go())
     assert "host_tools" not in sections[0]
+
+
+def test_an_investigation_is_never_shown_its_own_finding_as_another(world, signals):
+    """Seen on a demo: the container_history tool listed the finding being investigated, and
+    the agent wrote "an open restart_loop finding already exists" about itself."""
+    old_web_history(world)
+    signals.now = [RESTART]
+    calls: list[dict] = []
+    provider = FakeProvider(
+        [
+            Turn.tool("container_history", {"name": "web"}),
+            Turn.text("Nothing new."),
+            Turn.text(json.dumps({"findings": []})),
+        ]
+    )
+    run(real_runner(world, provider, calls, Clock()).tick())
+    (own,) = open_findings(world)
+    assert own["key"] == "restart_loop:web"
+    results = [
+        block.content
+        for req in provider.requests
+        for message in req.messages
+        for block in message.content
+        if type(block).__name__ == "ToolResultBlock"
+    ]
+    rules_told = [f["rule"] for f in json.loads(results[0])["findings"]]
+    assert "dns" in rules_told and "restart_loop" not in rules_told  # never its own
+    assert "already have an open finding" not in calls[0]["system"]

@@ -4,6 +4,7 @@ import { formatClockSafe } from '../format'
 import type { FindingList } from '../types'
 import { usePolling } from '../usePolling'
 import { Alert } from './Alert'
+import { AgentInline } from './AgentText'
 
 const SHOWN = 3
 
@@ -25,7 +26,7 @@ export function OpenFindings({ subject }: Props) {
         <Alert
           key={f.id}
           tone="warning"
-          title={f.title}
+          title={<AgentInline text={f.title} />}
           action={
             <Link className="vp-btn vp-btn-secondary vp-btn-sm" to={`/findings/${encodeURIComponent(f.id)}`}>
               Review
