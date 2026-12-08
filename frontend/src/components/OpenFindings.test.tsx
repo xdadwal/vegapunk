@@ -30,6 +30,12 @@ describe('Open findings on the Host page', () => {
     expect(alerts[0]).toHaveTextContent('Storage is filling up')
     expect(alerts[0]).toHaveTextContent('Open since 3:00 PM UTC.')
     expect(within(alerts[0]).getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/findings/f1')
+    // A small secondary button, as the Alert's action is: without a variant it took the browser's link colour.
+    expect(within(alerts[0]).getByRole('link', { name: 'Review' })).toHaveClass(
+      'vp-btn',
+      'vp-btn-secondary',
+      'vp-btn-sm',
+    )
   })
 
   it('shows three and links to the rest', async () => {

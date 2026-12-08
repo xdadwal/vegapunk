@@ -27,7 +27,7 @@ export function OpenFindings({ subject }: Props) {
           tone="warning"
           title={f.title}
           action={
-            <Link className="vp-btn vp-btn-sm" to={`/findings/${encodeURIComponent(f.id)}`}>
+            <Link className="vp-btn vp-btn-secondary vp-btn-sm" to={`/findings/${encodeURIComponent(f.id)}`}>
               Review
             </Link>
           }
