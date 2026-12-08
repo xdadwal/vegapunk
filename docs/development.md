@@ -27,13 +27,13 @@ scheduler -> collectors (read the local host) -> ingest -> storage -> API -> web
                        agent (reads via tools) ---------------'--> findings, chat
 ```
 
-Every few seconds (15 by default) the scheduler runs each **collector**. A collector reads one source, such as Docker or the host's CPU and memory, and returns plain **records**. A single **ingest** function stores the records. The **API** and the **web interface** only ever see what is stored, so they don't know or care how it was captured.
+Every 30 seconds by default (`capture.interval`) the scheduler runs each **collector**. A collector reads one source, such as Docker or the host's CPU and memory, and returns plain **records**. A single **ingest** function stores the records. The **API** and the **web interface** only ever see what is stored, so they don't know or care how it was captured.
 
-The **agent** never touches the host directly. It works through a small set of **tools** (read container status, read logs, query stored metrics), and every tool call passes through one **gate** that decides whether it may run. The tools of chat and investigations only read. The executor of an approved fix also has `container_action` (start, stop or restart the fix's one container), behind its own gate with separate read and action budgets. More action tools can be added behind a gate and a permission level without changing the rest.
+The **agent** never touches the host directly. It works through a small set of **tools** (read container status, read logs, query stored metrics), and every tool call passes through one **gate** that decides whether it may run. The tools of chat and investigations only read. The executor of an approved fix also has its kind's one action tool: `container_action` (start, stop, restart or update the fix's one container), `docker_cleanup`, or, for a host fix, `host_command` (a command as the owner's user) and `request_root` (stores a request for a root command that the administrator decides; runs nothing). It uses its own gate with separate read and action budgets, and every command passes one decision point (`fixes/decide.py`) before it runs. More action tools can be added behind the gate and the permission level without changing the rest.
 
 A few rules follow from this, and reviews check them:
 
-- Only `backend/vegapunk/host/` talks to Docker or the system, and `host/docker.py` only reads, and `host/actions.py` is the one module that changes a container. Mounting the Docker socket gives full control of Docker whatever the mount flags say, so this is enforced by those modules.
+- Only `backend/vegapunk/host/` talks to Docker or the system. `host/docker.py` only reads, `host/actions.py` is the one module that changes a container or Docker's disk use, and `host/shell.py` is the one module that runs a command on the host (in a helper container). Mounting the Docker socket gives full control of Docker whatever the mount flags say, so this is enforced by those modules.
 - Ingest is safe to repeat: storing the same record twice has no extra effect.
 - Anything from a container that can reach the AI provider passes through `redact` first.
 
@@ -47,11 +47,16 @@ backend/              Python 3.12, FastAPI, SQLite (uv, ruff, pytest)
     config.py         environment variables, read once
     db.py             connections, transactions and migrations
     crypto.py         encrypts the saved API key
-    __main__.py       the command line: `reset-password` and `version`
-    host/             the only code that talks to Docker (docker.py) or the system (system.py)
+    __main__.py       the command line: `reset-password`, `version` and `eval`
+    host/             the only code that talks to Docker or the system: reads, container actions, host commands
     capture/          collectors, records, ingest, the scheduler, rollups, container status
     watch/            investigation (called the background watch in code): rules, the runner, findings storage
-    ai/               the agent: operator, tools, gate, prompt, settings store, redaction
+    ai/               the agent: operator, tools, gate, prompts, history, thinking, settings store, redaction
+    fixes/            fixes: storage, the executor, its action tools, verification, permission levels, the decision point
+    github/           the GitHub client, linked repositories and the release refresher
+    options/          the settings file (`vegapunk.toml`): the option schema, the store and its TOML reader and writer
+    runs/             records of agent runs and their events
+    evals/            `python -m vegapunk eval`: scenarios, a fake Docker, scoring
     api/              API routes and the payloads they return
     auth/             the admin account, passwords, sessions, sign-in routes
     migrations/       numbered SQL files (0001_init.sql, ...)
@@ -64,18 +69,18 @@ frontend/             TypeScript, React, Vite (npm, oxlint, Vitest)
     components/       shared building blocks (Button, Input, StatusBadge, TimeSeriesChart, ...)
     auth/             the signed-in admin and sign-in state
     styles/           tokens.css (design tokens), components.css, base.css
-docs/                 install guide, known issues, socket proxy, releasing, plans
+docs/                 install guide, user guide (guide/), host fixes, socket proxy, evals, known issues, releasing, plans
 scripts/setup.sh      installs or updates the Compose install and waits until it is healthy
 scripts/smoke.sh      builds the image and checks it starts healthy
 ```
 
 A little more on the backend packages:
 
-- **`host/`**: `DockerHost` in `docker.py` wraps the Docker SDK and exposes reads only (ping, info, version, list containers, one-shot stats, logs); a test pins its public methods. `system.py` reads CPU, memory, disk and boot time with psutil. `files.py` (`HostFiles`) reads the host's own `/proc`, `/sys` and filesystem sizes through the read-only mounts under `VEGAPUNK_HOST_ROOT`; it takes nothing from callers, and a test pins its methods too. Without the mounts (local dev on macOS) it is not used; `tests/hostroot.py` builds a fake host tree for tests.
-- **`capture/`**: `collectors.py` turns what `host/` reads into the records in `records.py`. `ingest.py` is the only code that stores them. `scheduler.py` runs the collectors every interval in one thread and records each source's status in `capture_status`. `rollup.py` keeps raw samples for a day and 5-minute averages for 30 days. `status.py` is the one place Docker states become online, degraded, offline or unknown. `hosts.py` says which host data belongs to: there is one (`LOCAL_HOST_ID`, key `local`), but records are stored and read by host so a second can be added later.
+- **`host/`**: `DockerHost` in `docker.py` wraps the Docker SDK and exposes reads only (ping, info, version, list containers, one-shot stats, logs, inspect one container); a test pins its public methods. `actions.py` (`ContainerActions`) starts, stops, restarts, updates and rolls back a container and cleans up Docker's disk; `shell.py` (`HostShell`) runs one host command in a short-lived helper container, whose entry point is `enter.py`. Only an approved fix reaches those two. `system.py` reads CPU, memory, disk and boot time with psutil. `files.py` (`HostFiles`) reads the host's own `/proc`, `/sys` and filesystem sizes through the read-only mounts under `VEGAPUNK_HOST_ROOT`; it takes nothing from callers, and a test pins its methods too. Without the mounts (local dev on macOS) it is not used; `tests/hostroot.py` builds a fake host tree for tests.
+- **`capture/`**: `collectors.py` turns what `host/` reads into the records in `records.py`. `ingest.py` is the only code that stores them. `scheduler.py` runs the collectors every interval in one thread and records each source's status in `capture_status`. `rollup.py` keeps raw samples for a day and 5-minute averages for 30 days by default, and prunes old findings, fixes and agent runs. `status.py` is the one place Docker states become online, degraded, offline or unknown. `hosts.py` says which host data belongs to: there is one (`LOCAL_HOST_ID`, key `local`), but records are stored and read by host so a second can be added later.
 - **`watch/`**: `rules.py` holds the watch rules (restart loop, out-of-memory kill, container down or unhealthy, sustained high CPU or memory, filling storage, a host running hot) as plain reads of stored data. `runner.py` evaluates them, creates a finding as soon as a rule fires (the agent fills in its diagnosis afterwards) and runs the daily check. `investigate.py` asks the model to look into a signal using the agent's tools, and checks every log line it cites. `findings.py` stores findings and their evidence.
-- **`ai/`**: `operator.py` builds a logpose agent for each chat answer and streams it. `tools.py` is the read-only tool set, `gate.py` the gate, `prompt.py` what the agent is told, `store.py` the AI settings and chat list, `redact.py` the secret redaction.
-- **`api/`**: one module per area (`host.py`, `containers.py`, `findings.py`, `agent.py`, `settings.py`). `payloads.py` builds the responses; the agent's tools reuse the same functions, so the agent sees what the screens show. `queries.py` holds the reads the routes share, `metrics.py` the time series for the charts (raw samples or roll-ups per range), and `security.py` the `X-Requested-With` header check for the POSTs that take no JSON body.
+- **`ai/`**: `operator.py` builds a logpose agent for each chat answer and streams it. `tools.py` is the read-only tool set, `gate.py` the gate, `prompt.py` what the agent is told (with `prompts_store.py`, the editable prompts), `history.py` the earlier findings and fixes it is shown, `reasoning.py` the thinking and effort fields, `store.py` the AI settings and chat list, `redact.py` the secret redaction.
+- **`api/`**: one module per area (`host.py`, `containers.py`, `findings.py`, `fixes.py`, `agent.py`, `settings.py`, `options.py`, `prompts.py`, `github.py`, `runs.py`). `payloads.py` builds the responses; the agent's tools reuse the same functions, so the agent sees what the screens show. `queries.py` holds the reads the routes share, `metrics.py` the time series for the charts (raw samples or roll-ups per range), and `security.py` the `X-Requested-With: vegapunk` check every non-GET request needs (sign-out excepted) and the security headers on every response.
 - **`auth/`**: the single admin account, argon2 password hashes, session tokens, sign-in lockout and `require_admin`.
 
 ## Running it locally
@@ -206,15 +211,16 @@ To try it without installing anything, run `uvx pre-commit run --all-files`. The
 
 Everything Vegapunk keeps is in its data directory: `VEGAPUNK_DATA_DIR`, which is `data` (relative to where you start the server, so `backend/data` in development) and `/data` in the image. It holds:
 
-- `vegapunk.db`: the admin account, sessions, captured data, findings, AI settings and the list of chats.
+- `vegapunk.toml`: the settings file (limits only, no secrets), created on first start.
+- `vegapunk.db`: the admin account, sessions, captured data, findings, fixes, agent runs, AI and GitHub settings, prompts and the list of chats.
 - `conversations.db`: the content of each chat, kept by logpose.
-- `secret.key`: the key that encrypts the saved API key. Treat it as a secret and never commit it.
+- `secret.key`: the key that encrypts the saved API key and GitHub token. Treat it as a secret and never commit it.
 
 To start from scratch in development, stop the server and delete that folder.
 
 The schema lives in numbered SQL files in `backend/vegapunk/migrations/`. At start, Vegapunk applies every file newer than the database's `PRAGMA user_version`, each in its own transaction, and refuses to start on a database written by a newer version.
 
-To change the schema, **add a new file** with the next number (`0007_name.sql`). **Never edit a file that has shipped**: existing databases have already run it and will never run it again. `backend/tests/test_db.py` covers the migration rules.
+To change the schema, **add a new file** with the next number (`0032_name.sql`). **Never edit a file that has shipped**: existing databases have already run it and will never run it again. `backend/tests/test_db.py` covers the migration rules.
 
 ## Common changes
 
@@ -232,8 +238,8 @@ A new source of data is a new collector; nothing downstream should need to know 
 
 Tools are in `backend/vegapunk/ai/tools.py`. Each is a small typed function decorated with logpose's `@tool`, with a docstring the model reads (describe every parameter; a test checks this). A tool must:
 
-- **only read.** The tools of chat and investigations only read; the executor of an approved fix also has `container_action` (`fixes/tools.py`), which is not in `build_tools()`. Another tool that changes anything is a deliberate, reviewed step that belongs behind the planned permission levels; discuss it first.
-- return something small (at most 8,000 characters) and come back with a short sentence instead of raising, so the model can explain a failure.
+- **only read.** The tools of chat and investigations only read; the action tools of an approved fix's executor are in `fixes/tools.py`, not in `build_tools()`. Another tool that changes anything is a deliberate, reviewed step that belongs behind the permission levels; discuss it first.
+- return something small (at most `tools.max_chars`, 16,000 characters by default) and come back with a short sentence instead of raising, so the model can explain a failure.
 - pass anything from a container through `redact`, as a whole text.
 
 Define it inside `build_tools()` and add it to the list it returns, in the same position as its name in `TOOL_NAMES` (a test asserts the two match), and update the pinned list in `tests/test_tools.py`. Every tool call passes through the single gate in `ai/gate.py`, which `operator.py` and `watch/investigate.py` build from `TOOL_NAMES`.
@@ -268,7 +274,6 @@ Follow `frontend/src/pages/Containers.tsx` and its test `Containers.test.tsx`. P
 These are open items in [known-issues.md](known-issues.md) that are well defined. Comment on or open an issue before you start, so nobody duplicates the work.
 
 - **Verify on a real Linux host** (known issue 2). Install with the `DOCKER_GID` line, check the Overview's figures against the machine, and report what you find. No code needed.
-- **Make the watch thresholds tunable** (known issue 7). They are constants in `backend/vegapunk/watch/rules.py`. This needs a short design discussion first (which settings, where in Settings).
 - **Try other models and providers** (known issues 6 and 8): a hosted provider or Ollama, for chat and for findings. Report how they handle the tools and the findings' JSON schema.
 - **Check the pages in a browser** (known issue 3): the drawer, charts at phone width, and keyboard use of the account menu and chart.
 - **The backend test warning** (known issue 5): the deprecation warning from Starlette's test client in every run.

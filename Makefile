@@ -4,7 +4,7 @@
 .DEFAULT_GOAL := help
 
 .PHONY: help setup backend frontend test test-backend test-frontend lint format \
-	format-check coverage build check smoke up down clean
+	format-check coverage build check smoke release up down clean
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -60,6 +60,10 @@ check: ## Run what CI's backend and frontend jobs run
 
 smoke: ## Build the image and check it starts healthy (needs Docker)
 	sh scripts/smoke.sh
+
+release: ## Prepare a release: make release VERSION=X.Y.Z (sets versions, moves the changelog; commits nothing)
+	@test -n "$(VERSION)" || { echo "Usage: make release VERSION=X.Y.Z" >&2; exit 1; }
+	sh scripts/release.sh "$(VERSION)"
 
 up: ## Build and start the Compose install (scripts/setup.sh: waits until healthy, prints the setup token)
 	sh scripts/setup.sh

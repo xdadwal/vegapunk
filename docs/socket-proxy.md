@@ -6,7 +6,7 @@ By default Vegapunk reads Docker through the Docker socket, mounted into its con
 
 Whoever can use the Docker socket controls Docker. That means they can start any container, mount any folder of the host into it, and so act as root on the host. Mounting the socket read-only (`:ro`) does not change that: the flag stops the socket file from being replaced, not requests from being sent through it.
 
-Vegapunk only reads, apart from an approved fix, which can start, stop or restart a container (see below). Its Docker reads are in one small module that only has read operations. But that is a promise made by Vegapunk's code. If someone found a way to make Vegapunk send other requests, the socket would carry them.
+Vegapunk only reads, apart from an approved fix, which can start, stop, restart or update a container, free Docker's disk space, or start a helper container to run a command on the host (see below). Its Docker reads are in one small module that only has read operations. But that is a promise made by Vegapunk's code. If someone found a way to make Vegapunk send other requests, the socket would carry them.
 
 The proxy moves most of that promise outside Vegapunk. Vegapunk no longer gets the socket. It gets the address of the proxy, which passes on only `GET` and `HEAD` requests to the parts of the API Vegapunk reads, and answers everything else with `403 Forbidden`.
 
@@ -31,7 +31,7 @@ What changes:
 
 What does not change:
 
-- **Fixes do not work behind the proxy.** Starting, stopping or restarting a container is a `POST`, which the proxy refuses with `403`, so an approved fix fails and says so. Fixes need the proxy to allow `POST`, which this file does not. The proxy stops Vegapunk's container changes, within the limits listed on this page; leave it out if you want fixes. Host fixes don't use the socket, so they still run behind the proxy, and Vegapunk is still root on the host unless you also remove `privileged` and `pid` (see [host fixes](host-fixes.md)).
+- **Fixes do not work behind the proxy.** Starting, stopping, restarting or updating a container and cleaning up Docker are `POST` requests, which the proxy refuses with `403`, so an approved fix fails and says so. Host fixes need Docker to start a privileged helper container, which the proxy refuses too, so host commands are unavailable and approving a host fix is refused with the reason (see [host fixes](host-fixes.md#turning-it-off)). Fixes need the proxy to allow `POST`, which this file does not. The proxy stops Vegapunk's Docker changes, within the limits listed on this page; leave it out if you want fixes.
 - The read-only mounts of the host's `/proc`, `/sys` and `/` stay. The proxy is about Docker; see [SECURITY.md](../SECURITY.md#the-host-mounts) for those.
 
 - Vegapunk shows the same data, and the agent can read container logs as before.

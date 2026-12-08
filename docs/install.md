@@ -1,6 +1,6 @@
 # Installing and running Vegapunk
 
-This guide covers installing Vegapunk, configuring it, backing it up, upgrading, removing it, and fixing common problems. The [README](../README.md) has the short version.
+This guide covers installing Vegapunk, configuring it, backing it up, upgrading, removing it, and fixing common problems. The [README](../README.md) has the short version, and [Using Vegapunk](guide/README.md) walks through the web interface once it runs.
 
 Vegapunk is built from this repository on your machine. No image is published to a registry.
 
@@ -102,7 +102,7 @@ Some base URLs:
 
 ## How Vegapunk reads your host
 
-- **Docker access.** Vegapunk reads container state and usage through the Docker socket. The socket gives this container control of Docker, whatever the mount flags say, so treat Vegapunk as having that power. Vegapunk reads from it in one small module (`backend/vegapunk/host/docker.py`) that only has read operations; the only changes are the start, stop or restart of a container that you approve in a fix (`backend/vegapunk/host/actions.py`). To take that power away from Vegapunk's container, put the optional [read-only socket proxy](socket-proxy.md) in front of Docker; fixes then fail.
+- **Docker access.** Vegapunk reads container state and usage through the Docker socket. The socket gives this container control of Docker, whatever the mount flags say, so treat Vegapunk as having that power. Vegapunk reads from it in one small module (`backend/vegapunk/host/docker.py`) that only has read operations. The only changes come from a fix you approve: starting, stopping, restarting or updating a container, or freeing Docker's disk space (`backend/vegapunk/host/actions.py`), and starting the short-lived helper container a host command runs in (`backend/vegapunk/host/shell.py`; see [host fixes](host-fixes.md)). To take that power away from Vegapunk's container, put the optional [read-only socket proxy](socket-proxy.md) in front of Docker; fixes then fail.
 - **`DOCKER_GID`.** With the shipped `compose.yaml` the container runs as the user `scripts/setup.sh` saved (`VEGAPUNK_UID` and `VEGAPUNK_GID` in `.env`; see [host fixes](host-fixes.md)), not as root, and reaches the socket through the group that owns it; if the page then says "Vegapunk can't read the Docker socket", set `DOCKER_GID` as shown in [Install](#install).
 - **What is measured.** CPU, memory and uptime come from the container's own `/proc`, which on Linux already reports the whole host. The Host screen's detail (load, each CPU core, swap, every filesystem, disk and network rates, temperatures) comes from three read-only mounts of the host in `compose.yaml`: `/proc`, `/sys` and `/`. Remove them and `VEGAPUNK_HOST_ROOT` to do without it; [SECURITY.md](../SECURITY.md#the-host-mounts) says what they expose. A filesystem mounted on the host after Vegapunk started is seen after Vegapunk restarts. Storage is the disk Docker keeps its data on; to measure another disk, mount a folder on it read-only and set `VEGAPUNK_DISK_PATH` to that path. On Docker Desktop these numbers describe Docker's VM, not your computer (see [Troubleshooting](#docker-desktop-shows-the-wrong-memory-storage-or-host-name)).
 - **How often.** Every 30 seconds by default; change `capture.interval` in Settings > Limits, or set `VEGAPUNK_CAPTURE_INTERVAL` (seconds), which wins. Detail is kept for a day and 5-minute averages for 30 days.
@@ -110,12 +110,13 @@ Some base URLs:
 
 ## Configuration
 
-Two settings are read by Compose when it starts the container. Set them in the shell or in `.env`:
+Four settings are read by Compose when it starts the container. Set them in the shell or in `.env`:
 
 | Variable | Default | What it does |
 |---|---|---|
 | `VEGAPUNK_PORT` | `8000` | The port on the host that Vegapunk is published on. |
 | `DOCKER_GID` | `0` | The group id that owns the Docker socket. Needed on Linux; see [Install](#install). |
+| `VEGAPUNK_UID`, `VEGAPUNK_GID` | `10001` | The user and group the container runs as, and host commands run as. `scripts/setup.sh` saves yours in `.env` the first time, and hands the data volume to that user; see [host fixes](host-fixes.md#one-identity) before changing them. |
 
 The rest are read by Vegapunk itself, once at start:
 

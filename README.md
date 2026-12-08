@@ -6,7 +6,7 @@
 
 An open-source tool for managing a homelab host and its services.
 
-> **Status:** Pre-release, version 0.1.0. It watches and reports, and changes nothing on your host unless you approve a fix. Expect things to change.
+> **Status:** 0.1.0, the first release. It watches and reports, and changes nothing on your host unless you approve a fix. Tested on Docker Desktop for macOS so far; Linux is the target but not yet verified. Expect things to change.
 
 ## Overview
 
@@ -50,7 +50,9 @@ cd vegapunk
 sh scripts/setup.sh
 ```
 
-The script builds and starts Vegapunk, waits until it is healthy, and prints the address and a **setup token**. Open http://localhost:8000, create the admin account with that token, and add an AI provider (or skip it for now). If port 8000 is taken, run `VEGAPUNK_PORT=8080 sh scripts/setup.sh`.
+The script builds and starts Vegapunk, waits until it is healthy, and prints the address and a **setup token**. Open http://localhost:8000, create the admin account with that token, and add an AI provider (or skip it for now). If port 8000 is taken, run `VEGAPUNK_PORT=8080 sh scripts/setup.sh`. Behind a reverse proxy, give Vegapunk a hostname of its own (such as `vegapunk.home.example`), not a port beside other web apps on one hostname.
+
+**Next: [Using Vegapunk](docs/guide/README.md)**, walkthroughs of the web interface: getting started, handling a finding, approving a fix, chatting with the agent, and Settings.
 
 ### With a coding agent
 
@@ -68,9 +70,11 @@ I'll enter that in the browser.
 
 ### More
 
+- [Using Vegapunk](docs/guide/README.md): walkthroughs of every screen, task by task.
 - [Install guide](docs/install.md): configuration, backups, upgrading, uninstalling and troubleshooting.
 - [Security](SECURITY.md): what Vegapunk can reach, what it protects, and how to report a problem.
-- [Host fixes](docs/host-fixes.md), the optional [read-only socket proxy](docs/socket-proxy.md), and [agent runs and evals](docs/evals.md).
+- [Host fixes](docs/host-fixes.md), the optional [read-only socket proxy](docs/socket-proxy.md), and [evals](docs/evals.md).
+- [All documentation](docs/README.md), for users and for contributors.
 
 ## The agent
 
@@ -88,9 +92,9 @@ It runs on your own AI provider. After you create the admin account, Vegapunk as
 
 ## Findings
 
-The agent looks for problems on its own, in two ways. A daily check (at the hour you choose in Settings) asks your AI provider to review every container and the host. When a simple rule fires (a restart loop, a memory kill, a container that stopped with an error or is unhealthy, sustained high CPU or memory, filling storage, a temperature sensor past its own limit) its finding appears at once, with no AI provider needed; the agent then looks into it and fills in the diagnosis, or says why it couldn't, at most 20 times a day. Both send container logs and metrics to your AI provider. You can turn the daily check and investigation off separately in Settings, under Checks.
+The agent looks for problems on its own, in two ways. A daily check (02:00 UTC by default, any half hour you choose in Settings) asks your AI provider to review every container and the host. When a simple rule fires (a restart loop, a memory kill, a container that stopped with an error or is unhealthy, sustained high CPU or memory, filling storage, a temperature sensor past its own limit) its finding appears at once, with no AI provider needed; the agent then investigates and fills in the diagnosis, or says why it couldn't, at most 100 times a day by default. Both send container logs and metrics to your AI provider. You can turn the daily check and investigation off separately in Settings, under Checks.
 
-Each finding has a diagnosis, the evidence it cites and a suggested fix in words. You can mark findings as reviewed. Vegapunk changes nothing on your host unless you approve a fix. Secrets are redacted from logs before they are sent, but redaction is best effort and does not catch every possible secret.
+Each finding has a diagnosis, the evidence it cites and a suggested fix in words. You can mark a finding as reviewed, with a reason the agent reads later. A finding can carry a fix: the agent proposes it, you read exactly what the agent will be told and approve it or say Not now, and Vegapunk then checks the problem stays gone. Secrets are redacted from logs before they are sent, but redaction is best effort and does not catch every possible secret. The [guide](docs/guide/findings.md) walks through a finding and a [fix](docs/guide/fixes.md).
 
 ## Development
 
@@ -113,4 +117,4 @@ Vegapunk 0.1.0 is the first version, on one Docker host. The [roadmap](docs/plan
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE). The image you build also bundles fonts, icons and libraries under their own licenses (IBM Plex under the SIL Open Font License, Lucide under ISC, and others): see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,77 @@
+# Fix a problem
+
+A fix is the one way Vegapunk changes anything on your host. The agent proposes it; nothing runs until you approve it. There are three kinds you can approve:
+
+- **Container**: start, stop, restart or update the finding's own container.
+- **Docker**: free Docker's disk space (dangling images or the build cache).
+- **Host**: run shell commands on the host as your user, and as root only for a command you approve yourself.
+
+Repository fixes can be proposed and read, but not approved in this version.
+
+## Get a fix
+
+1. Open a finding (see [Findings](findings.md)). The **Fix** panel sits under **Suggested fix**.
+2. If the investigation proposed one, it is already there. If not, click **Propose a fix**. "The agent is working on a fix." shows while it thinks; the fix appears when it's done.
+
+An investigation proposes a fix only for a finding that has never had one. After a fix is rejected or ends, **Propose a fix** asks for another while the finding is open.
+
+## Read it, then approve it
+
+1. The panel asks a question: "Apply this fix to `web`?", "Clean up Docker's disk space?" or "Run this fix on the host?". Under it are the fix's summary, the agent permission level's line, and what approving will do.
+2. Open **What the agent will be told**. This prompt is what the executor follows, not the summary. It was written by an agent that read container logs, which anyone with a container can write to, so read it. You can change it: edit the **Prompt** and click **Save prompt** ("Edited by you" shows). Approval waits until the edit is saved.
+3. If a warning says **Same as an earlier fix that failed** (or was rolled back, wasn't verified, or you rejected), check what is different this time. It never blocks you.
+4. Click **Apply fix to** *target* to approve it. Or click **Not now**: a dialog asks **Why? (optional)**, which the agent reads in later runs, and **Reject the fix for** *target* closes it. Nothing runs.
+
+## Watch it run
+
+1. The badge says **Running**. An executor agent reads with the same tools as chat and acts with one tool for the fix's kind. Each action is a step in the log on the card, with its output.
+2. **Stop** ends it at any time, after a confirmation. An action already sent to Docker may still finish.
+3. When it ends, the badge says **Done**, **Failed** or **Stopped**, with the agent's report and the steps. A container fix is done only if an action worked; a host fix, only if a command exited 0.
+
+By default a fix may take 15 actions, 50 reads and 20 minutes (Settings > Limits, Fixes). One fix runs at a time.
+
+## Check that it worked
+
+When a fix ends Done and its finding came from a rule, Vegapunk watches the rule: "Vegapunk is watching the finding's signal for 5 minutes after it clears." The badge beside it then says:
+
+- **Verified**: the signal stayed clear for 5 minutes.
+- **Not verified**: it came back, or never cleared.
+- **Check it yourself**: the finding came from the daily check, so there is no signal to watch.
+
+## Roll an update back
+
+An update pulls the newest image of the container's own tag and recreates it with the same settings. The old container is kept, stopped, as `<name>.vegapunk-rollback-<fix>`.
+
+- **Roll back** puts the old container back, after a confirmation.
+- **Discard rollback** removes the kept copy; you can no longer roll back.
+- Vegapunk removes the copy itself 24 hours after the fix is verified. A fix that wasn't verified keeps it until you decide.
+
+## Approve a fix that needs root
+
+A host fix runs its commands as the user who installed Vegapunk. When a command needs root, the agent can only ask for it.
+
+1. After the agent ends, the badge says **Waiting for you: 2 commands**, and **Needs your approval** lists them, numbered in the order the agent asked: "Command 1 of 2". Each shows the command exactly as it will run, "as root", and the agent's reason.
+2. Commands are decided one at a time, in order. Only the next one has buttons; later ones say "Waits for command 1".
+3. For the next command, choose:
+   - **Run as root**: a dialog, "Run as root on *host*?", shows the command again and a **Time limit** of 1, 2, 5 or 10 minutes. Confirm with **Run as root**. The command and everything it started stop at the limit.
+   - **Edit**: change the command first; it runs exactly what you type. **Undo edits** goes back to the agent's.
+   - **Skip**: nothing runs. The agent's next proposal is told you skipped it.
+4. If a command didn't exit 0, the next card says so, for example "Command 1 failed: exit code 2. Check its output before running this one." Decide whether to go on.
+5. **Skip the rest** ends the sequence: nothing more runs, and the fix ends with what has run so far.
+
+Once nothing is left to decide, the fix ends Done if any command exited 0, else Failed. A request nobody decides within 24 hours is skipped, and resolving or reviewing the finding skips the rest.
+
+## The agent permission level
+
+Set under Settings > Checks, **Agent permission level**:
+
+- **Observe only**: the agent can propose fixes, but none can be approved.
+- **Ask first** (the default): nothing changes until you approve each fix.
+- **Auto-fix**: a container fix that only starts or restarts a container approves itself ("Approved by Auto-fix"), and its tool refuses anything else. Stopping, updating and cleaning up always ask. Host fixes always ask, and no level runs a root command for you.
+
+## Good to know
+
+- **Behind the [socket proxy](../socket-proxy.md)** no fix can run: the proxy refuses Docker changes and the helper container host commands need.
+- **A host command can't be undone** by Vegapunk: host fixes have no rollback.
+- **Vegapunk never targets its own container.**
+- How host commands run, and what they can and can't protect against: [host-fixes.md](../host-fixes.md). The security side: [SECURITY.md](../../SECURITY.md#the-agent).

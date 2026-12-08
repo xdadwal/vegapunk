@@ -1,6 +1,6 @@
 # Contributing to Vegapunk
 
-Thanks for taking a look. Vegapunk is a small, young project: version 0.1.0, pre-release, with one maintainer working on it in spare time. That means your help makes a real difference, and also that reviews can take a few days. This guide tells you what is useful, what the project will and won't take on yet, and what a pull request needs to get merged.
+Thanks for taking a look. Vegapunk is a small, young project: version 0.1.0, its first release, with one maintainer working on it in spare time. That means your help makes a real difference, and also that reviews can take a few days. This guide tells you what is useful, what the project will and won't take on yet, and what a pull request needs to get merged.
 
 Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -9,9 +9,9 @@ Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT
 You don't have to write code to help.
 
 - **Run it on Linux and tell us how it went.** Linux is the supported target, but so far Vegapunk has only been run on Docker Desktop for macOS. The `DOCKER_GID` install path, the folder mount and the host figures on a real Linux machine are all unverified (see [known issues](docs/known-issues.md) 2). A short report of what worked and what didn't is one of the most valuable things you can send. Windows and other setups (Podman, a NAS, a Raspberry Pi) are welcome too.
-- **Try it with your AI provider.** Only one local model has been tried. How a hosted provider or Ollama behaves with the agent and findings is unchecked (known issues 6 and 8).
+- **Try it with your AI provider.** Only one local model has been tried in depth. How a hosted provider or Ollama behaves with the agent and findings is unchecked (known issues 6 and 8).
 - **Report bugs.** Use the bug form under [Issues](https://github.com/xdadwal/vegapunk/issues/new/choose).
-- **Improve the docs.** If a step in the [install guide](docs/install.md) confused you, it will confuse the next person. Fixes to wording, missing steps and wrong commands are all welcome.
+- **Improve the docs.** If a step in the [install guide](docs/install.md) or the [guide](docs/guide/README.md) confused you, it will confuse the next person. Fixes to wording, missing steps and wrong commands are all welcome.
 - **Add tests** for behaviour that isn't covered yet.
 - **Fix small things**: typos, error messages, small bugs, items in [known issues](docs/known-issues.md).
 - **Suggest ideas** in [Discussions](https://github.com/xdadwal/vegapunk/discussions).
@@ -27,15 +27,15 @@ For anything beyond a small fix, open an issue (or find an existing one) first a
 
 The scope is deliberately narrow. Its full text is in [AGENTS.md](AGENTS.md#first-version-scope); in short:
 
-- **Observer by default; changes only through an approved fix.** Vegapunk reads and reports. The only change it makes is a fix the administrator approved: starting, stopping or restarting the finding's container. Host and repository fixes are not approvable yet.
+- **Observer by default; changes only through an approved fix.** Vegapunk reads and reports. The only change it makes is a fix the administrator approved: starting, stopping, restarting or updating the finding's container, freeing Docker's disk space, or running shell commands on the host as the owner's user (root only for a command the administrator approves one by one). Repository fixes can be proposed but not approved yet.
 - **Docker containers only.** Services are Docker containers; nothing else is managed.
 - **One admin account.** No other users or roles.
 - **One host.** Vegapunk runs on the host it watches and watches only that host. There is no separate host agent.
 - **The agent reads, and acts only on an approved fix.** It raises findings, answers questions and proposes fixes; chat and investigations never carry one out.
 
-**Planned for later**, so please don't design it out: host and repository fixes, a permission level, and letting the agent run commands on the host to debug and act, gated by a permission level (observe only, ask first, auto-fix).
+**Planned for later**, so please don't design it out: approving repository fixes, letting the agent run commands on the host to debug outside a fix (gated by the permission level, which exists for fixes: observe only, ask first, auto-fix), and more than one host.
 
-**Out of scope for now:** multiple hosts, a host agent, multiple users, non-Docker services.
+**Out of scope for now:** reaching a second host (a host agent, SSH), multiple users, non-Docker services.
 
 A feature outside the first version needs a discussion before any code. Start one in [Discussions](https://github.com/xdadwal/vegapunk/discussions) or open a feature request, and wait for a reply before you build it.
 
@@ -119,10 +119,10 @@ The full set is in [AGENTS.md](AGENTS.md#conventions). The ones that come up mos
 - **Frontend code is formatted with Prettier** (`npm run format`), as backend code is with ruff.
 - **Frontend styling uses the design tokens** in `frontend/src/styles/tokens.css` and the component styles in `components.css`. Don't hard-code colours, spacing or fonts.
 - **Say "Agent", not "AI"**, for the operator in the interface. "AI" is only for the provider settings.
-- **Migrations are never edited once shipped.** A schema change is a new numbered file in `backend/vegapunk/migrations/` (`0007_name.sql`).
-- **Only `backend/vegapunk/host/` talks to Docker or the system**, and it exposes reads only. Everything else works from stored records.
+- **Migrations are never edited once shipped.** A schema change is a new numbered file in `backend/vegapunk/migrations/` (`0032_name.sql`, the next number).
+- **Only `backend/vegapunk/host/` talks to Docker or the system.** `host/docker.py` and `host/files.py` only read; `host/actions.py` (container changes) and `host/shell.py` (host commands) are reached only by an approved fix. Everything else works from stored records.
 - **Text from containers goes through `redact`** before it can reach the AI provider, as a whole text, and is always treated as data, never as instructions.
-- **Agent tools are read-only**, and the list is pinned by a test. The one action tool (`container_action`) belongs to the fix executor, not to chat or investigations. Adding a tool that changes anything is a deliberate, reviewed step.
+- **Agent tools are read-only**, and the list is pinned by a test. Action tools (`container_action`, `docker_cleanup`, `host_command`, `request_root`) belong only to the executor of an approved fix, one per kind of fix, never to chat or investigations. Adding a tool that changes anything is a deliberate, reviewed step.
 - **No new dependency, language or framework without discussion.** Ask in the issue first.
 - **Security is a first-class concern.** Vegapunk runs on people's machines with access to their Docker socket. Validate inputs, never run unvalidated commands, and never log or return secrets.
 
@@ -139,6 +139,10 @@ The full set is in [AGENTS.md](AGENTS.md#conventions). The ones that come up mos
 `main` is protected. Every pull request from a contributor needs an approving review from the maintainer (the code owner) and passing CI checks (`backend`, `frontend` and `docker`) before it can be merged. The maintainer's own pull requests pass the same checks but, with no second maintainer yet, are merged without another person's review. Pull requests are merged with a merge commit, so your commits are kept as they are; tidy them up before asking for review if you like, but there's no need to squash. Force pushes to `main` are not allowed.
 
 Expect questions and change requests; they're part of the process, not a judgement on you. If a pull request has gone quiet for a week, a friendly ping is fine.
+
+## How a release is cut
+
+The maintainer cuts releases: a script sets the version and moves the `Unreleased` entries of [CHANGELOG.md](CHANGELOG.md) under it, and an annotated tag `vX.Y.Z` on `main` starts a workflow that runs the checks again and creates the GitHub release. No image is published. The steps are in [docs/releasing.md](docs/releasing.md). You don't need to do anything for a release beyond adding your change's entry under `Unreleased`.
 
 ## AI-assisted contributions
 
