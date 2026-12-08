@@ -9,6 +9,7 @@ import { formatDayTime, zoneLabel } from '../format'
 import type { AiSettings, Effort, Thinking } from '../types'
 import { Alert } from './Alert'
 import { Button } from './Button'
+import { ConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
 import { Input } from './Input'
 import type { SectionHandle } from './section'
@@ -93,6 +94,9 @@ export function AiProviderForm({
   const [tested, setTested] = useState<Listed | null>(null)
   const [other, setOther] = useState(false)
   const [busy, setBusy] = useState<'test' | 'refresh' | 'save' | null>(null)
+  const [removing, setRemoving] = useState(false)
+  // The key is being removed (after the confirmation), for the button's spinner.
+  const [removingKey, setRemovingKey] = useState(false)
   const listedId = useId()
   const [test, setTest] = useState<Outcome | null>(null)
   const [saved, setSaved] = useState(false)
@@ -263,6 +267,7 @@ export function AiProviderForm({
               disabled={off}
               label="Model"
               value={typing ? OTHER : model}
+              hint="Used by chat, the daily check, investigations and fixes."
               aria-describedby={listed?.fetchedAt ? listedId : undefined}
               onChange={(e) => {
                 const picked = e.target.value
@@ -367,7 +372,8 @@ export function AiProviderForm({
       )}
       {embedded && (
         <p className="page-note">
-          What the agent is told about this host is now on the <Link to="/settings?tab=prompts">Prompts tab</Link>.
+          What the agent is told about this host is now on the{' '}
+          <Link to="/settings?tab=prompts&open=about_host">Prompts tab</Link>.
         </p>
       )}
       {test && <Alert tone={test.tone} title={test.text} />}
@@ -375,16 +381,15 @@ export function AiProviderForm({
         {secondaryAction}
         <span className="ai-actions-spacer" />
         {initial.key_saved && (
-          <Button disabled={busy !== null || off} onClick={() => void save(true)}>
+          <Button
+            disabled={busy !== null || off}
+            loading={busy === 'save' && removingKey}
+            onClick={() => setRemoving(true)}
+          >
             Remove API key
           </Button>
         )}
-        <Button
-          disabled={busy !== null || off}
-          loading={busy === 'test'}
-          title="Also checks whether the model's thinking can be changed: a few short requests, about 2,000 tokens."
-          onClick={() => void testConnection('test')}
-        >
+        <Button disabled={busy !== null || off} loading={busy === 'test'} onClick={() => void testConnection('test')}>
           Test connection
         </Button>
         {!embedded && (
@@ -393,6 +398,26 @@ export function AiProviderForm({
           </Button>
         )}
       </div>
+      <p className="vp-hint">
+        Test connection checks the server answers, lists its models and whether the model&rsquo;s thinking can be
+        changed: a few short requests, about 2,000 tokens.
+      </p>
+      <ConfirmDialog
+        open={removing}
+        title="Remove the API key?"
+        confirmLabel="Remove API key"
+        tone="danger"
+        busy={busy === 'save'}
+        onCancel={() => setRemoving(false)}
+        onConfirm={() => {
+          setRemoving(false)
+          setRemovingKey(true)
+          void save(true).finally(() => setRemovingKey(false))
+        }}
+      >
+        The agent stops until you enter a key again: chat, the daily check and investigations pause. The key can&rsquo;t
+        be shown again.
+      </ConfirmDialog>
     </form>
   )
 }

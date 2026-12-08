@@ -7,8 +7,10 @@ import {
   formatHour,
   formatPercent,
   formatSeconds,
+  formatSize,
   formatTime,
   formatUptime,
+  parseSize,
   zoneLabel,
 } from './format'
 
@@ -105,5 +107,28 @@ describe('time zone', () => {
     expect(formatHour(2)).toBe('2:00 AM UTC')
     expect(formatHour(20)).toBe('8:00 PM UTC')
     expect(formatSeconds('not a time')).toBe('—')
+  })
+})
+
+describe('sizes', () => {
+  it('shows bytes in the largest unit that reads exactly', () => {
+    expect(formatSize(2_000_000)).toBe('2 MB')
+    expect(formatSize(10_000)).toBe('10 KB')
+    expect(formatSize(50_000_000)).toBe('50 MB')
+    expect(formatSize(2_500_000)).toBe('2.5 MB')
+    expect(formatSize(1_000_000_000)).toBe('1 GB')
+    expect(formatSize(999)).toBe('999 bytes')
+  })
+
+  it('reads a size with or without a unit', () => {
+    expect(parseSize('2 MB')).toBe(2_000_000)
+    expect(parseSize('512kb')).toBe(512_000)
+    expect(parseSize('1.5 MB')).toBe(1_500_000)
+    expect(parseSize('1 MiB')).toBe(1_048_576)
+    expect(parseSize('2000000')).toBe(2_000_000)
+    expect(parseSize('2,000,000 bytes')).toBe(2_000_000)
+    expect(parseSize('2 parsecs')).toBeNull()
+    expect(parseSize('lots')).toBeNull()
+    expect(parseSize('0.5 bytes')).toBeNull()
   })
 })

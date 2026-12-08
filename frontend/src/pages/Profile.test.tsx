@@ -203,7 +203,7 @@ describe('Profile', () => {
     ).toHaveTextContent('After 5 wrong passwords in a row, sign-in pauses for 15 minutes.')
     expect(screen.getByRole('link', { name: 'change it in Settings, Limits' })).toHaveAttribute(
       'href',
-      '/settings?tab=limits',
+      '/settings?tab=limits&open=sign_in',
     )
   })
 

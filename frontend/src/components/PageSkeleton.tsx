@@ -13,7 +13,7 @@ export function Bone({ width, height, className }: { width?: number | string; he
 }
 
 /** A line of text's height with a bone in it, so the line keeps the height its text will have. */
-function Line({ height, width, bone = 10 }: { height: number; width: number | string; bone?: number }) {
+export function Line({ height, width, bone = 10 }: { height: number; width: number | string; bone?: number }) {
   return (
     <span className="skel-line" style={{ height }}>
       <Bone width={width} height={bone} />

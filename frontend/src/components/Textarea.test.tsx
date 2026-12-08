@@ -1,9 +1,33 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { Textarea } from './Textarea'
 
 describe('Textarea', () => {
+  it('fits its text again once a hidden field is shown', () => {
+    let notify = () => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          notify = callback
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    render(<Textarea label="Prompt" value={'line\n'.repeat(10)} onChange={() => {}} maxHeight={640} />)
+    const field = screen.getByLabelText('Prompt')
+    // Hidden: nothing to measure.
+    expect(field.style.height).toBe('2px')
+    Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 248 })
+    Object.defineProperty(field, 'clientWidth', { configurable: true, value: 600 })
+    act(() => notify())
+    expect(field.style.height).toBe('250px')
+    expect(field.style.overflowY).toBe('hidden')
+    vi.unstubAllGlobals()
+  })
+
   it('ties its label to the field, and hides the label visually when asked', () => {
     const { rerender } = render(<Textarea label="Message the agent" />)
     expect(screen.getByLabelText('Message the agent')).toBeInTheDocument()

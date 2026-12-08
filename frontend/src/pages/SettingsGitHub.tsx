@@ -7,6 +7,8 @@ import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
+import { ConfirmDialog } from '../components/ConfirmDialog'
+import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { Input } from '../components/Input'
 import { Select } from '../components/Select'
@@ -36,6 +38,8 @@ export function GitHubSection({ ref, onDirty }: Props) {
   const [adding, setAdding] = useState('')
   const [pick, setPick] = useState('') // a listed repository, OTHER to type one, or nothing yet
   const [busy, setBusy] = useState<string | null>(null) // 'add', 'token', or a repository's id
+  // What a confirmation is asking to remove: the token, or one linked repository.
+  const [removing, setRemoving] = useState<{ kind: 'token' } | { kind: 'repo'; id: number; name: string } | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
 
   useEffect(() => {
@@ -145,14 +149,8 @@ export function GitHubSection({ ref, onDirty }: Props) {
         }
       />
       {state.token_saved && (
-        <Button
-          disabled={busy !== null}
-          loading={busy === 'token'}
-          onClick={() =>
-            void act('token', () => request<GitHubState>('/github/token', { method: 'PUT', body: { token: null } }))
-          }
-        >
-          Remove token
+        <Button disabled={busy !== null} loading={busy === 'token'} onClick={() => setRemoving({ kind: 'token' })}>
+          Remove GitHub token
         </Button>
       )}
 
@@ -162,7 +160,9 @@ export function GitHubSection({ ref, onDirty }: Props) {
         release. Change a match on the container&apos;s own page.
       </p>
       {state.repos.length === 0 ? (
-        <p className="page-note">No repositories are linked yet.</p>
+        <EmptyState compact headingLevel={4} title="No repositories linked">
+          No repositories are linked yet.
+        </EmptyState>
       ) : (
         <ul className="vp-list settings-repos" aria-label="Linked repositories">
           {state.repos.map((repo) => (
@@ -225,9 +225,7 @@ export function GitHubSection({ ref, onDirty }: Props) {
                 disabled={busy !== null}
                 loading={busy === `remove-${repo.id}`}
                 aria-label={`Remove ${repo.owner}/${repo.name}`}
-                onClick={() =>
-                  void act(`remove-${repo.id}`, () => request<void>(`/github/repos/${repo.id}`, { method: 'DELETE' }))
-                }
+                onClick={() => setRemoving({ kind: 'repo', id: repo.id, name: `${repo.owner}/${repo.name}` })}
               >
                 Remove
               </Button>
@@ -290,6 +288,26 @@ export function GitHubSection({ ref, onDirty }: Props) {
         </Button>
       </form>
       {failure && <Alert tone="danger" title={failure} />}
+      <ConfirmDialog
+        open={removing !== null}
+        title={removing?.kind === 'repo' ? `Remove ${removing.name}?` : 'Remove the GitHub token?'}
+        confirmLabel={removing?.kind === 'repo' ? `Remove ${removing.name}` : 'Remove GitHub token'}
+        tone="danger"
+        busy={busy !== null}
+        onCancel={() => setRemoving(null)}
+        onConfirm={() => {
+          const what = removing
+          setRemoving(null)
+          if (what?.kind === 'token')
+            void act('token', () => request<GitHubState>('/github/token', { method: 'PUT', body: { token: null } }))
+          else if (what?.kind === 'repo')
+            void act(`remove-${what.id}`, () => request<void>(`/github/repos/${what.id}`, { method: 'DELETE' }))
+        }}
+      >
+        {removing?.kind === 'repo'
+          ? 'The agent can no longer read its releases, issues or code, and containers matched to it lose the link. You can add it again.'
+          : 'Only public repositories can be read without it, at 60 requests an hour, and the list of your repositories goes. The token can\u2019t be shown again.'}
+      </ConfirmDialog>
     </div>
   )
 }
