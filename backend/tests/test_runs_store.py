@@ -8,7 +8,14 @@ from vegapunk.capture.rollup import prune as prune_all
 from vegapunk.db import connect
 from vegapunk.options import Options
 from vegapunk.runs import store
-from vegapunk.runs.store import MAX_EVENTS, RESULT_CAP, TEXT_CAP, RunEvent, RunUsage
+from vegapunk.runs.store import (
+    MAX_EVENTS,
+    RESULT_CAP,
+    STEPS_CAP,
+    TEXT_CAP,
+    RunEvent,
+    RunUsage,
+)
 from vegapunk.watch.findings import FindingDraft, upsert_finding
 
 T = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
@@ -90,23 +97,41 @@ def test_the_error_is_redacted(conn):
     assert SECRET not in store.get_run(conn, rid)["error"]
 
 
-def test_hundreds_of_tool_calls_keep_200_events_and_count_the_rest(conn):
+def test_hundreds_of_tool_calls_keep_190_events_and_count_the_rest(conn):
     rid = store.start_run(conn, "investigation", model="m", now=T)
     for batch in range(5):  # 5 batches of 120 events: 600 in all
         store.add_events(conn, rid, [ev(text=f"{batch}-{i}") for i in range(120)])
     events = events_of(conn, rid)
-    assert len(events) == MAX_EVENTS + 1
-    assert [e["position"] for e in events] == list(range(MAX_EVENTS + 1))
-    assert events[MAX_EVENTS - 1]["text"] == "1-79"
+    assert len(events) == STEPS_CAP + 1
+    assert [e["position"] for e in events] == [*range(STEPS_CAP), MAX_EVENTS]
+    assert events[STEPS_CAP - 1]["text"] == "1-69"
     note = events[-1]
     assert (note["kind"], note["name"]) == ("notes", store.OMITTED)
-    assert note["text"] == "… 400 more events not kept"
-    assert store.get_run(conn, rid)["tool_calls"] == MAX_EVENTS
+    assert note["text"] == "… 410 more events not kept"
+    assert store.get_run(conn, rid)["tool_calls"] == STEPS_CAP
+
+
+def test_how_a_run_ended_is_kept_past_the_cap(conn):
+    rid = store.start_run(conn, "investigation", model="m", now=T)
+    store.add_events(conn, rid, [ev(text=str(i)) for i in range(300)])
+    finals = [ev("notes", "the notes"), ev("answer", "the answer"), ev("error", "it broke")]
+    store.add_events(conn, rid, [*finals, ev(text="late")])
+    events = events_of(conn, rid)
+    assert [(e["kind"], e["text"]) for e in events[STEPS_CAP : STEPS_CAP + 3]] == [
+        ("notes", "the notes"),
+        ("answer", "the answer"),
+        ("error", "it broke"),
+    ]
+    assert events[-1]["text"] == "… 111 more events not kept"
+    # Past the room kept for them, final events are counted too.
+    store.add_events(conn, rid, [ev("notes", "n") for _ in range(10)])
+    events = events_of(conn, rid)
+    assert len(events) == MAX_EVENTS + 1 and events[-1]["text"] == "… 114 more events not kept"
 
 
 def test_one_event_over_the_cap_is_said_in_the_singular(conn):
     rid = store.start_run(conn, "check", model="m", now=T)
-    store.add_events(conn, rid, [ev() for _ in range(MAX_EVENTS + 1)])
+    store.add_events(conn, rid, [ev() for _ in range(STEPS_CAP + 1)])
     assert events_of(conn, rid)[-1]["text"] == "… 1 more event not kept"
 
 
@@ -215,12 +240,12 @@ def test_run_keep_is_bounded_to_1_to_90_days():
 
 def test_events_left_out_by_the_caller_are_counted_in_the_note(conn):
     rid = store.start_run(conn, "check", model="m", now=T)
-    store.add_events(conn, rid, [ev() for _ in range(MAX_EVENTS)])
+    store.add_events(conn, rid, [ev() for _ in range(STEPS_CAP)])
     store.add_events(conn, rid, [], omitted=3)
     store.add_events(conn, rid, [ev()], omitted=2)
     assert events_of(conn, rid)[-1]["text"] == "… 6 more events not kept"
     store.add_events(conn, rid, [])  # nothing to add, nothing changes
-    assert len(events_of(conn, rid)) == MAX_EVENTS + 1
+    assert len(events_of(conn, rid)) == STEPS_CAP + 1
 
 
 def test_a_large_batch_is_stored_redacted_and_cut(conn):

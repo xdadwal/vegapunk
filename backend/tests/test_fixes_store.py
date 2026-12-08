@@ -46,6 +46,15 @@ def test_one_live_fix_per_finding(conn):
     assert store.latest_for(conn, f)["id"] != first
 
 
+@pytest.mark.parametrize("status", ["resolved", "reviewed"])
+def test_no_fix_is_stored_for_a_finding_that_is_not_open(conn, status):
+    f = finding(conn)
+    conn.execute("UPDATE findings SET status = ? WHERE id = ?", (status, f))
+    assert propose(conn, f) is None
+    assert conn.execute("SELECT COUNT(*) FROM fixes").fetchone()[0] == 0
+    assert propose(conn, 9_999) is None  # gone
+
+
 def test_decide_only_once(conn):
     fid = propose(conn, finding(conn))
     assert [store.decide(conn, fid, "approved", NOW) for _ in range(2)] == [True, False]

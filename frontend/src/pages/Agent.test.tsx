@@ -967,6 +967,37 @@ describe('Agent page: about a finding', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('does not send while the finding in the address is still being looked up', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const { sent } = agentPage(
+      {
+        extra: {
+          'GET /findings/f1': async () => {
+            await gate
+            return { body: findingDetail({ id: 'f1', title: 'web keeps restarting' }) }
+          },
+        },
+      },
+      '/agent?about=f1',
+    )
+    await userEvent.type(await composer(), 'hello{Enter}')
+    expect(sent('POST /agent/chat')).toHaveLength(0)
+    release()
+    await screen.findByTestId('agent-finding')
+  })
+
+  it('sends a plain chat once an unknown finding in the address has failed to load', async () => {
+    const { sent } = agentPage(
+      { extra: { 'GET /findings/nope': { status: 404, body: { detail: 'No such finding.' } } } },
+      '/agent?about=nope',
+    )
+    await vi.waitFor(async () => {
+      await userEvent.type(await composer(), 'hello{Enter}')
+      expect(sent('POST /agent/chat')).toHaveLength(1)
+    })
+  })
+
   it('does not overwrite a draft already typed', async () => {
     let release: () => void = () => {}
     const gate = new Promise<void>((resolve) => (release = resolve))

@@ -264,10 +264,22 @@ describe('Settings limits', () => {
     const alert = await screen.findByText('The file changed. Reload.')
     expect(alert).toBeVisible()
     await userEvent.click(
-      within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }),
+      within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Reload the file' }),
     )
     expect(await screen.findByLabelText('Investigations a day')).toHaveValue(20)
     expect(sent('PUT /options')).toHaveLength(1)
+    expect(screen.queryByText('The file changed. Reload.')).toBeNull()
+  })
+
+  it('keeps the drafts and offers no reload when a save fails for another reason', async () => {
+    await limitsPage(state(), { 'PUT /options': { status: 500, body: { detail: 'Disk full.' } } })
+    const field = await screen.findByLabelText('Investigations a day')
+    await userEvent.type(field, '1')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Disk full.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Reload the file' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(field).toHaveValue(201)
   })
 
   it('shows a broken file and rewrites it with Use these values', async () => {

@@ -77,7 +77,7 @@ describe('FixPanel', () => {
     show(fixFixture(host))
     const apply = screen.getByRole('button', { name: /^Apply fix to / })
     expect(apply).toHaveAccessibleDescription(
-      "The agent will run shell commands as root on the host (on Docker Desktop, in Docker's Linux VM), one at a time: at most 15, each stopped after 60 seconds. There is no rollback.",
+      "The agent will run shell commands on the host as the user Vegapunk runs as (on Docker Desktop, in Docker's Linux VM), one at a time: at most 15, each stopped after 60 seconds. A command that needs root asks you again, one command at a time. There is no rollback.",
     )
     expect(screen.getByText(/Host fixes run commands on the host as the user/)).toBeVisible()
   })
@@ -625,11 +625,9 @@ describe('FixPanel', () => {
       await vi.waitFor(() => expect(sent('POST /fixes/7/requests/4/run')).toEqual([{ command: 'df -h /' }]))
     })
 
-    it('never sends the redacted text back', async () => {
+    it('sends nothing when the command was not edited, so the stored one runs', async () => {
       const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/4/run': { body: hostFix([]) } })
-      show(hostFix([asked({ id: 4, command: 'curl -u me:[redacted] x', as_root: false, hidden: true })]))
-      await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
-      expect(screen.getByLabelText('Command')).toHaveAccessibleDescription(/Part of this command is hidden/)
+      show(hostFix([asked({ id: 4, command: 'curl -u me:secret x', as_root: false })]))
       await userEvent.click(screen.getByRole('button', { name: 'Run' }))
       await vi.waitFor(() => expect(sent('POST /fixes/7/requests/4/run')).toHaveLength(1))
       expect(sent('POST /fixes/7/requests/4/run')).toEqual([undefined])
@@ -732,21 +730,6 @@ describe('FixPanel', () => {
       expect(hint(user, 'Run')).toHaveAccessibleDescription(/60 seconds/)
       expect(hint(root, 'Edit')).toHaveAccessibleDescription(/exactly what you type/)
       expect(hint(root, 'Skip')).toHaveAccessibleDescription(/Nothing runs/)
-    })
-
-    it('warns in the dialog that part of the command is hidden', async () => {
-      stubApi(context)
-      show(hostFix([asked({ hidden: true, command: 'echo [redacted]' })]))
-      await userEvent.click(screen.getByRole('button', { name: 'Run as root' }))
-      const dialog = await screen.findByRole('alertdialog')
-      expect(within(dialog).getByText('Part of this command is hidden; the full stored command runs.')).toBeVisible()
-    })
-
-    it('uses the hidden flag, not the text, for a cut command', async () => {
-      stubApi(context)
-      show(hostFix([asked({ id: 4, command: 'echo xxxx', as_root: false, hidden: true })]))
-      await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
-      expect(screen.getByLabelText('Command')).toHaveAccessibleDescription(/Part of this command is hidden/)
     })
 
     it('disables the other requests while one is running', () => {

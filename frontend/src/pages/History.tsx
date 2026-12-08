@@ -94,7 +94,7 @@ export default function History() {
       title="History"
       description="List of old chats with agent."
       actions={
-        <Link className="vp-btn vp-btn-secondary" to="/agent">
+        <Link className="vp-btn vp-btn-quiet" to="/agent">
           <Icon icon={ArrowLeft} />
           Back to the agent
         </Link>

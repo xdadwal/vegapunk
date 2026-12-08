@@ -200,7 +200,7 @@ export default function FindingDetail() {
           <div className="finding-review">
             <Input
               label="Why? (optional)"
-              hint="Sent with Mark as reviewed. The agent reads it in later runs about this container, so it doesn't raise the same thing again."
+              hint={`Sent with Mark as reviewed. The agent reads it in later runs about ${data.subject.toLowerCase() === 'host' ? 'this host' : 'this container'}, so it doesn't raise the same thing again.`}
               value={why}
               maxLength={200}
               onChange={(e) => setWhy({ id, text: e.target.value })}

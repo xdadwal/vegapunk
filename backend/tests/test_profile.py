@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.conftest import NO_APP_HEADER
 from vegapunk.app import create_app
 
 OK = {"username": "admin", "password": "correct horse"}
@@ -111,7 +112,9 @@ def test_sign_out_others_keeps_this_sign_in(signed_in, settings):
 
 
 def test_sign_out_others_needs_the_request_header(signed_in):
-    assert signed_in.post("/api/me/sessions/sign-out-others").status_code == 403
+    assert (
+        signed_in.post("/api/me/sessions/sign-out-others", headers=NO_APP_HEADER).status_code == 403
+    )
 
 
 def test_sessions_leaves_out_sign_ins_older_than_a_shortened_lifetime(signed_in, settings):

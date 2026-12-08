@@ -33,13 +33,22 @@ docker compose version >/dev/null 2>&1 || fail "The Docker Compose plugin is mis
 # A value set in .env, if any (Compose reads .env itself; this is only to report it).
 env_value() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n 1 || true; }
 
+# Append lines to .env, first ending its last line if it lacks a newline (a hand-edited
+# file), so a saved value never runs onto the end of someone else's line.
+env_append() {
+	if [ -s .env ] && [ "$(tail -c 1 .env | od -An -c | tr -d ' ')" != '\n' ]; then
+		printf '\n' >>.env
+	fi
+	printf "$@" >>.env
+}
+
 port="${VEGAPUNK_PORT:-$(env_value VEGAPUNK_PORT)}"
 port="${port:-8000}"
 
 # On Linux the Docker socket belongs to the docker group, whose id differs per machine.
 if [ "$(uname -s)" = Linux ] && [ -S /var/run/docker.sock ] && [ -z "${DOCKER_GID:-}" ] && [ -z "$(env_value DOCKER_GID)" ]; then
 	gid=$(stat -c %g /var/run/docker.sock)
-	printf 'DOCKER_GID=%s\n' "$gid" >>.env
+	env_append 'DOCKER_GID=%s\n' "$gid"
 	say "Saved DOCKER_GID=$gid (the Docker socket's group) in .env."
 fi
 
@@ -90,7 +99,7 @@ if [ -z "${VEGAPUNK_UID:-}" ] && [ -z "$(env_value VEGAPUNK_UID)" ]; then
 	hand="touch /data/.vegapunk-owner && chown -R $uid:$gid /data"
 	docker run --rm --user 0 -v "$volume":/data --entrypoint "" "$image" sh -c "$hand" >/dev/null ||
 		fail "Could not hand the data volume to user $uid. Nothing was saved; run setup again, or run: docker run --rm --user 0 -v $volume:/data --entrypoint \"\" $image sh -c '$hand'"
-	printf 'VEGAPUNK_UID=%s\nVEGAPUNK_GID=%s\n' "$uid" "$gid" >>.env
+	env_append 'VEGAPUNK_UID=%s\nVEGAPUNK_GID=%s\n' "$uid" "$gid"
 	say "Saved VEGAPUNK_UID=$uid and VEGAPUNK_GID=$gid (the user Vegapunk and its host commands run as) in .env."
 	if [ "$uid" = 0 ]; then
 		say "Warning: Vegapunk will run as root. Once you approve a host fix, the agent's commands run as root on the host, with no per-command approval. To avoid that, run setup as your own user (or with sudo from it): remove VEGAPUNK_UID and VEGAPUNK_GID from .env and run it again."

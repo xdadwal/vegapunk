@@ -220,6 +220,8 @@ export default function Agent() {
   const [ownId, setOwnId] = useState<string | null>(null) // a conversation this page started itself
   const [rejectedNow, setRejectedNow] = useState(false)
   const [about, setAbout] = useState<About | null>(null)
+  // The finding, container or host named in the address that could not be looked up ("about:7").
+  const [lookupFailed, setLookupFailed] = useState<string | null>(null)
   const abort = useRef<AbortController | null>(null) // the answer being read, sent from here or followed
   const liveId = useRef<string | null>(null) // the conversation of that answer, once known
   const stopping = useRef<AbortController | null>(null) // the read that Stop ended
@@ -324,7 +326,9 @@ export default function Agent() {
       },
       () => {
         // Unknown: whatever finding was shown before is not what the next message is about.
-        if (!ignore) setAbout(null)
+        if (ignore) return
+        setAbout(null)
+        setLookupFailed(`about:${aboutParam}`)
       },
     )
     return () => {
@@ -354,7 +358,9 @@ export default function Agent() {
         )
       },
       () => {
-        if (!ignore) setAbout(null)
+        if (ignore) return
+        setAbout(null)
+        setLookupFailed(`container:${containerParam}`)
       },
     )
     return () => {
@@ -384,7 +390,9 @@ export default function Agent() {
         )
       },
       () => {
-        if (!ignore) setAbout(null)
+        if (ignore) return
+        setAbout(null)
+        setLookupFailed(`host:${hostParam}`)
       },
     )
     return () => {
@@ -420,8 +428,24 @@ export default function Agent() {
   const switchedOff = settings.data?.configured === true && settings.data.active === false
   const rejectedAt = settings.data?.key_rejected_at ?? null
   const rejected = rejectedNow || rejectedAt !== null
+  // A finding, container or host named in the address that is still being looked up: sending now
+  // would start a general chat instead of the one about it.
+  const asked = aboutParam
+    ? `about:${aboutParam}`
+    : containerParam
+      ? `container:${containerParam}`
+      : hostParam
+        ? `host:${hostParam}`
+        : null
+  const lookingUp = about === null && cParam === null && asked !== null && asked !== lookupFailed
   const blocked =
-    !settings.data || aiOff || rejected || loadingHistory || here?.kind === 'gone' || here?.kind === 'error'
+    !settings.data ||
+    aiOff ||
+    rejected ||
+    loadingHistory ||
+    lookingUp ||
+    here?.kind === 'gone' ||
+    here?.kind === 'error'
 
   // An answer being written keeps going in its own conversation; this only stops reading it.
   function newConversation() {
@@ -736,7 +760,6 @@ export default function Agent() {
 
   // Suggestions for what the chat is about: none while a finding, container or host named in the
   // address is still being looked up, so the general ones never flash first.
-  const lookingUp = about === null && (!!aboutParam || !!containerParam || !!hostParam)
   const suggested =
     about?.kind === 'finding'
       ? FINDING_STARTERS
@@ -767,7 +790,8 @@ export default function Agent() {
           rows={1}
           submitOnEnter
           value={draft}
-          disabled={blocked}
+          // A draft can be written while the subject loads; only sending waits.
+          disabled={blocked && !lookingUp}
           error={draftError ?? undefined}
           onChange={(e) => {
             setDraft(e.target.value)
@@ -835,9 +859,7 @@ export default function Agent() {
               </div>
             ) : messages.length === 0 ? (
               <EmptyState title="Start a chat" icon={Bot} compact>
-                {about || aboutParam || containerParam || hostParam
-                  ? 'Send the question below, or write your own.'
-                  : 'Pick a question below, or write your own.'}
+                Pick a question below, or write your own.
               </EmptyState>
             ) : (
               messages.map((m, i) => (

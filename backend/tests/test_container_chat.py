@@ -264,8 +264,8 @@ def seed_container_history(db_path):
             trigger="watch",
             now=at,
         )
+        seed_history(conn, old, at)  # its fix, proposed while it was open
         findings.resolve(conn, "dns:web", at)
-        seed_history(conn, old, at)
     finally:
         conn.close()
 

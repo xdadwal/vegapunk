@@ -36,6 +36,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return next
   }, [])
 
+  // Stable for the provider's life, so pages can list it as an effect dependency without
+  // reloading (and losing drafts) whenever the sign-in state is re-read.
+  const request = useCallback<Auth['request']>(
+    async (path, options) => {
+      try {
+        return await api(path, options)
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401 && signedIn.current) await refresh()
+        throw error
+      }
+    },
+    [refresh],
+  )
+
   useEffect(() => {
     let ignore = false
     void loadState().then((next) => {
@@ -62,16 +76,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       },
       setAdmin: (admin) => setState({ status: 'signed-in', admin }),
-      request: async (path, options) => {
-        try {
-          return await api(path, options)
-        } catch (error) {
-          if (error instanceof ApiError && error.status === 401 && signedIn.current) await refresh()
-          throw error
-        }
-      },
+      request,
     }),
-    [state, refresh],
+    [state, refresh, request],
   ) as Auth
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

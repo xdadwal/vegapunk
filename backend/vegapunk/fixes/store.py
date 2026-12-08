@@ -75,10 +75,14 @@ def propose(
     target_name: str,
     now: datetime,
 ) -> int | None:
-    """Store a proposed fix. None when the finding already has a live one."""
+    """Store a proposed fix. None when the finding is gone or no longer open (it was resolved
+    or reviewed while the agent worked: nothing would close a fix proposed now), or already
+    has a live one. Checked in the same transaction as the insert."""
     with transaction(conn):
-        row = conn.execute("SELECT title FROM findings WHERE id = ?", (finding_id,)).fetchone()
-        if row is None:
+        row = conn.execute(
+            "SELECT title, status FROM findings WHERE id = ?", (finding_id,)
+        ).fetchone()
+        if row is None or row["status"] != "open":
             return None
         live = conn.execute(
             f"SELECT 1 FROM fixes WHERE finding_id = ? AND status IN {LIVE_SQL}", (finding_id,)

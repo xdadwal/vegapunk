@@ -261,6 +261,26 @@ class Executor:
         claimed = store.start_request(conn, request_id, command=used, timeout=timeout, now=now)
         if claimed is None:
             raise RequestConflict("This request has already been decided.")
+        # From here on the request is `running`: whatever fails, the `finally` finishes it
+        # and settles the fix, so a database error never leaves it (or its fix) stuck.
+        position = None
+        try:
+            outcome, shown, position = self._run_claimed(conn, fix_id, claimed, used, timeout)
+        finally:  # a request is never left `running`, nor its fix left waiting for nothing
+            try:
+                store.finish_request(conn, request_id, position)
+                if store.pending_count(conn, fix_id) == 0:
+                    self._settle_write(conn, fix_id, None, datetime.now(UTC))
+            except Exception as exc:
+                log.error("Could not settle a requested command: %s", type(exc).__name__)
+        return {"ok": outcome.ok, "output": shown}
+
+    def _run_claimed(
+        self, conn, fix_id: int, claimed: dict, used: str, timeout: int
+    ) -> tuple[Outcome, str, int | None]:
+        """Decide, run and record a claimed request: (outcome, the output shown, the step's
+        position or None). The caller finishes the request whatever happens here."""
+        assert self._shell is not None
         as_root = claimed["as_root"]
         finding_id = conn.execute(
             "SELECT finding_id FROM fixes WHERE id = ?", (fix_id,)
@@ -318,14 +338,7 @@ class Executor:
             log.error("Could not record a requested command's step: %s", type(exc).__name__)
             with contextlib.suppress(Exception):
                 store.append_report(conn, fix_id, LOST_STEP)
-        finally:  # a request is never left `running`, nor its fix left waiting for nothing
-            try:
-                store.finish_request(conn, request_id, position)
-                if store.pending_count(conn, fix_id) == 0:
-                    self._settle_write(conn, fix_id, None, datetime.now(UTC))
-            except Exception as exc:
-                log.error("Could not settle a requested command: %s", type(exc).__name__)
-        return {"ok": outcome.ok, "output": shown}
+        return outcome, shown, position
 
     def _settle_write(self, conn, fix_id: int, note: str | None, now: datetime) -> str | None:
         status = store.settle_waiting(conn, fix_id, now, note)

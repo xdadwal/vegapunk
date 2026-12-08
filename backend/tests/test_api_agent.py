@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.agent_helpers import FakeProvider, FixedOptions, Turn, agent_factory
-from tests.conftest import CREDENTIALS
+from tests.conftest import CREDENTIALS, NO_APP_HEADER
 from tests.helpers import listing, now, obs
 from vegapunk.app import create_app
 from vegapunk.db import connect
@@ -249,7 +249,7 @@ def test_stream_and_stop_for_unknown_or_malformed_ids_are_404_gone(agent):
 def test_stop_needs_the_app_header(agent):
     client, _ = agent
     cid = events(chat(client))[0]["id"]
-    for headers in ({}, {"X-Requested-With": "XMLHttpRequest"}):
+    for headers in (NO_APP_HEADER, {"X-Requested-With": "XMLHttpRequest"}):
         r = client.post(f"/api/agent/conversations/{cid}/stop", headers=headers)
         assert r.status_code == 403 and r.json() == {"detail": "Missing request header."}
 

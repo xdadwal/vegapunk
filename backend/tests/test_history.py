@@ -174,10 +174,10 @@ def test_container_history_has_no_model_text(conn):
 
 def test_exclusions(conn):
     f1 = finding(conn, key="a:web")
-    resolve(conn, "a:web", NOW)
-    f2 = finding(conn, key="b:web")
     x1 = fix(conn, f1, summary="First")
     run_fix(conn, x1, "failed", "r1")
+    resolve(conn, "a:web", NOW)
+    f2 = finding(conn, key="b:web")
     x2 = fix(conn, f2, summary="Second")
     run_fix(conn, x2, "failed", "r2")
     text = render(container(conn, exclude_finding_id=f2))
@@ -255,6 +255,16 @@ def test_notes_alone_with_no_fixes(conn):
     add_run(conn, fid, "investigation", "I looked at the logs")
     text = render(history.finding_fixes_section(conn, fid))
     assert "I looked at the logs" in text
+
+
+def test_the_note_that_counts_events_not_kept_is_not_the_agents_notes(conn):
+    from vegapunk.runs import store as run_store
+
+    fid = finding(conn)
+    rid = add_run(conn, fid, "investigation", "I looked at the logs")
+    run_store.add_events(conn, rid, [], omitted=5)  # the count goes at the last position
+    text = render(history.finding_fixes_section(conn, fid))
+    assert "I looked at the logs" in text and "not kept" not in text
 
 
 def test_cap_and_cut_line(conn):

@@ -22,7 +22,7 @@ import httpx
 import pytest
 
 from tests.agent_helpers import FakeDocker
-from tests.conftest import CREDENTIALS
+from tests.conftest import CREDENTIALS, NO_APP_HEADER
 from tests.fake_openai import FakeOpenAI, create_app, serve
 from tests.helpers import listing, now, obs
 from vegapunk.app import create_app as create_vegapunk
@@ -72,7 +72,7 @@ def stack(settings, fake, spec, docker=None, graceful=1, again=False):
         app = create_vegapunk(settings, docker=docker or FakeDocker())
         with (
             serve(with_spec(app, spec), graceful) as url,
-            httpx.Client(base_url=url, timeout=30) as client,
+            httpx.Client(base_url=url, timeout=30, headers=APP) as client,
         ):
             if again:  # a restart: the admin and the listing exist already
                 assert client.post("/api/auth/sign-in", json=CREDENTIALS).status_code == 204
@@ -118,7 +118,9 @@ def read_until(client, method, path, until, **kwargs):
     """Open a stream on its own connection, read until `until(events)` is true, then drop
     the connection, as a refresh does. Returns the events read."""
     events: list[dict] = []
-    with httpx.Client(base_url=str(client.base_url), cookies=client.cookies, timeout=30) as own:
+    with httpx.Client(
+        base_url=str(client.base_url), cookies=client.cookies, timeout=30, headers=APP
+    ) as own:
         with own.stream(method, path, **kwargs) as response:
             assert response.status_code == 200, response.read()
             for line in response.iter_lines():
@@ -299,7 +301,9 @@ def test_two_readers_at_once_both_get_the_whole_answer(settings, spec):
             heads = threading.Barrier(3, timeout=10)
 
             def reader(n):
-                with httpx.Client(base_url=url, cookies=client.cookies, timeout=30) as own:
+                with httpx.Client(
+                    base_url=url, cookies=client.cookies, timeout=30, headers=APP
+                ) as own:
                     with own.stream("GET", path) as response:
                         lines = response.iter_lines()
                         got[n] = [json.loads(next(lines))]
@@ -326,7 +330,7 @@ def test_stop_ends_the_answer_frees_the_agent_and_keeps_the_question(settings, s
         with stack(settings, fake, spec) as (client, app, _):
             cid = leave(client, asked(fake))[0]["id"]
             stop = f"/api/agent/conversations/{cid}/stop"
-            assert client.post(stop).status_code == 403  # no app header
+            assert client.post(stop, headers=NO_APP_HEADER).status_code == 403
             assert answering(client, cid)
 
             follower: list[dict] = []
@@ -473,7 +477,9 @@ def test_shutting_down_while_a_reader_is_attached_does_not_wait_for_it(settings,
 
                 def follow():
                     try:
-                        with httpx.Client(base_url=url, cookies=client.cookies, timeout=30) as own:
+                        with httpx.Client(
+                            base_url=url, cookies=client.cookies, timeout=30, headers=APP
+                        ) as own:
                             with own.stream(
                                 "GET", f"/api/agent/conversations/{cid}/stream"
                             ) as response:

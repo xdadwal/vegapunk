@@ -27,7 +27,7 @@ A host fix lets the agent change the host itself, not only a container: free spa
 A fix that is waiting lists **Needs your approval**: one card per request with the command in mono, "as root", and the agent's reason. For each you can:
 
 - **Run as root.** A dialog names the host ("Run as root on `<host>`?"), shows the exact command, and has a **Time limit**: 1 minute (default), 2, 5 or 10 minutes. The command and everything it started are stopped at that limit.
-- **Edit** the command first. The edited command is checked and marked edited, and it is what runs. If part of a stored command is hidden by redaction, the card says so: running it runs the full stored command, and editing it replaces the hidden part with what you type.
+- **Edit** the command first. The edited command is checked and marked edited, and it is what runs. The card always shows the whole command exactly as it will run: nothing in it is hidden or shortened, even text that looks like a secret (that is only hidden from the AI provider).
 - **Skip.** The agent's next proposal is told you skipped it, so it doesn't ask again.
 
 What you confirm is what runs. Approving the fix does not approve its requests, and no permission level approves one for you. At Observe only, Run as root is refused as approval is. Requests run one at a time, under the same lock as the executor's actions, with the same output, redaction and Stop. If the finding is resolved or reviewed, its open requests are skipped ("Closed: …"); requests nobody decided in **24 hours** are skipped too. When the last request is decided, the fix ends `done` if any command (as the user or as root) exited 0, else `failed`, and verification begins as below.

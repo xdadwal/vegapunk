@@ -87,7 +87,7 @@ def evaluate(
     signals += _host_sustained(conn, ts, interval, r)
     signals += _container_memory(conn, ts, interval, r)
     # One storage finding for the host: the measured disk first, else its fullest filesystem.
-    signals += _disk(conn, ts, r) or _filesystems(conn, ts, interval, r)
+    signals += _disk(conn, ts, interval, r) or _filesystems(conn, ts, interval, r)
     signals += _running_hot(conn, ts, interval, r)
     return signals
 
@@ -325,11 +325,15 @@ def _filesystems(conn: sqlite3.Connection, now: int, interval: int, r: Any) -> l
     ]
 
 
-def _disk(conn: sqlite3.Connection, now: int, r: Any) -> list[Signal]:
+def _disk(conn: sqlite3.Connection, now: int, interval: int, r: Any) -> list[Signal]:
+    """The measured disk at `disk_high_percent` or more, from its newest reading. Only a
+    recent reading counts (as for `_filesystems`), so a disk that is no longer measured, or
+    was freed while capture was stopped, stops firing."""
     latest = conn.execute(
         "SELECT disk_used, disk_total FROM host_metrics WHERE host_id = ? AND res = 0 "
-        "AND ts <= ? AND disk_used IS NOT NULL AND disk_total > 0 ORDER BY ts DESC LIMIT 1",
-        (LOCAL_HOST_ID, now),
+        "AND ts <= ? AND ts >= ? AND disk_used IS NOT NULL AND disk_total > 0 "
+        "ORDER BY ts DESC LIMIT 1",
+        (LOCAL_HOST_ID, now, now - (MAX_GAP_INTERVALS + 1) * interval),
     ).fetchone()
     if latest:
         pct = latest["disk_used"] * 100 / latest["disk_total"]

@@ -23,6 +23,7 @@ from vegapunk.ai.redact import REDACTED, redact
 from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.fixes.permissions import approvability, load_level, main_action, ran_actions
 from vegapunk.fixes.store import COMMAND_TOOLS, MAX_REASON, ROOT_TOOL, ended_badly_since
+from vegapunk.runs.store import OMITTED
 from vegapunk.timefmt import z
 from vegapunk.watch.findings import reviewed_since
 
@@ -323,8 +324,8 @@ def _notes(conn: sqlite3.Connection, finding_id: int) -> str:
         return ""
     row = conn.execute(
         "SELECT text FROM agent_run_events WHERE run_id = ? AND kind = 'notes' "
-        "ORDER BY position DESC LIMIT 1",
-        (run["id"],),
+        "AND name IS NOT ? ORDER BY position DESC LIMIT 1",
+        (run["id"], OMITTED),  # not the note that counts events not kept
     ).fetchone()
     return _line(row["text"], NOTES_CAP) if row else ""
 

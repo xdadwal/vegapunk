@@ -437,6 +437,18 @@ def test_the_measured_disk_comes_first_and_there_is_still_one_storage_signal(con
     assert s.summary == "Storage at 95% used."
 
 
+def test_only_a_recent_disk_reading_fires(conn):
+    disk_row(conn, T - 600, 95)  # long ago: the disk is no longer measured
+    conn.commit()
+    assert keys(conn) == set()
+    fs_pct(conn, T, srv=99.0)  # so the filesystems decide
+    (s,) = evaluate(conn, NOW)
+    assert s.summary == "Filesystem /srv at 99% used."
+    disk_row(conn, T - 15, 95)  # within the gap a capture may leave
+    conn.commit()
+    assert evaluate(conn, NOW)[0].summary == "Storage at 95% used."
+
+
 def test_a_rolled_up_or_other_hosts_filesystem_reading_is_ignored(conn):
     conn.execute("INSERT INTO hosts (id, key) VALUES (2, 'other')")
     conn.execute(

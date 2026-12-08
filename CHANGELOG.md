@@ -8,6 +8,26 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Security
+- **A root command shows exactly what will run.** A request for a root command used to hide anything that looked like a secret, and running it ran the hidden part too, so a command could look harmless while hiding more. The card now always shows the whole command as it will run. Text that looks like a secret is still hidden from your AI provider.
+- **Changes only from Vegapunk's own pages.** Every request that changes something must come from Vegapunk's own pages, and Vegapunk can no longer be shown inside another site's frame. Give Vegapunk a hostname of its own (such as `vegapunk.home.example`): browsers share sign-in cookies between apps on different ports of one hostname.
+- **A folder name can't carry instructions.** The project folder that Vegapunk reads from a container's Compose label is given to the agent only as a plain path and marked as data.
+
+### Fixed
+- **Host fix approval.** The text beside "Apply fix to the host" said commands run as root. They run as your user, and root still asks one command at a time.
+- **Limits: a failed save no longer drops your changes.** "Try again" used to reload the settings file and throw away your edits. Now it is offered only when the file changed elsewhere, as "Reload the file".
+- **Agent runs keep updating** after one failed refresh, and say so.
+- **Settings tabs keep unsaved changes** when the sign-in is refreshed in the background.
+- **A chat about a finding, container or host** can't be sent until the page knows what it is about.
+- **A root request can no longer get stuck "running"** after a database error, leaving its fix waiting until a restart.
+- **"Propose a fix" no longer attaches a fix** to a finding that closed while the agent was working.
+- **The agent's notes** are no longer replaced by "events not kept" on a very long run, and a long run always keeps its final answer.
+- **Filling storage** is judged only from a recent reading.
+- **A finding held by the wait after an earlier look** says when the agent will look, instead of "shortly".
+- **`setup.sh`** no longer joins its line onto the last line of a `.env` that has no final newline.
+- **Dates** from another year show the year.
+- Wording: the daily check's hint gives its real cost (up to 60 requests), the Investigation hint names temperature, and a newer release "never updates a container by itself; only a fix you approve can".
+
 ### Changed
 - **Settings tidied.** The tabs sit at a readable width instead of across the whole page. Saving shows a short "Settings saved" message. Removing the API key, the GitHub token or a linked repository asks first. Test connection says what it costs beside the button, the Model setting says what uses it, and the page loads in its own shape. Closing or reloading the browser tab with unsaved changes asks before they're lost. The Prompts fields grow with their text instead of opening a sliver tall. Sizes on the Limits tab read in KB, MB or GB (the log read limit shows as 2 MB) and can be typed that way; the settings file keeps bytes. A link to a setting opens its tab with the right section already expanded, such as the sign-in limits from Profile.
 - **Profile, reworked.** Unsaved details are marked "edited", with a Reset button. Every field says what it does. Passwords can be shown while you type them, and the page says how to reset a forgotten one. A new "Sign-in and sessions" card shows when you last changed your password, when this sign-in ends, how many other browsers are signed in, and the sign-in limits, and can sign out every other browser. Sign-in, setup and the password form now work better with password managers: they fill the right fields, offer strong passwords long enough, and know which login a changed password belongs to.

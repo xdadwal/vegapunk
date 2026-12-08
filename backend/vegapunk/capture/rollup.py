@@ -92,7 +92,7 @@ def prune(conn: sqlite3.Connection, now: datetime, options: Options | None = Non
             "OR (status = 'reviewed' AND reviewed_at < ?)",
             (z(now - keep.finding_keep),) * 2,
         )
-        # A live fix is never pruned; the rest go `fix_keep` (90 days) after they end.
+        # A live fix is never pruned; the rest go `fix_keep` (30 days by default) after they end.
         conn.execute(
             f"DELETE FROM fixes WHERE status NOT IN {fixes.LIVE_SQL} "
             "AND COALESCE(finished_at, decided_at, created_at) < ?",

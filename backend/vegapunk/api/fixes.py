@@ -16,7 +16,6 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, StrictInt, StrictStr
 
 from vegapunk.ai.prompt import PROJECT_FOLDER, plain_folder
-from vegapunk.ai.redact import REDACTED, redact
 from vegapunk.ai.store import AiConfig
 from vegapunk.api.findings import _CONFLICTS, NO_SUCH, ReasonIn, _finding_id
 from vegapunk.api.security import AppHeader
@@ -61,7 +60,6 @@ CHECK_BUSY = "Another check is running. Try again in a moment."
 NO_RUNNER = "Checks aren't running on this server."
 RACE_REPORT = "Another fix was running."
 COULD_NOT_START = "The fix couldn't start."
-HIDDEN_PART = "The command still has a hidden part; type it in full."
 NOT_WAITING = "This fix isn't waiting for a decision."
 REQUEST_DECIDED = "This request has already been decided."
 ACTION_RUNNING = "Another action is running."
@@ -176,17 +174,15 @@ def fix_payload(
 
 
 def _request_view(r: dict, folder: str | None = None) -> dict:
-    """A command request as shown: the commands redacted as a step's input is, `edited` read
-    from the stored text (which stays verbatim for running)."""
+    """A command request as shown: the exact stored command, never redacted or cut, so what
+    the administrator sees is what Run runs. Redaction is for what reaches the AI provider;
+    a request's command reaches only the administrator (steps keep a redacted input)."""
     decided = r["decided_command"]
-    shown = redact(r["command"])
     return {
         "id": r["id"],
-        # The command shown is not the stored one (a secret was hidden, or a long line cut).
-        "hidden": shown != r["command"],
         "skipped_by": r.get("skipped_by"),
-        "command": shown,
-        "decided_command": None if decided is None else redact(decided),
+        "command": r["command"],
+        "decided_command": decided,
         "edited": decided is not None and decided != r["command"],
         "reason": r["reason"],
         "as_root": r["as_root"],
@@ -556,10 +552,6 @@ async def run_request(
         req = _open_request(conn, fid, request_id)
         command = body.command
         if command is not None:
-            shown = redact(req["command"])
-            hidden_echo = shown != req["command"] and command == shown
-            if REDACTED in command or hidden_echo:
-                raise HTTPException(422, HIDDEN_PART)
             try:
                 check_command(command)
             except CommandRefused as exc:

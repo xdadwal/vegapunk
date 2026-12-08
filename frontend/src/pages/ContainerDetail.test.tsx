@@ -39,7 +39,7 @@ describe('Container detail: repository', () => {
       'https://github.com/Acme/Web/releases/tag/v2.1.0',
     )
     expect(within(box).getByText('A newer release is available')).toBeVisible()
-    expect(box).toHaveTextContent('Vegapunk does not update containers.')
+    expect(box).toHaveTextContent('A newer release never updates a container by itself; only a fix you approve can.')
     expect(selectValue(await within(box).findByLabelText('Repository'))).toBe('auto')
   })
 

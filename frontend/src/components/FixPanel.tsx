@@ -128,7 +128,7 @@ function approveHint(fix: Fix): string {
   if (fix.kind === 'host') {
     const most = fix.max_actions ?? 15
     const seconds = fix.command_limit_seconds ?? 60
-    return `The agent will run shell commands as root on the host (on Docker Desktop, in Docker's Linux VM), one at a time: at most ${most}, each stopped after ${seconds} seconds. There is no rollback.`
+    return `The agent will run shell commands on the host as the user Vegapunk runs as (on Docker Desktop, in Docker's Linux VM), one at a time: at most ${most}, each stopped after ${seconds} seconds. A command that needs root asks you again, one command at a time. There is no rollback.`
   }
   if (fix.kind === 'docker') {
     return 'The agent will free Docker disk space now. Running containers, their images and volumes are not touched.'
@@ -224,14 +224,13 @@ function RequestCard({ req, host, user, busy, onRun, onSkip }: RequestCardProps)
   const [limit, setLimit] = useState('60')
   const shown = text ?? req.command
   // Only a command the administrator really changed is sent: otherwise the server runs the
-  // stored one, which this redacted copy is not.
+  // stored one, which is the same text.
   const changed = text !== null && text !== req.command
   const body = (timeout?: number) => {
     const sent = { ...(changed ? { command: text } : {}), ...(timeout ? { timeout } : {}) }
     return Object.keys(sent).length > 0 ? sent : undefined
   }
   const commandId = useId()
-  const hiddenNote = 'Part of this command is hidden. Editing replaces the hidden part with what you type.'
   return (
     <div className="fix-request" role="group" aria-label="Command request" aria-describedby={commandId}>
       <p className="vp-hint">
@@ -259,7 +258,7 @@ function RequestCard({ req, host, user, busy, onRun, onSkip }: RequestCardProps)
             mono
             value={text}
             rows={3}
-            hint={`Runs exactly what you type.${req.hidden ? ` ${hiddenNote}` : ''}`}
+            hint="Runs exactly what you type."
             onChange={(e) => setText(e.target.value)}
           />
         </>
@@ -326,9 +325,6 @@ function RequestCard({ req, host, user, busy, onRun, onSkip }: RequestCardProps)
           }}
         >
           <pre className="fix-request-command vp-mono">{shown}</pre>
-          {req.hidden && !changed && (
-            <p className="vp-hint">Part of this command is hidden; the full stored command runs.</p>
-          )}
           <Select
             label="Time limit"
             options={LIMITS}
@@ -469,7 +465,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
       {proposed && (
         <Input
           label="Why? (optional)"
-          hint="Sent with Not now. The agent reads it in later runs about this container, so it doesn't propose the same thing again."
+          hint={`Sent with Not now. The agent reads it in later runs about ${fix.kind === 'host' ? 'this host' : 'this container'}, so it doesn't propose the same thing again.`}
           value={why}
           maxLength={200}
           onChange={(e) => setWhy({ id: fix.id, text: e.target.value })}

@@ -122,7 +122,7 @@ The rest are read by Vegapunk itself, once at start:
 | Variable | Default | What it does |
 |---|---|---|
 | `VEGAPUNK_SECURE_COOKIES` | off | Set to `1` when Vegapunk is behind an HTTPS reverse proxy, so the sign-in cookie is only sent over HTTPS. |
-| `VEGAPUNK_CAPTURE_INTERVAL` | `15` | Seconds between captures. A whole number, 1 or more; anything else stops Vegapunk from starting. When set, it overrides `capture.interval` in the [settings file](#settings-file), which Settings then shows as read-only. |
+| `VEGAPUNK_CAPTURE_INTERVAL` | unset (`capture.interval`, 30 s) | Seconds between captures. A whole number, 1 or more; anything else stops Vegapunk from starting. When set, it overrides `capture.interval` in the [settings file](#settings-file), which Settings then shows as read-only. |
 | `VEGAPUNK_DISK_PATH` | `/` | The path whose disk is shown as Storage. `/` inside the container is the disk Docker keeps its data on. |
 | `VEGAPUNK_HOST_ROOT` | unset (`/host` in `compose.yaml`) | Where the host's `/proc`, `/sys` and `/` are mounted read-only, as `proc`, `sys` and `root` under it. Unset, only the totals are captured. |
 | `VEGAPUNK_DOCKER_URL` | `unix:///var/run/docker.sock` | Where Docker is. The [socket proxy](socket-proxy.md) sets it to `tcp://socket-proxy:2375`. |
@@ -333,7 +333,7 @@ The provider turned the key down (it was revoked, expired or mistyped). The Agen
 
 ### Nothing is shown yet
 
-Vegapunk captures every 15 seconds from the moment it starts. Right after the first start the pages are empty for a few seconds, and CPU appears only after the second capture, because CPU use is worked out from the change between two readings.
+Vegapunk captures every 30 seconds by default from the moment it starts. Right after the first start the pages are empty for a few seconds, and CPU appears only after the second capture, because CPU use is worked out from the change between two readings.
 
 ### Docker Desktop shows the wrong memory, storage or host name
 
@@ -342,6 +342,8 @@ On Docker Desktop (Mac or Windows), containers run in a small Linux VM, and Vega
 ### Behind an HTTPS reverse proxy
 
 Set `VEGAPUNK_SECURE_COOKIES=1` (see [Configuration](#configuration)) so the sign-in cookie is only sent over HTTPS. Vegapunk does not serve HTTPS itself.
+
+Give Vegapunk a hostname of its own, such as `vegapunk.home.example`, rather than a port beside other web apps on one hostname (`home.example:8000` next to `home.example:3000`). Browsers share cookies between ports of one hostname, so another app there would receive Vegapunk's sign-in cookie. On its own hostname the cookie stays with Vegapunk, and Vegapunk refuses to be shown inside another site's frame and accepts changes only from its own pages.
 
 ### "Can't use the data directory"
 

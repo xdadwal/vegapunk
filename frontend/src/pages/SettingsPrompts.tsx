@@ -38,7 +38,7 @@ const LABELS: Record<string, string> = {
   chat: 'System prompt',
   check: 'System prompt',
   check_request_daily: 'Daily check request',
-  check_request_focus: 'Request about one finding (`{subject}` is replaced by its name)',
+  check_request_focus: 'Request about one finding ({subject} is replaced by its name)',
   check_answer: 'Answer request',
   propose: 'System prompt',
   propose_request: 'Request',

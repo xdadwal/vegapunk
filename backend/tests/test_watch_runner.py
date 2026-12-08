@@ -58,6 +58,7 @@ from vegapunk.watch.runner import (
     WATCH_OFF,
     Runner,
     capped,
+    held,
 )
 
 T0 = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
@@ -315,9 +316,9 @@ def test_after_an_answer_the_key_waits_6_hours(world, signals):
         await task
         assert open_findings(world) == []
         clock.advance(hours=5, minutes=58)
-        await r.tick()  # it returns: the finding reopens, but the key waits
+        await r.tick()  # it returns: the finding reopens, but the key waits, and says till when
         assert len(inv.calls) == 1
-        assert [f["diagnosis"] for f in open_findings(world)] == [WAITING]
+        assert [f["diagnosis"] for f in open_findings(world)] == [held(T0 + timedelta(hours=6))]
         clock.advance(minutes=2)  # 6 hours after the first run
         await r.tick()
 
@@ -441,6 +442,32 @@ def set_oom(settings, flag):
         c.commit()
 
     db(settings, write)
+
+
+def test_a_second_oom_kill_in_the_cooldown_says_when_the_agent_will_look(world, signals):
+    clock, inv = Clock(), Investigator([], [])
+    signals.now = [OOM]
+
+    async def go():
+        r = runner(world, inv, clock)
+        await r.tick()
+        assert len(inv.calls) == 1
+        db(world, lambda c: findings_module.resolve(c, "oom_kill:web", clock()))
+        clock.advance(minutes=30)
+        signals.now = [replace(OOM, marker="m2")]  # killed again: a new finding
+        await r.tick()
+        assert len(inv.calls) == 1  # held by the cooldown
+        [f] = open_findings(world)
+        assert f["agent_state"] == "waiting"
+        assert f["diagnosis"] == (
+            "The agent will look into this after 4:00 PM UTC on 27 Nov 2026, when the wait "
+            "after its last look at the same problem ends."
+        )
+        clock.advance(hours=6)
+        await r.tick()
+        assert len(inv.calls) == 2
+
+    run(go())
 
 
 def test_an_oom_finding_stays_open_while_the_container_is_still_oom_killed(world, signals):
@@ -1985,8 +2012,8 @@ def old_web_history(settings):
         old = findings_module.upsert_finding(
             c, draft(), key="dns:web", trigger="watch", now=T0 - timedelta(days=5)
         )
+        seed_history(c, old, T0 - timedelta(days=4))  # its fix, proposed while it was open
         findings_module.resolve(c, "dns:web", T0 - timedelta(days=4))
-        seed_history(c, old, T0 - timedelta(days=4))
 
     db(settings, seed)
 

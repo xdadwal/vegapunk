@@ -305,27 +305,35 @@ def test_shutdown_kills_a_running_request(flagged):
     assert not t.is_alive()
 
 
-def test_requests_are_in_the_payload_redacted(env):
+def test_requests_are_in_the_payload_exactly_as_stored(env):
     fix, [rid] = waiting(env)
-    env.conn.execute(
-        "UPDATE command_requests SET command = 'curl -H password=hunter2hunter2 x' WHERE id = ?",
-        (rid,),
-    )
+    secret = "curl -H password=hunter2hunter2 x"
+    env.conn.execute("UPDATE command_requests SET command = ? WHERE id = ?", (secret, rid))
     got = env.post(url(fix, rid, "run"), json={"command": "ls -l"}).json()["requests"]
     [r] = got
     assert set(r) == {
         "id", "command", "decided_command", "edited", "reason", "as_root", "source", "state",
-        "created_at", "decided_at", "timeout", "step_position", "folder", "hidden", "skipped_by",
+        "created_at", "decided_at", "timeout", "step_position", "folder", "skipped_by",
     }  # fmt: skip
     assert r["edited"] is True and r["decided_command"] == "ls -l" and r["state"] == "ran"
-    assert "hunter2hunter2" not in r["command"]
+    # The administrator sees what was asked, secret and all: redaction is for the provider.
+    assert r["command"] == secret and r["skipped_by"] is None
     fix2, [rid2] = waiting(env, key="other")
     skipped = env.post(url(fix2, rid2, "skip")).json()["requests"][0]
     assert skipped["state"] == "skipped" and skipped["edited"] is False
-    assert skipped["skipped_by"] == "admin" and skipped["hidden"] is False
-    assert r["hidden"] is True and r["skipped_by"] is None
+    assert skipped["skipped_by"] == "admin"
     finding = store.get(env.conn, fix2)["finding_id"]
     assert env.get(f"/api/findings/{finding}").json()["fix"]["requests"][0]["state"] == "skipped"
+
+
+def test_a_shown_secret_runs_as_shown_but_its_step_is_redacted(env):
+    fix, [rid] = waiting(env)
+    secret = "curl -H password=hunter2hunter2 x"
+    env.conn.execute("UPDATE command_requests SET command = ? WHERE id = ?", (secret, rid))
+    assert env.post(url(fix, rid, "run")).status_code == 200
+    assert env.shell.calls[-1][0] == secret
+    [step] = [s for s in store.get(env.conn, fix)["steps"] if s["tool"] == "root_command"]
+    assert "hunter2hunter2" not in step["input"]
 
 
 def test_a_failed_step_write_still_settles_the_fix(env, monkeypatch):
@@ -341,12 +349,25 @@ def test_a_failed_step_write_still_settles_the_fix(env, monkeypatch):
     assert store.get(env.conn, fix)["status"] != "waiting"
 
 
-def test_a_command_with_a_hidden_part_is_refused(env):
+def test_a_database_error_after_the_claim_still_finishes_the_request(env, monkeypatch):
+    fix, [rid] = waiting(env)
+
+    def boom(*a, **k):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(env.app.state.executor, "fix_folder", boom)
+    with pytest.raises(RuntimeError):
+        env.post(url(fix, rid, "run"))
+    assert env.shell.calls == []
+    assert req(env, fix, rid)["state"] == "ran"
+    assert store.get(env.conn, fix)["status"] != "waiting"
+
+
+def test_a_typed_redaction_marker_is_run_as_typed(env):
     fix, [rid] = waiting(env)
     r = env.post(url(fix, rid, "run"), json={"command": "echo [redacted]"})
-    assert r.status_code == 422
-    assert r.json()["detail"] == "The command still has a hidden part; type it in full."
-    assert env.shell.calls == [] and req(env, fix, rid)["state"] == "pending"
+    assert r.status_code == 200
+    assert env.shell.calls[-1][0] == "echo [redacted]"
 
 
 def test_settings_say_who_host_commands_run_as(env):
@@ -364,19 +385,15 @@ def test_settings_say_who_host_commands_run_as(env):
     assert got["host_reason"] is None
 
 
-def test_a_cut_command_is_hidden_and_its_echo_is_refused(env):
+def test_a_long_command_is_shown_in_full(env):
     fix, [rid] = waiting(env)
-    long = "echo " + "x" * 2_500
+    long = "echo " + "x" * 3_900
     env.conn.execute("UPDATE command_requests SET command = ? WHERE id = ?", (long, rid))
-    shown = next(r for r in store.requests(env.conn, fix) if r["id"] == rid)
     got = env.get(f"/api/findings/{store.get(env.conn, fix)['finding_id']}").json()
     view = got["fix"]["requests"][0]
-    assert view["hidden"] is True and view["command"] != long
-    r = env.post(url(fix, rid, "run"), json={"command": view["command"]})
-    assert r.status_code == 422 and "hidden part" in r.json()["detail"]
-    assert env.shell.calls == [] and shown["state"] == "pending"
-    # Typed in full (a different text) it is accepted.
-    assert env.post(url(fix, rid, "run"), json={"command": "echo ok"}).status_code == 200
+    assert view["command"] == long
+    assert env.post(url(fix, rid, "run"), json={"command": view["command"]}).status_code == 200
+    assert env.shell.calls[-1][0] == long
 
 
 class CountingDocker:

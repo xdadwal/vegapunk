@@ -19,6 +19,27 @@ def _no_real_container_actions(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("vegapunk.app.ContainerActions", RecordingActions)
 
 
+_client_init = TestClient.__init__
+
+
+def _client_with_app_header(self, *args, **kwargs) -> None:
+    _client_init(self, *args, **kwargs)
+    self.headers.setdefault("X-Requested-With", "vegapunk")
+
+
+@pytest.fixture(autouse=True)
+def _app_header(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test client sends the app header, as the frontend does on every write. A test
+    of its absence sends `NO_APP_HEADER` with the request."""
+    monkeypatch.setattr(TestClient, "__init__", _client_with_app_header)
+
+
+# The header the frontend sends on every write, and request headers that drop it from a
+# test client that sends it by default.
+APP_HEADER = {"X-Requested-With": "vegapunk"}
+NO_APP_HEADER = {"X-Requested-With": ""}
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return Settings(data_dir=tmp_path / "data", static_dir=None, secure_cookies=False)
