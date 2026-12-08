@@ -21,6 +21,18 @@ EventKind = Literal["request", "tool_call", "tool_result", "notes", "answer", "e
 KINDS: tuple[str, ...] = ("check", "investigation", "proposal", "fix", "chat", "title")
 
 MAX_EVENTS = 200  # events kept per run; the rest are counted in one note
+# The kinds that say how a run ended. The last `FINAL_ROOM` places are kept for them, so a long
+# run's notes, answer and error survive the cap; other events stop at `STEPS_CAP`.
+FINAL_KINDS = frozenset({"notes", "answer", "error"})
+FINAL_ROOM = 10
+STEPS_CAP = MAX_EVENTS - FINAL_ROOM
+
+
+def event_limit(kind: str) -> int:
+    """How many events a run may hold when an event of `kind` is added."""
+    return MAX_EVENTS if kind in FINAL_KINDS else STEPS_CAP
+
+
 RESULT_CAP = 4_000  # characters kept of a tool result
 TEXT_CAP = 2_000  # characters kept of any other event text, and of a run's error
 NAME_CAP = 100
@@ -119,6 +131,8 @@ def add_events(
     events the caller already left out, added to the note that counts those not kept."""
     if not events and not omitted:
         return
+    # Cleaned before the transaction, so redaction never holds the write lock. At most a
+    # run's worth: the recorder buffers no more than that.
     cleaned = [
         (
             event.at,
@@ -130,18 +144,21 @@ def add_events(
     ]
     with transaction(conn):
         row = conn.execute(
-            "SELECT count(*) AS n FROM agent_run_events WHERE run_id = ?", (run_id,)
+            "SELECT count(*) AS n FROM agent_run_events WHERE run_id = ? AND position < ?",
+            (run_id, MAX_EVENTS),
         ).fetchone()
-        count = row["n"]
-        kept = min(count, MAX_EVENTS)
-        room = MAX_EVENTS - kept
-        for offset, (at, kind, name, text) in enumerate(cleaned[:room]):
+        kept = row["n"]
+        over = omitted + len(events) - len(cleaned)
+        for at, kind, name, text in cleaned:
+            if kept >= event_limit(kind):  # the last places are kept for how the run ended
+                over += 1
+                continue
             conn.execute(
                 "INSERT INTO agent_run_events (run_id, position, at, kind, name, text) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                (run_id, kept + offset, z(at), kind, name, text),
+                (run_id, kept, z(at), kind, name, text),
             )
-        over = max(len(events) - room, 0) + omitted
+            kept += 1
         if over <= 0:
             return
         at = z(events[-1].at) if events else z(datetime.now(UTC))

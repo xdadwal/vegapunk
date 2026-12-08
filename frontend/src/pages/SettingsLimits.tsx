@@ -108,6 +108,8 @@ export function LimitsSection({ ref, onDirty }: Props) {
   const [draft, setDraft] = useState<Record<string, Draft>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [failure, setFailure] = useState<string | null>(null)
+  // The file changed under the page: the one failure that is cured by loading it again.
+  const [conflict, setConflict] = useState(false)
   const [busy, setBusy] = useState(false)
   // Sections the administrator opened, or that opened for an edit or an error. Kept across
   // reloads of the data, so a section stays open after Save.
@@ -121,6 +123,8 @@ export function LimitsSection({ ref, onDirty }: Props) {
     for (const g of loaded.groups) for (const o of g.options) next[o.key] = toDraft(o.value, o)
     setDraft(next)
     setErrors({})
+    setFailure(null)
+    setConflict(false)
     setLoadFailed(false)
   }, [])
 
@@ -150,6 +154,7 @@ export function LimitsSection({ ref, onDirty }: Props) {
   async function save(): Promise<boolean> {
     if (!state) return true
     setFailure(null)
+    setConflict(false)
     const problems: Record<string, string> = {}
     const changes: Record<string, OptionValue> = {}
     for (const o of changed) {
@@ -172,6 +177,7 @@ export function LimitsSection({ ref, onDirty }: Props) {
           return false
         }
       }
+      setConflict(error instanceof ApiError && error.status === 409)
       setFailure(error instanceof ApiError ? error.detail : "Couldn't save the limits.")
       return false
     }
@@ -307,12 +313,16 @@ export function LimitsSection({ ref, onDirty }: Props) {
           tone="danger"
           title={failure}
           action={
-            <Button onClick={() => setAttempt((n) => n + 1)}>
-              <Icon icon={RefreshCw} />
-              Try again
-            </Button>
+            conflict ? (
+              <Button onClick={() => setAttempt((n) => n + 1)}>
+                <Icon icon={RefreshCw} />
+                Reload the file
+              </Button>
+            ) : undefined
           }
-        />
+        >
+          {conflict ? 'Reloading drops the changes you have not saved.' : undefined}
+        </Alert>
       )}
       {state.groups.map((g) => (
         <FoldSection

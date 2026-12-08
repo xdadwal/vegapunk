@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from tests.agent_helpers import FakeDocker, FixedOptions
+from tests.conftest import APP_HEADER as APP
 from tests.conftest import CREDENTIALS
 from tests.fake_openai import FakeOpenAI, create_app, free_port, serve
 from tests.helpers import listing, now, obs
@@ -30,7 +31,7 @@ def stack(settings, fake, *, docker=None, key=KEY, base_url=None, options=None):
     """Vegapunk and the fake model running, signed in, with the provider saved."""
     with serve(create_app(fake)) as model_url:
         app = create_vegapunk(settings, docker=docker or FakeDocker(), options=options)
-        with serve(app) as url, httpx.Client(base_url=url, timeout=30) as client:
+        with serve(app) as url, httpx.Client(base_url=url, timeout=30, headers=APP) as client:
             assert client.post("/api/setup/admin", json=CREDENTIALS).status_code == 201
             saved = client.put(
                 "/api/settings/ai",

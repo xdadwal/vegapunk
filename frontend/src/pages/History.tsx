@@ -1,4 +1,4 @@
-import { ArrowLeft, FilterX, History as HistoryIcon, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, Bot, FilterX, History as HistoryIcon, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
@@ -94,7 +94,7 @@ export default function History() {
       title="History"
       description="List of old chats with agent."
       actions={
-        <Link className="vp-btn vp-btn-secondary" to="/agent">
+        <Link className="vp-btn vp-btn-quiet" to="/agent">
           <Icon icon={ArrowLeft} />
           Back to the agent
         </Link>
@@ -206,7 +206,8 @@ export default function History() {
           icon={HistoryIcon}
           action={
             <Link className="vp-btn vp-btn-primary" to="/agent">
-              Ask the agent
+              <Icon icon={Bot} />
+              Ask agent
             </Link>
           }
         >

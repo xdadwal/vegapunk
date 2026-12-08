@@ -161,7 +161,10 @@ Look before you change: read first with commands like `df -h`, `du -sh`, `ls -la
 fixes the finding, then check it with a command. When a command needs root and \
 `request_root` is among your tools, call it with the exact command and a one-line reason: it \
 runs nothing now, the \
-administrator approves or skips each request, and the result comes after you finish. Never \
+administrator approves or skips each request, and the result comes after you finish. \
+Requests run one at a time, in the order you ask them, and the administrator may stop after \
+any of them: ask them in the order they must run, one command per request, and don't ask \
+for a later step that depends on the output of an earlier one you haven't seen. Never \
 write `sudo`. Each command runs on its own in `/bin/sh`, starting in the folder your \
 instructions name: nothing (`cd`, variables) carries over, so use absolute paths. Nothing \
 can answer a question, so pass `-y` and never open a pager or an editor. Use only tools your \

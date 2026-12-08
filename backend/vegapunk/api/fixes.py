@@ -8,6 +8,7 @@ the same text `cannot_approve` shows beside the fix before anyone presses Approv
 import contextlib
 import json
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -16,7 +17,6 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, StrictInt, StrictStr
 
 from vegapunk.ai.prompt import PROJECT_FOLDER, plain_folder
-from vegapunk.ai.redact import REDACTED, redact
 from vegapunk.ai.store import AiConfig
 from vegapunk.api.findings import _CONFLICTS, NO_SUCH, ReasonIn, _finding_id
 from vegapunk.api.security import AppHeader
@@ -61,11 +61,11 @@ CHECK_BUSY = "Another check is running. Try again in a moment."
 NO_RUNNER = "Checks aren't running on this server."
 RACE_REPORT = "Another fix was running."
 COULD_NOT_START = "The fix couldn't start."
-HIDDEN_PART = "The command still has a hidden part; type it in full."
 NOT_WAITING = "This fix isn't waiting for a decision."
 REQUEST_DECIDED = "This request has already been decided."
 ACTION_RUNNING = "Another action is running."
 NO_SUCH_REQUEST = "No such request."
+NOTHING_PENDING = "No command is waiting for a decision."
 NO_ROLLBACK = "This fix kept no copy to roll back to."
 OBSERVE_ONLY = "Agent permission level is Observe only."
 ALWAYS_ASK = "Stopping, updating and cleaning up always ask, at every agent permission level."
@@ -162,7 +162,7 @@ def fix_payload(
     return {
         "verify_minutes": int(VERIFY_WINDOW.total_seconds() // 60),
         "rollback_keep_hours": int(ROLLBACK_KEEP.total_seconds() // 3600),
-        "requests": [_request_view(r, folder) for r in fix["requests"]],
+        "requests": _requests_view(fix, folder),
         "command_limit_seconds": HOST_COMMAND_TIMEOUT,
         "max_actions": keep.max_actions,
         **{k: fix[k] for k in _FIELDS},
@@ -175,18 +175,63 @@ def fix_payload(
     }
 
 
+_EXIT = re.compile(r"Exit code (\d+)\.")
+
+
+def _failure(step: dict | None) -> tuple[str, int | None] | None:
+    """How a request's command failed, from the start of its step's output (as history
+    reads it): ("exit", code), ("refused"|"stopped"|"interrupted"|"failed", None); None when
+    it exited 0. A ran request with no step (it couldn't be saved) is "failed"."""
+    if step is not None and step["ok"]:
+        return None
+    text = str(step["output"] or "") if step is not None else ""
+    if match := _EXIT.match(text):
+        return "exit", int(match.group(1))
+    for word in ("refused", "stopped", "interrupted"):
+        if text.startswith(word.capitalize()):
+            return word, None
+    return "failed", None
+
+
+def _requests_view(fix: dict, folder: str | None) -> list[dict]:
+    """A fix's requests in the order the agent asked them, each with its `position` and the
+    `total`. Only the first pending one can be decided: the later ones carry `waits_for`
+    (the position of the first one not decided yet), and the next one `after_failure` when
+    the request just before it ran and didn't exit 0."""
+    reqs = fix["requests"]
+    steps = {s["position"]: s for s in fix.get("steps") or ()}
+    first_open = next((i for i, r in enumerate(reqs) if r["state"] in ("pending", "running")), None)
+    out = []
+    for i, r in enumerate(reqs):
+        view = _request_view(r, folder)
+        view["position"] = i + 1
+        view["total"] = len(reqs)
+        view["waits_for"] = None
+        view["after_failure"] = None
+        if r["state"] == "pending" and first_open is not None and first_open < i:
+            view["waits_for"] = first_open + 1
+        elif r["state"] == "pending" and i > 0 and reqs[i - 1]["state"] == "ran":
+            failed = _failure(steps.get(reqs[i - 1]["step_position"]))
+            if failed is not None:
+                view["after_failure"] = {
+                    "position": i,
+                    "outcome": failed[0],
+                    "exit_code": failed[1],
+                }
+        out.append(view)
+    return out
+
+
 def _request_view(r: dict, folder: str | None = None) -> dict:
-    """A command request as shown: the commands redacted as a step's input is, `edited` read
-    from the stored text (which stays verbatim for running)."""
+    """A command request as shown: the exact stored command, never redacted or cut, so what
+    the administrator sees is what Run runs. Redaction is for what reaches the AI provider;
+    a request's command reaches only the administrator (steps keep a redacted input)."""
     decided = r["decided_command"]
-    shown = redact(r["command"])
     return {
         "id": r["id"],
-        # The command shown is not the stored one (a secret was hidden, or a long line cut).
-        "hidden": shown != r["command"],
         "skipped_by": r.get("skipped_by"),
-        "command": shown,
-        "decided_command": None if decided is None else redact(decided),
+        "command": r["command"],
+        "decided_command": decided,
         "edited": decided is not None and decided != r["command"],
         "reason": r["reason"],
         "as_root": r["as_root"],
@@ -533,6 +578,8 @@ def _open_request(conn, fid: int, rid: str) -> dict:
         raise HTTPException(409, NOT_WAITING)
     if request["state"] != "pending":
         raise HTTPException(409, REQUEST_DECIDED)
+    if (ahead := store.blocker(conn, request["id"])) is not None:
+        raise HTTPException(409, store.out_of_turn(*ahead))
     return request
 
 
@@ -556,10 +603,6 @@ async def run_request(
         req = _open_request(conn, fid, request_id)
         command = body.command
         if command is not None:
-            shown = redact(req["command"])
-            hidden_echo = shown != req["command"] and command == shown
-            if REDACTED in command or hidden_echo:
-                raise HTTPException(422, HIDDEN_PART)
             try:
                 check_command(command)
             except CommandRefused as exc:
@@ -604,9 +647,33 @@ async def skip_request(
             )
             is None
         ):
-            raise HTTPException(409, REQUEST_DECIDED)
+            ahead = store.blocker(conn, req["id"])
+            raise HTTPException(
+                409, REQUEST_DECIDED if ahead is None else store.out_of_turn(*ahead)
+            )
         return store.pending_count(conn, fid) == 0
 
     if await run_in_threadpool(skip):
         await executor.settle(fid)
+    return await run_in_threadpool(lambda: _payload(request, conn, _get(conn, fid)))
+
+
+@router.post("/{fix_id}/requests/skip-rest")
+async def skip_rest(
+    fix_id: str, request: Request, conn: Db, _: Admin_, __: None = AppHeader
+) -> dict:
+    """Skip every pending request of a waiting fix: nothing runs, and the fix settles (a
+    command already running settles it when it ends)."""
+    fid = _fix_id(fix_id)
+    executor = request.app.state.executor
+
+    def skip() -> None:
+        fix = _get(conn, fid)
+        if fix["status"] != "waiting":
+            raise HTTPException(409, NOT_WAITING)
+        if store.skip_rest(conn, fid, datetime.now(UTC)) == 0:
+            raise HTTPException(409, NOTHING_PENDING)
+
+    await run_in_threadpool(skip)
+    await executor.settle(fid)
     return await run_in_threadpool(lambda: _payload(request, conn, _get(conn, fid)))

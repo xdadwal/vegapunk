@@ -39,7 +39,7 @@ export async function streamChat(body: Body, onEvent: (event: ChatEvent) => void
     '/api/agent/chat',
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'vegapunk' },
       body: JSON.stringify(body),
     },
     onEvent,

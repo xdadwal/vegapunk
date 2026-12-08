@@ -7,6 +7,20 @@ import App from '../App'
 import { agentRun, findingDetail, fixFixture } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 
+type User = ReturnType<typeof userEvent.setup>
+
+/** Mark as reviewed opens a dialog; its field is the optional Why?. */
+async function openReview(user: User) {
+  await user.click(await screen.findByRole('button', { name: 'Mark as reviewed' }))
+  return screen.getByRole('alertdialog', { name: 'Mark this finding as reviewed?' })
+}
+
+async function review(user: User, why?: string) {
+  const dialog = await openReview(user)
+  if (why) await user.type(within(dialog).getByLabelText('Why? (optional)'), why)
+  await user.click(within(dialog).getByRole('button', { name: 'Mark as reviewed' }))
+}
+
 function page(routes: Parameters<typeof stubApi>[0]) {
   return stubApi({
     'GET /setup/status': { body: { admin_created: true } },
@@ -101,9 +115,9 @@ describe('Finding detail', () => {
   it('passes an encoded id to the API', async () => {
     const { fetchMock } = page({ 'GET /findings/a%2Fb': { body: findingDetail({ id: 'a/b' }) } })
     renderApp('/findings/a%2Fb')
-    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toBeVisible()
+    expect(await screen.findByRole('link', { name: 'Ask agent' })).toBeVisible()
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/findings/a%2Fb')).toBe(true)
-    expect(screen.getByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?about=a%2Fb')
+    expect(screen.getByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent?about=a%2Fb')
   })
 
   it('marks an open finding as reviewed, flips the badge and hides the button', async () => {
@@ -113,24 +127,28 @@ describe('Finding detail', () => {
     })
     renderApp('/findings/f1')
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Mark as reviewed' }))
+    await review(user)
     expect(await screen.findByText('Reviewed')).toBeVisible()
     expect(screen.queryByText('Needs you')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Mark as reviewed' })).not.toBeInTheDocument()
     expect(sent('POST /findings/f1/review')).toHaveLength(1)
   })
 
-  it('sends the optional reason with Mark as reviewed, and the field has a hint', async () => {
+  it('asks in a dialog with the optional Why?, focused, and Enter sends it', async () => {
     const { sent } = page({
       'GET /findings/f1': { body: findingDetail() },
       'POST /findings/f1/review': { status: 204 },
     })
     renderApp('/findings/f1')
     const user = userEvent.setup()
-    const field = await screen.findByLabelText('Why? (optional)')
+    await screen.findByRole('button', { name: 'Mark as reviewed' })
+    expect(screen.queryByLabelText('Why? (optional)')).not.toBeInTheDocument()
+    const dialog = await openReview(user)
+    const field = within(dialog).getByLabelText('Why? (optional)')
+    expect(field).toHaveFocus()
+    expect(field).toHaveAttribute('maxlength', '200')
     expect(field).toHaveAccessibleDescription(/The agent reads it in later runs about this container/)
-    await user.type(field, 'nightly backup job')
-    await user.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
+    await user.type(field, 'nightly backup job{Enter}')
     await screen.findByText('Reviewed')
     expect(sent('POST /findings/f1/review')).toEqual([{ reason: 'nightly backup job' }])
   })
@@ -147,17 +165,15 @@ describe('Finding detail', () => {
       },
     })
     renderApp('/findings/f1')
-    const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Why? (optional)'), 'nightly backup job')
-    await user.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
+    await review(userEvent.setup(), 'nightly backup job')
     // Well before the next 30-second poll.
     expect(await screen.findByText('Your reason: nightly backup job', {}, { timeout: 2000 })).toBeVisible()
   })
 
-  it('puts Chat with agent in the header, and Mark as reviewed under the fix, before Agent runs', async () => {
+  it('puts Ask agent in the header, and Mark as reviewed under the fix, before Agent runs', async () => {
     page({ 'GET /findings/f1': { body: findingDetail() } })
     renderApp('/findings/f1')
-    const chat = await screen.findByRole('link', { name: 'Chat with agent' })
+    const chat = await screen.findByRole('link', { name: 'Ask agent' })
     expect(chat.closest('.vp-pagehead')).not.toBeNull()
     const mark = screen.getByRole('button', { name: 'Mark as reviewed' })
     const fix = screen.getByRole('heading', { level: 2, name: 'Suggested fix' })
@@ -182,10 +198,14 @@ describe('Finding detail', () => {
       </MemoryRouter>,
     )
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Why? (optional)'), 'typed for f1')
+    const dialog = await openReview(user)
+    await user.type(within(dialog).getByLabelText('Why? (optional)'), 'typed for f1')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'go to f2' }))
     await screen.findByRole('heading', { name: 'Second finding' })
-    expect(screen.getByLabelText('Why? (optional)')).toHaveValue('')
+    const next = await openReview(user)
+    expect(within(next).getByLabelText('Why? (optional)')).toHaveValue('')
   })
 
   it('sends no body when the reason is empty', async () => {
@@ -194,7 +214,7 @@ describe('Finding detail', () => {
       'POST /findings/f1/review': { status: 204 },
     })
     renderApp('/findings/f1')
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Mark as reviewed' }))
+    await review(userEvent.setup())
     await screen.findByText('Reviewed')
     expect(sent('POST /findings/f1/review')).toEqual([undefined])
   })
@@ -213,8 +233,9 @@ describe('Finding detail', () => {
     })
     renderApp('/findings/f1')
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Mark as reviewed' }))
+    await review(user)
     expect(await screen.findByRole('alert')).toHaveTextContent('Disk full.')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Mark as reviewed' })).toBeEnabled()
     expect(screen.getByText('Needs you')).toBeVisible()
   })
@@ -260,7 +281,7 @@ describe('Finding detail', () => {
   it('has the Ask link with the right href', async () => {
     page({ 'GET /findings/f1': { body: findingDetail() } })
     renderApp('/findings/f1')
-    const ask = await screen.findByRole('link', { name: 'Chat with agent' })
+    const ask = await screen.findByRole('link', { name: 'Ask agent' })
     expect(ask).toHaveAttribute('href', '/agent?about=f1')
     expect(ask).toHaveClass('vp-btn', 'vp-btn-secondary')
   })
@@ -269,7 +290,7 @@ describe('Finding detail', () => {
     const cid = 'c/d'
     page({ 'GET /findings/f1': { body: findingDetail({ conversation_id: cid }) } })
     renderApp('/findings/f1')
-    const go = await screen.findByRole('link', { name: 'Chat with agent' })
+    const go = await screen.findByRole('link', { name: 'Ask agent' })
     expect(go).toHaveAttribute('href', '/agent?c=c%2Fd')
     expect(go).toHaveClass('vp-btn', 'vp-btn-secondary')
     expect(screen.getByRole('button', { name: 'Mark as reviewed' })).toBeVisible()
@@ -279,7 +300,7 @@ describe('Finding detail', () => {
     page({ 'GET /findings/f1': { body: findingDetail() } })
     renderApp('/findings/f1')
     await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })
-    const ask = screen.getByRole('link', { name: 'Chat with agent' })
+    const ask = screen.getByRole('link', { name: 'Ask agent' })
     const mark = screen.getByRole('button', { name: 'Mark as reviewed' })
     expect(ask.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const crumb = within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', { name: 'Findings' })

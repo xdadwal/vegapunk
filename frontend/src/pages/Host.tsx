@@ -469,7 +469,7 @@ export default function HostPage() {
               }
             >
               <Icon icon={Bot} />
-              {h.conversation_id ? 'Chat with agent' : 'Chat with agent'}
+              Ask agent
             </Link>
           </>
         }

@@ -579,7 +579,7 @@ describe('Settings checks', () => {
     const box = await section()
     // each switch says what it does and what it costs, as its own description
     expect(within(box).getByRole('switch', { name: 'Run a check every day' })).toHaveAccessibleDescription(
-      'Once a day the agent reviews every container and the host, and reports what it finds. One request to your AI provider a day.',
+      'Once a day the agent reviews every container and the host, and reports what it finds. One agent run a day, which can make up to 60 requests to your AI provider (see the Limits tab).',
     )
     expect(within(box).getByRole('switch', { name: 'Investigation' })).toHaveAccessibleDescription(
       /^When a container crashes, .* by default at most 100 investigations a day, .*\(Limits tab\)\. Off, findings are still raised, without a diagnosis\.$/i,

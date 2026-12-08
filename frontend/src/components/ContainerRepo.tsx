@@ -85,7 +85,8 @@ export function ContainerRepo({ container, link, onChanged }: Props) {
           {repo.update === 'available' && (
             <Alert tone="info" title="A newer release is available">
               This container runs <code>{repo.running}</code>; the repository&apos;s latest release is{' '}
-              <code>{repo.latest?.tag}</code>. Vegapunk does not update containers.
+              <code>{repo.latest?.tag}</code>. A newer release never updates a container by itself; only a fix you
+              approve can.
             </Alert>
           )}
           {repo.error && (

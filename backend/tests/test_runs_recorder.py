@@ -269,16 +269,19 @@ def test_events_past_the_cap_are_counted_not_buffered(db_path):
         async with RunRecorder(db_path, "check", model="m") as rec:
             for i in range(store.MAX_EVENTS + 50):
                 rec.add("tool_call", str(i), "x")
-            assert len(rec._buffer) == store.MAX_EVENTS
+            assert len(rec._buffer) == store.STEPS_CAP
             await rec.flush()
             for _ in range(25):
                 rec.add("tool_call", "more", "x")
             assert rec._buffer == []
+            rec.add("notes", "what I found")  # room is kept for how the run ended
+            rec.add("answer", "the answer")
 
     asyncio.run(go())
     events = only_run(db_path)["events"]
-    assert len(events) == store.MAX_EVENTS + 1
-    assert events[-1]["text"] == "… 75 more events not kept"
+    assert len(events) == store.STEPS_CAP + 3
+    assert [e["kind"] for e in events[-3:-1]] == ["notes", "answer"]
+    assert events[-1]["text"] == "… 85 more events not kept"
 
 
 def test_a_huge_text_is_held_at_64_kb_and_a_key_inside_is_still_redacted(db_path):
@@ -506,8 +509,10 @@ def test_hundreds_of_tool_calls_stay_within_the_cap(world):
 
     asyncio.run(go())
     run = only_run(world.db_path)
-    assert len(run["events"]) == store.MAX_EVENTS + 1
-    assert run["events"][-1]["text"] == "… 104 more events not kept"  # 304 in all
+    # 304 in all: 190 steps, then the notes and the answer in the room kept for them.
+    assert len(run["events"]) == store.STEPS_CAP + 3
+    assert [e["kind"] for e in run["events"][-3:-1]] == ["notes", "answer"]
+    assert run["events"][-1]["text"] == "… 112 more events not kept"
     assert run["requests"] == 152
 
 

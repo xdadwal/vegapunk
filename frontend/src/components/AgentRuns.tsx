@@ -402,7 +402,7 @@ export function AgentRunList({ query, label, emptyTitle, refreshKey, pollWhile =
     if (!running) return
     const timer = window.setTimeout(() => setTick((n) => n + 1), LIVE_MS)
     return () => window.clearTimeout(timer)
-  }, [running, runs])
+  }, [running, runs, failed])
 
   if (runs === null && !failed) return <Skeleton variant="service" count={2} label={`Loading ${label}`} />
   if (runs === null)
@@ -418,11 +418,19 @@ export function AgentRunList({ query, label, emptyTitle, refreshKey, pollWhile =
         }
       />
     )
-  if (runs.length === 0) return <EmptyState compact headingLevel={3} title={emptyTitle} />
+  const stale = failed && <p className="vp-hint">Couldn&apos;t refresh {label}. Showing the last list; trying again.</p>
+  if (runs.length === 0)
+    return (
+      <>
+        {stale}
+        <EmptyState compact headingLevel={3} title={emptyTitle} />
+      </>
+    )
   // A reload or a delete can leave the page past the end: show the last one.
   const current = Math.min(page, Math.max(0, Math.ceil(runs.length / RUNS_PAGE) - 1))
   return (
     <>
+      {stale}
       <ul className="run-list" aria-label={label}>
         {runs.slice(current * RUNS_PAGE, (current + 1) * RUNS_PAGE).map((run) => (
           <RunRow key={run.id} run={run} />

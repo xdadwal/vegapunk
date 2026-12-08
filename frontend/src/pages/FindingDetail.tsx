@@ -7,7 +7,7 @@ import { useAuth } from '../auth/auth-context'
 import { AgentRunList } from '../components/AgentRuns'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
-import { Input } from '../components/Input'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { FixPanel } from '../components/FixPanel'
@@ -56,6 +56,8 @@ export default function FindingDetail() {
   }, [proposing])
   const [reviewed, setReviewed] = useState<string | null>(null)
   const [marking, setMarking] = useState(false)
+  // Mark as reviewed asks first, in a dialog with the optional Why?.
+  const [confirming, setConfirming] = useState(false)
   // Tied to the finding it was typed for: another finding starts with an empty field.
   const [whyDraft, setWhy] = useState<{ id: string; text: string } | null>(null)
   const why = whyDraft && whyDraft.id === id ? whyDraft.text : ''
@@ -75,6 +77,7 @@ export default function FindingDetail() {
       setFailure(e instanceof ApiError ? e.detail : "Couldn't reach the server.")
     }
     setMarking(false)
+    setConfirming(false)
   }
 
   if (!data && error?.status === 404) {
@@ -145,7 +148,7 @@ export default function FindingDetail() {
             }
           >
             <Icon icon={Bot} />
-            Chat with agent
+            Ask agent
           </Link>
         }
       />
@@ -198,18 +201,30 @@ export default function FindingDetail() {
         {failure && <Alert tone="danger" title={failure} />}
         {status === 'open' && (
           <div className="finding-review">
-            <Input
-              label="Why? (optional)"
-              hint="Sent with Mark as reviewed. The agent reads it in later runs about this container, so it doesn't raise the same thing again."
-              value={why}
-              maxLength={200}
-              onChange={(e) => setWhy({ id, text: e.target.value })}
-            />
             <div className="finding-actions">
-              <Button loading={marking} onClick={() => void markReviewed()}>
+              <Button loading={marking} onClick={() => setConfirming(true)}>
                 Mark as reviewed
               </Button>
             </div>
+            <ConfirmDialog
+              open={confirming}
+              title="Mark this finding as reviewed?"
+              confirmLabel="Mark as reviewed"
+              tone="primary"
+              busy={marking}
+              reason={{
+                label: 'Why? (optional)',
+                hint: `The agent reads it in later runs about ${data.subject.toLowerCase() === 'host' ? 'this host' : 'this container'}, so it doesn't raise the same thing again.`,
+                value: why,
+                maxLength: 200,
+                onChange: (text) => setWhy({ id, text }),
+              }}
+              onCancel={() => setConfirming(false)}
+              onConfirm={() => void markReviewed()}
+            >
+              It moves to Reviewed, and a fix waiting for your approval is closed. The same problem raises no new
+              finding for 24 hours, and after that only once it has cleared and come back.
+            </ConfirmDialog>
           </div>
         )}
         <section className="page-section" aria-labelledby="runs-h">

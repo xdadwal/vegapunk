@@ -202,7 +202,7 @@ describe('History', () => {
     historyPage()
     const back = await screen.findByRole('link', { name: 'Back to the agent' })
     expect(back).toHaveAttribute('href', '/agent')
-    expect(back).toHaveClass('vp-btn', 'vp-btn-secondary')
+    expect(back).toHaveClass('vp-btn', 'vp-btn-quiet')
     expect(back.querySelector('svg')).toHaveClass('lucide-arrow-left')
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument()
   })
@@ -324,7 +324,7 @@ describe('History', () => {
   it('shows the empty state with a way to start', async () => {
     historyPage([])
     expect(await screen.findByText('No chats yet')).toBeVisible()
-    expect(screen.getByRole('link', { name: 'Ask the agent' })).toHaveAttribute('href', '/agent')
+    expect(screen.getByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent')
     expect(screen.queryByLabelText('Search chats')).not.toBeInTheDocument()
   })
 

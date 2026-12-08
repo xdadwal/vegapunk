@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import CREDENTIALS
+from tests.conftest import CREDENTIALS, NO_APP_HEADER
 from tests.helpers import listing, now, obs
 from vegapunk.app import create_app
 from vegapunk.github import store
@@ -610,7 +610,9 @@ def test_bad_links_are_refused(api, settings):
 
 def test_checking_a_repo_now_needs_the_app_header(api, hub):
     repo = api.post("/api/github/repos", json={"repo": "acme/web"}).json()["repos"][0]
-    assert api.post(f"/api/github/repos/{repo['id']}/check").status_code == 403
+    assert (
+        api.post(f"/api/github/repos/{repo['id']}/check", headers=NO_APP_HEADER).status_code == 403
+    )
     hub.repos["Acme/Web"]["release"] = "v3.0.0"
     api.headers["X-Requested-With"] = "vegapunk"
     checked = api.post(f"/api/github/repos/{repo['id']}/check")
@@ -659,7 +661,7 @@ def test_a_token_is_still_saved_when_github_cannot_be_asked(api, hub):
 
 
 def test_the_list_is_refreshed_on_demand_and_goes_with_the_token(api, hub):
-    assert api.post("/api/github/available").status_code == 403  # needs the app header
+    assert api.post("/api/github/available", headers=NO_APP_HEADER).status_code == 403
     api.headers["X-Requested-With"] = "vegapunk"
     none = api.post("/api/github/available")
     assert none.status_code == 422 and none.json()["detail"] == "Save a GitHub token first."

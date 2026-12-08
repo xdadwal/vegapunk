@@ -16,6 +16,7 @@ import pytest
 import uvicorn
 
 from tests.agent_helpers import FixedOptions
+from tests.conftest import APP_HEADER
 from vegapunk.app import create_app
 from vegapunk.config import Settings
 from vegapunk.db import connect
@@ -55,7 +56,9 @@ def test_overlapping_reads_all_succeed(live):
 
 
 def test_simultaneous_setup_creates_exactly_one_admin(live, settings):
-    responses = burst(10, lambda: httpx.post(f"{live}/api/setup/admin", json=OK))
+    responses = burst(
+        10, lambda: httpx.post(f"{live}/api/setup/admin", json=OK, headers=APP_HEADER)
+    )
     assert sorted(r.status_code for r in responses) == [201] + [409] * 9
     winner = next(r for r in responses if r.status_code == 201)
     assert httpx.get(f"{live}/api/me", cookies=winner.cookies).status_code == 200
@@ -65,16 +68,18 @@ def test_simultaneous_setup_creates_exactly_one_admin(live, settings):
 
 
 def test_sign_in_is_saved_before_the_response_arrives(live):
-    httpx.post(f"{live}/api/setup/admin", json=OK)
+    httpx.post(f"{live}/api/setup/admin", json=OK, headers=APP_HEADER)
     for _ in range(20):
-        signed_in = httpx.post(f"{live}/api/auth/sign-in", json=OK)
+        signed_in = httpx.post(f"{live}/api/auth/sign-in", json=OK, headers=APP_HEADER)
         assert signed_in.status_code == 204
         assert httpx.get(f"{live}/api/me", cookies=signed_in.cookies).status_code == 200
 
 
 def test_parallel_wrong_guesses_stop_at_the_limit(live, settings):
-    httpx.post(f"{live}/api/setup/admin", json=OK)
-    responses = burst(30, lambda: httpx.post(f"{live}/api/auth/sign-in", json=BAD))
+    httpx.post(f"{live}/api/setup/admin", json=OK, headers=APP_HEADER)
+    responses = burst(
+        30, lambda: httpx.post(f"{live}/api/auth/sign-in", json=BAD, headers=APP_HEADER)
+    )
     codes = sorted(r.status_code for r in responses)
     assert codes == [401] * 5 + [429] * 25
     conn = connect(settings.db_path)
@@ -118,10 +123,12 @@ def test_sign_in_works_while_capture_is_writing(tmp_path):
         time.sleep(0.02)
     base = f"http://127.0.0.1:{port}"
     try:
-        httpx.post(f"{base}/api/setup/admin", json=OK)
+        httpx.post(f"{base}/api/setup/admin", json=OK, headers=APP_HEADER)
         codes = [
             r.status_code
-            for r in burst(10, lambda: httpx.post(f"{base}/api/auth/sign-in", json=OK))
+            for r in burst(
+                10, lambda: httpx.post(f"{base}/api/auth/sign-in", json=OK, headers=APP_HEADER)
+            )
         ]
         assert codes == [204] * 10
     finally:

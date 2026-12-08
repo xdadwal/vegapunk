@@ -12,6 +12,8 @@ const FORMATS = {
   clockOnly: { hour: 'numeric', minute: '2-digit', hour12: true },
   seconds: { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true },
   dayOnly: { month: 'short', day: 'numeric' },
+  dayYear: { month: 'short', day: 'numeric', year: 'numeric' },
+  yearOnly: { year: 'numeric' },
 } satisfies Record<string, Intl.DateTimeFormatOptions>
 
 const formatters = new Map<string, Intl.DateTimeFormat>()
@@ -32,12 +34,16 @@ export function zoneLabel(): string {
 }
 
 /** "3:12 PM UTC": 12-hour clock with the zone named; "Nov 26, 3:12 PM UTC" for a time that
- * is not today (in UTC), so an old time never reads as today's. */
+ * is not today (in UTC), so an old time never reads as today's; "Nov 26, 2025, 3:12 PM UTC"
+ * when it is not in the current UTC year. */
 export function formatClock(iso: string, now: Date = new Date()): string {
   const at = new Date(iso)
   const clock = plain(formatter('clock').format(at))
   const day = formatter('dayOnly')
-  return day.format(at) === day.format(now) ? clock : `${plain(day.format(at))}, ${clock}`
+  if (day.format(at) === day.format(now)) return clock
+  const year = formatter('yearOnly')
+  const shown = year.format(at) === year.format(now) ? day : formatter('dayYear')
+  return `${plain(shown.format(at))}, ${clock}`
 }
 
 /** "1:48:02 PM", or a dash for a time that cannot be read. */

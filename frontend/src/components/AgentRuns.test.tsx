@@ -52,6 +52,26 @@ describe('AgentRunList', () => {
     expect(await screen.findByText('On-demand check', {}, { timeout: 4000 })).toBeVisible()
   })
 
+  it('keeps polling after a failed read and says it could not refresh', async () => {
+    let reads = 0
+    stubApi({
+      'GET /agent-runs?kind=check&limit=30': () => {
+        reads += 1
+        if (reads === 2) return { status: 500, body: { detail: 'down' } }
+        return { body: { runs: reads < 2 ? [] : [agentRun({ id: 9, kind: 'check', on_demand: true, outcome: null })] } }
+      },
+    })
+    render(
+      <AuthContext.Provider value={auth}>
+        <AgentRunList query="kind=check&limit=30" label="system checks" emptyTitle="None yet." pollWhile />
+      </AuthContext.Provider>,
+    )
+    expect(await screen.findByText('None yet.')).toBeVisible()
+    expect(await screen.findByText(/Couldn't refresh system checks/, {}, { timeout: 4000 })).toBeVisible()
+    expect(await screen.findByText('On-demand check', {}, { timeout: 6000 })).toBeVisible()
+    expect(screen.queryByText(/Couldn't refresh/)).toBeNull()
+  }, 15000)
+
   it('opens a run that is still going and shows its steps as they come, until it ends', async () => {
     let step = 0
     const events = [

@@ -75,10 +75,14 @@ def propose(
     target_name: str,
     now: datetime,
 ) -> int | None:
-    """Store a proposed fix. None when the finding already has a live one."""
+    """Store a proposed fix. None when the finding is gone or no longer open (it was resolved
+    or reviewed while the agent worked: nothing would close a fix proposed now), or already
+    has a live one. Checked in the same transaction as the insert."""
     with transaction(conn):
-        row = conn.execute("SELECT title FROM findings WHERE id = ?", (finding_id,)).fetchone()
-        if row is None:
+        row = conn.execute(
+            "SELECT title, status FROM findings WHERE id = ?", (finding_id,)
+        ).fetchone()
+        if row is None or row["status"] != "open":
             return None
         live = conn.execute(
             f"SELECT 1 FROM fixes WHERE finding_id = ? AND status IN {LIVE_SQL}", (finding_id,)
@@ -607,6 +611,35 @@ def requests(conn: sqlite3.Connection, fix_id: int) -> list[dict]:
     ]
 
 
+# A request is decided in the order the agent asked: only while no earlier request of its fix
+# is pending or running. Part of the statement that claims it, so two decisions can't race.
+_IN_TURN = (
+    "AND NOT EXISTS (SELECT 1 FROM command_requests e WHERE e.fix_id = command_requests.fix_id "
+    "AND e.id < command_requests.id AND e.state IN ('pending', 'running'))"
+)
+
+
+def blocker(conn: sqlite3.Connection, request_id: int) -> tuple[int, str] | None:
+    """The earliest request of the same fix asked before `request_id` and not decided yet:
+    (its 1-based position in the fix, its state), or None when `request_id` is next."""
+    row = conn.execute(
+        "SELECT e.id, e.state, (SELECT count(*) FROM command_requests p "
+        "WHERE p.fix_id = e.fix_id AND p.id <= e.id) AS position "
+        "FROM command_requests r JOIN command_requests e ON e.fix_id = r.fix_id "
+        "WHERE r.id = ? AND e.id < r.id AND e.state IN ('pending', 'running') "
+        "ORDER BY e.id LIMIT 1",
+        (request_id,),
+    ).fetchone()
+    return None if row is None else (row["position"], row["state"])
+
+
+def out_of_turn(position: int, state: str) -> str:
+    """Why a request can't be decided yet, from its `blocker`."""
+    if state == "running":
+        return f"Command {position} is still running."
+    return f"Run or skip command {position} first."
+
+
 def claim_request(
     conn: sqlite3.Connection,
     request_id: int,
@@ -624,7 +657,7 @@ def claim_request(
     with transaction(conn):
         cur = conn.execute(
             "UPDATE command_requests SET state = ?, decided_at = ?, decided_command = ?, "
-            "timeout = ?, skipped_by = 'admin' WHERE id = ? AND state = 'pending'",
+            "timeout = ?, skipped_by = 'admin' WHERE id = ? AND state = 'pending' " + _IN_TURN,
             (state, z(now), command, timeout, request_id),
         )
         if cur.rowcount != 1:
@@ -656,7 +689,7 @@ def start_request(
         cur = conn.execute(
             "UPDATE command_requests SET state = 'running', decided_at = ?, decided_command = ?, "
             "timeout = ? WHERE id = ? AND state = 'pending' "
-            "AND fix_id IN (SELECT id FROM fixes WHERE status = 'waiting')",
+            "AND fix_id IN (SELECT id FROM fixes WHERE status = 'waiting') " + _IN_TURN,
             (z(now), command, timeout, request_id),
         )
         if cur.rowcount != 1:
@@ -691,6 +724,19 @@ def _skip(conn: sqlite3.Connection, fix_id: int, now: datetime) -> int:
         (z(now), fix_id),
     )
     return cur.rowcount
+
+
+def skip_rest(conn: sqlite3.Connection, fix_id: int, now: datetime) -> int:
+    """The administrator skips every pending request of a waiting fix at once; returns how
+    many (0 when the fix isn't waiting). A command already running is left to finish."""
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE command_requests SET state = 'skipped', decided_at = ?, "
+            "decided_command = NULL, skipped_by = 'admin' WHERE fix_id = ? AND state = 'pending' "
+            "AND fix_id IN (SELECT id FROM fixes WHERE status = 'waiting')",
+            (z(now), fix_id),
+        )
+        return cur.rowcount
 
 
 def skip_pending(conn: sqlite3.Connection, fix_id: int, now: datetime) -> int:

@@ -26,6 +26,7 @@ from vegapunk.api.host import router as host_router
 from vegapunk.api.options import router as options_router
 from vegapunk.api.prompts import router as prompts_router
 from vegapunk.api.runs import router as runs_router
+from vegapunk.api.security import AppHeaderMiddleware, SecurityHeadersMiddleware
 from vegapunk.api.settings import router as settings_router
 from vegapunk.auth import admin as admin_store
 from vegapunk.auth import setup_token
@@ -225,6 +226,9 @@ def create_app(
     app.state.probes = Probes()  # thinking checks, at most one per server
     # Builds the one client that talks to GitHub, given the saved token (or None).
     app.state.make_github = make_github or GitHub
+    # Added last, so outermost: even a refused write carries the security headers.
+    app.add_middleware(AppHeaderMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(auth_router)
     app.include_router(host_router)
     app.include_router(containers_router)

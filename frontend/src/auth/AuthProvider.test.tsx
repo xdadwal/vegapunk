@@ -27,6 +27,25 @@ function renderProbe() {
 }
 
 describe('AuthProvider', () => {
+  it('keeps one request function across state changes, so effects that depend on it do not rerun', async () => {
+    stubApi({ 'GET /setup/status': { body: { admin_created: true } }, 'GET /me': { body: ADMIN } })
+    const seen = new Set<unknown>()
+    function Collect() {
+      const { request, state } = useAuth()
+      seen.add(request)
+      return <p>state: {state.status}</p>
+    }
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <Collect />
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('state: signed-in')).toBeVisible()
+    expect(seen.size).toBe(1)
+  })
+
   it('returns to signed-out when a call gets 401 mid-session', async () => {
     let signedIn = true
     stubApi({

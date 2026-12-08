@@ -17,6 +17,7 @@ import { FilterBar, FilterCount } from '../components/FilterBar'
 import { Input } from '../components/Input'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
+import { Select } from '../components/Select'
 import { Tabs } from '../components/Tabs'
 import { AgentStateNote } from '../components/AgentStateNote'
 import { StatusBadge } from '../components/StatusBadge'
@@ -71,6 +72,9 @@ const COLUMNS: Column<FindingItem>[] = [
   },
 ]
 
+/** How a subject reads in the filter: the host's findings are about `host`. */
+const subjectLabel = (subject: string) => (subject === 'host' ? 'Host' : subject)
+
 function emptyDescription(checks: FindingChecks): string {
   const daily = `The agent checks once a day at ${formatHour(checks.hour, checks.minute ?? 0)}`
   if (checks.enabled && checks.watch_enabled)
@@ -85,8 +89,10 @@ export default function Findings() {
   const toast = useToast()
   const list = usePolling<FindingList>('/findings')
   // Search, filter, sort and page live in the URL, so Back from a finding shows the list as it was.
-  const [view, setView] = useUrlState({ q: '', status: 'open', sort: '', dir: '', page: '' })
+  const [view, setView] = useUrlState({ q: '', status: 'open', subject: '', sort: '', dir: '', page: '' })
   const query = view.q
+  // One container's findings (or the host's), as its page's "See all" opens them.
+  const subject = view.subject
   const status = oneOf(view.status, STATUSES, 'open')
   const page = pageOf(view.page)
   // No sort until a column is picked: then grouped by status (see `sorted` below).
@@ -116,13 +122,18 @@ export default function Findings() {
     void list.reload()
   }
 
-  // Reset clears the search; the tab is where you are, not a filter.
-  const reset = () => setView({ q: '', page: '' })
+  // Reset clears the search and the subject; the tab is where you are, not a filter.
+  const reset = () => setView({ q: '', subject: '', page: '' })
 
   // The same filters while loading and after, so the page doesn't move when the list arrives.
-  function filters(count?: ReactNode) {
+  function filters(count?: ReactNode, subjects: string[] = []) {
     return (
-      <FilterBar resetLabel="Reset search" active={query !== ''} onReset={reset} status={count}>
+      <FilterBar
+        resetLabel="Reset search and filters"
+        active={query !== '' || subject !== ''}
+        onReset={reset}
+        status={count}
+      >
         <Input
           label="Search findings"
           placeholder="Search by title or container"
@@ -130,6 +141,16 @@ export default function Findings() {
           spellCheck={false}
           value={query}
           onChange={(e) => setView({ q: e.target.value, page: '' })}
+        />
+        <Select
+          label="Subject"
+          options={[
+            { value: '', label: 'Any subject' },
+            ...subjects.map((n) => ({ value: n, label: subjectLabel(n) })),
+          ]}
+          value={subject}
+          disabled={count === undefined}
+          onChange={(e) => setView({ subject: e.target.value, page: '' })}
         />
       </FilterBar>
     )
@@ -163,8 +184,15 @@ export default function Findings() {
   const text = query.trim()
   const needle = text.toLowerCase()
   const matching = items.filter(
-    (f) => !needle || f.title.toLowerCase().includes(needle) || f.subject.toLowerCase().includes(needle),
+    (f) =>
+      (!subject || f.subject === subject) &&
+      (!needle || f.title.toLowerCase().includes(needle) || f.subject.toLowerCase().includes(needle)),
   )
+  // Every subject with a finding, the host first; a pick with none left stays offered so the
+  // filter can be seen and cleared.
+  const subjects = [...new Set([...items.map((f) => f.subject), subject])]
+    .filter(Boolean)
+    .sort((a, b) => (a === 'host' ? -1 : b === 'host' ? 1 : a.localeCompare(b)))
   // Each tab counts what the search leaves in it, so a search shows which tabs hold a match.
   const count = (id: FindingStatus) => matching.filter((f) => f.status === id).length
   const tab = TABS.find((t) => t.id === status) ?? TABS[0]
@@ -233,7 +261,7 @@ export default function Findings() {
             onChange={(id) => setView({ status: id, page: '', sort: '', dir: '' })}
             tabs={TABS.map((t) => ({ id: t.id, label: t.label, note: loading ? undefined : String(count(t.id)) }))}
           />
-          {filters(loading ? undefined : <FilterCount shown={shown.length} total={inTab.length} />)}
+          {filters(loading ? undefined : <FilterCount shown={shown.length} total={inTab.length} />, subjects)}
           <div
             className={!loading && inTab.length === 0 ? 'findings-panel attention-panel-message' : 'findings-panel'}
             role="tabpanel"
@@ -250,11 +278,11 @@ export default function Findings() {
               <EmptyState
                 kind="no-results"
                 compact
-                title={`No findings match “${text}”`}
+                title={text ? `No findings match “${text}”` : `No findings about ${subjectLabel(subject)} here`}
                 action={
                   <Button size="sm" onClick={reset}>
                     <Icon icon={FilterX} />
-                    Reset search
+                    Reset search and filters
                   </Button>
                 }
               />

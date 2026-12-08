@@ -86,6 +86,17 @@ def capped(cap: int) -> str:
     return f"The agent will look into this when the daily limit of {cap} {noun} allows."
 
 
+def held(until: datetime) -> str:
+    """A rule finding's diagnosis (waiting) while the wait after the agent's last look at the
+    same key holds it back (a second OOM kill soon after the first, say)."""
+    at = until.astimezone(UTC)
+    clock = at.strftime("%I:%M %p").lstrip("0")
+    return (
+        f"The agent will look into this after {clock} UTC on {at.day} {at.strftime('%b %Y')}, "
+        "when the wait after its last look at the same problem ends."
+    )
+
+
 SETTLED = findings.LOOKED  # the agent has looked: not again while the finding is open
 
 Investigator = Callable[
@@ -374,8 +385,13 @@ class Runner:
         # An open rule finding is only made once the key is not quiet after a review, so
         # its review quiet is not asked again (after a restart `_cleared_at` is empty).
         blocked = self._blocked(conn, signal.key, now, opts, quiet=False)
-        text = capped(opts.investigations.daily_cap)
-        if blocked == "cap" and agent != ("waiting", text):
+        text = None
+        if blocked == "cap":
+            text = capped(opts.investigations.daily_cap)
+        elif blocked == "wait" and agent[0] == "waiting":
+            until = self._wait_until(conn, signal.key, now, opts)
+            text = held(until) if until is not None else None
+        if text is not None and agent != ("waiting", text):
             findings.set_placeholder(conn, signal.key, "waiting", text, now)
         return signal if blocked is None else None
 
@@ -421,15 +437,24 @@ class Runner:
         cap is checked last, so "cap" means it is the only reason. `quiet=False` leaves out
         the review quiet."""
         limits = opts.investigations
-        last, failed, _ = findings.investigation_counts(conn, key, now)
-        if last is not None:
-            failed_last = failed is not None and failed >= last
-            wait = BACKOFF if failed_last else limits.cooldown
-            if now - last < wait:
-                return "wait"
+        until = self._wait_until(conn, key, now, opts)
+        if until is not None and now < until:
+            return "wait"
         if quiet and self._quiet(conn, key, now, opts):
             return "quiet"
         return "cap" if findings.watch_count(conn, now) >= limits.daily_cap else None
+
+    @staticmethod
+    def _wait_until(
+        conn: sqlite3.Connection, key: str, now: datetime, opts: Options
+    ) -> datetime | None:
+        """When the wait after the key's last investigation ends (the back-off after a failed
+        one, else the cooldown), or None if it was never investigated."""
+        last, failed, _ = findings.investigation_counts(conn, key, now)
+        if last is None:
+            return None
+        failed_last = failed is not None and failed >= last
+        return last + (BACKOFF if failed_last else opts.investigations.cooldown)
 
     def _quiet(self, conn: sqlite3.Connection, key: str, now: datetime, opts: Options) -> bool:
         """A rule key whose finding was reviewed stays quiet, with no new finding and no

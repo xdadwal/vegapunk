@@ -39,7 +39,7 @@ describe('Container detail: repository', () => {
       'https://github.com/Acme/Web/releases/tag/v2.1.0',
     )
     expect(within(box).getByText('A newer release is available')).toBeVisible()
-    expect(box).toHaveTextContent('Vegapunk does not update containers.')
+    expect(box).toHaveTextContent('A newer release never updates a container by itself; only a fix you approve can.')
     expect(selectValue(await within(box).findByLabelText('Repository'))).toBe('auto')
   })
 
@@ -111,13 +111,13 @@ describe('Container detail', () => {
   it('offers to ask the agent about the container', async () => {
     detail({ 'GET /containers/web?range=1h': { body: detailPayload({ name: 'web' }) } })
     renderApp('/containers/web')
-    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?container=web')
+    expect(await screen.findByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent?container=web')
   })
 
   it('offers to continue the conversation the container already has', async () => {
     detail({ 'GET /containers/web?range=1h': { body: detailPayload({ name: 'web', conversation_id: 'c 1' }) } })
     renderApp('/containers/web')
-    expect(await screen.findByRole('link', { name: 'Chat with agent' })).toHaveAttribute('href', '/agent?c=c%201')
+    expect(await screen.findByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent?c=c%201')
   })
 
   it('offers no agent link for a container that does not exist', async () => {

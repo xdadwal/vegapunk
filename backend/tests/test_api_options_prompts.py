@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import CREDENTIALS
+from tests.conftest import CREDENTIALS, NO_APP_HEADER
 from vegapunk.app import create_app
 from vegapunk.options import OptionStore
 
@@ -40,7 +40,7 @@ def test_require_sign_in_and_header(client, api):
     assert anon.get("/api/prompts").status_code == 401
     assert anon.put("/api/prompts", json={"changes": {}}).status_code == 401
     assert anon.post("/api/prompts/preview", json={"task": "chat"}).status_code == 401
-    assert api.post("/api/options/overwrite").status_code == 403
+    assert api.post("/api/options/overwrite", headers=NO_APP_HEADER).status_code == 403
 
 
 def test_get_options_shape(api):

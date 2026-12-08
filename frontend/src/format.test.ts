@@ -81,7 +81,11 @@ describe('formatClock', () => {
   })
 
   it('gives the date of a time that is not today, so an old time never reads as today', () => {
-    expect(formatClock('2025-12-30T15:12:00Z', new Date('2026-01-01T18:00:00Z'))).toBe('Dec 30, 3:12 PM UTC')
+    expect(formatClock('2026-01-01T15:12:00Z', new Date('2026-01-02T18:00:00Z'))).toBe('Jan 1, 3:12 PM UTC')
+  })
+
+  it('adds the year when the time is not in the current UTC year', () => {
+    expect(formatClock('2025-12-30T15:12:00Z', new Date('2026-01-01T18:00:00Z'))).toBe('Dec 30, 2025, 3:12 PM UTC')
   })
 })
 

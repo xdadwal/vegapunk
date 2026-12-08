@@ -91,6 +91,8 @@ describe('streamChat', () => {
     expect(init.method).toBe('POST')
     expect(init.credentials).toBe('same-origin')
     expect(new Headers(init.headers).get('content-type')).toBe('application/json')
+    // Every write needs the app header, or the server refuses it (403).
+    expect(new Headers(init.headers).get('x-requested-with')).toBe('vegapunk')
     expect(JSON.parse(init.body as string)).toEqual({ message: 'hello', conversation_id: 'c1' })
   })
 
