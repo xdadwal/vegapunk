@@ -153,3 +153,42 @@ export function errorText(detail: string | undefined, rest: string): string {
   const d = detail?.trim()
   return d ? `${/[.!?…]$/.test(d) ? d : `${d}.`} ${rest}` : rest
 }
+
+// Decimal units: the defaults are round numbers of them (2,000,000 bytes is 2 MB).
+const SIZE_UNITS: [number, string][] = [
+  [1_000_000_000, 'GB'],
+  [1_000_000, 'MB'],
+  [1_000, 'KB'],
+]
+const SIZE_FACTORS: Record<string, number> = {
+  b: 1,
+  byte: 1,
+  bytes: 1,
+  kb: 1_000,
+  mb: 1_000_000,
+  gb: 1_000_000_000,
+  kib: 1_024,
+  mib: 1_048_576,
+  gib: 1_073_741_824,
+}
+
+/** "2 MB", "512 KB", "2.5 MB": the largest unit the size reaches, with at most three decimals
+ * when that is exact; otherwise its bytes. */
+export function formatSize(bytes: number): string {
+  for (const [size, word] of SIZE_UNITS) {
+    const n = bytes / size
+    if (n >= 1 && Math.abs(n * 1000 - Math.round(n * 1000)) < 1e-6) return `${Number(n.toFixed(3))} ${word}`
+  }
+  return `${bytes.toLocaleString('en-US')} bytes`
+}
+
+/** Bytes from "2 MB", "512kb", "1.5 MiB" or a plain number of bytes; null if it isn't one. */
+export function parseSize(text: string): number | null {
+  const m = /^([0-9][0-9,_]*(?:\.[0-9]+)?)\s*([a-z]+)?$/i.exec(text.trim())
+  if (!m) return null
+  const factor = SIZE_FACTORS[(m[2] ?? 'b').toLowerCase()]
+  if (factor === undefined) return null
+  const bytes = Number(m[1].replace(/[,_]/g, '')) * factor
+  const whole = Math.round(bytes)
+  return Number.isFinite(bytes) && Math.abs(bytes - whole) < 1e-6 ? whole : null
+}

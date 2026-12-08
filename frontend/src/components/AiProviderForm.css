@@ -18,11 +18,16 @@
 .ai-model {
   display: flex;
   gap: var(--space-2);
-  align-items: flex-end;
+  align-items: flex-start;
 }
 
 .ai-model > .vp-field {
   flex: 1;
+}
+
+/* Level with the select, not with its hint below it: down by the label's line and the gap. */
+.ai-model > .vp-btn {
+  margin-top: calc(18px + var(--space-1));
 }
 
 .ai-thinking {

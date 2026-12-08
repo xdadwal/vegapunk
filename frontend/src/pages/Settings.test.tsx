@@ -28,6 +28,49 @@ async function openTab(name: 'AI provider' | 'Checks' | 'GitHub' | 'Limits'): Pr
 }
 
 describe('Settings', () => {
+  it('holds the usage figures at their size while they load, and says so if they fail', async () => {
+    let fail = false
+    settingsPage(CONFIGURED, {
+      'GET /agent-runs/usage': () => (fail ? { networkError: true } : (new Promise(() => {}) as never)),
+    })
+    expect(await screen.findByText('Loading usage')).toBeInTheDocument()
+    cleanup()
+    fail = true
+    settingsPage(CONFIGURED, { 'GET /agent-runs/usage': () => ({ networkError: true }) })
+    expect(await screen.findByText(/Couldn.t load what the agent used/)).toBeVisible()
+  })
+
+  it('loads in the shape of the page: the tab bar over a card', async () => {
+    settingsPage(CONFIGURED, { 'GET /settings/ai': () => new Promise(() => {}) as never })
+    const loading = await screen.findByText('Loading settings')
+    const body = loading.closest('.settings-body') as HTMLElement
+    expect(body).toHaveAttribute('aria-busy', 'true')
+    expect(body.querySelector('.vp-tablist')).not.toBeNull()
+    expect(body.querySelector('.vp-card')).toContainElement(loading)
+  })
+
+  it('says what Test connection costs beside it, not only in a tooltip', async () => {
+    settingsPage(CONFIGURED)
+    const test = await screen.findByRole('button', { name: 'Test connection' })
+    expect(test).not.toHaveAttribute('title')
+    expect(screen.getByText(/a few short requests, about 2,000 tokens\./)).toBeVisible()
+  })
+
+  it('asks before the browser tab closes with unsaved changes, and not otherwise', async () => {
+    settingsPage(CONFIGURED)
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const url = await screen.findByLabelText('Base URL')
+    expect(leave()).toBe(false)
+    await userEvent.type(url, '/x')
+    expect(leave()).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(leave()).toBe(false)
+  })
+
   it('says AI is off when nothing is saved', async () => {
     settingsPage(aiSettings())
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
@@ -55,7 +98,10 @@ describe('Settings', () => {
     settingsPage(CONFIGURED)
     await screen.findByLabelText('Base URL')
     expect(screen.queryByLabelText('Instructions')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Prompts tab' })).toHaveAttribute('href', '/settings?tab=prompts')
+    expect(screen.getByRole('link', { name: 'Prompts tab' })).toHaveAttribute(
+      'href',
+      '/settings?tab=prompts&open=about_host',
+    )
   })
 
   it('has one Save button, with nothing to save until something changes', async () => {
@@ -115,7 +161,7 @@ describe('Settings', () => {
     expect(screen.getByText('Unsaved changes in AI provider.')).toBeVisible()
     await userEvent.click(saveButton())
     await vi.waitFor(() => expect(screen.queryByText('Your AI provider rejected the API key')).not.toBeInTheDocument())
-    expect(await screen.findByText('Saved.')).toBeVisible()
+    expect((await screen.findAllByText('Settings saved'))[0]).toBeVisible()
     expect(sent('PUT /settings/ai')).toEqual([
       {
         base_url: 'https://api.example.com/v1',
@@ -136,6 +182,10 @@ describe('Settings', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Test connection' }))
     expect(await screen.findByText('Connected. 1 model available.')).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Remove API key' }))
+    // It asks first: nothing is sent until the removal is confirmed.
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove the API key?' })
+    expect(sent('PUT /settings/ai')).toHaveLength(0)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove API key' }))
     await vi.waitFor(() => expect(sent('PUT /settings/ai')).toHaveLength(1))
     expect(sent('PUT /settings/ai')[0]).toMatchObject({ remove_key: true })
   })
@@ -184,7 +234,7 @@ describe('Settings', () => {
     await userEvent.type(input, '2.5')
     await userEvent.type(output, '10')
     await userEvent.click(saveButton())
-    await screen.findByText('Saved.')
+    await screen.findAllByText('Settings saved')
     expect(sent('PUT /settings/ai')[0]).toMatchObject({ price_in: 2.5, price_out: 10 })
   })
 
@@ -321,7 +371,7 @@ describe('Settings: one Save for every tab', () => {
     expect(screen.getByRole('tab', { name: /GitHub/ })).not.toHaveTextContent('edited')
 
     await userEvent.click(saveButton())
-    expect(await screen.findByText('Saved.')).toBeVisible()
+    expect((await screen.findAllByText('Settings saved'))[0]).toBeVisible()
     expect(sent('PUT /settings/ai')).toHaveLength(1)
     expect(sent('PUT /settings/ai')[0]).toMatchObject({ model: 'gpt-y' })
     expect(sent('PUT /settings/checks')).toEqual([{ enabled: true, hour: 5, minute: 30, watch_enabled: true }])
@@ -510,7 +560,7 @@ describe('Settings checks', () => {
     await userEvent.click(watch)
     expect(watch).not.toBeChecked()
     await userEvent.click(saveButton())
-    expect(await screen.findByText('Saved.')).toBeVisible()
+    expect((await screen.findAllByText('Settings saved'))[0]).toBeVisible()
     expect(api.sent('PUT /settings/checks')).toEqual([{ enabled: true, hour: 2, minute: 0, watch_enabled: false }])
   })
 
@@ -572,7 +622,7 @@ describe('Settings GitHub', () => {
       /^Optional\. Without one, only public repositories can be read, at 60 requests an hour\./,
     )
     expect(within(box).getByText('No repositories are linked yet.')).toBeVisible()
-    expect(within(box).queryByRole('button', { name: 'Remove token' })).not.toBeInTheDocument()
+    expect(within(box).queryByRole('button', { name: 'Remove GitHub token' })).not.toBeInTheDocument()
     expect(within(box).getByRole('button', { name: 'Add repository' })).toBeDisabled()
   })
 
@@ -652,6 +702,9 @@ describe('Settings GitHub', () => {
     expect(await within(box).findByText('v3.0.0')).toHaveClass('vp-mono')
     expect(within(box).getByText('v3.0.0').parentElement).toHaveTextContent(/Latest release v3\.0\.0/)
     await userEvent.click(within(box).getByRole('button', { name: 'Remove Acme/Web' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove Acme/Web?' })
+    expect(sent('DELETE /github/repos/1')).toHaveLength(0)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove Acme/Web' }))
     expect(await within(box).findByText('No repositories are linked yet.')).toBeVisible()
     expect(sent('DELETE /github/repos/1')).toHaveLength(1)
   })
@@ -671,14 +724,16 @@ describe('Settings GitHub', () => {
     expect(screen.getByText('Unsaved changes in GitHub.')).toBeVisible()
     expect(sent('PUT /github/token')).toHaveLength(0)
     await userEvent.click(saveButton())
-    expect(await screen.findByText('Saved.')).toBeVisible()
+    expect((await screen.findAllByText('Settings saved'))[0]).toBeVisible()
     expect(sent('PUT /github/token')).toEqual([{ token: 'github_pat_abc1234' }])
     const token = within(box).getByLabelText('GitHub token')
     expect(token).toHaveValue('')
     expect(token).toHaveAttribute('placeholder', 'git••••••••••••1234')
     expect(token).toHaveAccessibleDescription('Saved token. Type a new one to replace it.')
 
-    await userEvent.click(within(box).getByRole('button', { name: 'Remove token' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Remove GitHub token' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove the GitHub token?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove GitHub token' }))
     await vi.waitFor(() => expect(sent('PUT /github/token')[1]).toEqual({ token: null }))
     expect(await within(box).findByLabelText('GitHub token')).not.toHaveAttribute('placeholder')
   })

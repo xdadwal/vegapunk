@@ -16,6 +16,8 @@ import { Select } from '../components/Select'
 import { Skeleton } from '../components/Skeleton'
 import { Switch } from '../components/Switch'
 import { Tabs } from '../components/Tabs'
+import { TabsSkeleton } from '../components/PageSkeleton'
+import { useToast } from '../components/toast-context'
 import { UsageSummary } from '../components/UsageSummary'
 import { formatClock, halfHours, errorText } from '../format'
 import { LEVELS, levelLabel } from '../permissions'
@@ -199,7 +201,7 @@ const TABS = [
   { id: 'prompts', label: 'Prompts' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
-type Outcome = { tone: 'success' | 'danger'; text: string }
+type Outcome = { tone: 'danger'; text: string }
 
 function list(names: string[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
@@ -210,9 +212,17 @@ export default function Settings() {
   // One frame and one heading whatever is inside, so the page does not jump as it loads.
   return (
     <div className="page-stack">
-      <PageHeader title="Settings" description="Server settings for this Vegapunk install" />
+      <PageHeader title="Settings" description="The agent's AI provider, checks, GitHub, limits and prompts." />
       {loading ? (
-        <Skeleton variant="text" lines={6} label="Loading settings" />
+        // Shaped like the page: the tab bar over a card of fields.
+        <div className="settings-body" aria-busy="true">
+          <div aria-hidden="true">
+            <TabsSkeleton count={TABS.length} width={64} />
+          </div>
+          <div className="vp-card profile-section">
+            <Skeleton variant="text" lines={6} label="Loading settings" />
+          </div>
+        </div>
       ) : data ? (
         <SettingsBody data={data} reload={() => void reload()} />
       ) : (
@@ -247,6 +257,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
     limits: false,
     prompts: false,
   })
+  const toast = useToast()
   const [saving, setSaving] = useState(false)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const ai = useRef<SectionHandle>(null)
@@ -268,6 +279,18 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
 
   const changed = TABS.filter((t) => dirty[t.id])
 
+  // Closing or reloading the browser tab with unsaved changes asks first.
+  const unsaved = changed.length > 0
+  useEffect(() => {
+    if (!unsaved) return
+    const ask = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [unsaved])
+
   function show(id: TabId) {
     setParams(id === 'ai' ? {} : { tab: id }, { replace: true, state: location.state })
   }
@@ -287,7 +310,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
       show(failed[0])
       return
     }
-    setOutcome({ tone: 'success', text: 'Saved.' })
+    toast.show({ tone: 'success', title: 'Settings saved' })
   }
 
   function resetAll() {
@@ -296,7 +319,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   }
 
   return (
-    <>
+    <div className="settings-body">
       {!data.configured && (
         <Alert tone="info" title="No AI provider connected">
           The agent chat is paused until you connect a provider.
@@ -399,6 +422,6 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
           </div>
         </div>
       </div>
-    </>
+    </div>
   )
 }

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 
@@ -87,7 +87,9 @@ describe('AiProviderForm', () => {
     const model = await field('Model')
     expect(model).toHaveRole('combobox')
     expect(selectValue(model)).toBe('model-b')
-    expect(model).toHaveAccessibleDescription('Listed by the server on Nov 28, 2:05 PM UTC.')
+    expect(model).toHaveAccessibleDescription(
+      'Used by chat, the daily check, investigations and fixes. Listed by the server on Nov 28, 2:05 PM UTC.',
+    )
     expect(screen.queryByLabelText('Model name')).not.toBeInTheDocument()
   })
 
@@ -137,7 +139,9 @@ describe('AiProviderForm', () => {
     const names = (await openOptions(model)).map((o) => o.textContent)
     expect(names).toContain('model-c')
     expect(names).not.toContain('model-a')
-    expect(model).toHaveAccessibleDescription('Listed by the server on Nov 29, 9:30 AM UTC.')
+    expect(model).toHaveAccessibleDescription(
+      'Used by chat, the daily check, investigations and fixes. Listed by the server on Nov 29, 9:30 AM UTC.',
+    )
     expect(sent('POST /settings/ai/test')).toEqual([{ base_url: 'https://api.example.com/v1', api_key: null }])
   })
 
@@ -261,6 +265,9 @@ describe('AiProviderForm', () => {
       'PUT /settings/ai': () => ({ body: { ...CONFIGURED, key_saved: false, key_hint: null } }),
     })
     await userEvent.click(await screen.findByRole('button', { name: 'Remove API key' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove the API key?' })
+    expect(sent('PUT /settings/ai')).toHaveLength(0)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove API key' }))
     expect(await screen.findByText('Saved.')).toBeVisible()
     expect(sent('PUT /settings/ai')).toEqual([
       {

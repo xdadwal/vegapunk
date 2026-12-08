@@ -7,6 +7,7 @@ import { useAuth } from '../auth/auth-context'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { FoldSection, toggled } from '../components/FoldSection'
+import { foldId, useLinkedSection } from './useLinkedSection'
 import { Icon } from '../components/Icon'
 import type { SectionHandle } from '../components/section'
 import { Skeleton } from '../components/Skeleton'
@@ -47,6 +48,8 @@ const LABELS: Record<string, string> = {
   title: 'Title prompt',
 }
 
+const JOB_IDS = JOBS.map((j) => j.id)
+
 /** The Prompts tab: what the agent is told for each job, saved by the page's Save. */
 export function PromptsSection({ ref, onDirty }: Props) {
   const { request } = useAuth()
@@ -56,6 +59,7 @@ export function PromptsSection({ ref, onDirty }: Props) {
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [failure, setFailure] = useState<string | null>(null)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
+  useLinkedSection('prompts', JOB_IDS, items !== null, setOpen)
   const [preview, setPreview] = useState<{ task: Task; result: PromptPreview } | null>(null)
   const [previewing, setPreviewing] = useState<Task | null>(null)
   const [previewFailure, setPreviewFailure] = useState<{ task: Task; text: string } | null>(null)
@@ -156,8 +160,8 @@ export function PromptsSection({ ref, onDirty }: Props) {
         <Textarea
           label={LABELS[key] ?? key}
           mono
-          rows={8}
-          maxHeight={360}
+          rows={3}
+          maxHeight={640}
           spellCheck={false}
           maxLength={item.max_length}
           value={text}
@@ -188,6 +192,7 @@ export function PromptsSection({ ref, onDirty }: Props) {
             key={job.id}
             title={job.title}
             changed={job.keys.filter((k) => byKey[k] && byKey[k].text !== byKey[k].default).length}
+            id={foldId(job.id)}
             open={open.has(job.id)}
             onToggle={() => setOpen((current) => toggled(current, job.id))}
           >

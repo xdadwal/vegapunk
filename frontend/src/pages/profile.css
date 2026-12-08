@@ -167,3 +167,12 @@
 .settings-repo-pick > .vp-btn:only-child {
   margin-top: 0;
 }
+
+/* Settings: its tabs, cards and Save row at a readable width rather than across the page
+ * (the owner found full-width fields too wide on Profile, 2026-12-07). */
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: 800px;
+}

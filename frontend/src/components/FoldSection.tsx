@@ -5,6 +5,8 @@ import { Icon } from './Icon'
 
 type Props = {
   title: string
+  /** The element's id, so a link can scroll to it. */
+  id?: string
   /** How many settings in it differ from their default; shown as "n changed" when above 0. */
   changed: number
   open: boolean
@@ -14,9 +16,9 @@ type Props = {
 
 /** A folding card for one group of settings (the app's own; the design system has no
  * disclosure). The page holds whether it is open, so reloading the data never folds it. */
-export function FoldSection({ title, changed, open, onToggle, children }: Props) {
+export function FoldSection({ title, id, changed, open, onToggle, children }: Props) {
   return (
-    <details className="vp-card fold-section" open={open}>
+    <details id={id} className="vp-card fold-section" open={open}>
       <summary
         onClick={(e) => {
           e.preventDefault()

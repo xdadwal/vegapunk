@@ -313,8 +313,8 @@ function SessionsCard({ admin }: { admin: Admin }) {
           </dl>
           <p className="profile-note">
             A sign-in lasts {durationWords(data.session_lifetime)} (
-            <Link to="/settings?tab=limits">change it in Settings, Limits</Link>). After {data.max_failures} wrong
-            passwords in a row, sign-in pauses for {durationWords(data.lockout)}.
+            <Link to="/settings?tab=limits&open=sign_in">change it in Settings, Limits</Link>). After{' '}
+            {data.max_failures} wrong passwords in a row, sign-in pauses for {durationWords(data.lockout)}.
           </p>
           <Button className="profile-start" disabled={others === 0} onClick={() => setAsking(true)}>
             Sign out other sign-ins

@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useImperativeHandle, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useMemo, useState } from 'react'
 import type { Ref } from 'react'
 
 import { ApiError } from '../api'
@@ -8,10 +8,12 @@ import { Icon } from '../components/Icon'
 import { Alert } from '../components/Alert'
 import { Button } from '../components/Button'
 import { FoldSection, toggled } from '../components/FoldSection'
+import { foldId, useLinkedSection } from './useLinkedSection'
 import { Input } from '../components/Input'
 import type { SectionHandle } from '../components/section'
 import { Slider } from '../components/Slider'
 import { Skeleton } from '../components/Skeleton'
+import { formatSize, parseSize } from '../format'
 import { Switch } from '../components/Switch'
 import type { LimitOption, LimitsState, OptionValue } from '../types'
 
@@ -28,9 +30,22 @@ function sliderOf(option: LimitOption): { min: number; max: number; step: number
   return null
 }
 
-function toDraft(value: OptionValue): Draft {
+/** An option measured in bytes: shown and typed in the nearest readable unit, sent in bytes. */
+function isSize(option: LimitOption): boolean {
+  return option.type === 'int' && option.unit === 'bytes'
+}
+
+function toDraft(value: OptionValue, option?: LimitOption): Draft {
   if (Array.isArray(value)) return value.join(', ')
+  if (option && isSize(option) && typeof value === 'number') return formatSize(value)
   return typeof value === 'boolean' ? value : String(value)
+}
+
+/** Whether a field's draft is another value than `value`: a size by its bytes, so "2000000"
+ * and "2 MB" are the same. */
+function differs(option: LimitOption, draft: Draft, value: OptionValue): boolean {
+  if (isSize(option) && typeof draft === 'string') return parseSize(draft) !== value
+  return draft !== toDraft(value, option)
 }
 
 /** The value to send for a draft, or a message saying why it can't be one. */
@@ -49,6 +64,15 @@ function parse(option: LimitOption, draft: Draft): { value: OptionValue } | { er
     case 'str':
       return { value: text }
     default: {
+      if (isSize(option)) {
+        const bytes = parseSize(text)
+        if (bytes === null) return { error: 'Enter a size, like 512 KB or 2 MB.' }
+        const lo = typeof option.min === 'number' ? option.min : null
+        const hi = typeof option.max === 'number' ? option.max : null
+        if ((lo !== null && bytes < lo) || (hi !== null && bytes > hi))
+          return { error: `Enter a size from ${formatSize(lo ?? 0)} to ${formatSize(hi ?? bytes)}.` }
+        return { value: bytes }
+      }
       const n = Number(text)
       if (text === '' || !Number.isFinite(n)) return { error: 'Enter a number.' }
       if (option.type === 'int' && !Number.isInteger(n)) return { error: 'Enter a whole number.' }
@@ -61,6 +85,13 @@ function hintOf(option: LimitOption): string {
   const logpose = option.logpose ? ` Passed to logpose as ${option.logpose}.` : ''
   if (option.locked_by_env) {
     return `${option.hint} Set by ${option.env ?? 'an environment variable'}; change it there.${logpose}`
+  }
+  if (isSize(option)) {
+    const bounds =
+      typeof option.min === 'number' && typeof option.max === 'number'
+        ? ` From ${formatSize(option.min)} to ${formatSize(option.max)}.`
+        : ''
+    return `${option.hint} Default: ${toDraft(option.default, option)}.${bounds} Takes KB, MB or GB, like 512 KB; saved in bytes.${logpose}`
   }
   const unit = option.unit && option.type !== 'bool' ? ` ${option.unit}` : ''
   // A duration box takes a number with its unit: 30s, 15m, 6h or 2d.
@@ -81,11 +112,13 @@ export function LimitsSection({ ref, onDirty }: Props) {
   // Sections the administrator opened, or that opened for an edit or an error. Kept across
   // reloads of the data, so a section stays open after Save.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
+  const groupKeys = useMemo(() => state?.groups.map((g) => g.key) ?? [], [state])
+  useLinkedSection('limits', groupKeys, state !== null, setOpen)
 
   const apply = useCallback((loaded: LimitsState) => {
     setState(loaded)
     const next: Record<string, Draft> = {}
-    for (const g of loaded.groups) for (const o of g.options) next[o.key] = toDraft(o.value)
+    for (const g of loaded.groups) for (const o of g.options) next[o.key] = toDraft(o.value, o)
     setDraft(next)
     setErrors({})
     setLoadFailed(false)
@@ -110,7 +143,7 @@ export function LimitsSection({ ref, onDirty }: Props) {
     const groups = keys.map(groupOf).filter((g): g is string => g !== undefined)
     if (groups.length > 0) setOpen((current) => new Set([...current, ...groups]))
   }
-  const changed = options.filter((o) => !o.locked_by_env && draft[o.key] !== toDraft(o.value))
+  const changed = options.filter((o) => !o.locked_by_env && differs(o, draft[o.key], o.value))
   const dirty = changed.length > 0
   useEffect(() => onDirty(dirty), [dirty, onDirty])
 
@@ -181,9 +214,10 @@ export function LimitsSection({ ref, onDirty }: Props) {
   }
 
   function field(o: LimitOption) {
-    const edited = !o.locked_by_env && draft[o.key] !== toDraft(o.value)
-    const isDefault = draft[o.key] === toDraft(o.default)
-    const label = o.unit && o.type !== 'bool' ? `${o.name} (${o.unit})` : o.name
+    const edited = !o.locked_by_env && differs(o, draft[o.key], o.value)
+    const isDefault = !differs(o, draft[o.key], o.default)
+    // A size takes its unit in the box ("2 MB"), so the label doesn't name one.
+    const label = o.unit && o.type !== 'bool' && !isSize(o) ? `${o.name} (${o.unit})` : o.name
     const slider = sliderOf(o)
     const control = slider ? (
       <Slider
@@ -209,11 +243,11 @@ export function LimitsSection({ ref, onDirty }: Props) {
     ) : (
       <Input
         label={label}
-        type={o.type === 'int' || o.type === 'float' ? 'number' : 'text'}
+        type={(o.type === 'int' && !isSize(o)) || o.type === 'float' ? 'number' : 'text'}
         step={o.type === 'float' ? 'any' : undefined}
         min={o.min ?? undefined}
         max={o.max ?? undefined}
-        placeholder={o.type === 'duration' ? '6h' : undefined}
+        placeholder={o.type === 'duration' ? '6h' : isSize(o) ? '2 MB' : undefined}
         value={String(draft[o.key] ?? '')}
         disabled={o.locked_by_env}
         error={errors[o.key]}
@@ -233,7 +267,7 @@ export function LimitsSection({ ref, onDirty }: Props) {
               variant="ghost"
               size="sm"
               aria-label={`Reset ${o.name} to its default`}
-              onClick={() => setDraft((d) => ({ ...d, [o.key]: toDraft(o.default) }))}
+              onClick={() => setDraft((d) => ({ ...d, [o.key]: toDraft(o.default, o) }))}
             >
               Reset
             </Button>
@@ -272,15 +306,21 @@ export function LimitsSection({ ref, onDirty }: Props) {
         <Alert
           tone="danger"
           title={failure}
-          action={<Button onClick={() => setAttempt((n) => n + 1)}>Reload</Button>}
+          action={
+            <Button onClick={() => setAttempt((n) => n + 1)}>
+              <Icon icon={RefreshCw} />
+              Try again
+            </Button>
+          }
         />
       )}
       {state.groups.map((g) => (
         <FoldSection
           key={g.key}
           title={g.title}
-          changed={g.options.filter((o) => toDraft(o.value) !== toDraft(o.default)).length}
+          changed={g.options.filter((o) => toDraft(o.value, o) !== toDraft(o.default, o)).length}
           // A save error opens its section (reveal); after that, a click can fold it.
+          id={foldId(g.key)}
           open={open.has(g.key)}
           onToggle={() => setOpen((current) => toggled(current, g.key))}
         >

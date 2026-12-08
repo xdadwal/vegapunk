@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef } from 'react'
 import type { KeyboardEvent, TextareaHTMLAttributes } from 'react'
 
 import { cx } from './cx'
@@ -49,6 +49,24 @@ export function Textarea({
   }
 
   useLayoutEffect(resize, [value, maxHeight])
+
+  // A field drawn hidden (in a folded section) measures nothing: fit it again once it is shown,
+  // and when its width changes and its lines rewrap. Only on a width change, so setting the
+  // height doesn't call this again.
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let width = el.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return
+      width = el.clientWidth
+      resize()
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+    // resize reads only the ref and maxHeight, and maxHeight re-runs the layout effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     onKeyDown?.(event)

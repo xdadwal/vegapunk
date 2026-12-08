@@ -67,6 +67,13 @@ async function openSection(title: string) {
 }
 
 describe('Settings prompts', () => {
+  it('opens the section a link names', async () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    await promptsPage(items(), {}, '/settings?tab=prompts&open=about_host')
+    await vi.waitFor(async () => expect((await section('This host')).open).toBe(true))
+    expect((await section('Chat')).open).toBe(false)
+  })
+
   it('is a Settings tab, and the old address leads to it', async () => {
     await promptsPage(items(), {}, '/prompts?tab=chat')
     expect(screen.getByRole('tab', { name: /^Prompts/ })).toHaveAttribute('aria-selected', 'true')
@@ -128,7 +135,7 @@ describe('Settings prompts', () => {
     const titles = await openSection('Titles')
     await userEvent.click(within(titles).getByRole('button', { name: 'Reset to default' }))
     await userEvent.click(saveButton())
-    expect(await screen.findByText('Saved.')).toBeVisible()
+    expect((await screen.findAllByText('Settings saved'))[0]).toBeVisible()
     expect(sent('PUT /prompts')).toEqual([{ changes: { about_host: 'Tank.', title: null } }])
     expect(saveButton()).toBeDisabled()
     expect((await section('This host')).open).toBe(true)

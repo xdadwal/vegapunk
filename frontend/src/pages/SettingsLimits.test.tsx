@@ -76,7 +76,7 @@ function state(over: object = {}) {
   }
 }
 
-async function limitsPage(options: object, extra: Parameters<typeof stubApi>[0] = {}) {
+async function limitsPage(options: object, extra: Parameters<typeof stubApi>[0] = {}, path = '/settings?tab=limits') {
   const api = stubApi({
     'GET /setup/status': { body: { admin_created: true } },
     'GET /me': { body: ADMIN },
@@ -88,7 +88,7 @@ async function limitsPage(options: object, extra: Parameters<typeof stubApi>[0] 
     'GET /options': { body: options },
     ...extra,
   })
-  renderApp('/settings?tab=limits')
+  renderApp(path)
   await screen.findByRole('tab', { name: /^Limits/ })
   return api
 }
@@ -107,6 +107,22 @@ async function openSection(title: string) {
 }
 
 describe('Settings limits', () => {
+  it('opens the section a link names, and only that one', async () => {
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    await limitsPage(state(), {}, '/settings?tab=limits&open=capture')
+    await vi.waitFor(async () => expect((await section('Capture')).open).toBe(true))
+    expect((await section('Investigations')).open).toBe(false)
+    await vi.waitFor(() => expect(scrolled).toHaveBeenCalled())
+    expect(scrolled.mock.contexts[0]).toBe(document.getElementById('fold-capture'))
+  })
+
+  it('ignores a section the tab does not have', async () => {
+    await limitsPage(state(), {}, '/settings?tab=limits&open=nope')
+    expect((await section('Capture')).open).toBe(false)
+    expect((await section('Investigations')).open).toBe(false)
+  })
+
   it('shows groups, fields, hints, defaults and the file path', async () => {
     await limitsPage(state())
     await openSection('Investigations')
@@ -137,8 +153,50 @@ describe('Settings limits', () => {
     await userEvent.type(field, '10')
     expect(screen.getByRole('tab', { name: /Limits.*edited/ })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText('Saved.')).toBeVisible()
+    expect((await screen.findAllByText('Settings saved'))[0]).toBeVisible()
     expect(sent('PUT /options')).toEqual([{ changes: { 'watch.per_day': 10 }, version: 'v1' }])
+  })
+
+  it('shows a size in a readable unit and saves it in bytes', async () => {
+    const sized = state({
+      groups: [
+        {
+          key: 'tools',
+          title: 'Tools',
+          options: [
+            option({
+              key: 'tools.max_log_bytes',
+              name: 'max_log_bytes',
+              value: 2_000_000,
+              default: 2_000_000,
+              min: 10_000,
+              max: 50_000_000,
+              unit: 'bytes',
+              hint: 'Most bytes read.',
+            }),
+          ],
+        },
+      ],
+    })
+    const { sent } = await limitsPage(sized, { 'PUT /options': { body: sized } })
+    await openSection('Tools')
+    const field = screen.getByLabelText('max_log_bytes')
+    expect(field).toHaveValue('2 MB')
+    expect(field).toHaveAccessibleDescription(
+      'Most bytes read. Default: 2 MB. From 10 KB to 50 MB. Takes KB, MB or GB, like 512 KB; saved in bytes.',
+    )
+    await userEvent.clear(field)
+    await userEvent.type(field, '2000000')
+    expect(screen.getByRole('tab', { name: /^Limits/ })).not.toHaveTextContent('edited')
+    await userEvent.clear(field)
+    await userEvent.type(field, '100 MB')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Enter a size from 10 KB to 50 MB.')).toBeVisible()
+    await userEvent.clear(field)
+    await userEvent.type(field, '5 mb')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findAllByText('Settings saved')
+    expect(sent('PUT /options')).toEqual([{ changes: { 'tools.max_log_bytes': 5_000_000 }, version: 'v1' }])
   })
 
   it('sends a list and a switch as typed values', async () => {
@@ -148,7 +206,7 @@ describe('Settings limits', () => {
     await userEvent.type(steps, '3, 4')
     await userEvent.click(screen.getByRole('switch', { name: 'Watch on' }))
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await screen.findByText('Saved.')
+    await screen.findAllByText('Settings saved')
     expect(sent('PUT /options')).toEqual([{ changes: { 'watch.steps': [3, 4], 'watch.on': false }, version: 'v1' }])
   })
 
@@ -170,7 +228,7 @@ describe('Settings limits', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Reset Cap to its default' }))
     expect(field).toHaveValue(20)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await screen.findByText('Saved.')
+    await screen.findAllByText('Settings saved')
     expect(sent('PUT /options')).toEqual([{ changes: { 'a.b': 20 }, version: 'v1' }])
   })
 
@@ -206,7 +264,7 @@ describe('Settings limits', () => {
     const alert = await screen.findByText('The file changed. Reload.')
     expect(alert).toBeVisible()
     await userEvent.click(
-      within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Reload' }),
+      within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }),
     )
     expect(await screen.findByLabelText('Investigations a day')).toHaveValue(20)
     expect(sent('PUT /options')).toHaveLength(1)
@@ -253,7 +311,7 @@ describe('Settings limits', () => {
     fireEvent.change(high, { target: { value: '75' } })
     expect(screen.getByRole('tab', { name: /Limits.*edited/ })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await screen.findByText('Saved.')
+    await screen.findAllByText('Settings saved')
     expect(sent('PUT /options')).toEqual([{ changes: { 'rules.high_percent': 75 }, version: 'v1' }])
   })
 
@@ -276,7 +334,7 @@ describe('Settings limits', () => {
     await userEvent.type(field, '10')
     expect(details.open).toBe(true)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText('Saved.')).toBeVisible()
+    expect((await screen.findAllByText('Settings saved'))[0]).toBeVisible()
     expect((await section('Investigations')).open).toBe(true)
   })
 
