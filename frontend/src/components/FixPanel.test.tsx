@@ -163,7 +163,7 @@ describe('FixPanel', () => {
     const onChange = show(fixFixture())
     await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
     expect(sent('POST /fixes/7/reject')).toHaveLength(0)
-    await userEvent.click(screen.getByRole('button', { name: 'Reject fix' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Reject the fix for web' }))
     await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
     expect(sent('POST /fixes/7/reject')).toHaveLength(1)
   })
@@ -483,18 +483,16 @@ describe('FixPanel', () => {
     expect(screen.queryByText(/Same as an earlier fix/)).not.toBeInTheDocument()
   })
 
-  it('shows the optional Why? field only after Not now, focused, and sends it with Reject fix', async () => {
+  it('asks in a dialog after Not now, with the optional Why? focused, and Enter sends it', async () => {
     const { sent } = stubApi({ 'POST /fixes/7/reject': { status: 204 } })
     const onChange = show(fixFixture())
     const user = userEvent.setup()
     expect(screen.queryByLabelText('Why? (optional)')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Not now' }))
-    const field = screen.getByLabelText('Why? (optional)')
+    const dialog = screen.getByRole('alertdialog', { name: 'Reject this fix for web?' })
+    const field = within(dialog).getByLabelText('Why? (optional)')
     expect(field).toHaveFocus()
-    expect(field).toHaveAccessibleDescription(
-      /Sent with Reject fix\. The agent reads it in later runs about this container/,
-    )
-    expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled()
+    expect(field).toHaveAccessibleDescription(/The agent reads it in later runs about this container/)
     await user.type(field, 'nightly backup job{Enter}')
     expect(sent('POST /fixes/7/reject')).toEqual([{ reason: 'nightly backup job' }])
     expect(onChange).toHaveBeenCalled()
@@ -518,7 +516,7 @@ describe('FixPanel', () => {
     show(fixFixture())
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Not now' }))
-    await user.click(screen.getByRole('button', { name: 'Reject fix' }))
+    await user.click(screen.getByRole('button', { name: 'Reject the fix for web' }))
     expect(sent('POST /fixes/7/reject')).toEqual([undefined])
   })
 
@@ -528,8 +526,7 @@ describe('FixPanel', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Not now' }))
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByLabelText('Why? (optional)')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Not now' })).toBeEnabled()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(sent('POST /fixes/7/reject')).toHaveLength(0)
   })
 

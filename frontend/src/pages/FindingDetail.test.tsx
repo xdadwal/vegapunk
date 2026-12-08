@@ -7,6 +7,20 @@ import App from '../App'
 import { agentRun, findingDetail, fixFixture } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi } from '../test-utils'
 
+type User = ReturnType<typeof userEvent.setup>
+
+/** Mark as reviewed opens a dialog; its field is the optional Why?. */
+async function openReview(user: User) {
+  await user.click(await screen.findByRole('button', { name: 'Mark as reviewed' }))
+  return screen.getByRole('alertdialog', { name: 'Mark this finding as reviewed?' })
+}
+
+async function review(user: User, why?: string) {
+  const dialog = await openReview(user)
+  if (why) await user.type(within(dialog).getByLabelText('Why? (optional)'), why)
+  await user.click(within(dialog).getByRole('button', { name: 'Mark as reviewed' }))
+}
+
 function page(routes: Parameters<typeof stubApi>[0]) {
   return stubApi({
     'GET /setup/status': { body: { admin_created: true } },
@@ -113,24 +127,28 @@ describe('Finding detail', () => {
     })
     renderApp('/findings/f1')
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Mark as reviewed' }))
+    await review(user)
     expect(await screen.findByText('Reviewed')).toBeVisible()
     expect(screen.queryByText('Needs you')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Mark as reviewed' })).not.toBeInTheDocument()
     expect(sent('POST /findings/f1/review')).toHaveLength(1)
   })
 
-  it('sends the optional reason with Mark as reviewed, and the field has a hint', async () => {
+  it('asks in a dialog with the optional Why?, focused, and Enter sends it', async () => {
     const { sent } = page({
       'GET /findings/f1': { body: findingDetail() },
       'POST /findings/f1/review': { status: 204 },
     })
     renderApp('/findings/f1')
     const user = userEvent.setup()
-    const field = await screen.findByLabelText('Why? (optional)')
+    await screen.findByRole('button', { name: 'Mark as reviewed' })
+    expect(screen.queryByLabelText('Why? (optional)')).not.toBeInTheDocument()
+    const dialog = await openReview(user)
+    const field = within(dialog).getByLabelText('Why? (optional)')
+    expect(field).toHaveFocus()
+    expect(field).toHaveAttribute('maxlength', '200')
     expect(field).toHaveAccessibleDescription(/The agent reads it in later runs about this container/)
-    await user.type(field, 'nightly backup job')
-    await user.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
+    await user.type(field, 'nightly backup job{Enter}')
     await screen.findByText('Reviewed')
     expect(sent('POST /findings/f1/review')).toEqual([{ reason: 'nightly backup job' }])
   })
@@ -147,9 +165,7 @@ describe('Finding detail', () => {
       },
     })
     renderApp('/findings/f1')
-    const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Why? (optional)'), 'nightly backup job')
-    await user.click(screen.getByRole('button', { name: 'Mark as reviewed' }))
+    await review(userEvent.setup(), 'nightly backup job')
     // Well before the next 30-second poll.
     expect(await screen.findByText('Your reason: nightly backup job', {}, { timeout: 2000 })).toBeVisible()
   })
@@ -182,10 +198,14 @@ describe('Finding detail', () => {
       </MemoryRouter>,
     )
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Why? (optional)'), 'typed for f1')
+    const dialog = await openReview(user)
+    await user.type(within(dialog).getByLabelText('Why? (optional)'), 'typed for f1')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'go to f2' }))
     await screen.findByRole('heading', { name: 'Second finding' })
-    expect(screen.getByLabelText('Why? (optional)')).toHaveValue('')
+    const next = await openReview(user)
+    expect(within(next).getByLabelText('Why? (optional)')).toHaveValue('')
   })
 
   it('sends no body when the reason is empty', async () => {
@@ -194,7 +214,7 @@ describe('Finding detail', () => {
       'POST /findings/f1/review': { status: 204 },
     })
     renderApp('/findings/f1')
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Mark as reviewed' }))
+    await review(userEvent.setup())
     await screen.findByText('Reviewed')
     expect(sent('POST /findings/f1/review')).toEqual([undefined])
   })
@@ -213,8 +233,9 @@ describe('Finding detail', () => {
     })
     renderApp('/findings/f1')
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Mark as reviewed' }))
+    await review(user)
     expect(await screen.findByRole('alert')).toHaveTextContent('Disk full.')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Mark as reviewed' })).toBeEnabled()
     expect(screen.getByText('Needs you')).toBeVisible()
   })

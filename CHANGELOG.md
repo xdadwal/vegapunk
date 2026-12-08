@@ -14,7 +14,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 - **A folder name can't carry instructions.** The project folder that Vegapunk reads from a container's Compose label is given to the agent only as a plain path and marked as data.
 
 ### Fixed
-- **Rejecting a fix asks why only when you reject.** The optional "Why?" field now appears after you click Not now, with Reject fix and Cancel, instead of always sitting under the fix.
+- **Reasons are asked in a pop-up.** Clicking Not now on a fix, or Mark as reviewed on a finding, opens a small dialog with the optional "Why?" field, ready to type in; Enter confirms. The fields no longer sit on the page all the time.
 - **Host fix approval.** The text beside "Apply fix to the host" said commands run as root. They run as your user, and root still asks one command at a time.
 - **Limits: a failed save no longer drops your changes.** "Try again" used to reload the settings file and throw away your edits. Now it is offered only when the file changed elsewhere, as "Reload the file".
 - **Agent runs keep updating** after one failed refresh, and say so.

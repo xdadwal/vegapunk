@@ -9,7 +9,6 @@ import { ActionApproval } from './ActionApproval'
 import { Alert } from './Alert'
 import { Button } from './Button'
 import { ConfirmDialog } from './ConfirmDialog'
-import { Input } from './Input'
 import { Select } from './Select'
 import { LogView } from './LogView'
 import type { LogLine } from './LogView'
@@ -361,10 +360,6 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const [whyDraft, setWhy] = useState<{ id: number; text: string } | null>(null)
   // Not now opens the optional Why? field for that fix; Reject fix sends it.
   const [rejecting, setRejecting] = useState<number | null>(null)
-  const whyRef = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (rejecting !== null) whyRef.current?.focus()
-  }, [rejecting])
   const [kept, setKept] = useState<'rollback' | 'discard' | null>(null)
   const waitingNow = fix?.status === 'waiting' && (fix.requests ?? []).some((r) => r.state === 'pending')
   const context = useWaitingContext(waitingNow, request)
@@ -508,7 +503,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           actionLabel={`Apply fix to ${where}`}
           runningLabel="Applying…"
           approveDisabled={busy !== null || !fix.can_approve || unsaved}
-          dismissDisabled={busy !== null || askWhy}
+          dismissDisabled={busy !== null}
           hint={
             proposed
               ? (fix.cannot_approve ??
@@ -544,33 +539,24 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           {fix.summary}
         </ActionApproval>
       )}
-      {askWhy && (
-        <form
-          className="fix-reject"
-          aria-label="Reject this fix"
-          onSubmit={(e) => {
-            e.preventDefault()
-            reject()
-          }}
-        >
-          <Input
-            ref={whyRef}
-            label="Why? (optional)"
-            hint={`Sent with Reject fix. The agent reads it in later runs about ${fix.kind === 'host' ? 'this host' : 'this container'}, so it doesn't propose the same thing again.`}
-            value={why}
-            maxLength={200}
-            onChange={(e) => setWhy({ id: fix.id, text: e.target.value })}
-          />
-          <div className="fix-actions">
-            <Button type="submit" variant="secondary" loading={busy === 'reject'} disabled={busy !== null}>
-              Reject fix
-            </Button>
-            <Button type="button" variant="ghost" disabled={busy !== null} onClick={() => setRejecting(null)}>
-              Cancel
-            </Button>
-          </div>
-        </form>
-      )}
+      <ConfirmDialog
+        open={askWhy}
+        title={`Reject this fix for ${where}?`}
+        confirmLabel={`Reject the fix for ${where}`}
+        tone="primary"
+        busy={busy === 'reject'}
+        reason={{
+          label: 'Why? (optional)',
+          hint: `The agent reads it in later runs about ${fix.kind === 'host' ? 'this host' : 'this container'}, so it doesn't propose the same thing again.`,
+          value: why,
+          maxLength: 200,
+          onChange: (text) => setWhy({ id: fix.id, text }),
+        }}
+        onCancel={() => setRejecting(null)}
+        onConfirm={reject}
+      >
+        Nothing runs. While the finding is open you can ask the agent for another fix.
+      </ConfirmDialog>
       {fix.status === 'rejected' && fix.reject_reason && <p className="page-note">Your reason: {fix.reject_reason}</p>}
       {approvedBy && !proposed && <p className="page-note">{approvedBy}</p>}
       <Verified fix={fix} />

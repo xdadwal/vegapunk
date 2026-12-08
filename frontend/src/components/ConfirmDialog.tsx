@@ -17,6 +17,9 @@ type Props = {
   tone?: 'danger' | 'primary'
   /** If set, the person must type this exact text before confirming. */
   confirmText?: string
+  /** An optional one-line answer sent with the action, such as "Why? (optional)" (Vegapunk's
+   * own addition): focus starts in it and Enter confirms. */
+  reason?: { label: string; hint?: string; value: string; maxLength?: number; onChange: (value: string) => void }
   /** Disables the confirm button while the action runs. */
   busy?: boolean
   onConfirm: () => void
@@ -39,6 +42,7 @@ function OpenDialog({
   cancelLabel = 'Cancel',
   tone = 'danger',
   confirmText,
+  reason,
   busy = false,
   onConfirm,
   onCancel,
@@ -48,6 +52,7 @@ function OpenDialog({
   const dialog = useRef<HTMLDivElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const typed = useRef<HTMLInputElement>(null)
+  const answer = useRef<HTMLInputElement>(null)
   const [entry, setEntry] = useState('')
   const matches = confirmText === undefined || entry === confirmText
 
@@ -56,11 +61,11 @@ function OpenDialog({
     cancelNow.current = onCancel
   })
 
-  // Focus starts on the typed field, else on Cancel, and goes back where it was on close.
+  // Focus starts on the typed field, else on the reason, else on Cancel, and goes back where it was on close.
   // Escape cancels wherever focus is.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
-    ;(typed.current ?? cancel.current)?.focus()
+    ;(typed.current ?? answer.current ?? cancel.current)?.focus()
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') cancelNow.current()
     }
@@ -121,6 +126,19 @@ function OpenDialog({
             spellCheck={false}
             value={entry}
             onChange={(event) => setEntry(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && matches && !busy) onConfirm()
+            }}
+          />
+        )}
+        {reason && (
+          <Input
+            ref={answer}
+            label={reason.label}
+            hint={reason.hint}
+            value={reason.value}
+            maxLength={reason.maxLength}
+            onChange={(event) => reason.onChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && matches && !busy) onConfirm()
             }}

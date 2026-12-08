@@ -114,4 +114,29 @@ describe('ConfirmDialog', () => {
     expect(confirm).toHaveClass('vp-btn-primary')
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass('vp-btn-ghost')
   })
+
+  it('takes an optional reason: focused first, Enter confirms, and it reports what is typed', async () => {
+    const onConfirm = vi.fn()
+    const onChange = vi.fn()
+    render(
+      <ConfirmDialog
+        open
+        tone="primary"
+        title="Reject this fix for web?"
+        confirmLabel="Reject the fix for web"
+        reason={{ label: 'Why? (optional)', hint: 'The agent reads it.', value: '', maxLength: 200, onChange }}
+        onConfirm={onConfirm}
+        onCancel={() => {}}
+      />,
+    )
+    const field = screen.getByLabelText('Why? (optional)')
+    expect(field).toHaveFocus()
+    expect(field).toHaveAccessibleDescription('The agent reads it.')
+    expect(field).toHaveAttribute('maxlength', '200')
+    const user = userEvent.setup()
+    await user.type(field, 'x')
+    expect(onChange).toHaveBeenCalledWith('x')
+    await user.keyboard('{Enter}')
+    expect(onConfirm).toHaveBeenCalledOnce()
+  })
 })
