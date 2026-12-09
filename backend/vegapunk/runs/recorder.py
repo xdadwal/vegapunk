@@ -236,14 +236,18 @@ class RunRecorder:
         )
 
     # ---- what the run did
-    def add(self, kind: EventKind, text: str, name: str | None = None) -> None:
+    def add(
+        self, kind: EventKind, text: str, name: str | None = None, *, final: bool = True
+    ) -> None:
         """Buffer one event. Past what a run can keep, events are only counted (the last few
         places are kept for its notes, answer and error, `store.FINAL_ROOM`); a text is
         held to `BUFFER_CAP` characters, far above what is stored, so redaction still sees
-        a whole secret (a private key) before the stored text is cut."""
+        a whole secret (a private key) before the stored text is cut. `final` False is a note
+        written on the way (a fix's), which leaves the last places to how the run ended."""
         if not self._keep_events:
             return
-        if self._added >= store.event_limit(kind):  # room is kept for how the run ended
+        limit = store.event_limit(kind) if final else store.STEPS_CAP
+        if self._added >= limit:  # room is kept for how the run ended
             self._omitted += 1
             return
         self._added += 1

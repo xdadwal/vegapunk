@@ -295,17 +295,20 @@ def finish(
     status: Literal["done", "failed", "stopped", "waiting"],
     report: str,
     now: datetime,
+    *,
+    ran_out: Literal["actions", "steps", "time"] | None = None,
 ) -> bool:
     """End an approved or running fix. False when it had already ended (or never started),
-    so a late result never overwrites a stopped fix. `waiting` is not an end: the fix waits
+    so a late result never overwrites a stopped fix. `ran_out` says why its agent stopped
+    short, if it did (`fixes.ran_out`). `waiting` is not an end: the fix waits
     for the administrator's decision on its command requests, so it has no `finished_at`
     yet; any other ending skips requests still pending."""
     with transaction(conn):
         waiting = status == "waiting"
         cur = conn.execute(
-            "UPDATE fixes SET status = ?, report = ?, finished_at = ? "
+            "UPDATE fixes SET status = ?, report = ?, finished_at = ?, ran_out = ? "
             "WHERE id = ? AND status IN ('approved', 'running')",
-            (status, _cut(report, MAX_REPORT), None if waiting else z(now), fix_id),
+            (status, _cut(report, MAX_REPORT), None if waiting else z(now), ran_out, fix_id),
         )
         if cur.rowcount == 1 and not waiting:
             _skip(conn, fix_id, now)

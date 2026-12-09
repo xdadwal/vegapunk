@@ -23,7 +23,8 @@ from tests.agent_helpers import (
 from tests.fake_openai import FakeOpenAI, serve
 from tests.fake_openai import create_app as fake_app
 from tests.helpers import listing, now, obs
-from vegapunk.ai.gate import BUDGET_USED
+from vegapunk.ai.gate import BUDGET_USED, RUN_BUDGET_USED, fix_budget_texts
+from vegapunk.ai.operator import NO_POINTERS
 from vegapunk.ai.prompt import TITLE_RULES
 from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import build_tools
@@ -110,6 +111,9 @@ def test_chat_limits_take_effect_on_the_next_answer(world, options):
     assert (second["max_iterations"], second["max_tokens"], second["run_timeout"]) == (3, 1000, 42)
     assert gate_allows(second["on_tool_call"], "host_overview", 3) == [None, None, BUDGET_USED]
     assert first["context_budget"] == 64000
+    # Chat keeps logpose's parallel tool calls and its pointers.
+    assert "max_concurrent_tools" not in second
+    assert second["pointer_min_chars"] == options.current().context.pointer_min_chars
 
 
 def test_the_log_label_follows_the_line_cap(world, options):
@@ -186,7 +190,7 @@ def test_the_check_factory_takes_the_check_limits(world, tmp_path, options):
     factory(tmp_path / "scratch.db")
     kw = calls[0]
     assert (kw["max_iterations"], kw["max_tokens"], kw["run_timeout"]) == (4, 2000, 60)
-    assert gate_allows(kw["on_tool_call"], "host_overview", 2) == [None, BUDGET_USED]
+    assert gate_allows(kw["on_tool_call"], "host_overview", 2) == [None, RUN_BUDGET_USED]
     assert kw["context_budget"] == 64000
 
 
@@ -253,7 +257,7 @@ def test_propose_uses_the_check_limits(world, tmp_path, options):
     )
     assert asyncio.run(propose_fix(factory, {"subject": "web", "title": "t"})) is None
     assert calls[0]["max_iterations"] == 2
-    assert gate_allows(calls[0]["on_tool_call"], "host_overview", 2) == [None, BUDGET_USED]
+    assert gate_allows(calls[0]["on_tool_call"], "host_overview", 2) == [None, RUN_BUDGET_USED]
 
 
 def test_the_runner_builds_each_factory_from_the_current_options(world, options):
@@ -339,8 +343,13 @@ def test_fix_limits_take_effect_on_the_next_fix(settings, db_path, options):
     assert first["context_budget"] == 64000
     gate = second["on_tool_call"]
     # The run used its one action already: another is refused.
-    assert gate_allows(gate, "container_action", 1) == [BUDGET_USED]
-    assert gate_allows(gate, "host_overview", 3) == [None, None, BUDGET_USED]
+    reads_used, acts_used = fix_budget_texts("container", 2, 1)
+    assert acts_used.startswith("You have used the one action allowed for this fix.")
+    assert gate_allows(gate, "container_action", 1) == [acts_used]
+    assert gate_allows(gate, "host_overview", 3) == [None, None, reads_used]
+    # One tool at a time, in the order asked, and every earlier output in full.
+    assert second["max_concurrent_tools"] == 1
+    assert second["pointer_min_chars"] == NO_POINTERS
     assert [c[2] for c in actions.calls] == [30, 30]  # Docker's stop timeout is fixed
 
 

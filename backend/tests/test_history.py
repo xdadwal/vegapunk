@@ -530,3 +530,51 @@ def test_history_json_leaves_out_the_finding_a_run_looks_into(conn):
     assert "Other one" in dumped and "Other fix" in dumped
     assert "Own one" not in dumped and "Own fix" not in dumped
     assert "Own one" in json.dumps(history.history_json(conn, "web", now=NOW, secret=None))
+
+
+def add_fix_run(conn, xid, notes, at=NOW):
+    rid = conn.execute(
+        "INSERT INTO agent_runs (kind, fix_id, model, started_at) VALUES ('fix', ?, 'm', ?)",
+        (xid, z(at)),
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO agent_run_events (run_id, position, at, kind, text) "
+        "VALUES (?, 1, ?, 'notes', ?)",
+        (rid, z(at), notes),
+    )
+    conn.commit()
+
+
+def test_a_fix_that_ran_out_is_shown_in_detail_with_why(conn):
+    fid = finding(conn)
+    steps = [("container_action", '{"action":"restart"}', "Restarted.", True)]
+    for why, words in (
+        ("actions", "ran out of actions"),
+        ("steps", "ran out of steps"),
+        ("time", "ran out of time"),
+    ):
+        xid = fix(conn, fid)
+        run_fix(conn, xid, "done", f"Stopped short {why}.", steps)
+        conn.execute("UPDATE fixes SET ran_out = ? WHERE id = ?", (why, xid))
+        conn.commit()
+        text = render(history.finding_fixes_section(conn, fid))
+        assert f"did not finish: {words}" in text
+        assert f"Report: Stopped short {why}." in text  # in detail, though it worked
+        assert "Step: container_action" in text
+        assert f"did not finish: {words}" in render(container(conn, exclude_finding_id=None))
+
+
+def test_only_the_newest_fix_brings_its_executor_notes_redacted_and_capped(conn):
+    fid = finding(conn)
+    old = fix(conn, fid)
+    run_fix(conn, old, "failed", "no")
+    add_fix_run(conn, old, "old notes")
+    new = fix(conn, fid, summary="Restart again")
+    run_fix(conn, new, "failed", "no")
+    add_fix_run(conn, new, f"Tried a restart with {KEY}. " + "y" * 3000)
+    section = history.finding_fixes_section(conn, fid)
+    assert section.fix_notes.startswith("Tried a restart") and "old notes" not in section.fix_notes
+    assert len(section.fix_notes) <= history.NOTES_CAP
+    text = render(section, secret=KEY)
+    assert KEY not in text and "Notes the agent wrote while carrying out" in text
+    assert len(text) <= history.FINDING_CAP

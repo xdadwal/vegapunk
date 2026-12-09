@@ -3,7 +3,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from vegapunk.ai.gate import BUDGET_USED, NOT_AVAILABLE, make_split_gate
+from vegapunk.ai.gate import (
+    BUDGET_USED,
+    NOT_AVAILABLE,
+    RUN_BUDGET_USED,
+    fix_budget_texts,
+    make_gate,
+    make_split_gate,
+)
 from vegapunk.ai.tools import TOOL_NAMES
 from vegapunk.fixes.tools import (
     ACTION_TIME_LIMIT,
@@ -192,6 +199,64 @@ def test_split_gate_counts_separately():
     assert all(gate(call("container_action")) is None for _ in range(15))
     assert gate(call("container_action")) == BUDGET_USED
     assert gate(call("rm_rf")) == NOT_AVAILABLE
+
+
+def test_split_gate_says_which_budget_ran_out_and_takes_refunds():
+    gate = make_split_gate(
+        ["host_overview"],
+        ["host_command"],
+        max_reads=1,
+        max_acts=2,
+        reads_text="reads",
+        acts_text=fix_budget_texts("host", 1, 2)[1],
+    )
+    assert [gate(call("host_overview")) for _ in range(2)] == [None, "reads"]
+    assert gate(call("host_command")) is None
+    assert gate(call("host_command")) is None
+    assert not gate.acts_used_up
+    gate.refund_action()  # the second did not act
+    assert gate(call("host_command")) is None  # so a third may
+    refused = gate(call("host_command"))
+    assert (
+        refused == "You have used all 2 commands allowed for this fix. Stop, and report "
+        "what you did and what is left to do."
+    )
+    assert gate.acts_used_up and gate.actions_used == 2
+
+
+def test_the_budget_text_names_its_context():
+    assert make_gate(["a"], 0)(call("a")) == BUDGET_USED  # chat: one answer
+    assert "for this run" in make_gate(["a"], 0, RUN_BUDGET_USED)(call("a"))
+    reads, acts = fix_budget_texts("container", 50, 1)
+    assert reads.startswith("You have used all 50 lookups allowed for this fix.")
+    assert acts.startswith("You have used the one action allowed for this fix.")
+    assert fix_budget_texts("docker", 1, 15)[1].startswith("You have used all 15 actions")
+
+
+def test_an_action_that_did_not_act_is_handed_back():
+    refunds = []
+    lock = threading.Lock()
+    tools = tools_for(
+        FakeActions(),
+        lock=lock,
+        allowed=frozenset({"restart"}),
+        on_refused=lambda: refunds.append(1),
+    )
+    tool = tools["container_action"]
+    assert tool.handler(action="stop") == AUTO_ONLY
+    with lock:
+        assert tool.handler(action="restart") == BUSY
+    assert len(refunds) == 2
+    assert tool.handler(action="restart") == "Restarted."  # it acted: it counts
+    assert len(refunds) == 2
+    failing = tools_for(FakeActions(error=DockerError("no")), on_refused=lambda: refunds.append(1))
+    assert failing["container_action"].handler(action="restart") == "no"  # tried: it counts
+    assert len(refunds) == 2
+    no_target = build_action_tools(
+        FakeActions(), kind="container", stop_timeout=30, on_refused=lambda: refunds.append(1)
+    )[0]
+    assert no_target.handler(action="restart") == "That action isn't available."
+    assert len(refunds) == 3
 
 
 def test_an_auto_fix_approval_allows_only_start_and_restart():

@@ -43,7 +43,7 @@ from logpose import (
 )
 from pydantic import BaseModel
 
-from vegapunk.ai.gate import make_gate
+from vegapunk.ai.gate import RUN_BUDGET_USED, make_gate
 from vegapunk.ai.operator import RECALL_TOOL, build_agent, default_make_agent
 from vegapunk.ai.prompt import build_investigation_prompt, build_proposal_prompt
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, SUBJECT, Prompts
@@ -199,7 +199,7 @@ class InvestigationAgentFactory:
                 secret=self.config.api_key,
                 exclude_finding_id=about if isinstance(about, int) else None,
             ),
-            on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), checks.max_lookups),
+            on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), checks.max_lookups, RUN_BUDGET_USED),
             max_iterations=checks.max_steps,
             max_tokens=checks.max_tokens,
             run_timeout=checks.time_limit.total_seconds(),

@@ -19,7 +19,7 @@ A host fix lets the agent change the host itself, not only a container: free spa
 3. The executor reads with the same tools as chat and has two tools for the host:
    - `host_command(command)` runs a command **as the user**.
    - `request_root(command, reason)` runs nothing. It stores a request for a command that needs root, with a one-line reason (200 characters at most). There is no limit on the number of requests; only the run's own step and time limits apply.
-4. Each user command starts a short-lived **helper container** (below), runs in `/bin/sh -l`, and is recorded as a step on the card: the command, its exit code and the end of its output, redacted. A command as the user stops after **60 seconds** (fixed). A fix may run at most 15 actions in 20 minutes by default (Settings > Limits); requests don't count as actions. **Stop** ends the running command and everything it started.
+4. Each user command starts a short-lived **helper container** (below), runs in `/bin/sh -l`, and is recorded as a step on the card: the command, its exit code and the end of its output, redacted. A command as the user stops after **60 seconds** (fixed). A fix may run at most 15 commands in 20 minutes by default (Settings > Limits); requests, refused commands and commands sent to you for a decision don't count. Commands run one at a time, in the order the agent asked for them. **Stop** ends the running command and everything it started.
 5. When the executor ends with requests still open, the fix is **Waiting for you** (it is still the finding's one live fix, so no new proposal is made over it). Otherwise it ends as `done` if at least one command exited 0, else `failed`.
 
 ## Root commands: you decide each one

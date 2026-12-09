@@ -30,6 +30,7 @@ from logpose import (
     ProviderError,
     RunEnd,
     RunTimeoutError,
+    TextDelta,
     ToolCall,
     ToolResult,
     TurnEnd,
@@ -37,7 +38,7 @@ from logpose import (
 
 from vegapunk.ai import history
 from vegapunk.ai import store as ai_store
-from vegapunk.ai.gate import make_split_gate
+from vegapunk.ai.gate import SplitGate, all_of, fix_budget_texts, make_split_gate
 from vegapunk.ai.operator import RECALL_TOOL, Operator, build_agent, default_make_agent
 from vegapunk.ai.prompt import build_fix_prompt, host_line
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, Prompts, load_prompts
@@ -104,6 +105,8 @@ STILL_ACTING = "An action was still in progress and may have completed."
 NOTHING_CHANGED = "Nothing was changed: the container already runs the newest image."
 NO_COMMAND_WORKED = "No command exited successfully."
 LOST_STEP = "A command ran but its record couldn't be saved."
+# Said in the report of a fix whose agent used its whole action budget (`fixes.ran_out`).
+USED_ALL = "The agent used {all} allowed for this fix, so it may not have finished."
 
 
 COMPOSE_LABEL = "com.docker.compose.project.working_dir"
@@ -200,6 +203,10 @@ class Executor:
         self._acted = 0  # this run's actions that returned a success sentence
         self._changed = 0  # of those, the ones that changed something (not "up to date")
         self._pre_recorded = False  # the running update recorded its kept copy before renaming
+        self._gate: SplitGate | None = None  # the running fix's gate, with its action count
+        # Why the running fix's agent stopped short: "actions", "steps" or "time" (None: it
+        # ended on its own). Stored as `fixes.ran_out` so the next proposal knows.
+        self._ran_out: str | None = None
         # Held while an action runs on its worker thread, which nothing can stop: a stopped
         # or timed-out fix's update may still be recreating the container.
         self._action_lock = threading.Lock()
@@ -404,11 +411,20 @@ class Executor:
             )
         )
 
-    async def _finish(self, fix_id: int, status: str, report: str) -> bool:
+    async def _finish(
+        self, fix_id: int, status: str, report: str, *, ran_out: str | None = None
+    ) -> bool:
         now = datetime.now(UTC)
 
         def write(conn) -> bool:
-            ended = store.finish(conn, fix_id, status, report, now)  # type: ignore[arg-type]
+            ended = store.finish(
+                conn,
+                fix_id,
+                status,  # type: ignore[arg-type]
+                report,
+                now,
+                ran_out=ran_out,  # type: ignore[arg-type]
+            )
             if ended and status == "done":
                 verify.begin(conn, fix_id, now)  # watched by the runner from here
             return ended
@@ -655,6 +671,8 @@ class Executor:
             self._acted = 0
             self._changed = 0
             self._pre_recorded = False
+            self._gate = None
+            self._ran_out = None
             self._task = asyncio.create_task(self._run(fix_id, config))
         finally:
             self._starting = False
@@ -716,7 +734,7 @@ class Executor:
             log.error("A fix hit a problem: %s", type(exc).__name__)
             status, report = "failed", PROBLEM
         try:
-            await self._finish(fix_id, status, report)
+            await self._finish(fix_id, status, report, ran_out=self._ran_out)
         except Exception as exc:
             log.error("Could not record the end of a fix: %s", type(exc).__name__)
 
@@ -824,9 +842,19 @@ class Executor:
                 own_tools = acting_tools(fix["kind"])
                 recorder.add("request", prompts.fix_request)
                 stream = agent.stream(prompts.fix_request)
+                said: list[str] = []  # the text of the turn under way
                 async with aclosing(stream) as events:
                     async for event in events:
                         recorder.observe(event, final_text="answer")
+                        if isinstance(event, TextDelta):
+                            said.append(event.text)
+                        elif isinstance(event, TurnEnd):
+                            # What the agent wrote on its way, before calling tools: its notes,
+                            # kept for the next proposal should this fix not work out.
+                            note = "".join(said).strip()
+                            said = []
+                            if note and event.stop_reason == "tool_use":
+                                recorder.add("notes", note, final=False)
                         # Saved as the run goes, so the page can show a fix live.
                         if isinstance(event, (ToolResult, TurnEnd)):
                             await recorder.flush()
@@ -858,8 +886,10 @@ class Executor:
                     return "failed", REFUSED_TEXT.format(model=config.model, detail=detail)
                 return "failed", f"The AI provider couldn't answer: {detail}"
             except RunTimeoutError:
+                self._ran_out = "time"
                 return "failed", self._cut_short(TIMEOUT)
             except MaxIterationsError:
+                self._ran_out = "steps"
                 return "failed", TOO_MANY_STEPS
             finally:
                 if agent is not None:
@@ -869,6 +899,12 @@ class Executor:
         # Structured output is not asked for, since some providers then answer at once
         # without calling any tool.
         report = text.strip()
+        gate = self._gate
+        if gate is not None and gate.acts_used_up:
+            self._ran_out = "actions"
+            word = "command" if fix["kind"] == "host" else "action"
+            used = USED_ALL.format(all=all_of(gate.max_actions, word))
+            report = f"{report}\n\n{used}" if report else used
         if await self._db(lambda c: store.pending_count(c, fix_id)):
             # Commands wait for the administrator: the fix ends when they are decided.
             return "waiting", self._still_acting(report or NO_REPORT)
@@ -925,6 +961,16 @@ class Executor:
             secret=config.api_key,
         )
         fix_id = fix["id"]
+        reads_text, acts_text = fix_budget_texts(fix["kind"], limits.max_reads, limits.max_actions)
+        gate = make_split_gate(
+            (*TOOL_NAMES, RECALL_TOOL),
+            acting_tools(fix["kind"]),
+            max_reads=limits.max_reads,
+            max_acts=limits.max_actions,
+            reads_text=reads_text,
+            acts_text=acts_text,
+        )
+        self._gate = gate
         acts = build_action_tools(
             self._actions,
             kind=fix["kind"],
@@ -947,20 +993,15 @@ class Executor:
             can_request_root=can_request,
             user_is_root=as_root,
             as_user=self._root_only is None,
+            # An action call that did not act gives its place in the budget back.
+            on_refused=gate.refund_action,
         )
         return build_agent(
             self._make_agent,
             config=config,
             system=build_fix_prompt(host, prompts, finding, fix, **(sections or {})),
             tools=[*reads, *acts],
-            on_tool_call=with_requests(
-                make_split_gate(
-                    (*TOOL_NAMES, RECALL_TOOL),
-                    acting_tools(fix["kind"]),
-                    max_reads=limits.max_reads,
-                    max_acts=limits.max_actions,
-                )
-            ),
+            on_tool_call=with_requests(gate),
             max_iterations=limits.max_steps,
             max_tokens=limits.max_tokens,
             run_timeout=limits.time_limit.total_seconds(),
@@ -968,6 +1009,11 @@ class Executor:
             session_ttl=None,
             tool_timeout=tool_timeout,
             context=opts.context,
+            # A fix acts on what it read: every earlier output in full, never a pointer.
+            pointers=False,
+            # Its calls run one at a time, in the order asked: the actions share one lock,
+            # and a second one in the same turn would otherwise be refused as busy.
+            one_tool_at_a_time=True,
         )
 
     def _before_update(self, fix_id: int, kept: str, policy: dict | None) -> None:

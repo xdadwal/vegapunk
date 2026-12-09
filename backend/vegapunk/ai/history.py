@@ -6,7 +6,8 @@ API key by value and placed between random markers as data:
 
 - `container_section`: the container's other findings and fixes, one line each, with no
   model text (the `container_history` tool has the titles and summaries).
-- `finding_fixes_section`: one finding's earlier fixes in detail, plus the newest notes.
+- `finding_fixes_section`: one finding's earlier fixes in detail, plus the newest notes of
+  the newest earlier fix's own run and of the finding's newest investigation.
 
 Container history is for containers only (the host has none, and it never crosses
 containers: the subject is matched by exact name); a finding's fixes cover host fixes too.
@@ -48,6 +49,8 @@ COMMAND_CAP = 80
 _EXIT = re.compile(r"Exit code (\d+)\.")
 
 BAD_ENDS = ("failed", "stopped")
+# What `fixes.ran_out` says, as a fact on the fix's line: its agent did not finish.
+_RAN_OUT = {"steps": "ran out of steps", "time": "ran out of time"}
 
 _INTRO = {
     "Container history": (
@@ -78,6 +81,7 @@ _WARNING = {
     ),
 }
 _NOTES_LABEL = "Notes from the agent's newest investigation of this finding:"
+_FIX_NOTES_LABEL = "Notes the agent wrote while carrying out the newest earlier fix:"
 
 
 @dataclass(frozen=True)
@@ -89,9 +93,10 @@ class Section:
     items: tuple[str, ...] = ()
     notes: str = ""
     cut: int = 0
+    fix_notes: str = ""
 
     def __bool__(self) -> bool:
-        return bool(self.items or self.notes)
+        return bool(self.items or self.notes or self.fix_notes)
 
 
 def _cut(text: str, limit: int) -> str:
@@ -211,9 +216,20 @@ def _reason(value) -> str:
     return f', reason: "{text}"' if text else ""
 
 
+def _ran_out(row) -> str:
+    """Why the fix's agent stopped short, in words ("" when it ended on its own)."""
+    why = row["ran_out"] if "ran_out" in row.keys() else None
+    if why == "actions":
+        return "ran out of commands" if row["kind"] == "host" else "ran out of actions"
+    return _RAN_OUT.get(why or "", "")
+
+
 def _facts(row, steps) -> list[str]:
-    """Outcome, approver, verification, rollback and the end date of a fix, in order."""
+    """Outcome, whether it finished, approver, verification, rollback and the end date of a
+    fix, in order."""
     out = [row["status"]]
+    if ran_out := _ran_out(row):
+        out.append(f"did not finish: {ran_out}")
     if row["status"] != "rejected" and row["approved_by"] == "auto-fix":
         out.append("approved by auto-fix")
     verification = _verification(row["verification"])
@@ -253,8 +269,8 @@ def container_section(
     fixes_where = "f.subject = ? AND x.created_at >= ? AND f.id != ? AND x.finding_id IS NOT NULL"
     fixes = conn.execute(
         "SELECT x.id, x.kind, x.summary, x.prompt, x.status, x.approved_by, x.verification, "
-        "x.rollback_container, x.created_at, x.decided_at, x.finished_at, x.reject_reason "
-        "FROM fixes x "
+        "x.rollback_container, x.created_at, x.decided_at, x.finished_at, x.reject_reason, "
+        "x.ran_out FROM fixes x "
         f"JOIN findings f ON f.id = x.finding_id WHERE {fixes_where} "
         "ORDER BY x.id DESC LIMIT ?",
         (name, since, exclude, CONTAINER_FIXES),
@@ -291,7 +307,14 @@ def _fix_item(conn: sqlite3.Connection, x, secret: str | None = None) -> str:
     note = _actions(x, steps, conn, secret) if x["kind"] == "host" else ""
     what = f"{x['kind']} fix, {note}" if note else f"{x['kind']} fix"
     head = f"- {what}: {_line(x['summary'], SUMMARY_CAP)} ({', '.join(_facts(x, steps))})"
-    detailed = x["status"] in BAD_ENDS or x["verification"] == "not_verified" or rolled
+    # A fix whose agent ran out of actions, steps or time is shown in detail even if a
+    # command worked: it did not finish, and the next one should know where it stopped.
+    detailed = (
+        x["status"] in BAD_ENDS
+        or x["verification"] == "not_verified"
+        or rolled
+        or bool(_ran_out(x))
+    )
     if x["status"] == "rejected":
         report = str(x["report"] or "")
         if report.startswith("Closed:"):
@@ -320,12 +343,24 @@ def _notes(conn: sqlite3.Connection, finding_id: int) -> str:
         "ORDER BY started_at DESC, id DESC LIMIT 1",
         (finding_id,),
     ).fetchone()
-    if run is None:
-        return ""
+    return _run_notes(conn, run["id"]) if run is not None else ""
+
+
+def _fix_notes(conn: sqlite3.Connection, fix_id: int) -> str:
+    """The newest notes the executor wrote on its way, in the fix's newest run."""
+    run = conn.execute(
+        "SELECT id FROM agent_runs WHERE fix_id = ? AND kind = 'fix' "
+        "ORDER BY started_at DESC, id DESC LIMIT 1",
+        (fix_id,),
+    ).fetchone()
+    return _run_notes(conn, run["id"]) if run is not None else ""
+
+
+def _run_notes(conn: sqlite3.Connection, run_id: int) -> str:
     row = conn.execute(
         "SELECT text FROM agent_run_events WHERE run_id = ? AND kind = 'notes' "
         "AND name IS NOT ? ORDER BY position DESC LIMIT 1",
-        (run["id"], OMITTED),  # not the note that counts events not kept
+        (run_id, OMITTED),  # not the note that counts events not kept
     ).fetchone()
     return _line(row["text"], NOTES_CAP) if row else ""
 
@@ -338,52 +373,74 @@ def finding_fixes_section(
     secret: str | None = None,
 ) -> Section:
     """Every earlier fix of this finding, newest first (at most 3), the failed, stopped,
-    unverified and rolled-back ones in detail, plus the newest notes about the finding."""
+    unverified, rolled-back and cut-short ones in detail, plus the notes the newest one's
+    executor wrote and the newest notes about the finding."""
     exclude = -1 if exclude_fix_id is None else exclude_fix_id
     where = "finding_id = ? AND id != ?"
     rows = conn.execute(
         "SELECT id, kind, summary, status, report, approved_by, verification, "
-        "rollback_container, created_at, decided_at, finished_at, reject_reason FROM fixes "
-        f"WHERE {where} ORDER BY id DESC LIMIT ?",
+        "rollback_container, created_at, decided_at, finished_at, reject_reason, ran_out "
+        f"FROM fixes WHERE {where} ORDER BY id DESC LIMIT ?",
         (finding_id, exclude, FINDING_FIXES),
     ).fetchall()
     total = conn.execute(
         f"SELECT COUNT(*) FROM fixes WHERE {where}", (finding_id, exclude)
     ).fetchone()[0]
     items = tuple(_fix_item(conn, x, secret) for x in rows)
-    return Section("Fix history", FINDING_CAP, items, _notes(conn, finding_id), total - len(rows))
+    fix_notes = _fix_notes(conn, rows[0]["id"]) if rows else ""
+    return Section(
+        "Fix history",
+        FINDING_CAP,
+        items,
+        _notes(conn, finding_id),
+        total - len(rows),
+        fix_notes,
+    )
 
 
 def render_section(section: Section, *, secret: str | None) -> str:
-    """The section between random markers, within its cap: the notes are shortened first,
-    then the oldest items dropped, and a "[cut: n more]" line says what went. "" when empty."""
+    """The section between random markers, within its cap: the notes are shortened first
+    (the investigation's, then the fix's), then the oldest items dropped, and a
+    "[cut: n more]" line says what went. "" when empty."""
     if not section:
         return ""
     what = section.what
     start, end = _markers(what)
     items = [_scrub(i, secret) for i in section.items]
     notes = _scrub(section.notes, secret)
+    fix_notes = _scrub(section.fix_notes, secret)
     cut = section.cut
 
     def build() -> str:
         body = list(items)
+        if fix_notes:
+            body.append(f"{_FIX_NOTES_LABEL}\n{fix_notes}")
         if notes:
             body.append(f"{_NOTES_LABEL}\n{notes}")
         if cut:
             body.append(f"[cut: {cut} more]")
         return "\n".join([_INTRO[what], "", start, *body, end, "", _WARNING[what]])
 
-    text = build()
-    if len(text) > section.cap and len(notes) > NOTES_MIN:  # notes shrink first
+    def shrink(value: str) -> str:
+        if len(text) <= section.cap or len(value) <= NOTES_MIN:
+            return value
         over = len(text) - section.cap
-        notes = notes[: max(NOTES_MIN, len(notes) - over - 1)].rstrip() + "…"
-        text = build()
+        return value[: max(NOTES_MIN, len(value) - over - 1)].rstrip() + "…"
+
+    text = build()
+    notes = shrink(notes)  # notes shrink first
+    text = build()
+    fix_notes = shrink(fix_notes)
+    text = build()
     while len(text) > section.cap and items:  # then the oldest items go
         items.pop()
         cut += 1
         text = build()
     if len(text) > section.cap and notes:
         notes = ""
+        text = build()
+    if len(text) > section.cap and fix_notes:
+        fix_notes = ""
         text = build()
     return text
 
