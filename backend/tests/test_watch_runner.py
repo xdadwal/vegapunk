@@ -2273,3 +2273,102 @@ def test_an_investigation_is_never_shown_its_own_finding_as_another(world, signa
     rules_told = [f["rule"] for f in json.loads(results[0])["findings"]]
     assert "dns" in rules_told and "restart_loop" not in rules_told  # never its own
     assert "already have an open finding" not in calls[0]["system"]
+
+
+# ---- daily checks judge fixes on daily-check findings
+class Judging(Investigator):
+    """An investigator that records what the run offered and answers with `say(offered)`."""
+
+    def __init__(self, say=lambda offered: [], *answers) -> None:
+        super().__init__(*answers)
+        self.say = say
+        self.runner: Runner | None = None
+        self.seen: list[tuple[list[int], str]] = []
+
+    async def __call__(self, config, focus, open_findings, subjects):
+        r = self.runner
+        assert r is not None
+        self.seen.append((list(r._run_offered), r._run_sections.get("awaiting", "")))
+        r._run_verdicts.extend(self.say(list(r._run_offered)))
+        return await super().__call__(config, focus, open_findings, subjects)
+
+
+def judging_runner(world, inv: Judging, clock) -> Runner:
+    r = runner(world, inv, clock)
+    inv.runner = r
+    return r
+
+
+def test_a_daily_check_is_offered_a_pending_fix_and_its_verdict_settles_it(world, signals):
+    fid = done_fix_for(world, "scheduled:web")
+    rule_fix = done_fix_for(world, "restart_loop:db")
+    set_check(world, enabled=True, last_run_at=T0 - timedelta(hours=30))
+    inv = Judging(
+        lambda offered: [verify.CheckVerdict(x, "verified", "No errors.") for x in offered]
+    )
+    run(judging_runner(world, inv, Clock()).tick())
+    ((offered, awaiting),) = inv.seen
+    assert offered == [fid] and f"fix_id {fid}," in awaiting
+    fix = db(world, lambda c: fixes_store.get(c, fid))
+    assert fix["verification"] == "verified"
+    assert fix["steps"][-1]["output"] == "Verified by the daily check: No errors."
+    assert db(world, lambda c: fixes_store.get(c, rule_fix))["verify_checks"] is None
+
+
+def test_scheduled_checks_count_and_the_third_ends_it_not_seen(world, signals):
+    fid = done_fix_for(world, "scheduled:web")
+    clock = Clock()
+    inv = Judging()
+
+    async def go():
+        r = judging_runner(world, inv, clock)
+        for day in range(3):
+            set_check(world, enabled=True, last_run_at=clock() - timedelta(hours=30))
+            await r.tick()
+            if day < 2:
+                fix = db(world, lambda c: fixes_store.get(c, fid))
+                assert (fix["verification"], fix["verify_checks"]) == ("pending", day + 1)
+            clock.advance(hours=1)
+
+    run(go())
+    fix = db(world, lambda c: fixes_store.get(c, fid))
+    assert (fix["verification"], fix["verify_checks"]) == ("not_seen", 3)
+    assert [o for o, _ in inv.seen] == [[fid]] * 3
+
+
+def test_a_check_run_now_settles_but_never_counts(world, signals):
+    fid = done_fix_for(world, "scheduled:web")
+    set_check(world, enabled=True, hour=2, last_run_at=T0 - timedelta(hours=1))
+    inv = Judging()
+
+    async def go():
+        r = judging_runner(world, inv, Clock())
+        assert await r.run_check_now() is True
+        while not inv.calls or (await r.status())["running"]:
+            await asyncio.sleep(0.01)
+        await r.stop()
+
+    run(go())
+    assert [o for o, _ in inv.seen] == [[fid]]
+    fix = db(world, lambda c: fixes_store.get(c, fid))
+    assert (fix["verification"], fix["verify_checks"]) == ("pending", 0)
+
+
+def test_a_failed_daily_check_judges_nothing(world, signals):
+    fid = done_fix_for(world, "scheduled:web")
+    set_check(world, enabled=True, last_run_at=T0 - timedelta(hours=30))
+    inv = Judging(
+        lambda offered: [verify.CheckVerdict(x, "verified", "r") for x in offered],
+        InvestigationError("timeout", "The check took too long."),
+    )
+    run(judging_runner(world, inv, Clock()).tick())
+    fix = db(world, lambda c: fixes_store.get(c, fid))
+    assert (fix["verification"], fix["verify_checks"]) == ("pending", 0)
+
+
+def test_an_investigation_is_never_offered_fixes(world, signals):
+    done_fix_for(world, "scheduled:web")
+    signals.now = [DB_MEM]
+    inv = Judging()
+    run(judging_runner(world, inv, Clock()).tick())
+    assert inv.seen == [([], "")]

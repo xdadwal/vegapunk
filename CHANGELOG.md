@@ -8,6 +8,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Added
+- **The daily check judges fixes for its own findings.** A fix for a finding the daily check raised used to end at **Check it yourself**, because no rule watches such a problem (one that only shows under load, say). Now the next 3 daily checks are shown the fix and look for its problem: one that sees the problem gone marks it **Verified**, one that sees it again marks it **Not verified**, and after 3 that didn't see it either way it ends **Not seen**. The Fix panel says which check it is waiting for ("Waiting for the next daily checks (1 of 3)") and what the latest one said. A check you start with **Run check now** can give a verdict but doesn't count towards the 3.
+
 ### Fixed
 - **A fix that changed nothing is no longer shown as done.** A read command such as `ls` that exited 0 used to be enough. Now, once a fix ends, its agent is asked whether the change is in place; if it says nothing was changed (or it was undone) or only part of it was, the fix ends **Failed** with that reason, and the Fix panel shows what the agent said. The default fix prompt also says plainly that approving a fix approves its changes, so the agent no longer stops to ask again.
 

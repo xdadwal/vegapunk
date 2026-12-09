@@ -903,3 +903,45 @@ def test_the_finding_looked_into_is_left_out_of_container_history(world):
         )
     (told,) = fake.tool_message_texts(1)
     assert "Other one" in told and "Own one" not in told
+
+
+# ---- verdicts on fixes awaiting one (a daily check)
+AWAITING = "Fixes awaiting a verdict.\n---- marker ----\n- fix_id 7, for `web`\n---- marker ----"
+LEAKED = "sk-abcdefghijklmnopqrstuvwxyz123456"
+
+
+def judged(settings, fake, out, **kw):
+    with serve(create_app(fake)) as url:
+        config = AiConfig(base_url=f"{url}/v1", model="test-model", instructions="", api_key=KEY)
+        factory = investigation_agent_factory(
+            config=config, settings=settings, docker=FakeDocker(), started_at=now(), host=HOST
+        )
+        return asyncio.run(
+            investigate(factory, focus=None, open_findings=[], subjects=ALL, verdicts=out, **kw)
+        )
+
+
+def test_a_daily_check_is_shown_the_fixes_and_its_verdicts_are_cleaned(world):
+    verdicts = [
+        {"fix_id": 7, "verdict": "Verified", "reason": f"No errors\nsince {LEAKED}."},
+        {"fix_id": 7, "verdict": "not_verified", "reason": "a second verdict on 7 is ignored"},
+        {"fix_id": 8, "verdict": "verified", "reason": "8 was not offered"},
+        {"fix_id": 9, "verdict": "maybe", "reason": "not a verdict"},
+    ]
+    fake = FakeOpenAI(
+        script=[NOTES, {"text": [json.dumps({"findings": [], "verdicts": verdicts})]}]
+    )
+    out: list = []
+    assert judged(world, fake, out, awaiting=AWAITING, offered=[7, 9]) == []
+    messages = fake.requests[0]["body"]["messages"]
+    assert AWAITING in next(m["content"] for m in messages if m["role"] == "system")
+    (only,) = out
+    assert (only.fix_id, only.verdict) == (7, "verified")
+    assert "\n" not in only.reason and LEAKED not in only.reason
+    assert only.reason.startswith("No errors since")
+
+
+def test_a_report_without_verdicts_gives_none(world):
+    out: list = []
+    judged(world, FakeOpenAI(script=[*answer()]), out, offered=[7])
+    assert out == []

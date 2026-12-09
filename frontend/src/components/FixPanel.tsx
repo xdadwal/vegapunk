@@ -43,6 +43,7 @@ const VERIFIED: Record<Verification, { status: Status; label: string }> = {
   pending: { status: 'degraded', label: 'Checking' },
   verified: { status: 'online', label: 'Verified' },
   not_verified: { status: 'offline', label: 'Not verified' },
+  not_seen: { status: 'unknown', label: 'Not seen' },
   not_applicable: { status: 'unknown', label: 'Check it yourself' },
 }
 
@@ -146,24 +147,43 @@ function approveHint(fix: Fix): string {
   return 'The agent will carry this out now, using only this container.'
 }
 
-/** Whether the fix held, once it is done. */
+/** Whether the fix held, once it is done: watched through its finding's signal, or judged by
+ * the next daily checks when the daily check raised the finding. */
 function Verified({ fix }: { fix: Fix }) {
   if (fix.status !== 'done' || !fix.verification) return null
   const badge = VERIFIED[fix.verification]
   const minutes = fix.verify_minutes ?? 10
-  const text = {
-    pending: `Vegapunk is watching the finding's signal for ${minutes} minutes after it clears.`,
-    verified: `The finding's signal stayed clear for ${minutes} minutes.`,
-    not_verified: fix.rollback_container
-      ? "The finding's signal came back. You can roll the update back."
-      : "The finding's signal came back.",
-    not_applicable: 'This finding came from the daily check, so Vegapunk has no signal to watch.',
-  }[fix.verification]
+  const byChecks = fix.verify_checks !== null && fix.verify_checks !== undefined
+  const most = fix.verify_max_checks ?? 3
+  const rollBack = fix.rollback_container ? ' You can roll the update back.' : ''
+  const next = Math.min((fix.verify_checks ?? 0) + 1, most)
+  const text = byChecks
+    ? {
+        pending: `Waiting for the next daily checks (${next} of ${most}). Each one looks for the problem and says whether the fix held.`,
+        verified: 'A daily check saw that the problem is gone.',
+        not_verified: `A daily check saw the problem again.${rollBack}`,
+        not_seen: `Not seen: the problem didn't come up in ${most} daily checks, so nothing shows whether the fix held. Check it yourself if it comes back.`,
+        not_applicable: 'The finding was closed before the daily checks judged this fix.',
+      }[fix.verification]
+    : {
+        pending: `Vegapunk is watching the finding's signal for ${minutes} minutes after it clears.`,
+        verified: `The finding's signal stayed clear for ${minutes} minutes.`,
+        not_verified: `The finding's signal came back.${rollBack}`,
+        not_seen: "The problem didn't come up, so nothing shows whether the fix held.",
+        not_applicable: 'Vegapunk had nothing to watch for this fix, so check it yourself.',
+      }[fix.verification]
   return (
-    <div className="fix-verified">
-      <StatusBadge status={badge.status} label={badge.label} />
-      <span className="vp-hint">{text}</span>
-    </div>
+    <>
+      <div className="fix-verified">
+        <StatusBadge status={badge.status} label={badge.label} />
+        <span className="vp-hint">{text}</span>
+      </div>
+      {byChecks && fix.verify_note && (
+        <p className="page-note">
+          Latest daily check: <AgentInline text={fix.verify_note} />
+        </p>
+      )}
+    </>
   )
 }
 
@@ -741,7 +761,9 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
             </Action>
             <Action
               hint={
-                fix.verification === 'verified' || fix.verification === 'not_applicable'
+                fix.verification === 'verified' ||
+                fix.verification === 'not_seen' ||
+                fix.verification === 'not_applicable'
                   ? `Removes the copy now. Otherwise it goes ${fix.rollback_keep_hours ?? 24} hours after the fix.`
                   : 'Removes the copy. You can no longer roll back after this.'
               }

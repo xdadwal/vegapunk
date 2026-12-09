@@ -26,7 +26,7 @@ from vegapunk.ai.prompts_store import load_prompts
 from vegapunk.ai.store import AiConfig
 from vegapunk.config import Settings
 from vegapunk.db import connect
-from vegapunk.fixes import permissions
+from vegapunk.fixes import permissions, verify
 from vegapunk.fixes import store as fixes
 from vegapunk.fixes.execute import folder_for
 from vegapunk.fixes.propose import propose_fix
@@ -204,6 +204,9 @@ class Runner:
         self._run_recorder: RunRecorder | None = None  # the record of the run in progress
         self._run_sections: dict[str, str] = {}  # the history the run in progress is shown
         self._run_finding: int | None = None  # the finding the run in progress looks into
+        # A daily check's fixes awaiting a verdict (their ids), and what it said of them.
+        self._run_offered: list[int] = []
+        self._run_verdicts: list[verify.CheckVerdict] = []
 
     # ---- database access from async code
     def _with_db(self, fn):
@@ -515,12 +518,16 @@ class Runner:
             open_now = findings.list_findings(conn, status="open", query=None)
             about = None
             sections: dict[str, str] = {}
+            offered: list[int] = []
             if focus is None:
                 secret = getattr(config, "api_key", None)
                 sections = {
                     "history": history.daily_summary(conn, now=now, secret=secret),
                     "approvable": history.approvability(permissions.load_level(conn)),
                 }
+                awaiting, offered = history.awaiting_verdicts(conn, secret=secret)
+                if awaiting:
+                    sections["awaiting"] = awaiting
             if focus is not None:
                 row = conn.execute(
                     "SELECT id, agent_state FROM findings WHERE key = ? AND status = 'open'",
@@ -537,11 +544,13 @@ class Runner:
                 line = self._host_line(cwd)
                 if line:
                     sections["host_tools"] = line
-            return run_id, open_now, _subjects(conn), about, sections
+            return run_id, open_now, _subjects(conn), about, sections, offered
 
-        run_id, open_now, subjects, about, sections = await self._db(begin)
+        run_id, open_now, subjects, about, sections, offered = await self._db(begin)
         self._run_sections = sections
         self._run_finding = about
+        self._run_offered = offered
+        self._run_verdicts = []
         recorder = RunRecorder(
             self._settings.db_path,
             "investigation" if focus else "check",
@@ -555,12 +564,23 @@ class Runner:
         try:
             async with recorder:
                 return await self._investigate_and_store(
-                    config, focus, opts, recorder, run_id, open_now, subjects, now, trigger
+                    config,
+                    focus,
+                    opts,
+                    recorder,
+                    run_id,
+                    open_now,
+                    subjects,
+                    now,
+                    trigger,
+                    on_demand=on_demand,
                 )
         finally:
             self._run_recorder = None
             self._run_sections = {}
             self._run_finding = None
+            self._run_offered = []
+            self._run_verdicts = []
 
     @staticmethod
     def _history_for(conn, focus: Signal, row, now: datetime, secret) -> dict[str, str]:
@@ -594,6 +614,8 @@ class Runner:
         subjects: list[str],
         now: datetime,
         trigger: str,
+        *,
+        on_demand: bool = False,
     ) -> bool:
         review_quiet = REVIEW_QUIET
         try:
@@ -612,6 +634,7 @@ class Runner:
         keyed = self._keyed(drafts, focus)
         done = self._clock()
         proposed: list[int] = []
+        offered, verdicts = list(self._run_offered), list(self._run_verdicts)
 
         def finish(conn):
             # A scheduled key stays quiet for a day after its finding was reviewed, as rule
@@ -647,6 +670,11 @@ class Runner:
             findings.finish_investigation(conn, run_id, outcome)
             if focus is None:
                 findings.set_check_error(conn, None)
+                if offered:
+                    try:  # what the check said of the fixes it was shown
+                        verify.judge(conn, offered, verdicts, done, counts=not on_demand)
+                    except Exception as exc:
+                        log.error("Could not record fix verdicts: %s", type(exc).__name__)
             elif all(k != focus.key for k, _ in items):
                 findings.set_placeholder(conn, focus.key, "none", FOUND_NOTHING, done)
 
@@ -760,6 +788,8 @@ class Runner:
             subjects=subjects,
             recorder=self._run_recorder,
             finding_id=self._run_finding,
+            offered=self._run_offered,
+            verdicts=self._run_verdicts,
             **self._run_sections,
         )
 

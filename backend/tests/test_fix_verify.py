@@ -39,9 +39,143 @@ def test_begin_pending_for_a_rule_finding(conn):
     assert store.get(conn, fid)["verification"] == "pending"
 
 
-def test_begin_not_applicable_for_a_daily_check_finding(conn):
+def test_begin_pending_for_the_daily_checks_on_a_daily_check_finding(conn):
     fid = done_fix(conn, key="scheduled:web")
+    assert verify.begin(conn, fid, NOW) == "pending"
+    fix = store.get(conn, fid)
+    assert (fix["verification"], fix["verify_checks"]) == ("pending", 0)
+    rule = done_fix(conn, key="container_down:db")
+    verify.begin(conn, rule, NOW)
+    assert store.get(conn, rule)["verify_checks"] is None  # its signal is watched instead
+
+
+def test_begin_not_applicable_for_a_closed_daily_check_finding(conn):
+    fid = done_fix(conn, key="scheduled:web")
+    conn.execute("UPDATE findings SET status = 'reviewed'")
     assert verify.begin(conn, fid, NOW) == "not_applicable"
+    assert store.get(conn, fid)["verify_checks"] is None
+
+
+def checked(conn, key="scheduled:web"):
+    fid = done_fix(conn, key=key)
+    verify.begin(conn, fid, NOW)
+    return fid
+
+
+def said(fid, verdict, reason="r"):
+    return verify.CheckVerdict(fid, verdict, reason)
+
+
+def verify_steps(conn, fid):
+    return [(s["output"], s["ok"]) for s in store.get(conn, fid)["steps"] if s["tool"] == "verify"]
+
+
+def test_the_verifier_leaves_a_daily_check_fix_to_the_checks(conn):
+    fid = checked(conn)
+    v = Verifier()
+    tick(v, conn, 1)
+    tick(v, conn, 60 * 24)
+    assert store.get(conn, fid)["verification"] == "pending"
+
+
+def test_a_daily_check_verifies_a_fix(conn):
+    fid = checked(conn)
+    verify.judge(conn, [fid], [said(fid, "verified", "Transcodes finished without errors.")], NOW)
+    fix = store.get(conn, fid)
+    assert fix["verification"] == "verified" and fix["verified_at"]
+    assert verify_steps(conn, fid) == [
+        ("Verified by the daily check: Transcodes finished without errors.", True)
+    ]
+
+
+def test_a_daily_check_sees_the_problem_again(conn):
+    fid = checked(conn)
+    verify.judge(conn, [fid], [said(fid, "not_verified", "ffmpeg exited 1 at 3:12 PM UTC.")], NOW)
+    assert store.get(conn, fid)["verification"] == "not_verified"
+    assert verify_steps(conn, fid) == [
+        (
+            "Not verified: the daily check saw the problem again. ffmpeg exited 1 at 3:12 PM UTC.",
+            False,
+        )
+    ]
+
+
+def test_three_checks_that_saw_nothing_end_it_not_seen(conn):
+    fid = checked(conn)
+    verify.judge(conn, [fid], [said(fid, "not_seen", "No transcodes ran.")], NOW)
+    verify.judge(conn, [fid], [], NOW)  # no verdict at all counts the same
+    fix = store.get(conn, fid)
+    assert (fix["verification"], fix["verify_checks"]) == ("pending", 2)
+    verify.judge(conn, [fid], [said(fid, "not_seen", "Still idle.")], NOW)
+    fix = store.get(conn, fid)
+    assert (fix["verification"], fix["verify_checks"]) == ("not_seen", 3)
+    assert fix["verified_at"]
+    assert verify_steps(conn, fid) == [
+        ("Not seen in daily check 1 of 3: No transcodes ran.", True),
+        ("Not seen in daily check 2 of 3: the check gave no verdict for it", True),
+        ("Not seen: the problem didn't come up in 3 daily checks. Last: Still idle.", True),
+    ]
+    verify.judge(conn, [fid], [said(fid, "verified")], NOW)  # settled: nothing changes
+    assert store.get(conn, fid)["verification"] == "not_seen"
+
+
+def test_an_on_demand_check_settles_but_never_counts(conn):
+    fid = checked(conn)
+    verify.judge(conn, [fid], [said(fid, "not_seen")], NOW, counts=False)
+    verify.judge(conn, [fid], [], NOW, counts=False)
+    fix = store.get(conn, fid)
+    assert (fix["verification"], fix["verify_checks"]) == ("pending", 0)
+    assert verify_steps(conn, fid) == []
+    verify.judge(conn, [fid], [said(fid, "verified")], NOW, counts=False)
+    assert store.get(conn, fid)["verification"] == "verified"
+
+
+def test_verdicts_on_fixes_not_offered_are_ignored(conn):
+    fid = checked(conn)
+    other = checked(conn, key="scheduled:db")
+    verify.judge(conn, [fid], [said(other, "verified"), said(fid, "bogus")], NOW)
+    assert store.get(conn, other)["verification"] == "pending"
+    assert store.get(conn, fid)["verify_checks"] == 1  # an unknown verdict is none
+    # The first verdict on a fix is the one kept.
+    verify.judge(conn, [fid], [said(fid, "not_verified"), said(fid, "verified")], NOW)
+    assert store.get(conn, fid)["verification"] == "not_verified"
+
+
+def test_a_reviewed_finding_ends_its_pending_fix_not_applicable(conn):
+    fid = checked(conn)
+    conn.execute("UPDATE findings SET status = 'reviewed'")
+    tick(Verifier(), conn, 1)
+    fix = store.get(conn, fid)
+    assert fix["verification"] == "not_applicable" and fix["verified_at"] is None
+    assert verify_steps(conn, fid) == [(verify.CLOSED, True)]
+
+
+def test_a_pruned_finding_ends_its_pending_fix_not_applicable(conn):
+    fid = checked(conn)
+    conn.execute("DELETE FROM findings")
+    tick(Verifier(), conn, 1)
+    assert store.get(conn, fid)["verification"] == "not_applicable"
+
+
+def test_a_fix_no_check_judged_ends_not_seen_after_the_deadline(conn):
+    fid = checked(conn)
+    v = Verifier()
+    tick(v, conn, int(verify.CHECKS_DEADLINE.total_seconds() // 60) - 1)
+    assert store.get(conn, fid)["verification"] == "pending"
+    tick(v, conn, int(verify.CHECKS_DEADLINE.total_seconds() // 60))
+    assert store.get(conn, fid)["verification"] == "not_seen"
+    assert verify_steps(conn, fid) == [(verify.OVERDUE, True)]
+
+
+def test_a_not_seen_fix_lets_its_kept_copy_go_after_the_keep(conn):
+    keep = timedelta(hours=24)
+    fid = checked(conn)
+    store.set_rollback_container(conn, fid, "web.vegapunk-rollback-1", "new1")
+    assert store.expired_rollbacks(conn, NOW + timedelta(days=30), keep) == []  # pending keeps
+    for _ in range(3):
+        verify.judge(conn, [fid], [], NOW)
+    assert store.expired_rollbacks(conn, NOW + keep - timedelta(seconds=1), keep) == []
+    assert store.expired_rollbacks(conn, NOW + keep, keep) == [(fid, "web.vegapunk-rollback-1")]
 
 
 def test_verified_after_the_window_clear(conn):

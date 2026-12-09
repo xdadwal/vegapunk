@@ -36,7 +36,16 @@ When a fix ends Done and its finding came from a rule, Vegapunk watches the rule
 
 - **Verified**: the signal stayed clear for 5 minutes.
 - **Not verified**: it came back, or never cleared.
-- **Check it yourself**: the finding came from the daily check, so there is no signal to watch.
+- **Check it yourself**: the finding was closed or removed before there was anything to watch.
+
+When its finding came from the daily check, no rule watches the problem (it may only show under load), so the next daily checks judge the fix instead. The Fix panel says "Waiting for the next daily checks (1 of 3)" and, under it, what the latest daily check said. Each daily check looks for the problem since the fix ended, then the badge says:
+
+- **Verified**: a daily check saw that the problem is gone.
+- **Not verified**: a daily check saw the problem again.
+- **Not seen**: the problem didn't come up in 3 daily checks (or no daily check judged the fix within 4 days, for example because the daily check is off), so nothing shows whether the fix held. Check it yourself if it comes back.
+- **Check it yourself**: you marked the finding as reviewed before the daily checks judged the fix.
+
+A check you start with **Run check now** may say Verified or Not verified, but doesn't count towards the 3.
 
 ## Roll an update back
 
@@ -44,7 +53,7 @@ An update pulls the newest image of the container's own tag and recreates it wit
 
 - **Roll back** puts the old container back, after a confirmation.
 - **Discard rollback** removes the kept copy; you can no longer roll back.
-- Vegapunk removes the copy itself 24 hours after the fix is verified. A fix that wasn't verified keeps it until you decide.
+- Vegapunk removes the copy itself 24 hours after the fix is verified (or ends Not seen). A fix that wasn't verified keeps it until you decide, and one still waiting for the daily checks keeps it until they decide.
 
 ## Approve a fix that needs root
 
