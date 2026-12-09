@@ -5,6 +5,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 LAST: dict = {}  # the last run's CompletedProcess, for its output
 
@@ -18,13 +20,14 @@ volume)
 	esac
 	;;
 run) [ -z "${FAKE_FAIL_CHOWN:-}" ] || exit 1 ;;
+pull) [ -z "${FAKE_FAIL_PULL:-}" ] || exit 1 ;;
 ps) [ -z "${FAKE_RUNNING:-}" ] || echo vegapunk ;;
 compose)
 	case "$2" in
 	build) [ -z "${FAKE_FAIL_BUILD:-}" ] || exit 1 ;;
 	up) [ -z "${FAKE_FAIL_UP:-}" ] || exit 1 ;;
 	config)
-        if [ "${3:-}" = --images ]; then echo vegapunk-vegapunk
+        if [ "${3:-}" = --images ]; then echo "ghcr.io/xdadwal/vegapunk:${VEGAPUNK_VERSION:-1.2.3}"
         else echo "name: ${FAKE_PROJECT:-vegapunk}"; echo "services: {}"; fi
 		;;
 	esac
@@ -47,12 +50,17 @@ def run_setup(
     fail_build=False,
     fail_up=False,
     running=False,
+    fail_pull=False,
+    args=(),
+    extra_env=None,
     check=True,
 ):
     repo = tmp_path / "repo"
     if not repo.exists():
         (repo / "scripts").mkdir(parents=True)
         shutil.copy(ROOT / "scripts" / "setup.sh", repo / "scripts" / "setup.sh")
+        (repo / "backend").mkdir()
+        (repo / "backend" / "pyproject.toml").write_text('[project]\nversion = "1.2.3"\n')
     if env_text is not None:
         (repo / ".env").write_text(env_text)
     bin_dir = tmp_path / "bin"
@@ -84,10 +92,12 @@ def run_setup(
         **({"FAKE_FAIL_UP": "1"} if fail_up else {}),
         **({"FAKE_FAIL_BUILD": "1"} if fail_build else {}),
         **({"FAKE_RUNNING": "1"} if running else {}),
+        **({"FAKE_FAIL_PULL": "1"} if fail_pull else {}),
+        **(extra_env or {}),
         **(sudo or {}),
     }
     result = subprocess.run(
-        ["sh", "scripts/setup.sh"], cwd=repo, env=env, capture_output=True, text=True
+        ["sh", "scripts/setup.sh", *args], cwd=repo, env=env, capture_output=True, text=True
     )
     LAST["result"] = result
     if check:
@@ -202,18 +212,83 @@ def test_a_uid_with_extra_colons_is_refused(tmp_path):
     assert "VEGAPUNK_UID" not in text and not any("chown" in c for c in calls)
 
 
-def test_the_image_is_built_once_and_visibly(tmp_path):
+def test_the_published_image_is_pulled_not_built(tmp_path):
+    _, calls = run_setup(tmp_path)
+    assert calls.count("pull ghcr.io/xdadwal/vegapunk:1.2.3") == 1
+    assert "compose build" not in calls
+    assert [c for c in calls if c.startswith("compose up")] == ["compose up -d --no-build"]
+    # The data volume is handed over with the pulled image.
+    assert any(
+        c.startswith("run --rm --user 0") and "ghcr.io/xdadwal/vegapunk:1.2.3" in c for c in calls
+    )
+
+
+def test_a_failed_pull_builds_instead(tmp_path):
+    _, calls = run_setup(tmp_path, fail_pull=True)
+    pull = calls.index("pull ghcr.io/xdadwal/vegapunk:1.2.3")
+    assert calls.count("compose build") == 1 and pull < calls.index("compose build")
+    assert "Could not pull" in LAST["result"].stdout
+
+
+def test_build_option_never_pulls(tmp_path):
+    _, calls = run_setup(tmp_path, args=("--build",))
+    assert calls.count("compose build") == 1
+    assert not any(c.startswith("pull") for c in calls)
+    run_setup(tmp_path / "bad", args=("--nope",), check=False)
+    assert "Unknown option" in LAST["result"].stderr
+
+
+def test_another_version_is_pulled_and_never_built(tmp_path):
+    _, calls = run_setup(tmp_path, extra_env={"VEGAPUNK_VERSION": "1.0.0"})
+    assert "pull ghcr.io/xdadwal/vegapunk:1.0.0" in calls and "compose build" not in calls
+    _, calls = run_setup(
+        tmp_path / "b", extra_env={"VEGAPUNK_VERSION": "9.9.9"}, fail_pull=True, check=False
+    )
+    assert "compose build" not in calls and not any(c.startswith("compose up") for c in calls)
+    assert "VEGAPUNK_VERSION=9.9.9" in LAST["result"].stderr
+
+
+def _git(repo, *args):
+    env = {
+        "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+        "HOME": str(repo),
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_a_checkout_that_differs_from_its_release_is_built(tmp_path):
+    run_setup(tmp_path)  # creates the repo folder
+    repo = tmp_path / "repo"
+    (repo / "backend" / "vegapunk").mkdir()
+    (repo / "backend" / "vegapunk" / "app.py").write_text("a = 1\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "release")
+    _git(repo, "tag", "-a", "v1.2.3", "-m", "1.2.3")
+    # Exactly the release: pulled.
+    _, calls = run_setup(tmp_path)
+    assert "pull ghcr.io/xdadwal/vegapunk:1.2.3" in calls and "compose build" not in calls
+    # A change outside the image (docs) still pulls; one inside it builds.
+    (repo / "README.md").write_text("docs\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "docs")
+    _, calls = run_setup(tmp_path)
+    assert "compose build" not in calls
+    (repo / "backend" / "vegapunk" / "app.py").write_text("a = 2\n")
     _, calls = run_setup(tmp_path)
     assert calls.count("compose build") == 1
-    up = [c for c in calls if c.startswith("compose up")]
-    assert up and all("--build" not in c for c in up)
-    run_setup(tmp_path / "again", env_text="VEGAPUNK_UID=5\nVEGAPUNK_GID=6\n")
-    _, calls = run_setup(tmp_path / "again")
-    assert calls.count("compose build") == 1  # an existing identity still builds, once
+    assert not any(c.startswith("pull") for c in calls)
+    assert "differs from the 1.2.3 release" in LAST["result"].stdout
 
 
 def test_a_failed_build_stops_setup_and_saves_nothing(tmp_path):
-    text, calls = run_setup(tmp_path, fail_build=True, check=False)
+    text, calls = run_setup(tmp_path, fail_pull=True, fail_build=True, check=False)
     assert "VEGAPUNK_UID" not in text
     assert not any("chown" in c or c.startswith("compose up") for c in calls)
     assert "Building the image failed" in LAST["result"].stderr
@@ -261,3 +336,16 @@ def test_compose_runs_as_the_identity():
     assert 'user: "${VEGAPUNK_UID:-10001}:${VEGAPUNK_GID:-10001}"' in lines
     assert not [line for line in lines if line.startswith(("privileged:", "pid:"))]
     assert os.path.exists(ROOT / "scripts" / "smoke.override.yaml")
+
+
+def test_compose_names_the_published_image_of_this_version():
+    text = (ROOT / "compose.yaml").read_text()
+    version = next(
+        line.split('"')[1]
+        for line in (ROOT / "backend" / "pyproject.toml").read_text().splitlines()
+        if line.startswith("version = ")
+    )
+    assert f"image: ghcr.io/xdadwal/vegapunk:${{VEGAPUNK_VERSION:-{version}}}" in text
+    assert "build: ." in text
+    # smoke.sh builds the checkout: its override drops the published name.
+    assert "image: !reset null" in (ROOT / "scripts" / "smoke.override.yaml").read_text()

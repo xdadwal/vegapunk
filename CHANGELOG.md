@@ -8,6 +8,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Added
+- **Published images.** Each release is now published to GitHub Container Registry as `ghcr.io/xdadwal/vegapunk:X.Y.Z` (and `X.Y`), for `linux/amd64` and `linux/arm64`, with a build provenance attestation. `compose.yaml` names the image of its version, and `scripts/setup.sh` pulls it instead of building, unless your folder differs from that release (then it builds, as before); `sh scripts/setup.sh --build` always builds. Upgrading is `git pull && sh scripts/setup.sh`. While the version is 0.y.z there is no `latest` tag. See [docs/install.md](docs/install.md).
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

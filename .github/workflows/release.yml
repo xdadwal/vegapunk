@@ -1,7 +1,14 @@
 name: Release
 
 # Publishes the release of a version tag: checks the tag against the files, runs all of CI (which
-# builds the image and runs the smoke test), then creates the GitHub release.
+# builds the image and runs the smoke test), builds the image for linux/amd64 and linux/arm64 on
+# native runners, checks each one starts healthy, pushes them to GitHub Container Registry
+# (ghcr.io/<owner>/<repo>, lowercased) as one multi-platform image with a build provenance
+# attestation, then creates the GitHub release.
+#
+# Image tags: X.Y.Z always; X.Y and, from 1.0.0, latest, unless a higher release already has them
+# (re-running an old release never moves them back). A pre-release (X.Y.Z-rc.N) gets X.Y.Z-rc.N
+# only. Re-running is safe: pushing an existing tag again replaces it with the same build.
 #
 # It runs in two ways (docs/releasing.md):
 # - on a pushed vX.Y.Z tag: by hand, or the tag release-pr.yml makes with the GitHub App's token;
@@ -29,6 +36,9 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.tags.outputs.image }}
+      tags: ${{ steps.tags.outputs.tags }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,28 +60,222 @@ jobs:
           lock=$(node -p "require('./frontend/package-lock.json').version")
           lockpkg=$(node -p "require('./frontend/package-lock.json').packages[''].version")
           uvlock=$(awk '/^name = "vegapunk"$/ { getline; sub(/^version = "/, ""); sub(/"$/, ""); print; exit }' backend/uv.lock)
+          compose=$(sed -n 's/.*VEGAPUNK_VERSION:-\([^}]*\)}.*/\1/p' compose.yaml | head -n 1)
           for pair in "backend/pyproject.toml=$py" "frontend/package.json=$pkg" \
               "frontend/package-lock.json=$lock" "frontend/package-lock.json (packages)=$lockpkg" \
-              "backend/uv.lock=$uvlock"; do
+              "backend/uv.lock=$uvlock" "compose.yaml (image)=$compose"; do
             [ "${pair#*=}" = "$version" ] || fail "${pair%%=*} says '${pair#*=}', but the tag is $TAG. Run scripts/release.sh and merge it first."
           done
           sh scripts/release-notes.sh "$version" > /dev/null || fail "CHANGELOG.md has no entries for $version."
+      - name: Choose the image's tags
+        id: tags
+        run: |
+          set -eu
+          version="${TAG#v}"
+          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          tags="$image:$version"
+          case "$version" in
+            *-*) echo "A pre-release: tagged $version only." ;;
+            *)
+              # Released versions, this one included, highest last.
+              stable=$({ git tag -l 'v*' | sed 's/^v//'; echo "$version"; } \
+                | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V -u)
+              minor="${version%.*}"
+              top_minor=$(printf '%s\n' "$stable" | awk -v p="$minor." 'index($0, p) == 1' | tail -n 1)
+              top=$(printf '%s\n' "$stable" | tail -n 1)
+              # X.Y: unless a higher X.Y.Z is released. latest: from 1.0.0, unless a higher one is.
+              if [ "$top_minor" = "$version" ]; then tags="$tags,$image:$minor"; fi
+              case "$version" in
+                0.*) echo "Before 1.0.0: no latest tag." ;;
+                *) if [ "$top" = "$version" ]; then tags="$tags,$image:latest"; fi ;;
+              esac
+              ;;
+          esac
+          echo "Image tags: $tags"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
   ci:
     uses: ./.github/workflows/ci.yml
 
-  release:
+  # One image per platform, each on a native runner (no emulation), checked, then pushed by digest
+  # only; the merge job tags them once both exist.
+  image:
     needs: [verify, ci]
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
-      contents: write
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ needs.verify.outputs.image }}
+      PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Describe the build
+        id: meta
+        run: |
+          set -eu
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "slug=$(printf '%s' "$PLATFORM" | tr '/' '-')" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: vegapunk-release-check
+          cache-from: type=gha,scope=release-${{ steps.meta.outputs.slug }}
+          cache-to: type=gha,mode=max,scope=release-${{ steps.meta.outputs.slug }}
+      - name: Check it starts healthy
+        run: |
+          set -eu
+          docker run -d --name vegapunk-check -p 127.0.0.1:8000:8000 vegapunk-release-check > /dev/null
+          status=""
+          for _ in $(seq 40); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' vegapunk-check)
+            if [ "$status" = healthy ] || [ "$status" = unhealthy ]; then break; fi
+            sleep 3
+          done
+          if [ "$status" != healthy ]; then
+            docker logs vegapunk-check
+            echo "::error::The $PLATFORM image is not healthy (status: $status)."
+            exit 1
+          fi
+          curl -fsS --max-time 10 http://127.0.0.1:8000/api/health
+          echo
+          curl -fsS --max-time 10 http://127.0.0.1:8000/api/setup/status
+          echo
+          docker rm -f vegapunk-check > /dev/null
+      - name: Push by digest
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          # The GitHub attestation made in the merge job is the provenance. No in-image
+          # attestations: registries list them as unknown/unknown platforms.
+          provenance: false
+          sbom: false
+          labels: |
+            org.opencontainers.image.title=Vegapunk
+            org.opencontainers.image.description=Manage a homelab host and its Docker services through a web interface, with an AI operator.
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.meta.outputs.revision }}
+            org.opencontainers.image.licenses=MIT
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=release-${{ steps.meta.outputs.slug }}
+      - name: Keep the digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ steps.meta.outputs.slug }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # The multi-platform image: one manifest list over both digests, with its tags, and a build
+  # provenance attestation pushed beside it (gh attestation verify oci://<image>:X.Y.Z -R <repo>).
+  merge:
+    needs: [verify, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ${{ needs.verify.outputs.image }}
+      TAGS: ${{ needs.verify.outputs.tags }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Create the multi-platform image
+        id: index
+        env:
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -eu
+          set --
+          for tag in $(printf '%s' "$TAGS" | tr ',' ' '); do set -- "$@" -t "$tag"; done
+          for file in "$RUNNER_TEMP"/digests/*; do set -- "$@" "$IMAGE@sha256:$(basename "$file")"; done
+          [ "$(find "$RUNNER_TEMP/digests" -type f | wc -l)" -eq 2 ] || { echo "::error::Expected two digests."; exit 1; }
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.title=Vegapunk" \
+            --annotation "index:org.opencontainers.image.description=Manage a homelab host and its Docker services through a web interface, with an AI operator." \
+            --annotation "index:org.opencontainers.image.source=$SOURCE" \
+            --annotation "index:org.opencontainers.image.version=${TAG#v}" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            "$@"
+          first=$(printf '%s' "$TAGS" | cut -d, -f1)
+          docker buildx imagetools inspect "$first"
+          digest=$(docker buildx imagetools inspect "$first" --format '{{json .Manifest}}' | jq -r .digest)
+          case "$digest" in sha256:*) ;; *) echo "::error::No digest for $first."; exit 1 ;; esac
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+
+  release:
+    needs: [verify, ci, merge]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # The release shows as the project's GitHub App when it is set up (docs/releasing.md), else
+      # as github-actions[bot]. The app has Contents and Pull requests only: asking its token for
+      # any other permission makes GitHub refuse it. Called from release-pr.yml, the secret comes
+      # through its `secrets: inherit`.
+      - name: Get the GitHub App's token
+        id: app
+        if: vars.RELEASE_APP_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          # The App ID or the Client ID; GitHub takes either.
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          permission-contents: write
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
       - name: Create the GitHub release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
         run: |
           set -eu
           version="${TAG#v}"
