@@ -199,10 +199,9 @@ Version $version is set. Next:
                git switch -c release-$version
                git commit -am "Release $version"
                git push -u origin release-$version
-  3. After it is merged and CI is green on main, tag and push the tag:
+  3. Merge it once CI is green. The Release PR workflow then tags v$version on main and
+     publishes the release (docs/releasing.md). Without it, tag and push by hand:
                git switch main && git pull
                git tag -a v$version -m "Vegapunk $version"
                git push origin v$version
-
-Pushing the tag starts the release workflow (docs/releasing.md).
 NEXT

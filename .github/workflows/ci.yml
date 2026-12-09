@@ -19,6 +19,8 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest --cov --cov-report=term-missing --cov-report=xml
+      - run: sh scripts/test-next-version.sh
+        working-directory: .
       - name: Coverage summary
         if: ${{ !cancelled() }}
         run: |

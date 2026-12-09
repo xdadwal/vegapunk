@@ -52,6 +52,7 @@ check: ## Run what CI's backend and frontend jobs run
 	cd backend && uv run ruff check .
 	cd backend && uv run ruff format --check .
 	cd backend && uv run pytest --cov --cov-report=term-missing --cov-report=xml
+	sh scripts/test-next-version.sh
 	cd frontend && npm ci
 	cd frontend && npm run lint
 	cd frontend && npm run format:check
