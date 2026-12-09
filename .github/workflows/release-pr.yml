@@ -143,7 +143,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      issues: write
     steps:
       - name: Get the GitHub App's token
         id: app
@@ -153,8 +152,8 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_KEY }}
           permission-contents: write
+          # Pull requests: write also covers a pull request's labels and comments.
           permission-pull-requests: write
-          permission-issues: write
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
