@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 32
+LATEST = 33
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -316,9 +316,9 @@ def test_migration_24_rejects_host_fixes_proposed_before_they_could_run(tmp_path
     assert (rows[old]["report"], rows[old]["decided_at"]) == ("r", "d")
 
 
-def test_migration_32_adds_ran_out_to_fixes(tmp_path):
+def test_migration_33_adds_ran_out_to_fixes(tmp_path):
     conn = connect(tmp_path / "v.db")
-    _at(conn, 31)
+    _at(conn, 32)
     fix = _fix(conn, _finding(conn), "failed", "d")
     assert migrate(conn) == LATEST
     assert conn.execute("SELECT ran_out FROM fixes WHERE id = ?", (fix,)).fetchone()[0] is None
