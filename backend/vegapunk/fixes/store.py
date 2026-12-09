@@ -28,6 +28,17 @@ MAX_SUMMARY = 400
 MAX_REASON = 200
 MAX_PROMPT = 4_000
 MAX_REPORT = 1_200
+MAX_AGENT_REASON = 300  # the agent's one-line reason for its outcome
+
+# What a fix's agent says it achieved, asked once its run ends (`fixes.agent_outcome`).
+AgentOutcome = Literal["applied", "partly", "not_applied"]
+AGENT_OUTCOMES: tuple[str, ...] = ("applied", "partly", "not_applied")
+NOT_APPLIED = ("partly", "not_applied")  # a fix with either is never done on its own steps
+# The line a failed fix's report starts with, by what its agent said.
+OUTCOME_LINES = {
+    "not_applied": "The agent reports nothing was changed.",
+    "partly": "The agent reports the fix was only partly applied.",
+}
 MAX_TITLE = 120
 MAX_STEP_INPUT = 300
 MAX_STEP_OUTPUT = 2_000
@@ -38,7 +49,7 @@ _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
     "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
     "verification, verified_at, approved_by, rollback_container, new_container_id, "
-    "rollback_policy, reject_reason"
+    "rollback_policy, reject_reason, agent_outcome, agent_reason"
 )
 
 
@@ -134,7 +145,8 @@ STATUSES = ("proposed", "approved", "running", "waiting", "done", "failed", "sto
 KINDS = ("container", "host", "repository", "docker")
 _LIST_COLUMNS = (
     "id, finding_id, finding_title, kind, target_name, summary, status, created_at, "
-    "decided_at, started_at, finished_at, verification, approved_by, reject_reason"
+    "decided_at, started_at, finished_at, verification, approved_by, reject_reason, "
+    "agent_outcome, agent_reason"
 )
 
 
@@ -297,18 +309,32 @@ def finish(
     now: datetime,
     *,
     ran_out: Literal["actions", "steps", "time"] | None = None,
+    outcome: AgentOutcome | None = None,
+    reason: str | None = None,
 ) -> bool:
     """End an approved or running fix. False when it had already ended (or never started),
     so a late result never overwrites a stopped fix. `ran_out` says why its agent stopped
-    short, if it did (`fixes.ran_out`). `waiting` is not an end: the fix waits
-    for the administrator's decision on its command requests, so it has no `finished_at`
-    yet; any other ending skips requests still pending."""
+    short, if it did (`fixes.ran_out`); `outcome` and `reason` are what its agent said it
+    achieved (`fixes.agent_outcome`, `agent_reason`; None: not asked or no answer). `waiting`
+    is not an end: the fix waits for the administrator's decision on its command requests, so
+    it has no `finished_at` yet; any other ending skips requests still pending."""
+    if outcome is not None and outcome not in AGENT_OUTCOMES:
+        raise ValueError(f"Unknown agent outcome: {outcome!r}")
     with transaction(conn):
         waiting = status == "waiting"
         cur = conn.execute(
-            "UPDATE fixes SET status = ?, report = ?, finished_at = ?, ran_out = ? "
+            "UPDATE fixes SET status = ?, report = ?, finished_at = ?, ran_out = ?, "
+            "agent_outcome = ?, agent_reason = ? "
             "WHERE id = ? AND status IN ('approved', 'running')",
-            (status, _cut(report, MAX_REPORT), None if waiting else z(now), ran_out, fix_id),
+            (
+                status,
+                _cut(report, MAX_REPORT),
+                None if waiting else z(now),
+                ran_out,
+                outcome,
+                _cut(reason, MAX_AGENT_REASON) if outcome and reason else None,
+                fix_id,
+            ),
         )
         if cur.rowcount == 1 and not waiting:
             _skip(conn, fix_id, now)
@@ -331,13 +357,35 @@ def _finding_open(conn: sqlite3.Connection, fix_id: int) -> bool:
     )
 
 
-def _settled_status(conn: sqlite3.Connection, fix_id: int) -> str:
-    """`done` if any command step (as the user or as root) exited 0, else `failed`."""
+def _settled_status(conn: sqlite3.Connection, fix_id: int, outcome: str | None) -> str:
+    """`done` if a command the administrator ran from a request exited 0 (the agent ended
+    waiting on it: that is the change being made), or, when the agent did not say the fix was
+    only partly applied or not applied (`outcome`), if any command step (as the user or as
+    root) exited 0. Else `failed`."""
+    requested = conn.execute(
+        "SELECT 1 FROM command_requests r JOIN fix_steps s "
+        "ON s.fix_id = r.fix_id AND s.position = r.step_position "
+        "WHERE r.fix_id = ? AND r.state = 'ran' AND s.ok = 1 LIMIT 1",
+        (fix_id,),
+    ).fetchone()
+    if requested:
+        return "done"
+    if outcome in NOT_APPLIED:
+        return "failed"
     ok = conn.execute(
         "SELECT 1 FROM fix_steps WHERE fix_id = ? AND ok = 1 AND tool IN (?, ?) LIMIT 1",
         (fix_id, *COMMAND_TOOLS),
     ).fetchone()
     return "done" if ok else "failed"
+
+
+def outcome_note(outcome: str | None, reason: str | None) -> str | None:
+    """The line a fix's report starts with when its agent said it was only partly applied or
+    not applied, with its reason; None otherwise."""
+    line = OUTCOME_LINES.get(outcome or "")
+    if line is None:
+        return None
+    return f"{line} {reason}" if reason else line
 
 
 CLOSED_RESOLVED = "Closed: the finding was resolved."
@@ -348,13 +396,16 @@ def _settle_one(
     conn: sqlite3.Connection, fix_id: int, note: str | None, now: datetime
 ) -> str | None:
     row = conn.execute(
-        "SELECT report FROM fixes WHERE id = ? AND status = 'waiting'", (fix_id,)
+        "SELECT report, agent_outcome, agent_reason FROM fixes WHERE id = ? AND status = 'waiting'",
+        (fix_id,),
     ).fetchone()
     if row is None:
         return None
     if _running(conn, fix_id):
         return None  # an approved command is still running: its end settles the fix
-    status = _settled_status(conn, fix_id)
+    status = _settled_status(conn, fix_id, row["agent_outcome"])
+    if status == "failed" and (said := outcome_note(row["agent_outcome"], row["agent_reason"])):
+        note = f"{note}\n\n{said}" if note else said
     # The finding may have been closed while a command ran: say so, after a note given.
     closed = conn.execute(
         "SELECT findings.status FROM fixes JOIN findings ON findings.id = fixes.finding_id "

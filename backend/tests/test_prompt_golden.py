@@ -40,6 +40,11 @@ Regenerated on purpose on 2026-12-09 for the seven cases built from the `chat` d
 chat_host, chat_renamed_instructions, chat_finding, chat_container, chat_about_host,
 chat_about_host_bare), when it told the agent that a stored pointer is unread output to recall,
 never to fill in.
+
+Regenerated on purpose on 2026-12-10 for check_bare, check_daily, check_focus, propose,
+propose_bare, fix and fix_bare, when the `fix` default said that approving a fix approves the
+changes it describes (carry them out, never ask again; only root asks, through `request_root`),
+and the `check` and `propose` defaults said to write a fix's prompt as instructions to carry out.
 """
 
 import dataclasses

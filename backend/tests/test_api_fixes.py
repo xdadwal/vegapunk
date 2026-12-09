@@ -238,6 +238,8 @@ def test_finding_detail_has_its_fix(api):
         "rollback_keep_hours",
         "repeats",
         "reject_reason",
+        "agent_outcome",
+        "agent_reason",
         "requests",
     }
     assert "new_container_id" not in fix and "rollback_policy" not in fix
