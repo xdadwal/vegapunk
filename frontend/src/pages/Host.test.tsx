@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { hostDetail, hostPayload, hostSeries, metricsPayload } from '../test-fixtures'
@@ -74,7 +74,7 @@ describe('Host page', () => {
 
   it('shows a placeholder for a chart until its series arrives', async () => {
     hostPage({ 'GET /hosts/local/series?metric=temp&range=1h': () => new Promise<never>(() => {}) })
-    expect(await screen.findByText(/^Loading Temperatures/)).toHaveClass('vp-sr-only')
+    expect(await screen.findByText(/^Loading Temperature/)).toHaveClass('vp-sr-only')
     expect(document.querySelector('[aria-busy="true"] .vp-bone-block')).not.toBeNull()
   })
 
@@ -236,7 +236,7 @@ describe('Host page', () => {
     expect(within(network).queryByRole('table')).not.toBeInTheDocument()
   })
 
-  it('shows the hottest sensor in a card, with its own high limit', async () => {
+  it('shows the CPU sensor in the card, with no state while under its limits', async () => {
     hostPage()
     await screen.findByLabelText('Host facts')
     const card = statCard('Temperature')
@@ -249,7 +249,7 @@ describe('Host page', () => {
   it.each([
     [85, 'High · coretemp Package id 0'],
     [101, 'Critical · coretemp Package id 0'],
-  ])('says when the hottest sensor is past its limit (%s °C)', async (temp, hint) => {
+  ])('says when the CPU sensor is past its own limit (%s °C)', async (temp, hint) => {
     hostPage({
       'GET /hosts/local/detail': {
         body: hostDetail({ temperatures: [{ name: 'coretemp Package id 0', temp, temp_high: 80, temp_crit: 100 }] }),
@@ -259,21 +259,41 @@ describe('Host page', () => {
     expect(await screen.findByText(hint)).toBeVisible()
   })
 
-  it('shows a sensor past its own limit before a hotter one that is not', async () => {
-    hostPage({
-      'GET /hosts/local/detail': {
-        body: hostDetail({
-          temperatures: [
-            { name: 'coretemp Package id 0', temp: 88, temp_high: 100, temp_crit: 105 },
-            { name: 'nvme Composite', temp: 83, temp_high: 81.9, temp_crit: 84.9 },
-          ],
-        }),
-      },
-    })
+  it.each([
+    [
+      'the whole-chip sensor over a hotter core and drive',
+      [
+        { name: 'coretemp Core 3', temp: 61, temp_high: 100, temp_crit: 105 },
+        { name: 'coretemp Package id 0', temp: 58, temp_high: 100, temp_crit: 105 },
+        { name: 'nvme Composite', temp: 70, temp_high: 81.9, temp_crit: 84.9 },
+      ],
+      '58.0',
+      'coretemp Package id 0',
+    ],
+    [
+      'the hottest CPU sensor when none is for the whole chip',
+      [
+        { name: 'cpu_thermal 1', temp: 52, temp_high: null, temp_crit: 90 },
+        { name: 'nvme Composite', temp: 60, temp_high: null, temp_crit: null },
+      ],
+      '52.0',
+      'cpu_thermal 1',
+    ],
+    [
+      'the hottest sensor when none is the CPU',
+      [
+        { name: 'acpitz 1', temp: 40, temp_high: null, temp_crit: null },
+        { name: 'nvme Composite', temp: 47, temp_high: null, temp_crit: null },
+      ],
+      '47.0',
+      'nvme Composite',
+    ],
+  ])('picks %s', async (_case, temperatures, value, name) => {
+    hostPage({ 'GET /hosts/local/detail': { body: hostDetail({ temperatures }) } })
     await screen.findByLabelText('Host facts')
     const card = statCard('Temperature')
-    expect(card).toHaveTextContent('83.0')
-    expect(card).toHaveTextContent('High · nvme Composite')
+    expect(card).toHaveTextContent(value)
+    expect(card).toHaveTextContent(name)
   })
 
   it('says so in the temperature card on a host without sensors', async () => {
@@ -282,14 +302,33 @@ describe('Host page', () => {
     await screen.findByText('Intel(R) N100')
     expect(statCard('Temperature')).toHaveTextContent('—')
     expect(statCard('Temperature')).toHaveTextContent('No sensors on this host')
-    expect(screen.queryByRole('heading', { level: 2, name: 'Temperatures' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Temperature' })).not.toBeInTheDocument()
   })
 
-  it('lists each sensor with the limits it reports', async () => {
+  it('has no list of sensors, only the chart of the one on the card', async () => {
     hostPage()
-    const list = within(await screen.findByLabelText('Temperatures now'))
-    expect(list.getByText('45.5 °C · high 80.0 °C, critical 100.0 °C')).toBeVisible()
-    expect(list.getByText('38.0 °C')).toBeVisible()
+    const section = (await screen.findByRole('heading', { level: 2, name: 'Temperature' })).closest('section')
+    expect(screen.queryByLabelText('Temperatures now')).not.toBeInTheDocument()
+    expect(within(section as HTMLElement).getByRole('heading', { level: 3, name: 'Temperature' })).toBeVisible()
+  })
+
+  it("draws only the card's sensor, though the host has more", async () => {
+    hostPage({
+      'GET /hosts/local/series?metric=temp&range=1h': {
+        body: hostSeries(
+          'temp',
+          { 'coretemp Package id 0': [44, 45, 45, 45.5], 'nvme Composite': [50, 51, 52, 52] },
+          '1h',
+        ),
+      },
+    })
+    const section = (await screen.findByRole('heading', { level: 2, name: 'Temperature' })).closest('section')
+    const chart = within(section as HTMLElement)
+    // One line: a chart with one series has no legend.
+    await chart.findByRole('heading', { level: 3, name: 'Temperature' })
+    await waitFor(() => expect(chart.queryByText(/^Loading Temperature/)).not.toBeInTheDocument())
+    expect(chart.queryByRole('list', { name: 'Legend' })).not.toBeInTheDocument()
+    expect(chart.queryByText('nvme Composite')).not.toBeInTheDocument()
   })
 
   it('lists every filesystem with how full it is, and marks a nearly full one', async () => {
@@ -304,15 +343,10 @@ describe('Host page', () => {
     expect(within(root).getByRole('meter', { name: '/ used' }).firstElementChild).not.toHaveClass('vp-meter-danger')
   })
 
-  it('shows the temperatures now', async () => {
-    hostPage()
-    expect(within(await screen.findByLabelText('Temperatures now')).getByText(/^45.5 °C/)).toBeVisible()
-  })
-
   it('draws a chart per metric, with at most four lines', async () => {
     hostPage()
     expect(await screen.findByRole('heading', { level: 3, name: 'Disk reads' })).toBeVisible()
-    for (const name of ['Disk writes', 'Temperatures']) {
+    for (const name of ['Disk writes', 'Temperature']) {
       expect(screen.getByRole('heading', { level: 3, name: name })).toBeVisible()
     }
     const reads = screen.getByRole('heading', { level: 3, name: 'Disk reads' }).closest('.vp-card')
@@ -371,7 +405,7 @@ describe('Host page', () => {
     expect(statCard('Average CPU')).toHaveTextContent('23')
     expect(screen.queryByRole('heading', { name: 'Storage' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Network' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Temperatures' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Temperature' })).not.toBeInTheDocument()
     expect(screen.queryByRole('meter')).not.toBeInTheDocument()
   })
 
