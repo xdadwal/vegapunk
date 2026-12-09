@@ -1,0 +1,5 @@
+[mcp_servers.vegapunk]
+url = "http://localhost:8000/mcp"
+
+[mcp_servers.vegapunk.http_headers]
+Authorization = "Bearer vp_atF-sEEJJ1c-Nk81Fl67OswgUMsH6wz8FUALNWDGBnk"

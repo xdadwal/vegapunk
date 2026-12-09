@@ -246,11 +246,26 @@ def open_agent_states(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
     return {r["key"]: (r["agent_state"], r["diagnosis"]) for r in rows}
 
 
-def list_findings(conn: sqlite3.Connection, *, status: str | None, query: str | None) -> list[dict]:
+def list_findings(
+    conn: sqlite3.Connection,
+    *,
+    status: str | None,
+    query: str | None,
+    subject: str | None = None,
+    since: datetime | None = None,
+) -> list[dict]:
+    """Open findings first, then newest seen. `subject`: exactly this subject ("host" for the
+    host); `since`: last seen at or after."""
     where, args = [], []
     if status:
         where.append("status = ?")
         args.append(status)
+    if subject is not None:
+        where.append("subject = ?")
+        args.append(subject)
+    if since is not None:
+        where.append("last_seen_at >= ?")
+        args.append(z(since))
     if query:
         escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         where.append("(title LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\')")

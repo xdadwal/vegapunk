@@ -43,6 +43,16 @@ Vegapunk is maintained in spare time. Reports are handled on a best-effort basis
 - **Give it a hostname of its own.** Browsers share cookies between ports of one hostname, so another web app at `home.example:3000` would receive the sign-in cookie of Vegapunk at `home.example:8000`. Use a hostname of its own, such as `vegapunk.home.example`.
 - **No HTTPS of its own.** Vegapunk serves plain HTTP on port 8000. Compose publishes that port on every network interface of the host.
 
+### Access tokens and /mcp
+
+- **A second way in** (added 2026-12-09). Besides the web interface, Vegapunk answers coding agents over MCP at `/mcp`, with an access token made on Settings > Access. A token reads findings (with their evidence), agent runs (with their recorded tool results), fixes (with their steps and the commands they ran or asked for), chats (with the redacted log lines the agent read), the host and containers, the settings in effect and the prompts. It cannot change anything, cannot reach Docker or the host, and works on no `/api` route; the session cookie is never accepted at `/mcp`. See [docs/mcp.md](docs/mcp.md).
+- **Never returned through it:** the AI provider's API key or its hint, the GitHub token, the password hash, sessions, the setup token, `secret.key`, access tokens or their hashes. A test runs every tool against a database holding each of them.
+- **Tokens** are `vp_` and 32 random bytes, shown once, stored only as their SHA-256, with an expiry of 30 days, 90 days or none, and revocable at once. At most 10 work at a time. Each tool call is logged (token, tool, time) for `capture.run_keep`.
+- **Wrong tokens:** after 5 within 15 minutes, the client's address gets `429` for wrong tokens until 15 minutes after the first; a working token is always accepted and clears the count. The count is in memory, per address, and bounded: a restart clears it, and behind a reverse proxy every client shares the proxy's address.
+- **Browsers:** every request carrying `Origin` or `Sec-Fetch-Site` is refused (`403`), whatever site it names, so neither a web page nor a DNS-rebinding attack can use the endpoint with a token it has. Only POST is served (`405` otherwise, so no stream is ever opened) and bodies are capped at 1 MiB (`413`). The app header rule of `/api` does not apply here: a bearer token is never sent by a browser on its own.
+- **Redaction:** text Vegapunk stores exactly (a fix's commands, prompt and reasons, review reasons, the settings file's error and warnings) is redacted in MCP answers, as logs are, and the AI key is removed by value from every answer. The web interface still shows commands exactly, so what the administrator approves is what runs.
+- **Plain HTTP exposes the token.** Use HTTPS or a VPN for an agent outside your home network ([install guide](docs/install.md#reaching-vegapunk-from-another-network)).
+
 ### The AI provider and its API key
 
 - **The API key is encrypted** (Fernet) in Vegapunk's database. The encryption key is the file `secret.key` in the data folder, with mode 0600. This keeps the API key out of a copied database. It does not protect against someone who can read the whole data folder or a full backup, because the encryption key sits beside it.
@@ -102,7 +112,7 @@ Vegapunk is maintained in spare time. Reports are handled on a best-effort basis
 
 Everything is in the data volume (`/data` in the container):
 
-- `vegapunk.db`: the admin account (with the password hash), session hashes, captured host and container data (names, images, states, restart counts, CPU, memory, storage history), findings with the log lines they cite as evidence (redacted), the AI provider settings with the encrypted API key, the prompts you edited, the list of chats, fixes and their steps, the GitHub settings with the encrypted token, and the records of agent runs (see Run records and evals).
+- `vegapunk.db`: the admin account (with the password hash), session hashes, access token hashes and the log of their tool calls, captured host and container data (names, images, states, restart counts, CPU, memory, storage history), findings with the log lines they cite as evidence (redacted), the AI provider settings with the encrypted API key, the prompts you edited, the list of chats, fixes and their steps, the GitHub settings with the encrypted token, and the records of agent runs (see Run records and evals).
 - `conversations.db`: the content of each chat, including what the agent's tools returned while answering. A chat's content, including the redacted log lines the agent read, stays in `conversations.db` until you delete the chat. After a year without a new message Vegapunk stops showing its messages (the chat stays listed in History), but does not erase them.
 - `vegapunk.toml`: the settings file, limits only, no secrets.
 - `secret.key`: the key that decrypts the saved API key and the GitHub token.
@@ -122,7 +132,7 @@ Everything is in the data volume (`/data` in the container):
 
 These are not treated as vulnerabilities in Vegapunk:
 
-- Anything that needs the attacker to already have the Docker socket, the data volume (or a backup of it), or a signed-in admin session. Each of these already gives full control of what Vegapunk can see or do.
+- Anything that needs the attacker to already have the Docker socket, the data volume (or a backup of it), a signed-in admin session, or a working access token for what that token is documented to read. Each of these already gives full control of what Vegapunk can see or do.
 - Denial of service by someone who can already sign in, and the server-wide sign-in lockout described above.
 - A container's own logs bending the agent's answers or findings, as long as Vegapunk does not change anything because of them and cited evidence lines are real lines of that container's logs. A way to make Vegapunk act on the host, invent evidence, or send the saved API key somewhere other than its base URL is in scope.
 - Secrets that redaction does not recognise, unless they match one of the shapes listed above.

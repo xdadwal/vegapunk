@@ -108,6 +108,15 @@ Some base URLs:
 - **How often.** Every 30 seconds by default; change `capture.interval` in Settings > Limits, or set `VEGAPUNK_CAPTURE_INTERVAL` (seconds), which wins. Detail is kept for a day and 5-minute averages for 30 days.
 - **Logs are not collected.** Vegapunk does not capture or keep container logs. The agent reads them live from Docker when it needs them. A finding keeps the redacted lines it cites as evidence. A chat keeps the redacted lines the agent read until you delete it.
 
+## Reaching Vegapunk from another network
+
+Vegapunk serves plain HTTP. On your home network that is the usual setup; anything that reaches it from outside, a browser or a coding agent reading over [MCP](mcp.md) with an access token, should go through HTTPS or a VPN, because the sign-in cookie and access tokens travel in every request and anyone on the path could read them over HTTP.
+
+- **A VPN** (WireGuard, Tailscale and the like) keeps Vegapunk off the internet entirely: agents and browsers reach it at its home address through the VPN. This is the simpler choice.
+- **An HTTPS reverse proxy** (Caddy, Traefik, nginx) in front of port 8000, on a hostname of its own, with `VEGAPUNK_SECURE_COOKIES=1` ([see below](#behind-an-https-reverse-proxy)). The proxy must pass `/mcp` through like any other path, with its `Authorization` header. Behind a proxy every MCP client has the proxy's address, so wrong tokens from one pause wrong tokens from all of them for 15 minutes; a client with a working token is never refused.
+
+Do not publish port 8000 to the internet directly.
+
 ## Configuration
 
 Four settings are read by Compose when it starts the container. Set them in the shell or in `.env`:

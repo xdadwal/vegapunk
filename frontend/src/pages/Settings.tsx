@@ -25,6 +25,7 @@ import type { AgentSettings, AiSettings, CheckSettings, PermissionLevel } from '
 import { usePolling } from '../usePolling'
 import './overview.css'
 import './profile.css'
+import { AccessSection } from './SettingsAccess'
 import { GitHubSection } from './SettingsGitHub'
 import { LimitsSection } from './SettingsLimits'
 import { PromptsSection } from './SettingsPrompts'
@@ -199,6 +200,7 @@ const TABS = [
   { id: 'github', label: 'GitHub' },
   { id: 'limits', label: 'Limits' },
   { id: 'prompts', label: 'Prompts' },
+  { id: 'access', label: 'Access' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
 type Outcome = { tone: 'danger'; text: string }
@@ -212,7 +214,10 @@ export default function Settings() {
   // One frame and one heading whatever is inside, so the page does not jump as it loads.
   return (
     <div className="page-stack">
-      <PageHeader title="Settings" description="The agent's AI provider, checks, GitHub, limits and prompts." />
+      <PageHeader
+        title="Settings"
+        description="The agent's AI provider, checks, GitHub, limits and prompts, and access for other agents."
+      />
       {loading ? (
         // Shaped like the page: the tab bar over a card of fields.
         <div className="settings-body" aria-busy="true">
@@ -256,6 +261,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
     github: false,
     limits: false,
     prompts: false,
+    access: false,
   })
   const toast = useToast()
   const [saving, setSaving] = useState(false)
@@ -265,7 +271,8 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   const github = useRef<SectionHandle>(null)
   const limits = useRef<SectionHandle>(null)
   const prompts = useRef<SectionHandle>(null)
-  const sections = { ai, checks, github, limits, prompts }
+  const access = useRef<SectionHandle>(null)
+  const sections = { ai, checks, github, limits, prompts, access }
 
   const mark = useCallback((id: TabId, value: boolean) => {
     setDirty((current) => (current[id] === value ? current : { ...current, [id]: value }))
@@ -276,6 +283,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   const markGitHub = useCallback((value: boolean) => mark('github', value), [mark])
   const markLimits = useCallback((value: boolean) => mark('limits', value), [mark])
   const markPrompts = useCallback((value: boolean) => mark('prompts', value), [mark])
+  const markAccess = useCallback((value: boolean) => mark('access', value), [mark])
 
   const changed = TABS.filter((t) => dirty[t.id])
 
@@ -404,6 +412,16 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
         className="vp-card profile-section"
       >
         <PromptsSection ref={prompts} onDirty={markPrompts} />
+      </section>
+      <section
+        role="tabpanel"
+        id="settings-panel-access"
+        aria-labelledby="settings-tab-access"
+        hidden={tab !== 'access'}
+        className="vp-card profile-section"
+      >
+        {/* Tokens are made and revoked by their own buttons: nothing here waits for Save. */}
+        <AccessSection ref={access} onDirty={markAccess} active={tab === 'access'} />
       </section>
 
       <div className="settings-save">

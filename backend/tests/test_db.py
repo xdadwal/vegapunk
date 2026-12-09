@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 31
+LATEST = 32
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -427,3 +427,18 @@ def test_migration_31_adds_password_changed_at_and_keeps_the_admin(tmp_path):
     assert migrate(conn) == LATEST
     row = conn.execute("SELECT username, password_changed_at FROM admin").fetchone()
     assert (row["username"], row["password_changed_at"]) == ("admin", None)
+
+
+def test_migration_32_adds_access_tokens_and_their_uses(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 31)
+    assert migrate(conn) == LATEST
+    conn.execute(
+        "INSERT INTO access_tokens (name, token_hash, scopes, created_at) "
+        "VALUES ('laptop', 'h', 'read', '2026-12-09T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT INTO access_token_uses (token_id, tool, at) VALUES (1, 'list_findings', 'x')"
+    )
+    conn.execute("DELETE FROM access_tokens")
+    assert conn.execute("SELECT count(*) FROM access_token_uses").fetchone()[0] == 0

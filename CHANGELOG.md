@@ -8,6 +8,10 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Added
+
+- **Read access for coding agents over MCP.** Claude Code, Codex or another MCP client can read what Vegapunk knows at `/mcp`: findings, agent runs (with their steps and raw events), fixes (with their steps and command requests), chats, the host and containers, the settings in effect, the prompts and token use, through 16 read-only tools. Nothing can be changed, and Docker and the host are never reached. Make a token on the new Settings > **Access** tab (30 days, 90 days or no expiry; shown once, stored as a hash, at most 10), revoke it there, and see the last tool calls. The API key, the GitHub token, the password hash, sessions and tokens are never returned. See [docs/mcp.md](docs/mcp.md).
+
 ## [0.1.0] - 2026-12-08
 
 First version. Vegapunk watches one Docker host, its agent explains the problems it finds, and it changes something only through a fix you approve.

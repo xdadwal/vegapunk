@@ -443,6 +443,10 @@ def list_conversations(conn: sqlite3.Connection, limit: int = 200) -> list[dict]
     return [_item(r) for r in rows]
 
 
+def count_conversations(conn: sqlite3.Connection) -> int:
+    return conn.execute("SELECT count(*) FROM conversations").fetchone()[0]
+
+
 def get_conversation(conn: sqlite3.Connection, id: str) -> dict | None:
     row = conn.execute(f"{_SELECT} WHERE c.id = ?", (id,)).fetchone()
     return _item(row) if row else None

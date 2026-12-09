@@ -1,6 +1,6 @@
 # Settings
 
-Open Settings from your account at the foot of the sidebar. It has five tabs: **AI provider**, **Checks**, **GitHub**, **Limits** and **Prompts**. Every field says under it what it does and what it costs.
+Open Settings from your account at the foot of the sidebar. It has six tabs: **AI provider**, **Checks**, **GitHub**, **Limits**, **Prompts** and **Access**. Every field says under it what it does and what it costs.
 
 ## Change a setting
 
@@ -54,6 +54,16 @@ What the agent is told for each job: **This host** (shared by every job: tell th
 4. Click **Save**.
 
 Vegapunk adds the data itself (the host, the finding, the container) after your text, so editing never removes it. The limits that matter (approval, the fix's one container, redaction, evidence checks, tool and time limits) are enforced by code, not by prompts. To measure a change, run the [evals](../evals.md).
+
+## Access
+
+Coding agents such as Claude Code or Codex can read what Vegapunk knows (findings, agent runs, fixes, chats, the host and containers, settings and prompts) over MCP at `/mcp`, with an access token. They can't change anything. Tokens are made and revoked at once, with their own buttons: **Save** has nothing to do on this tab.
+
+1. Click **Create token**.
+2. Fill in **Name** (which machine or agent will use it) and choose when it **Expires after**: **30 days**, **90 days** or **No expiry**.
+3. Click **Create token**. Copy the token, or the Claude Code command shown with it, then click **Done**. The token is shown this once.
+
+**Revoke** beside a token asks first, then stops it at once. **Connect Claude Code** shows the command with `vp_…` in place of a token, and **Recent use** lists the last tool calls: opening the tab reads it again, and so does **Refresh** beside it. At most 10 tokens work at a time. Outside your home network, use HTTPS or a VPN. How to connect other agents, the tools and what they never return: [MCP](../mcp.md).
 
 ## Your profile
 

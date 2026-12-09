@@ -90,6 +90,7 @@ describe('Settings', () => {
       'GitHub',
       'Limits',
       'Prompts',
+      'Access',
     ])
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1) // the other panels are hidden
   })
@@ -123,12 +124,12 @@ describe('Settings', () => {
     await userEvent.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveFocus()
-    await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}')
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{End}')
-    expect(screen.getByRole('tab', { name: 'Prompts' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Access' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{Home}{ArrowLeft}')
-    expect(screen.getByRole('tab', { name: 'Prompts' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Access' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('falls back to the first tab for a tab it does not have', async () => {

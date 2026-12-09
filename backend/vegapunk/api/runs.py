@@ -47,7 +47,7 @@ def cost_of(
     )
 
 
-def _with_extras(conn, rows: list[dict]) -> list[dict]:
+def with_extras(conn, rows: list[dict]) -> list[dict]:
     prices = prices_of(conn)
     items = []
     for row in rows:
@@ -100,7 +100,7 @@ async def list_runs(
             fix_id=fix_id,
             conversation_id=conversation_id,
         )
-        return _with_extras(conn, rows)
+        return with_extras(conn, rows)
 
     return {"runs": await run_in_threadpool(read)}
 
@@ -121,29 +121,32 @@ def _totals(conn, since: datetime, prices) -> dict:
     }
 
 
+def usage_payload(conn) -> dict:
+    """Runs and tokens today and over the last 7 days (days in UTC), with cost when both
+    prices are set, and the week's by kind of run."""
+    now = datetime.now(UTC)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week_start = midnight - timedelta(days=6)
+    prices = prices_of(conn)
+    by_kind = store.usage_totals(conn, week_start)
+    return {
+        "days_in": "UTC",
+        "today": _totals(conn, midnight, prices),
+        "week": _totals(conn, week_start, prices),
+        "by_kind": {
+            kind: {
+                "runs": t["runs"],
+                "input_tokens": t["input_tokens"],
+                "output_tokens": t["output_tokens"],
+            }
+            for kind, t in by_kind.items()
+        },
+    }
+
+
 @router.get("/usage")
 async def usage(conn: Db, _: Admin_) -> dict:
-    def read() -> dict:
-        now = datetime.now(UTC)
-        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        week_start = midnight - timedelta(days=6)
-        prices = prices_of(conn)
-        by_kind = store.usage_totals(conn, week_start)
-        return {
-            "days_in": "UTC",
-            "today": _totals(conn, midnight, prices),
-            "week": _totals(conn, week_start, prices),
-            "by_kind": {
-                kind: {
-                    "runs": t["runs"],
-                    "input_tokens": t["input_tokens"],
-                    "output_tokens": t["output_tokens"],
-                }
-                for kind, t in by_kind.items()
-            },
-        }
-
-    return await run_in_threadpool(read)
+    return await run_in_threadpool(usage_payload, conn)
 
 
 def _labelled(event: dict) -> dict:
@@ -160,20 +163,21 @@ def _labelled(event: dict) -> dict:
     return {**event, "label": step_label(event["name"], args), "subject": subject, "short": short}
 
 
+def run_payload(conn, run_id: int) -> dict | None:
+    """One run as its page shows it: the row with its cost, and its events, each tool call
+    labelled. None when there is no such run."""
+    run = store.get_run(conn, run_id)
+    if run is None:
+        return None
+    events = run.pop("events")
+    item = with_extras(conn, [run])[0]
+    item["events"] = [_labelled(e) for e in events]
+    return item
+
+
 @router.get("/{run_id}")
 async def get_run(run_id: str, conn: Db, _: Admin_) -> dict:
-    rid = _run_id(run_id)
-
-    def read() -> dict | None:
-        run = store.get_run(conn, rid)
-        if run is None:
-            return None
-        events = run.pop("events")
-        item = _with_extras(conn, [run])[0]
-        item["events"] = [_labelled(e) for e in events]
-        return item
-
-    run = await run_in_threadpool(read)
+    run = await run_in_threadpool(run_payload, conn, _run_id(run_id))
     if run is None:
         raise HTTPException(404, NO_SUCH)
     return run
