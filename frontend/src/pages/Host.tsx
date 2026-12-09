@@ -31,7 +31,6 @@ import type { Column } from '../components/table'
 import {
   formatAgo,
   formatBytes,
-  formatCelsius,
   formatDayTime,
   formatPercent,
   formatUptime,
@@ -58,15 +57,6 @@ const RAISED = 75
 
 type Sensor = HostDetail['temperatures'][number]
 
-/** "45.5 °C · high 80.0 °C, critical 100.0 °C": a reading with the limits its sensor reports. */
-function withLimits(t: Sensor): string {
-  const limits = [
-    t.temp_high !== null && `high ${formatCelsius(t.temp_high)}`,
-    t.temp_crit !== null && `critical ${formatCelsius(t.temp_crit)}`,
-  ].filter(Boolean)
-  return limits.length ? `${formatCelsius(t.temp)} · ${limits.join(', ')}` : formatCelsius(t.temp)
-}
-
 /** How far past its own limits a sensor is: 2 at its critical limit, 1 at its high one. */
 function pastLimit(t: Sensor): number {
   if (t.temp_crit !== null && t.temp >= t.temp_crit) return 2
@@ -74,18 +64,27 @@ function pastLimit(t: Sensor): number {
   return 0
 }
 
-/** The sensor for the Temperature card: one past its own limit first (critical before high),
- * else the hottest. A drive at its limit outranks a hotter CPU that is not at its own. */
-function cardSensor(sensors: Sensor[]): Sensor | null {
-  return sensors.reduce<Sensor | null>((top, t) => {
-    if (!top) return t
-    const [a, b] = [pastLimit(top), pastLimit(t)]
-    return a > b || (a === b && top.temp >= t.temp) ? top : t
-  }, null)
+/** Names of a CPU's own sensor: Intel's package and per-core sensors, AMD's Tctl/Tdie, the
+ * x86 package thermal zone, and chips named for the CPU or SoC (a Raspberry Pi's `cpu_thermal`). */
+const CPU_SENSOR = /package id|tctl|tdie|x86_pkg_temp|coretemp|k10temp|cpu|soc/i
+/** Of a CPU's sensors, the one for the whole chip rather than one core. */
+const WHOLE_CHIP = /package id|tctl|tdie|x86_pkg_temp/i
+
+function hottestOf(sensors: Sensor[]): Sensor | null {
+  return sensors.reduce<Sensor | null>((top, t) => (!top || t.temp > top.temp ? t : top), null)
 }
 
-/** The card sensor's line under its card: its name, after "High" or "Critical" once it
- * reaches that limit of its own (the limits themselves are in the Temperatures list). */
+/** The host's one temperature, for the card and the chart: the CPU's whole-chip sensor, else its
+ * hottest CPU sensor, else the hottest sensor of all. One steady source reads better than a
+ * changing hottest or an average of unrelated parts; the Running hot check still watches every
+ * sensor against its own limits. */
+export function mainSensor(sensors: Sensor[]): Sensor | null {
+  const cpu = sensors.filter((t) => CPU_SENSOR.test(t.name))
+  return hottestOf(cpu.filter((t) => WHOLE_CHIP.test(t.name))) ?? hottestOf(cpu) ?? hottestOf(sensors)
+}
+
+/** The card's line: the sensor's name, after "High" or "Critical" once it reaches that limit
+ * of its own. */
 function hottestHint(t: Sensor): string {
   const past = pastLimit(t)
   return past === 2 ? `Critical · ${t.name}` : past === 1 ? `High · ${t.name}` : t.name
@@ -124,6 +123,12 @@ function chartLines(data: HostSeries, all = false, nameOf?: (instance: string) =
   })
 }
 
+/** The series with only `instance`, or as it is when it hasn't that one. */
+function pick(data: HostSeries, instance: string): HostSeries {
+  const one = data.instances.filter((i) => i.instance === instance)
+  return one.length ? { ...data, instances: one } : data
+}
+
 type HistoryProps = {
   host: string
   metric: HostSeriesMetric
@@ -137,10 +142,12 @@ type HistoryProps = {
   nameOf?: (instance: string) => string
   /** The line above the chart, in place of "Times in UTC" (say the zone in it too). */
   description?: string
+  /** Draw only this instance (if the series has it). */
+  only?: string
 }
 
 /** One metric's history as a chart card. */
-function History({ host, metric, range, title, unit, yMax, all, nameOf, description }: HistoryProps) {
+function History({ host, metric, range, title, unit, yMax, all, nameOf, description, only }: HistoryProps) {
   const { data, error } = usePolling<HostSeries>(
     `/hosts/${encodeURIComponent(host)}/series?metric=${metric}&range=${range}`,
     { intervalMs: range === '1h' ? 15_000 : 60_000 },
@@ -157,7 +164,7 @@ function History({ host, metric, range, title, unit, yMax, all, nameOf, descript
           yMax={yMax}
           dateAxis={range === '7d' || range === '30d'}
           {...rangeBounds(range)}
-          series={chartLines(data, all, nameOf)}
+          series={chartLines(only ? pick(data, only) : data, all, nameOf)}
           description={description}
         />
       ) : error ? (
@@ -396,7 +403,7 @@ export default function HostPage() {
   const dateAxis = range === '7d' || range === '30d'
   const trend = (pick: 'cpu_pct' | 'mem_pct' | 'disk_pct') => lastHour.data?.points.map((p) => p[pick])
   const needs = h.containers.needs_attention
-  const hottest = d ? cardSensor(d.temperatures) : null
+  const hottest = d ? mainSensor(d.temperatures) : null
   // The facts in two groups, side by side: what runs on the host, and what it runs on.
   const system = [
     ...(h.name ? [{ term: 'Name', value: h.name }] : []),
@@ -657,14 +664,8 @@ export default function HostPage() {
 
       {d && d.temperatures.length > 0 && (
         <section className="page-section" aria-labelledby="host-temp-h">
-          <h2 id="host-temp-h">Temperatures</h2>
-          <div className="vp-card">
-            <DescriptionList
-              label="Temperatures now"
-              items={d.temperatures.map((t) => ({ term: t.name, value: withLimits(t) }))}
-            />
-          </div>
-          <History host={key} metric="temp" range={range} title="Temperatures" unit="°C" />
+          <h2 id="host-temp-h">Temperature</h2>
+          <History host={key} metric="temp" range={range} title="Temperature" unit="°C" only={hottest?.name} />
         </section>
       )}
     </div>
