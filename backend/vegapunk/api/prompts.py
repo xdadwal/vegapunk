@@ -91,7 +91,7 @@ class PreviewIn(BaseModel):
     texts: dict[str, str] = {}
 
 
-def _payload(conn) -> dict:
+def prompts_payload(conn) -> dict:
     prompts = load_prompts(conn)
     edited = edited_keys(conn)
     return {
@@ -111,7 +111,7 @@ def _payload(conn) -> dict:
 
 @router.get("")
 def get_prompts(conn: Db, _: Admin_) -> dict:
-    return _payload(conn)
+    return prompts_payload(conn)
 
 
 @router.put("")
@@ -120,7 +120,7 @@ def put_prompts(body: PromptsIn, conn: Db, _: Admin_) -> dict:
         save_prompts(conn, body.changes, datetime.now(UTC))
     except ValueError as e:
         raise HTTPException(422, detail=str(e)) from None
-    return _payload(conn)
+    return prompts_payload(conn)
 
 
 def _example(section: Section) -> str:

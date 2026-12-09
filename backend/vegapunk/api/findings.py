@@ -163,10 +163,10 @@ def review_one(
 
 @settings_router.get("/checks")
 def get_checks(conn: Db, _: Admin_) -> dict:
-    return _check_settings(conn)
+    return check_settings_payload(conn)
 
 
-def _check_settings(conn) -> dict:
+def check_settings_payload(conn) -> dict:
     s = findings.load_check_settings(conn)
     return {
         "enabled": s.enabled,
@@ -182,4 +182,4 @@ def put_checks(body: ChecksIn, conn: Db, _: Admin_) -> dict:
         findings.save_check_settings(conn, body.enabled, body.hour, body.watch_enabled, body.minute)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    return _check_settings(conn)
+    return check_settings_payload(conn)

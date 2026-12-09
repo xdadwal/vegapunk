@@ -14,6 +14,8 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': 'http://localhost:8000',
+      // The MCP endpoint for coding agents (Settings > Access shows this origin's /mcp).
+      '/mcp': 'http://localhost:8000',
     },
   },
   test: {

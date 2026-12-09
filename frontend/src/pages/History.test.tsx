@@ -401,7 +401,9 @@ describe('History: bulk delete', () => {
     expect(sent(url(3))).toHaveLength(1) // a 404 counts as deleted
     const call = fetchMock.mock.calls.find(([u, init]) => init?.method === 'DELETE' && u.endsWith(id(1)))!
     expect(new Headers(call[1]!.headers).get('X-Requested-With')).toBe('vegapunk')
-    expect(await screen.findByText('Deleted 2 chats')).toBeVisible()
+    // The toast's text is also in a hidden announcement for screen readers: look in the visible one.
+    const toasts = await screen.findByRole('region', { name: 'Notifications' })
+    expect(within(toasts).getByText('Deleted 2 chats')).toBeVisible()
     expect(screen.queryByText(/couldn't delete/i)).not.toBeInTheDocument()
     expect(box('Free up space on tank')).not.toBeChecked()
   })

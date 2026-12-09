@@ -73,7 +73,7 @@ I'll enter that in the browser.
 - [Using Vegapunk](docs/guide/README.md): walkthroughs of every screen, task by task.
 - [Install guide](docs/install.md): configuration, backups, upgrading, uninstalling and troubleshooting.
 - [Security](SECURITY.md): what Vegapunk can reach, what it protects, and how to report a problem.
-- [Host fixes](docs/host-fixes.md), the optional [read-only socket proxy](docs/socket-proxy.md), and [evals](docs/evals.md).
+- [Host fixes](docs/host-fixes.md), the optional [read-only socket proxy](docs/socket-proxy.md), [evals](docs/evals.md), and [read access for coding agents](docs/mcp.md) over MCP.
 - [All documentation](docs/README.md), for users and for contributors.
 
 ## The agent

@@ -19,6 +19,7 @@ from vegapunk.timefmt import z
 RunKind = Literal["check", "investigation", "proposal", "fix", "chat", "title"]
 EventKind = Literal["request", "tool_call", "tool_result", "notes", "answer", "error"]
 KINDS: tuple[str, ...] = ("check", "investigation", "proposal", "fix", "chat", "title")
+OUTCOMES: tuple[str, ...] = ("done", "failed", "timeout", "cancelled", "interrupted")
 
 MAX_EVENTS = 200  # events kept per run; the rest are counted in one note
 # The kinds that say how a run ended. The last `FINAL_ROOM` places are kept for them, so a long
@@ -238,16 +239,15 @@ _COLUMNS = (
 )
 
 
-def list_runs(
-    conn: sqlite3.Connection,
+def _run_filters(
     *,
     finding_id: int | None = None,
     fix_id: int | None = None,
     kind: str | None = None,
     conversation_id: str | None = None,
-    limit: int = 50,
-) -> list[dict]:
-    """Runs, newest first, without their events."""
+    outcome: str | None = None,
+    since: datetime | None = None,
+) -> tuple[str, list]:
     where, args = [], []
     if finding_id is not None:
         where.append("r.finding_id = ?")
@@ -261,13 +261,51 @@ def list_runs(
     if conversation_id is not None:
         where.append("r.conversation_id = ?")
         args.append(conversation_id)
-    sql = f"SELECT {_COLUMNS} FROM agent_runs r"
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY r.started_at DESC, r.id DESC LIMIT ?"
+    if outcome == "running":
+        where.append("r.finished_at IS NULL")
+    elif outcome is not None:
+        where.append("r.outcome = ?")
+        args.append(outcome)
+    if since is not None:
+        where.append("r.started_at >= ?")
+        args.append(z(since))
+    return (" WHERE " + " AND ".join(where)) if where else "", args
+
+
+def list_runs(
+    conn: sqlite3.Connection,
+    *,
+    finding_id: int | None = None,
+    fix_id: int | None = None,
+    kind: str | None = None,
+    conversation_id: str | None = None,
+    limit: int = 50,
+    outcome: str | None = None,
+    since: datetime | None = None,
+    offset: int = 0,
+) -> list[dict]:
+    """Runs, newest first, without their events. `outcome` "running" is a run not ended yet;
+    `since`: started at or after."""
+    clause, args = _run_filters(
+        finding_id=finding_id,
+        fix_id=fix_id,
+        kind=kind,
+        conversation_id=conversation_id,
+        outcome=outcome,
+        since=since,
+    )
+    sql = f"SELECT {_COLUMNS} FROM agent_runs r{clause}"
+    sql += " ORDER BY r.started_at DESC, r.id DESC LIMIT ? OFFSET ?"
     return [
-        {**dict(r), "on_demand": bool(r["on_demand"])} for r in conn.execute(sql, (*args, limit))
+        {**dict(r), "on_demand": bool(r["on_demand"])}
+        for r in conn.execute(sql, (*args, limit, offset))
     ]
+
+
+def count_runs(conn: sqlite3.Connection, **filters) -> int:
+    """How many runs `list_runs` with the same filters has in all."""
+    clause, args = _run_filters(**filters)
+    return conn.execute(f"SELECT count(*) FROM agent_runs r{clause}", args).fetchone()[0]
 
 
 def get_run(conn: sqlite3.Connection, run_id: int) -> dict | None:

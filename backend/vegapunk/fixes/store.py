@@ -130,6 +130,59 @@ def latest_for(conn: sqlite3.Connection, finding_id: int) -> dict | None:
     return _payload(conn, row) if row else None
 
 
+STATUSES = ("proposed", "approved", "running", "waiting", "done", "failed", "stopped", "rejected")
+KINDS = ("container", "host", "repository", "docker")
+_LIST_COLUMNS = (
+    "id, finding_id, finding_title, kind, target_name, summary, status, created_at, "
+    "decided_at, started_at, finished_at, verification, approved_by, reject_reason"
+)
+
+
+def _fix_filters(
+    *,
+    status: str | None = None,
+    kind: str | None = None,
+    target: str | None = None,
+    since: datetime | None = None,
+) -> tuple[str, list]:
+    where, args = [], []
+    for column, value in (("status", status), ("kind", kind), ("target_name", target)):
+        if value is not None:
+            where.append(f"{column} = ?")
+            args.append(value)
+    if since is not None:
+        where.append("created_at >= ?")
+        args.append(z(since))
+    return (f"WHERE {' AND '.join(where)}" if where else ""), args
+
+
+def list_fixes(
+    conn: sqlite3.Connection,
+    *,
+    status: str | None = None,
+    kind: str | None = None,
+    target: str | None = None,
+    since: datetime | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict]:
+    """Fixes across findings, newest first, without their prompt, steps or requests.
+    `target`: the container's name, "Docker" or "Host"; `since`: proposed at or after."""
+    clause, args = _fix_filters(status=status, kind=kind, target=target, since=since)
+    rows = conn.execute(
+        f"SELECT {_LIST_COLUMNS}, (SELECT count(*) FROM fix_steps s WHERE s.fix_id = fixes.id) "
+        f"AS step_count FROM fixes {clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+        (*args, limit, offset),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def count_fixes(conn: sqlite3.Connection, **filters) -> int:
+    """How many fixes `list_fixes` with the same filters has in all."""
+    clause, args = _fix_filters(**filters)
+    return conn.execute(f"SELECT count(*) FROM fixes {clause}", args).fetchone()[0]
+
+
 def _payload(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     out = dict(row)
     out["prompt_edited"] = bool(out["prompt_edited"])

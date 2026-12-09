@@ -1,0 +1,50 @@
+/* Settings > Access: a read-only field with its Copy button beside it. */
+.access-copy {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.access-copy > .vp-field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The Copy button lines up with the field: below its label (18px line) and the field's gap. */
+.access-copy > .vp-btn {
+  margin-top: calc(18px + var(--space-1));
+}
+
+.access-dialog {
+  max-width: 560px;
+}
+
+.access-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.access-uses {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* Recent use's heading with its Refresh button at the right. */
+.access-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.access-subhead > .settings-subhead {
+  margin: 0;
+}

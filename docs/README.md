@@ -11,8 +11,9 @@ Everything about Vegapunk beyond the [README](../README.md), by who it is for.
   - [Findings](guide/findings.md): where findings come from and how to handle one.
   - [Fixes](guide/fixes.md): proposing, approving, verifying and rolling back fixes, and root commands.
   - [Chat with the agent](guide/chat.md): asking questions, chats about a subject, History and Chat details.
-  - [Settings](guide/settings.md): each Settings tab, prompts, GitHub and your profile.
+  - [Settings](guide/settings.md): each Settings tab, prompts, GitHub, access tokens and your profile.
   - [Troubleshooting](guide/troubleshooting.md): where to look when something doesn't work.
+- [Read access for coding agents (MCP)](mcp.md): letting Claude Code, Codex or another agent read findings, runs, fixes and chats with an access token.
 - [Host fixes](host-fixes.md): how commands run on the host as your user, root by approval, and what that can't protect against.
 - [Read-only socket proxy](socket-proxy.md): an optional proxy in front of Docker, and what it does and doesn't prevent.
 - [Evals](evals.md): replaying known problems against your AI provider to score a prompt or a model.

@@ -9,6 +9,7 @@ repeating them is harmless and the current, partial bucket stays up to date.
 import sqlite3
 from datetime import datetime, timedelta
 
+from vegapunk.access import tokens as access_tokens
 from vegapunk.db import transaction
 from vegapunk.fixes import store as fixes
 from vegapunk.options import Options
@@ -102,6 +103,8 @@ def prune(conn: sqlite3.Connection, now: datetime, options: Options | None = Non
         conn.execute("DELETE FROM fixes WHERE finding_id IS NULL AND status = 'proposed'")
         # A run's events go with it, by ON DELETE CASCADE.
         runs.prune(conn, now - keep.run_keep)
+        # External agents' tool calls, and tokens revoked or expired, go with agent runs.
+        access_tokens.prune(conn, now - keep.run_keep)
         conn.execute(
             "DELETE FROM containers WHERE removed_at IS NOT NULL AND removed_at < ?",
             (removed_cutoff,),

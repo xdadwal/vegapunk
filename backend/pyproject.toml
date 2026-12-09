@@ -11,6 +11,7 @@ dependencies = [
     "fastapi",
     "httpx",
     "logpose",
+    "mcp>=2.3.0",
     "psutil>=7.2.2",
     "uvicorn[standard]",
 ]

@@ -12,8 +12,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from vegapunk.access.server import Lockout, McpMiddleware, serving
 from vegapunk.ai.operator import Operator
 from vegapunk.ai.probes import Probes
+from vegapunk.api.access import router as access_router
 from vegapunk.api.agent import router as agent_router
 from vegapunk.api.containers import router as containers_router
 from vegapunk.api.findings import router as findings_router
@@ -204,7 +206,9 @@ def create_app(
             )
             refresher.start()
         try:
-            yield
+            # External agents read over MCP for as long as the app runs (`access/server.py`).
+            async with serving(app):
+                yield
         finally:
             # First: a running fix or answer still needs the databases and key for its cleanup.
             await app.state.executor.shutdown()
@@ -226,6 +230,9 @@ def create_app(
     app.state.probes = Probes()  # thinking checks, at most one per server
     # Builds the one client that talks to GitHub, given the saved token (or None).
     app.state.make_github = make_github or GitHub
+    app.state.mcp_lockout = Lockout()  # wrong access tokens per address, in memory
+    # /mcp is served ahead of the routes, with its own token check; no cookie, no app header.
+    app.add_middleware(McpMiddleware)
     # Added last, so outermost: even a refused write carries the security headers.
     app.add_middleware(AppHeaderMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -242,6 +249,7 @@ def create_app(
     app.include_router(options_router)
     app.include_router(prompts_router)
     app.include_router(runs_router)
+    app.include_router(access_router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -262,6 +270,6 @@ def _serve_frontend(app: FastAPI, static_dir: Path) -> None:
 
     @app.get("/{path:path}", include_in_schema=False)
     def frontend(path: str) -> FileResponse:
-        if path == "api" or path.startswith("api/"):
+        if path in ("api", "mcp") or path.startswith(("api/", "mcp/")):
             raise HTTPException(404)
         return FileResponse(static_dir / "index.html")

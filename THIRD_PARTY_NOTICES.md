@@ -84,7 +84,7 @@ The agent library, [logpose](https://github.com/xdadwal/logpose) 0.2.0, is insta
 
 ### MIT License
 
-`aiosqlite` 0.22.1, `annotated-doc` 0.0.7, `annotated-types` 0.8.0, `anyio` 4.16.0, `argon2-cffi` 25.1.0, `argon2-cffi-bindings` 26.2.0, `charset-normalizer` 3.5.3, `fastapi` 0.165.0, `h11` 0.16.0, `httptools` 0.9.0, `logpose` 0.2.0, `pydantic` 2.14.4, `pydantic-core` 2.50.5, `pyyaml` 6.0.4, `typing-inspection` 0.4.5, `urllib3` 2.8.0, `watchfiles` 1.3.0.
+`aiosqlite` 0.22.1, `annotated-doc` 0.0.7, `annotated-types` 0.8.0, `anyio` 4.16.0, `argon2-cffi` 25.1.0, `argon2-cffi-bindings` 26.2.0, `attrs` 26.1.0, `charset-normalizer` 3.5.3, `fastapi` 0.165.0, `h11` 0.16.0, `httptools` 0.9.0, `jsonschema` 4.26.0, `jsonschema-specifications` 2025.9.1, `logpose` 0.2.0, `mcp` 2.3.0, `mcp-types` 2.3.0, `pydantic` 2.14.4, `pydantic-core` 2.50.5, `pyjwt` 2.15.1, `pyyaml` 6.0.4, `referencing` 0.37.0, `rpds-py` 2026.9.1, `truststore` 0.10.5, `typing-inspection` 0.4.5, `urllib3` 2.8.0, `watchfiles` 1.3.0.
 
 ### MIT No Attribution (`MIT-0`)
 
@@ -92,11 +92,11 @@ The agent library, [logpose](https://github.com/xdadwal/logpose) 0.2.0, is insta
 
 ### BSD 3-Clause License
 
-`click` 8.5.1, `httpcore` 1.0.9, `httpx` 0.29.0, `idna` 3.20, `psutil` 7.2.2, `pycparser` 3.12, `python-dotenv` 1.2.4, `starlette` 1.10.0, `uvicorn` 0.54.0, `websockets` 17.4.
+`click` 8.5.1, `httpcore` 1.0.9, `httpcore2` 2.18.1, `httpx` 0.29.0, `httpx2` 2.18.1, `idna` 3.20, `psutil` 7.2.2, `pycparser` 3.12, `python-dotenv` 1.2.4, `sse-starlette` 3.7.1, `starlette` 1.10.0, `uvicorn` 0.54.0, `websockets` 17.4.
 
 ### Apache License 2.0
 
-`docker` 7.2.0, `opentelemetry-api` 1.45.2, `requests` 2.34.2 (with a `NOTICE` file in its `licenses/` folder).
+`docker` 7.2.0, `opentelemetry-api` 1.45.2, `python-multipart` 0.0.34, `requests` 2.34.2 (with a `NOTICE` file in its `licenses/` folder).
 
 ### Apache License 2.0 or BSD 3-Clause License, at your choice
 

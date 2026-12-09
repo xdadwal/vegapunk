@@ -192,14 +192,12 @@ async def conversation(conversation_id: str, request: Request, _: Admin_):
     }
 
 
-@router.get("/conversations/{conversation_id}/details")
-def conversation_details(conversation_id: str, conn: Db, request: Request, _: Admin_):
-    """The chat's side panel: its model, how full the context is, and its answers' token
-    use and cost (`runs/chat.py`)."""
+def chat_details_payload(conn, conversation_id: str, options) -> dict | None:
+    """The chat's side panel: its title, model, how full the context is, and its answers'
+    token use and cost (`runs/chat.py`). None when there is no such chat."""
     found = store.get_conversation(conn, conversation_id)
     if found is None:
-        return _gone()
-    options = current(request.app.state.options)
+        return None
     return {"title": found["title"]} | chat_details(
         conn,
         conversation_id,
@@ -208,6 +206,12 @@ def conversation_details(conversation_id: str, conn: Db, request: Request, _: Ad
         compact_at=options.context.compact_at,
         keep_days=options.capture.run_keep.total_seconds() / 86400,
     )
+
+
+@router.get("/conversations/{conversation_id}/details")
+def conversation_details(conversation_id: str, conn: Db, request: Request, _: Admin_):
+    details = chat_details_payload(conn, conversation_id, current(request.app.state.options))
+    return _gone() if details is None else details
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204)

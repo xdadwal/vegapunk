@@ -528,3 +528,22 @@ export type ChatDetails = {
   last_at: string | null
   keep_days: number
 }
+
+/** An access token for external agents (MCP), as Settings > Access lists it. Never the token. */
+export type AccessToken = {
+  id: number
+  name: string
+  scopes: string[]
+  created_at: string
+  /** null: never expires. */
+  expires_at: string | null
+  expired: boolean
+  last_used_at: string | null
+}
+
+export type AccessUse = { tool: string; at: string; token_id: number; token_name: string }
+
+export type AccessState = { tokens: AccessToken[]; uses: AccessUse[]; max_tokens: number }
+
+/** The answer to making a token: the only time the token itself is sent. */
+export type AccessCreated = AccessState & { token: string; id: number }

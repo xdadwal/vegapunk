@@ -42,7 +42,7 @@ def _shown(type_: str, value: Any) -> Any:
     return value
 
 
-def _payload(store: OptionStore) -> dict:
+def options_payload(store: OptionStore) -> dict:
     status = store.status()
     groups: dict[str, dict] = {}
     for o in status["options"]:
@@ -82,7 +82,7 @@ def _store(request: Request) -> OptionStore:
 
 @router.get("")
 def get_options(request: Request, _: Admin_) -> dict:
-    return _payload(_store(request))
+    return options_payload(_store(request))
 
 
 @router.put("")
@@ -94,11 +94,11 @@ def put_options(body: OptionsIn, request: Request, _: Admin_) -> dict:
         raise HTTPException(422, detail=e.errors) from None
     except StaleFile as e:  # includes BrokenFile
         raise HTTPException(409, detail=str(e)) from None
-    return _payload(store)
+    return options_payload(store)
 
 
 @router.post("/overwrite", dependencies=[AppHeader])
 def overwrite_options(request: Request, _: Admin_) -> dict:
     store = _store(request)
     store.overwrite()
-    return _payload(store)
+    return options_payload(store)
