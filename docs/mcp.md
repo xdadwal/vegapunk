@@ -65,8 +65,8 @@ Answers are compact JSON, as text and as structured content. A wrong argument is
 | Chats | `list_chats` | Title, last update, and what each chat is about. |
 | | `get_chat` | Chat details (model, context, tokens, cost, speed) and the messages with the agent's steps and thinking, paged; long messages are cut at 8,000 characters. |
 | Host and containers | `host_summary` | Facts, latest CPU, memory and storage, capture per source, and the deeper readings (load, cores, filesystems, disks, network, temperatures). |
-| | `list_containers` | Status, state, health, restarts, CPU and memory, how a stopped one exited. |
-| | `get_container` | One container, its restarts in the last 24 hours, and its open findings. |
+| | `list_containers` | Status, state, health, restarts, CPU and memory, how a stopped one exited, and its GitHub repository (`repo`, `repo_choice`, `latest_release`, `update`). |
+| | `get_container` | One container, its restarts in the last 24 hours, its GitHub repository (as above), and its open findings. |
 | | `metric_history` | A chart's data for the host or a container over `1h`, `6h`, `24h`, `7d` or `30d`. |
 | Configuration | `get_settings` | Every limit's value in effect (`group.key`), which are locked by an environment variable, the settings file's error and warnings, the checks, the permission level, and the provider's base URL, model, thinking and prices; `group` keeps one group, `detail` adds defaults, bounds, units and hints. |
 | | `get_prompts` | Each prompt's key, whether you edited it and its length; with `key`, that prompt's text as the agent gets it, and `include_default` adds the built-in wording. |

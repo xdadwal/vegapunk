@@ -333,3 +333,16 @@ def link_for(
     _, tag = image_parts(image)
     latest = repo["latest"]["tag"] if repo["latest"] else None
     return {"mode": mode, "repo": {**repo, "running": tag, "update": update_state(tag, latest)}}
+
+
+def link_summary(link: dict) -> dict:
+    """What `link_for` found, in the flat form an external reader gets (MCP): the repository's
+    `owner/name` (None when there is none), how it was chosen, its latest release tag and the
+    update state. Read from what is stored; GitHub is never asked and no token is involved."""
+    repo = link["repo"]
+    return {
+        "repo": f"{repo['owner']}/{repo['name']}" if repo else None,
+        "repo_choice": link["mode"],
+        "latest_release": repo["latest"]["tag"] if repo and repo["latest"] else None,
+        "update": repo["update"] if repo else None,
+    }

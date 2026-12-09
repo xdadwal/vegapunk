@@ -45,6 +45,7 @@ from vegapunk.capture.records import METRICS
 from vegapunk.db import connect
 from vegapunk.fixes import permissions
 from vegapunk.fixes import store as fixes_store
+from vegapunk.github import store as github_store
 from vegapunk.options import app_options, capture_interval
 from vegapunk.options.schema import GROUPS
 from vegapunk.runs import store as runs_store
@@ -662,7 +663,9 @@ def build_server(app) -> MCPServer:
         "list_containers",
         "The containers there are now, those needing attention first: name, image, state, "
         "health, status (online, degraded, offline, unknown), restarts, when started, current "
-        "CPU and memory, and how a stopped one exited.",
+        "CPU and memory, how a stopped one exited, and its GitHub repository (`repo` as "
+        "owner/name, `repo_choice` auto, manual or none, `latest_release` tag, `update` "
+        "available, current or unknown; null when none).",
     )
     async def list_containers(
         ctx: Context,
@@ -677,6 +680,10 @@ def build_server(app) -> MCPServer:
             items = containers_payload(conn, interval=interval(), now=datetime.now(UTC))["items"]
             if status is not None:
                 items = [i for i in items if i["status"] == status]
+            repos = github_store.list_repos(conn)
+            for item in items[offset : offset + limit + 1]:
+                link = github_store.link_for(conn, item["name"], item["image"], repos)
+                item.update(github_store.link_summary(link))
             return page(items[offset : offset + limit + 1], offset, limit, total=len(items))
 
         return await run(ctx, "list_containers", read)
@@ -685,8 +692,8 @@ def build_server(app) -> MCPServer:
         "get_container",
         "One container by name (a removed one too, marked removed): its state, health, "
         "restarts (Docker's lifetime count and the last 24 hours), uptime or how it stopped, "
-        "current CPU and memory, last sync, and its open findings. Use metric_history for "
-        "its charts.",
+        "current CPU and memory, last sync, its GitHub repository (`repo`, `repo_choice`, "
+        "`latest_release`, `update`) and its open findings. Use metric_history for its charts.",
     )
     async def get_container(
         ctx: Context,
@@ -699,6 +706,8 @@ def build_server(app) -> MCPServer:
             if found is None:
                 raise ToolError(f"No container {name}.")
             found.pop("metrics", None)
+            link = github_store.link_for(conn, found["name"], found["image"])
+            found.update(github_store.link_summary(link))
             open_ = findings_store.list_findings(conn, status="open", query=None, subject=name)
             found["open_findings"] = [
                 {k: f[k] for k in ("id", "title", "agent_state", "last_seen_at")} for f in open_

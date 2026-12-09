@@ -20,6 +20,7 @@ from vegapunk.capture.rollup import prune
 from vegapunk.db import connect, migrate
 from vegapunk.fixes import store as fixes_store
 from vegapunk.fixes.store import FixDraft
+from vegapunk.github import store as github_store
 from vegapunk.github.store import save_token
 from vegapunk.runs import store as runs_store
 from vegapunk.runs.store import RunEvent, RunUsage
@@ -672,3 +673,39 @@ def test_access_routes_need_the_admin(client):
     assert client.get("/api/access").status_code == 401
     r = client.post("/api/access/tokens", json={"name": "a", "expires": "30d"})
     assert r.status_code == 401
+
+
+def test_containers_carry_their_repository_link_from_what_is_stored(env):
+    token = new_token(env)
+    at = now()
+    web = github_store.add_repo(env.conn, {"owner": "Acme", "name": "web"}, at)
+    other = github_store.add_repo(env.conn, {"owner": "Acme", "name": "other"}, at)
+    url = "https://github.com/Acme/web/releases/v2.0"
+    release = {"tag": "v2.0", "name": "Two", "published_at": at, "url": url}
+    github_store.save_check(env.conn, web["id"], at, release=release)
+    save_token(env.conn, env.app.state.crypto_key, GITHUB_TOKEN)
+
+    keys = ("repo", "repo_choice", "latest_release", "update")
+
+    def links():
+        items = call(env, token, "list_containers")["structuredContent"]["items"]
+        return {i["name"]: {k: i[k] for k in keys} for i in items}
+
+    # Matched by the container's name; the running tag (1) against the latest release.
+    auto = dict(zip(keys, ("Acme/web", "auto", "v2.0", "available"), strict=True))
+    nothing = dict(zip(keys, (None, "auto", None, None), strict=True))
+    assert links() == {"web": auto, "db": nothing}
+    got = call(env, token, "get_container", {"name": "web"})["structuredContent"]
+    assert {k: got[k] for k in keys} == auto
+
+    github_store.set_link(env.conn, "db", "manual", other["id"])
+    manual = call(env, token, "get_container", {"name": "db"})["structuredContent"]
+    assert {k: manual[k] for k in keys} == dict(
+        zip(keys, ("Acme/other", "manual", None, "unknown"), strict=True)
+    )
+
+    github_store.set_link(env.conn, "web", "none")
+    assert links()["web"] == dict(zip(keys, (None, "none", None, None), strict=True))
+    text = json.dumps(call(env, token, "list_containers"))
+    text += json.dumps(call(env, token, "get_container", {"name": "web"}))
+    assert GITHUB_TOKEN not in text

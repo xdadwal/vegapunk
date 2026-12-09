@@ -8,6 +8,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Added
+- **MCP container answers name the GitHub repository.** `list_containers` and `get_container` now give `repo` (owner/name), `repo_choice` (auto, manual or none), `latest_release` and `update` (available, current or unknown), from what Vegapunk has stored; GitHub is not asked.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
