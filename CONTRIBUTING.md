@@ -132,7 +132,7 @@ The full set is in [AGENTS.md](AGENTS.md#conventions). The ones that come up mos
 - **Use a descriptive title** that says what the change does, for example "Show restart count on the container page".
 - **Link the issue** it addresses ("Fixes #12").
 - **Fill in the pull request template**: what and why, how you tested it, and the checklist (tests, checks passing, docs, tokens, dependencies, migrations, secrets and redaction, scope).
-- **Update the docs in the same change** when behaviour changes, including [CHANGELOG.md](CHANGELOG.md) under `Unreleased` for anything a user would notice, and [docs/known-issues.md](docs/known-issues.md) when you fix or find an item there.
+- **Update the docs in the same change** when behaviour changes, including a [changelog](#changelog) entry for anything a user would notice, and [docs/known-issues.md](docs/known-issues.md) when you fix or find an item there.
 
 ### Review and merging
 
@@ -140,9 +140,26 @@ The full set is in [AGENTS.md](AGENTS.md#conventions). The ones that come up mos
 
 Expect questions and change requests; they're part of the process, not a judgement on you. If a pull request has gone quiet for a week, a friendly ping is fine.
 
+### Changelog
+
+Every pull request a user would notice adds one line to [CHANGELOG.md](CHANGELOG.md), under `## [Unreleased]`, below the heading that says what kind of change it is (add the heading if it isn't there yet). Write it for someone running Vegapunk, not for a reviewer. Changes only contributors see (tests, CI, refactoring, these docs) get no entry.
+
+The headings also decide the next version number, so pick the right one:
+
+| Heading | For | Next version while 0.y.z | From 1.0.0 |
+| --- | --- | --- | --- |
+| `Added` | something new | minor | minor |
+| `Changed` | something that works differently | minor | minor |
+| `Deprecated` | something that will be removed in a later release | minor | minor |
+| `Removed` | something that is gone | minor | major |
+| `Fixed` | a bug fix | patch | patch |
+| `Security` | a fix for a vulnerability | patch | patch |
+
+A change that breaks a [stable interface](docs/releasing.md#versioning-policy) (an environment variable, a documented Compose option, the data directory) starts its entry with `- **Breaking:**`, under whichever heading fits; from 1.0.0 that makes a major version.
+
 ## How a release is cut
 
-The maintainer cuts releases: a script sets the version and moves the `Unreleased` entries of [CHANGELOG.md](CHANGELOG.md) under it, and an annotated tag `vX.Y.Z` on `main` starts a workflow that runs the checks again and creates the GitHub release. No image is published. The steps are in [docs/releasing.md](docs/releasing.md). You don't need to do anything for a release beyond adding your change's entry under `Unreleased`.
+The maintainer cuts releases by merging the release pull request. A workflow keeps one open, "Release X.Y.Z", with the version worked out from the changelog's headings, the version set in every file and the `Unreleased` entries moved under it; it is rebuilt after every merge to `main`. Merging it tags `vX.Y.Z` on `main` and starts a workflow that runs the checks again and creates the GitHub release. No image is published. The steps are in [docs/releasing.md](docs/releasing.md). You don't need to do anything for a release beyond adding your change's entry under `Unreleased`.
 
 ## AI-assisted contributions
 

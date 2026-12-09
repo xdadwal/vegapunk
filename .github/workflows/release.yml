@@ -1,13 +1,30 @@
 name: Release
 
-# Runs when a version tag is pushed (git push origin vX.Y.Z). It checks the tag against the files,
-# runs all of CI (which builds the image and runs the smoke test), then creates the GitHub release.
+# Publishes the release of a version tag: checks the tag against the files, runs all of CI (which
+# builds the image and runs the smoke test), then creates the GitHub release.
+#
+# It runs in two ways (docs/releasing.md):
+# - on a pushed vX.Y.Z tag: by hand, or the tag release-pr.yml makes with the GitHub App's token;
+# - called by release-pr.yml with the version, when release-pr.yml had only GITHUB_TOKEN, whose
+#   tag push starts no workflow.
+# Either way the tag exists first, and a release that already exists is left alone, so the two
+# can never publish one version twice.
 on:
   push:
     tags: ['v*.*.*']
+  workflow_call:
+    inputs:
+      version:
+        description: The version to release (X.Y.Z); its tag vX.Y.Z must exist.
+        required: true
+        type: string
 
 permissions:
   contents: read
+
+env:
+  # Called: the version given. Tag push: the tag's name.
+  TAG: ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
 
 jobs:
   verify:
@@ -15,16 +32,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
       - name: Check the tag is on main
         run: |
+          case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::'$TAG' is not a version tag."; exit 1 ;; esac
           git fetch --quiet origin main
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
-            || { echo "::error::$GITHUB_REF_NAME is not on main. Tag a commit that is merged into main."; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::$TAG is not on main. Tag a commit that is merged into main."; exit 1; }
       - name: Check the tag against the version files and the changelog
         run: |
           set -eu
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           fail() { echo "::error::$*"; exit 1; }
           py=$(sed -n 's/^version = "\(.*\)"$/\1/p' backend/pyproject.toml | head -n 1)
           pkg=$(node -p "require('./frontend/package.json').version")
@@ -34,7 +53,7 @@ jobs:
           for pair in "backend/pyproject.toml=$py" "frontend/package.json=$pkg" \
               "frontend/package-lock.json=$lock" "frontend/package-lock.json (packages)=$lockpkg" \
               "backend/uv.lock=$uvlock"; do
-            [ "${pair#*=}" = "$version" ] || fail "${pair%%=*} says '${pair#*=}', but the tag is $GITHUB_REF_NAME. Run scripts/release.sh and merge it first."
+            [ "${pair#*=}" = "$version" ] || fail "${pair%%=*} says '${pair#*=}', but the tag is $TAG. Run scripts/release.sh and merge it first."
           done
           sh scripts/release-notes.sh "$version" > /dev/null || fail "CHANGELOG.md has no entries for $version."
 
@@ -48,14 +67,19 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          tag="$GITHUB_REF_NAME"
-          version="${tag#v}"
+          version="${TAG#v}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "The release $TAG already exists; nothing to do."
+            exit 0
+          fi
           sh scripts/release-notes.sh "$version" > "$RUNNER_TEMP/notes.md"
           flags=""
           case "$version" in 0.*|*-*) flags="--prerelease" ;; esac
-          gh release create "$tag" --title "Vegapunk $version" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $flags
+          gh release create "$TAG" --title "Vegapunk $version" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $flags

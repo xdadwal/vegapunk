@@ -1,0 +1,279 @@
+name: Release PR
+
+# Keeps one standing release pull request, "Release X.Y.Z" from release/next to main, and publishes
+# the release when it is merged (docs/releasing.md).
+#
+# On every push to main:
+# - publish: if main's version (backend/pyproject.toml) has no tag vX.Y.Z yet and CHANGELOG.md has
+#   entries for it (a release pull request was merged), tag the commit that set the version and
+#   release it with release.yml;
+# - prepare: work out the next version from the "### " headings under "## [Unreleased]"
+#   (scripts/next-version.sh), reset release/next to main, run scripts/release.sh on it as one
+#   commit, and open or update the pull request. With nothing under Unreleased, close it.
+# Run it by hand (Actions > Release PR > Run workflow) to redo either, or to ask for a version at
+# least as high as `version`.
+#
+# The token: a GitHub App's when the RELEASE_APP_ID variable and RELEASE_APP_KEY secret are set, so
+# the commit, the pull request and the tag show as the app, and CI runs on the pull request and
+# release.yml on the tag. Without them, GITHUB_TOKEN: nothing it pushes starts a workflow, so this
+# workflow calls release.yml itself, and CI on the pull request has to be started by hand.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Lowest version for the release pull request (X.Y.Z); empty to go by the changelog.
+        required: false
+        type: string
+
+concurrency:
+  group: release-pr
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  BRANCH: release/next
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+      target: ${{ steps.plan.outputs.target }}
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow on main."
+          exit 1
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Is there a version to publish?
+        id: plan
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' backend/pyproject.toml | head -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'; then
+            echo "::error::backend/pyproject.toml has no version like 1.2.3."
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            echo "v$version is tagged already: nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! sh scripts/release-notes.sh "$version" > /dev/null 2>&1; then
+            echo "CHANGELOG.md has no entries for $version: nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Tag the main commit that set this version (the release pull request's merge), not a
+          # later one, in case a run for that push was skipped.
+          target=$(git log --first-parent -1 --format=%H -G "^version = \"$version\"\$" HEAD -- backend/pyproject.toml)
+          [ -n "$target" ] || target=$GITHUB_SHA
+          echo "Publishing $version from $target."
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Get the GitHub App's token
+        id: app
+        if: vars.RELEASE_APP_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          # The App ID or the Client ID; GitHub takes either.
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          permission-contents: write
+      - name: Tag the release
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TARGET: ${{ needs.plan.outputs.target }}
+        run: |
+          set -eu
+          tag="v$VERSION"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+            echo "$tag exists already."
+            exit 0
+          fi
+          if [ -n "$APP_SLUG" ]; then
+            name="${APP_SLUG}[bot]"
+            id=$(gh api "/users/$name" --jq .id)
+          else
+            name="github-actions[bot]"
+            id=41898282
+          fi
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
+            -f tag="$tag" -f message="Vegapunk $VERSION" -f object="$TARGET" -f type=commit \
+            -f "tagger[name]=$name" -f "tagger[email]=$id+$name@users.noreply.github.com" \
+            -f "tagger[date]=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --jq .sha)
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" > /dev/null
+          echo "Tagged $TARGET as $tag."
+
+  # With GITHUB_TOKEN the tag push above starts no workflow, so release here. With the app's token
+  # the tag push starts release.yml on its own, and calling it as well would release twice.
+  release:
+    needs: [plan, publish]
+    if: needs.publish.result == 'success' && vars.RELEASE_APP_ID == ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
+  prepare:
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Get the GitHub App's token
+        id: app
+        if: vars.RELEASE_APP_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Work out the next version
+        id: next
+        env:
+          MIN: ${{ inputs.version }}
+        run: |
+          set -eu
+          code=0
+          next=$(sh scripts/next-version.sh ${MIN:+"$MIN"}) || code=$?
+          case $code in
+            0) echo "Next version: $next." ;;
+            3) echo "Nothing under Unreleased in CHANGELOG.md."; next="" ;;
+            *) exit "$code" ;;
+          esac
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+
+      - name: Close the release pull request
+        if: steps.next.outputs.version == ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+        run: |
+          set -eu
+          repo="$GITHUB_REPOSITORY"
+          for num in $(gh api "repos/$repo/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[].number'); do
+            gh api "repos/$repo/issues/$num/comments" -f body="Nothing is left under Unreleased in CHANGELOG.md, so there is nothing to release. A new release pull request opens when there is." > /dev/null
+            gh api -X PATCH "repos/$repo/pulls/$num" -f state=closed > /dev/null
+            echo "Closed #$num."
+          done
+          if gh api "repos/$repo/git/ref/heads/$BRANCH" > /dev/null 2>&1; then
+            gh api -X DELETE "repos/$repo/git/refs/heads/$BRANCH"
+            echo "Deleted $BRANCH."
+          fi
+
+      - uses: astral-sh/setup-uv@v7
+        if: steps.next.outputs.version != ''
+      - uses: actions/setup-node@v7
+        if: steps.next.outputs.version != ''
+        with:
+          node-version: 24
+      - name: Prepare the release
+        if: steps.next.outputs.version != ''
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+        run: sh scripts/release.sh "$VERSION"
+
+      - name: Commit it to release/next
+        if: steps.next.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          set -eu
+          repo="$GITHUB_REPOSITORY"
+          # release/next starts again from main each time, so the pull request is one commit.
+          if gh api "repos/$repo/git/ref/heads/$BRANCH" > /dev/null 2>&1; then
+            if ! gh api -X PATCH "repos/$repo/git/refs/heads/$BRANCH" -f sha="$GITHUB_SHA" -F force=true > /dev/null; then
+              # Moving a branch over workflow changes needs a permission the token may lack;
+              # a new branch at main's commit doesn't. Deleting it closes the pull request.
+              echo "::warning::Could not move $BRANCH; recreating it."
+              gh api -X DELETE "repos/$repo/git/refs/heads/$BRANCH"
+              gh api "repos/$repo/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$GITHUB_SHA" > /dev/null
+            fi
+          else
+            gh api "repos/$repo/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$GITHUB_SHA" > /dev/null
+          fi
+          # One signed commit through the API, holding every file release.sh changed.
+          git diff --name-only > "$RUNNER_TEMP/changed"
+          [ -s "$RUNNER_TEMP/changed" ] || { echo "::error::release.sh changed nothing."; exit 1; }
+          cat "$RUNNER_TEMP/changed"
+          python3 -I - "$RUNNER_TEMP/changed" > "$RUNNER_TEMP/commit.json" <<'PY'
+          import base64, json, os, sys
+          paths = open(sys.argv[1]).read().split()
+          additions = [
+              {"path": p, "contents": base64.b64encode(open(p, "rb").read()).decode()} for p in paths
+          ]
+          query = """mutation($input: CreateCommitOnBranchInput!) {
+            createCommitOnBranch(input: $input) { commit { oid url } }
+          }"""
+          print(json.dumps({"query": query, "variables": {"input": {
+              "branch": {"repositoryNameWithOwner": os.environ["GITHUB_REPOSITORY"],
+                         "branchName": os.environ["BRANCH"]},
+              "expectedHeadOid": os.environ["GITHUB_SHA"],
+              "message": {"headline": "Release " + os.environ["VERSION"],
+                          "body": "Prepared by scripts/release.sh. Merging this publishes the release."},
+              "fileChanges": {"additions": additions},
+          }}}))
+          PY
+          gh api graphql --input "$RUNNER_TEMP/commit.json" --jq '.data.createCommitOnBranch.commit.url'
+
+      - name: Open or update the pull request
+        if: steps.next.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          set -eu
+          repo="$GITHUB_REPOSITORY"
+          body="$RUNNER_TEMP/body.md"
+          {
+            sh scripts/release-notes.sh "$VERSION"
+            echo
+            echo "---"
+            echo
+            echo "Merging this pull request publishes Vegapunk $VERSION: the tag \`v$VERSION\` and the GitHub release with the notes above. Until then, this pull request is rebuilt after every merge to \`main\` from what is under \`Unreleased\` in \`CHANGELOG.md\`. See [docs/releasing.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/releasing.md)."
+          } > "$body"
+          num=$(gh api "repos/$repo/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')
+          if [ -n "$num" ]; then
+            gh api -X PATCH "repos/$repo/pulls/$num" -f title="Release $VERSION" -F body=@"$body" > /dev/null
+            echo "Updated #$num."
+          else
+            num=$(gh api "repos/$repo/pulls" -f title="Release $VERSION" -f head="$BRANCH" -f base=main \
+              -F body=@"$body" --jq .number)
+            echo "Opened #$num."
+          fi
+          if ! gh api "repos/$repo/labels/release" > /dev/null 2>&1; then
+            gh api "repos/$repo/labels" -f name=release -f color=ededed \
+              -f description="The standing release pull request" > /dev/null
+          fi
+          gh api "repos/$repo/issues/$num/labels" -f "labels[]=release" > /dev/null
