@@ -102,6 +102,7 @@ def build_action_tools(
     can_request_root: bool = True,
     user_is_root: bool = False,
     as_user: bool = True,
+    on_refused: Callable[[], None] | None = None,
 ) -> list[ToolDef]:
     """`stop_timeout`: seconds Docker waits for the container to stop before killing it.
     `token` (the fix's id) names the copy an update keeps; `own_id` is Vegapunk's own
@@ -115,9 +116,20 @@ def build_action_tools(
     asked about, it goes to `on_request(command, reason, as_root, source)` instead of
     running. `request_root` stores a request the same way and runs nothing. `user_is_root`:
     the user commands run as is root, which the decision point is told. `as_user` false is
-    root-only mode: no `host_command`, only `request_root`."""
+    root-only mode: no `host_command`, only `request_root`. `on_refused()` is called for
+    every action call that did not act (busy, not available, not allowed, refused, turned
+    into a request), so the gate can hand its place in the action budget back."""
     decider = decider or AllowAll()
     guard = lock or threading.Lock()
+
+    def unrun(result):
+        """`result` of an action call that did not act: its budget place is handed back."""
+        if on_refused is not None:
+            try:
+                on_refused()
+            except Exception as exc:
+                log.error("Could not hand back an action: %s", type(exc).__name__)
+        return result
 
     def report(name: str, args: dict, text: str) -> str:
         if name == "host_command" and not hasattr(text, "ok"):
@@ -135,16 +147,16 @@ def build_action_tools(
 
     def guarded(name: str, args: dict, do: Callable[[], str]) -> str:
         if not guard.acquire(blocking=False):
-            return report(name, args, BUSY)
+            return unrun(report(name, args, BUSY))
         try:
             try:
                 text = do()
-            except DockerError as exc:
+            except DockerError as exc:  # it was tried: it counts
                 text = str(exc)
-            except CommandRefused as exc:
-                text = str(exc)
+            except CommandRefused as exc:  # refused before anything ran
+                return unrun(report(name, args, str(exc)))
             except ValueError:
-                text = NOT_AVAILABLE
+                return unrun(report(name, args, NOT_AVAILABLE))
             return report(name, args, text)
         finally:
             guard.release()
@@ -161,9 +173,9 @@ def build_action_tools(
         """
         args = {"action": action}
         if container_id is None:
-            return report("container_action", args, NOT_AVAILABLE)
+            return unrun(report("container_action", args, NOT_AVAILABLE))
         if allowed is not None and action not in allowed:
-            return report("container_action", args, AUTO_ONLY)
+            return unrun(report("container_action", args, AUTO_ONLY))
         if action == "update":
             return guarded(
                 "container_action",
@@ -212,12 +224,12 @@ def build_action_tools(
         """
         args = {"command": command}
         if shell is None:
-            return report("host_command", args, NOT_AVAILABLE)
+            return unrun(report("host_command", args, NOT_AVAILABLE))
 
         try:
             check_command(command)
         except CommandRefused as exc:
-            return report("host_command", args, Outcome(str(exc), ok=False))
+            return unrun(report("host_command", args, Outcome(str(exc), ok=False)))
         try:
             verdict = decider.decide(
                 Check(command, user_is_root, cwd, fix_id or 0, finding_id, "agent")
@@ -228,12 +240,12 @@ def build_action_tools(
             decision, why = "refuse", "the decision could not be made."
         if decision not in ("allow", "ask"):  # fail closed: only "allow" runs a command
             why = why if decision == "refuse" else "unknown decision."
-            return report("host_command", args, Outcome(refused_text(why), ok=False))
+            return unrun(report("host_command", args, Outcome(refused_text(why), ok=False)))
         if decision == "ask":
             if on_request is None:
-                return report("host_command", args, NOT_AVAILABLE)
+                return unrun(report("host_command", args, NOT_AVAILABLE))
             on_request(command, why, user_is_root, "decision")  # runs where the user's commands do
-            return ASKED_DECISION  # a request, not a step: nothing ran
+            return unrun(ASKED_DECISION)  # a request, not a step: nothing ran
         return guarded(
             "host_command",
             args,

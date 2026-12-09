@@ -35,6 +35,11 @@ Vegapunk itself does (what needs root is asked for only otherwise).
 Regenerated on purpose on 2026-12-06 for the fourteen cases built from the `chat`, `check`,
 `propose` and `fix` defaults, when every time became UTC: they say tools give UTC, that text
 inside a log line may be in another zone, and (for `fix`) that host commands print UTC.
+
+Regenerated on purpose on 2026-12-09 for the seven cases built from the `chat` default (chat_bare,
+chat_host, chat_renamed_instructions, chat_finding, chat_container, chat_about_host,
+chat_about_host_bare), when it told the agent that a stored pointer is unread output to recall,
+never to fill in.
 """
 
 import dataclasses

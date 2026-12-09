@@ -105,6 +105,7 @@ def build_agent(
     title: bool = False,
     context: Any | None = None,
     pointers: bool = True,
+    one_tool_at_a_time: bool = False,
 ) -> Agent:
     """An agent for the saved provider, with tracing off and every limit stated.
 
@@ -114,7 +115,11 @@ def build_agent(
     keeps; None leaves logpose's own defaults (a title, one short request).
     `pointers` False sends every earlier tool output in full, whatever
     `context.pointer_min_chars` says: for a check-shaped run, whose second phase must quote
-    the first phase's log lines exactly (a pointer leaves it nothing to copy from).
+    the first phase's log lines exactly (a pointer leaves it nothing to copy from), and for
+    a fix, which acts on what it read.
+    `one_tool_at_a_time` runs a turn's tool calls one after another, in the order asked
+    (logpose's `max_concurrent_tools=1`): for a fix, whose actions take one lock and must
+    run in order. Chat and checks keep logpose's own parallel tool calls.
     """
     kwargs: dict[str, Any] = {
         "model": config.model,
@@ -144,6 +149,8 @@ def build_agent(
         }
     if not pointers:
         kwargs["pointer_min_chars"] = NO_POINTERS
+    if one_tool_at_a_time:
+        kwargs["max_concurrent_tools"] = 1
     # Thinking and effort: only the shapes measured for this server and model.
     fields = getattr(config, "title_fields" if title else "fields", None)
     if fields:

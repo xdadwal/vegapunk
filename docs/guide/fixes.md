@@ -28,7 +28,7 @@ An investigation proposes a fix only for a finding that has never had one. After
 2. **Stop** ends it at any time, after a confirmation. An action already sent to Docker may still finish.
 3. When it ends, the badge says **Done**, **Failed** or **Stopped**, with the agent's report and the steps. A container fix is done only if an action worked; a host fix, only if a command exited 0.
 
-By default a fix may take 15 actions, 50 reads and 20 minutes (Settings > Limits, Fixes). One fix runs at a time.
+By default a fix may take 15 actions, 50 reads and 20 minutes (Settings > Limits, Fixes). Only an action that actually ran counts: one that was refused, or sent to you for a decision, doesn't. The agent's steps run one at a time, in the order it asked for them. One fix runs at a time. A fix that used all its actions says so at the end of its report ("…so it may not have finished"), and the next fix proposed for the finding is told where it stopped.
 
 ## Check that it worked
 

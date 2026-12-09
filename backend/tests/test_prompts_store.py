@@ -184,3 +184,11 @@ def test_the_requests():
     assert propose.REQUEST == DEFAULTS.propose_request
     assert propose.ANSWER_REQUEST == DEFAULTS.propose_answer
     assert investigate.ANSWER_REQUEST == DEFAULTS.check_answer
+
+
+def test_the_chat_default_says_a_stored_pointer_is_unread():
+    from vegapunk.ai.prompts_store import DEFAULT_PROMPTS
+
+    chat = " ".join(DEFAULT_PROMPTS["chat"].split())
+    assert "Call recall_tool_output with its id before you quote or describe it" in chat
+    assert "never fill in what it said" in chat

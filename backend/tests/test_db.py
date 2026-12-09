@@ -97,6 +97,11 @@ def _at(conn, version):
             conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;")
 
 
+def _only(conn, version):
+    sql = dict(_migration_files())[version]
+    conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {version};\nCOMMIT;")
+
+
 def _finding(conn, key="k"):
     return conn.execute(
         "INSERT INTO findings (key, subject, title, diagnosis, suggested_fix, status, trigger, "
@@ -311,6 +316,17 @@ def test_migration_24_rejects_host_fixes_proposed_before_they_could_run(tmp_path
     assert (rows[old]["report"], rows[old]["decided_at"]) == ("r", "d")
 
 
+def test_migration_32_adds_ran_out_to_fixes(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 31)
+    fix = _fix(conn, _finding(conn), "failed", "d")
+    assert migrate(conn) == LATEST
+    assert conn.execute("SELECT ran_out FROM fixes WHERE id = ?", (fix,)).fetchone()[0] is None
+    conn.execute("UPDATE fixes SET ran_out = 'actions' WHERE id = ?", (fix,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE fixes SET ran_out = 'lunch' WHERE id = ?", (fix,))
+
+
 def test_migration_25_adds_the_two_reasons_and_keeps_existing_rows(tmp_path):
     conn = connect(tmp_path / "v.db")
     _at(conn, 24)
@@ -350,7 +366,7 @@ def test_migration_26_keeps_fixes_and_steps(tmp_path):
     before_cols = [r["name"] for r in conn.execute("PRAGMA table_info(fixes)")]
     before_indexes = {r["name"] for r in conn.execute("PRAGMA index_list(fixes)")}
 
-    assert migrate(conn) == LATEST
+    _only(conn, 26)  # this migration alone: later ones add columns of their own
 
     after = [dict(r) for r in conn.execute("SELECT * FROM fixes ORDER BY id")]
     assert after == before

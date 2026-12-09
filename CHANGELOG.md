@@ -12,6 +12,12 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 - **Read access for coding agents over MCP.** Claude Code, Codex or another MCP client can read what Vegapunk knows at `/mcp`: findings, agent runs (with their steps and raw events), fixes (with their steps and command requests), chats, the host and containers, the settings in effect, the prompts and token use, through 16 read-only tools. Nothing can be changed, and Docker and the host are never reached. Make a token on the new Settings > **Access** tab (30 days, 90 days or no expiry; shown once, stored as a hash, at most 10), revoke it there, and see the last tool calls. The API key, the GitHub token, the password hash, sessions and tokens are never returned. See [docs/mcp.md](docs/mcp.md).
 
+### Fixed
+
+- **Host fixes no longer run out of commands for nothing.** When the agent asked for two commands at once, the second was refused as "Another action is still running" and still counted against the fix's 15 commands. A fix's tool calls now run one at a time, in the order asked, and a command that was refused, sent to you for a decision or turned down before running no longer counts. When the budget is used, the agent is told "You have used all 15 commands allowed for this fix" (or actions, or lookups), and the fix's report says it may not have finished.
+- **A fix that stopped short is remembered.** A fix whose agent ran out of commands, steps or time is shown to the next proposal in detail, marked "did not finish", even if one of its commands worked, together with the notes the agent wrote while carrying it out.
+- **The agent no longer fills in tool output it didn't read.** A fix now always sees every earlier tool output in full, and in chat the agent is told that a stored tool output is unread until it recalls it, and never to fill in what it said.
+
 ## [0.1.0] - 2026-12-08
 
 First version. Vegapunk watches one Docker host, its agent explains the problems it finds, and it changes something only through a fix you approve.

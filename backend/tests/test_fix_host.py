@@ -795,3 +795,130 @@ def test_a_fix_whose_finding_closed_during_its_command_is_not_verified(
     fix = read_fix(db_path, fid)
     assert fix["status"] == "done" and fix["verification"] == "not_applicable"
     assert f"Closed: the finding {note}." in fix["report"]
+
+
+# ---- agent reliability (2026-12-09): one tool at a time, refunds, running out, notes
+
+from logpose.messages import Message, TextBlock, ToolUseBlock  # noqa: E402
+
+from vegapunk.ai import history  # noqa: E402
+from vegapunk.ai.operator import NO_POINTERS  # noqa: E402
+from vegapunk.options import OptionStore  # noqa: E402
+
+
+def two_commands(first="df", second="du -sh /var", text=None) -> Turn:
+    """One model turn that asks for two host commands at once."""
+    blocks = [TextBlock(text=text)] if text else []
+    blocks += [
+        ToolUseBlock(id="toolu_a1", name="host_command", input={"command": first}),
+        ToolUseBlock(id="toolu_a2", name="host_command", input={"command": second}),
+    ]
+    return Turn(message=Message(role="assistant", content=blocks), stop_reason="tool_use")
+
+
+def raw_fix(db_path, fid) -> dict:
+    conn = connect(db_path)
+    try:
+        return dict(conn.execute("SELECT * FROM fixes WHERE id = ?", (fid,)).fetchone())
+    finally:
+        conn.close()
+
+
+def test_two_commands_in_one_turn_both_run_in_order(settings, db_path):
+    fid = make_host_fix(db_path)
+    shell = FakeShell([ShellResult(0, "a"), ShellResult(0, "b")])
+    calls: list[dict] = []
+    provider = FakeProvider([two_commands(), Turn.text("Freed space.")])
+    asyncio.run(run_to_end(make_executor(settings, provider, shell, calls), fid))
+    assert [c for c, _ in shell.commands] == ["df", "du -sh /var"]
+    assert all(s["output"] != BUSY for s in steps(db_path, fid))
+    assert calls[0]["max_concurrent_tools"] == 1
+    assert calls[0]["pointer_min_chars"] == NO_POINTERS
+    assert read_fix(db_path, fid)["status"] == "done"
+    assert raw_fix(db_path, fid)["ran_out"] is None
+
+
+def test_refused_commands_do_not_use_the_action_budget(settings, db_path):
+    fid = make_host_fix(db_path)
+    calls: list[dict] = []
+    provider = FakeProvider([Turn.tool("host_command", {"command": "x"}), Turn.text("no")])
+    ex = root_executor(settings, provider, FakeShell(), FakeDecider("refuse", "No."), calls)
+    asyncio.run(run_to_end(ex, fid))
+    assert ex._gate.actions_used == 0  # the refused one was handed back
+    assert calls[0]["on_tool_call"](SimpleNamespace(name="host_command", input={})) is None
+
+
+def test_an_asked_or_invalid_command_is_handed_back():
+    refunds = []
+    for decider, command in ((FakeDecider("ask", "Check."), "df"), (None, "")):
+        tools, _ = host_tools(
+            FakeShell(),
+            decider=decider,
+            on_refused=lambda: refunds.append(1),
+        )
+        invoke(tools["host_command"], command=command)
+    assert len(refunds) == 2
+    tools, _ = host_tools(FakeShell(), on_refused=lambda: refunds.append(1))
+    assert invoke(tools["host_command"], command="df").startswith("Exit code 0.")
+    assert len(refunds) == 2  # it ran: it counts
+
+
+def test_a_fix_that_uses_every_command_says_so_and_the_next_proposal_sees_it(
+    settings, db_path, tmp_path
+):
+    options = OptionStore(tmp_path / "vegapunk.toml", env={})
+    options.save({"fixes.max_actions": 1}, None)
+    fid = make_host_fix(db_path)
+    provider = FakeProvider(
+        [
+            Turn.tool("host_command", {"command": "df"}, text="Checking the disk first."),
+            Turn.tool("host_command", {"command": "rm /var/tmp/big"}),
+            Turn.text("I checked the disk."),
+        ]
+    )
+    ex = Executor(
+        settings,
+        FakeDocker(),
+        FakeActions(),
+        b"unused",
+        NOW,
+        agent_factory(provider),
+        None,
+        options,
+        shell=FakeShell(),
+    )
+    asyncio.run(run_to_end(ex, fid))
+    fix = raw_fix(db_path, fid)
+    assert fix["status"] == "done" and fix["ran_out"] == "actions"
+    assert "The agent used the one command allowed for this fix" in fix["report"]
+    shown = str(provider.requests[2].messages[-1].content[0].content)
+    assert "You have used the one command allowed for this fix." in shown
+    conn = connect(db_path)
+    try:
+        text = history.fixes_text(conn, fix["finding_id"], "host", secret=None)
+    finally:
+        conn.close()
+    assert "did not finish: ran out of commands" in text
+    assert "Report: I checked the disk." in text  # in detail, though a command exited 0
+    assert "Notes the agent wrote while carrying out the newest earlier fix:" in text
+    assert "Checking the disk first." in text
+
+
+def test_a_fix_cut_short_by_its_step_limit_records_it(settings, db_path, tmp_path):
+    options = OptionStore(tmp_path / "vegapunk.toml", env={})
+    options.save({"fixes.max_steps": 1}, None)
+    fid = make_host_fix(db_path)
+    provider = FakeProvider([Turn.tool("host_command", {"command": "df"}), Turn.text("x")])
+    ex = Executor(
+        settings,
+        FakeDocker(),
+        FakeActions(),
+        b"unused",
+        NOW,
+        agent_factory(provider),
+        None,
+        options,
+        shell=FakeShell(),
+    )
+    asyncio.run(run_to_end(ex, fid))
+    assert raw_fix(db_path, fid)["ran_out"] == "steps"

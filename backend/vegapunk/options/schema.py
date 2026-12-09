@@ -214,7 +214,8 @@ OPTIONS: tuple[Option, ...] = (
     _int("fixes", "max_steps", 50, 1, 100, "steps",
         "Model turns the agent may take to carry out one approved fix.", logpose="max_iterations"),
     _int("fixes", "max_actions", 15, 1, 50, "actions",
-        "Most start, stop or restart actions in one fix."),
+        "Most actions (container actions, clean-ups, host commands) that run in one fix. "
+        "One that is refused or sent to you for a decision doesn't count."),
     _int("fixes", "max_reads", 50, 1, 100, "lookups",
         "Tool calls that only read (status, logs, metrics) in one fix."),
     _dur("fixes", "time_limit", _m(20), _s(30), _h(1),
@@ -248,8 +249,9 @@ OPTIONS: tuple[Option, ...] = (
         "Share of the budget the summary brings it down to.", 0.05, 0.95,
         logpose="compaction_target"),
     _int("context", "pointer_min_chars", 1000, 100, 100_000, "characters",
-        "A tool result from an earlier question longer than this is sent as a pointer the "
-        "agent can follow.", logpose="pointer_min_chars"),
+        "In chat, a tool result from an earlier question longer than this is sent as a pointer "
+        "the agent can follow. Checks and fixes always see results in full.",
+        logpose="pointer_min_chars"),
     # Titles: naming a new conversation.
     Option("enabled", "titles", "bool", True,
         "Ask the provider for a short title after the first answer of a new chat. "
