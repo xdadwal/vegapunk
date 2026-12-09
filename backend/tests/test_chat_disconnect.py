@@ -205,7 +205,8 @@ def test_leaving_mid_answer_keeps_it_running_and_it_is_stored(settings, spec):
                 ("assistant", "Finished anyway."),
             ]
             assert touched(settings, cid)
-            assert not app.state.operator._lock.locked()
+            # The lock is let go during the answer's cleanup, just after it stops answering.
+            wait_for(lambda: not app.state.operator._lock.locked(), what="the lock to be let go")
             assert ask(client, "Next?", cid)[-1]["type"] == "done"
     finally:
         gate.set()
@@ -344,7 +345,7 @@ def test_stop_ends_the_answer_frees_the_agent_and_keeps_the_question(settings, s
                 follower += [json.loads(line) for line in lines if line.strip()]
             assert follower[-1] == STOPPED
 
-            assert not app.state.operator._lock.locked()
+            wait_for(lambda: not app.state.operator._lock.locked(), what="the lock to be let go")
             assert client.post(stop, headers=APP).json() == IDLE
             shown = detail(client, cid)
             assert shown["answering"] is False
@@ -543,5 +544,5 @@ def test_a_full_answer_still_arrives_in_order(settings, spec):
             "done",
         ]
         assert text_of(events) == "All is well."
-        assert not app.state.operator._lock.locked()
+        wait_for(lambda: not app.state.operator._lock.locked(), what="the lock to be let go")
         assert detail(client, events[0]["id"])["answering"] is False
