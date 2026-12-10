@@ -2,7 +2,7 @@
 
 This guide covers installing Vegapunk, configuring it, backing it up, upgrading, removing it, and fixing common problems. The [README](../README.md) has the short version, and [Using Vegapunk](guide/README.md) walks through the web interface once it runs.
 
-Each release is published as an image, `ghcr.io/xdadwal/vegapunk:X.Y.Z`, for `linux/amd64` and `linux/arm64`. You still clone the repository: `compose.yaml` and the setup script come from it, and `compose.yaml` names the image of the version you checked out. You can also [build the image yourself](#building-the-image-yourself).
+Each release is published as an image, `ghcr.io/xdadwal/vegapunk:X.Y.Z`, for `linux/amd64` only (0.3.0 also has `linux/arm64`; later releases are amd64 only, decided 2026-12-10). On an arm64 host such as a Raspberry Pi, the pull finds no image for it and the setup script builds from the folder instead, which takes a few minutes. You still clone the repository: `compose.yaml` and the setup script come from it, and `compose.yaml` names the image of the version you checked out. You can also [build the image yourself](#building-the-image-yourself).
 
 - [What you need](#what-you-need)
 - [Install](#install)

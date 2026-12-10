@@ -40,3 +40,6 @@ secret.key
 compose.override.yaml
 *.tar
 *.tgz
+
+# Local MCP client settings (they hold access tokens)
+.codex/
