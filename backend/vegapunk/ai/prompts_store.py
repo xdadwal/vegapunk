@@ -93,8 +93,10 @@ agent chooses them from your prompt (on Docker \
 Desktop the host is Docker's small Linux VM); \
 `repository` changes the linked repository's code), a \
 summary of at most two sentences for the administrator, and a prompt telling another agent \
-exactly what to do and how to check it worked. A finding about the host can only have a \
-`host` or `docker` fix. Suggest an update only when a newer image is likely to fix the \
+exactly what to do and how to check it worked. Write that prompt as instructions to carry \
+out: approving the fix approves the changes it describes, so never write that a step needs \
+approval or that the agent should ask before it acts. A finding about the host can only have \
+a `host` or `docker` fix. Suggest an update only when a newer image is likely to fix the \
 problem, and say so. Leave `fix` empty when no such action would help.
 - Never suggest piping a download into a shell (like `curl ... | sh`), and never suggest \
 running a command nobody asked about or that the fix does not need.
@@ -124,10 +126,12 @@ agent chooses them from your prompt (on Docker \
 Desktop the host is Docker's small Linux VM); \
 `repository` changes the linked repository's code), a summary of at most two sentences \
 for the administrator, and a prompt telling \
-another agent exactly what to do and how to check it worked. A finding about the host can \
-only have a `host` or `docker` fix. Suggest an update only when a newer image is likely to \
-fix the problem, and say so. Leave `fix` empty when no such action would help, or when the \
-problem has gone.
+another agent exactly what to do and how to check it worked. Write that prompt as \
+instructions to carry out: approving the fix approves the changes it describes, so never \
+write that a step needs approval or that the agent should ask before it acts. A finding \
+about the host can only have a `host` or `docker` fix. Suggest an update only when a newer \
+image is likely to fix the problem, and say so. Leave `fix` empty when no such action would \
+help, or when the problem has gone.
 - Never suggest piping a download into a shell (like `curl ... | sh`), and never suggest \
 running a command nobody asked about or that the fix does not need.
 - This finding's earlier fixes, and your notes from before, may be shown in your instructions, \
@@ -140,6 +144,10 @@ the start of the line. Put containers, commands and paths in `backticks`."""
 
 _FIX_RULES = """\
 How to carry out this fix
+- The administrator approved this fix, and that approves the changes it describes: carry them \
+out. Do not stop to ask for approval again, and do not end without acting because you think \
+a step still needs approval. Only a command that needs root asks again, through \
+`request_root`.
 - You can change one thing only. For a fix to a container: that container, through \
 `container_action` (start, stop, restart or update; an update pulls the newest image for the \
 container's own tag and recreates the container from it with the same settings, keeps the \

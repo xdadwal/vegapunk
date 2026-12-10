@@ -41,11 +41,47 @@ function eventLine(event: AgentRunEvent): LogLine {
   }
 }
 
+const OUTCOME_WORDS: Record<string, string> = {
+  applied: 'Applied',
+  partly: 'Partly applied',
+  not_applied: 'Not applied',
+}
+
+/** A fix's answer about what it achieved ({outcome, reason}), or null for any other text. */
+function outcomeOf(text: string): { outcome: string; reason: string } | null {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (parsed === null || typeof parsed !== 'object') return null
+    const { outcome, reason } = parsed as { outcome?: unknown; reason?: unknown }
+    if (typeof outcome !== 'string' || !(outcome in OUTCOME_WORDS)) return null
+    return { outcome, reason: typeof reason === 'string' ? reason : '' }
+  } catch {
+    return null
+  }
+}
+
 /** What a run's structured answer said, in words: the findings a check reported, the fix a
- * proposal made. A plain answer (a fix's report) is shown as it is. Null with no answer yet. */
+ * proposal made. A plain answer (a fix's report) is shown as it is, followed by what the fix's
+ * agent said it achieved when it was asked. Null with no answer yet. */
 function resultOf(events: AgentRunEvent[]): ReactNode {
-  const answer = [...events].reverse().find((e) => e.kind === 'answer')
-  if (!answer || answer.text.trim() === '') return null
+  const answers = events.filter((e) => e.kind === 'answer' && e.text.trim() !== '')
+  const last = answers[answers.length - 1]
+  const said = last ? outcomeOf(last.text) : null
+  if (said) {
+    const report = answers.length > 1 ? answers[answers.length - 2] : null
+    return (
+      <>
+        {report && <AgentText text={report.text} />}
+        <p>
+          {OUTCOME_WORDS[said.outcome]}
+          {said.reason ? ': ' : '.'}
+          {said.reason && <AgentInline text={said.reason} />}
+        </p>
+      </>
+    )
+  }
+  const answer = last
+  if (!answer) return null
   let parsed: unknown
   try {
     parsed = JSON.parse(answer.text)

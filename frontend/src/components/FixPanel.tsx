@@ -6,7 +6,7 @@ import { useAuth } from '../auth/auth-context'
 import { formatDayTime, zoneLabel } from '../format'
 import type { AgentSettings, Fix, FixRequest, FixStatus, FixStep, Host, Status, Verification } from '../types'
 import { ActionApproval } from './ActionApproval'
-import { AgentText } from './AgentText'
+import { AgentInline, AgentText } from './AgentText'
 import { Alert } from './Alert'
 import { Button } from './Button'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -51,6 +51,13 @@ const REPEATED = {
   rolled_back: 'that was rolled back',
   not_verified: "that wasn't verified",
   rejected: 'you rejected',
+} as const
+
+/** What the agent said its fix achieved, asked once its run ended. */
+const OUTCOME_WORDS = {
+  applied: 'Applied',
+  partly: 'Partly applied',
+  not_applied: 'Not applied',
 } as const
 
 const UPDATES = /\b(updat|upgrad|pull|recreat)/i
@@ -609,6 +616,12 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           error={
             fix.status === 'stopped' ? (
               'Stopped by you.'
+            ) : fix.agent_outcome && fix.agent_outcome !== 'applied' ? (
+              <>
+                {OUTCOME_WORDS[fix.agent_outcome]}
+                {fix.agent_reason ? ': ' : '.'}
+                {fix.agent_reason && <AgentInline text={fix.agent_reason} />}
+              </>
             ) : fix.kind === 'container' ? (
               <>The fix on {name(fix)} failed.</>
             ) : (
@@ -646,6 +659,13 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
       </ConfirmDialog>
       {fix.status === 'rejected' && fix.reject_reason && <p className="page-note">Your reason: {fix.reject_reason}</p>}
       {approvedBy && !proposed && <p className="page-note">{approvedBy}</p>}
+      {fix.agent_outcome && fix.status !== 'failed' && (
+        <p className="page-note">
+          The agent says: {OUTCOME_WORDS[fix.agent_outcome]}
+          {fix.agent_reason ? ': ' : '.'}
+          {fix.agent_reason && <AgentInline text={fix.agent_reason} />}
+        </p>
+      )}
       <Verified fix={fix} />
       {fix.prompt_edited && <p className="page-note">Edited by you</p>}
       <details className="fix-prompt">

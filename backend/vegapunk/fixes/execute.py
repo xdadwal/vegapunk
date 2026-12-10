@@ -21,11 +21,12 @@ from collections.abc import Callable, Iterator
 from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from logpose import (
     Agent,
     AuthError,
+    Conversation,
     MaxIterationsError,
     ProviderError,
     RunEnd,
@@ -35,6 +36,7 @@ from logpose import (
     ToolResult,
     TurnEnd,
 )
+from pydantic import BaseModel, Field
 
 from vegapunk.ai import history
 from vegapunk.ai import store as ai_store
@@ -107,6 +109,31 @@ NO_COMMAND_WORKED = "No command exited successfully."
 LOST_STEP = "A command ran but its record couldn't be saved."
 # Said in the report of a fix whose agent used its whole action budget (`fixes.ran_out`).
 USED_ALL = "The agent used {all} allowed for this fix, so it may not have finished."
+
+# Asked once a fix's run ends on its own, in the same conversation, for what it achieved: a
+# read command exits 0 too, so a command that worked says nothing about the change. Fixed text,
+# not an editable prompt: the status depends on it. Asked with no tools (any call is refused).
+OUTCOME_REQUEST = (
+    "Now say what this fix achieved, in the required shape. outcome: `applied` if the change "
+    "the fix describes was made and is in place now; `partly` if only some of it was; "
+    "`not_applied` if nothing was changed, or every change was undone or rolled back. Commands "
+    "you asked for with `request_root` have not run yet, so they don't count. reason: one "
+    "plain sentence saying why. Use only what your tools returned above, and call no tools."
+)
+NO_TOOLS_NOW = "No tools now: answer with the outcome in the required shape."
+OUTCOME_TIME_LIMIT = 120.0  # seconds, at most, and never past the fix's own time limit
+OUTCOME_MIN_TIME = 5.0  # seconds left of the fix's time limit below which it isn't asked
+OUTCOME_TURNS = 3  # model turns the answer may take (a refused tool call costs one)
+
+
+class FixOutcome(BaseModel):
+    """What the agent says its fix achieved."""
+
+    outcome: Literal["applied", "partly", "not_applied"] = Field(
+        description="applied: the change is made and in place; partly: only some of it; "
+        "not_applied: nothing changed, or every change was undone or rolled back."
+    )
+    reason: str = Field(description="One plain sentence saying why.")
 
 
 COMPOSE_LABEL = "com.docker.compose.project.working_dir"
@@ -207,6 +234,11 @@ class Executor:
         # Why the running fix's agent stopped short: "actions", "steps" or "time" (None: it
         # ended on its own). Stored as `fixes.ran_out` so the next proposal knows.
         self._ran_out: str | None = None
+        # What the running fix's agent said it achieved, and why (None: not asked or no
+        # answer). Stored as `fixes.agent_outcome` and `agent_reason`.
+        self._outcome: str | None = None
+        self._reason: str | None = None
+        self._answering = False  # the outcome is being asked for: every tool call is refused
         # Held while an action runs on its worker thread, which nothing can stop: a stopped
         # or timed-out fix's update may still be recreating the container.
         self._action_lock = threading.Lock()
@@ -412,7 +444,14 @@ class Executor:
         )
 
     async def _finish(
-        self, fix_id: int, status: str, report: str, *, ran_out: str | None = None
+        self,
+        fix_id: int,
+        status: str,
+        report: str,
+        *,
+        ran_out: str | None = None,
+        outcome: str | None = None,
+        reason: str | None = None,
     ) -> bool:
         now = datetime.now(UTC)
 
@@ -424,6 +463,8 @@ class Executor:
                 report,
                 now,
                 ran_out=ran_out,  # type: ignore[arg-type]
+                outcome=outcome,  # type: ignore[arg-type]
+                reason=reason,
             )
             if ended and status == "done":
                 verify.begin(conn, fix_id, now)  # watched by the runner from here
@@ -673,6 +714,8 @@ class Executor:
             self._pre_recorded = False
             self._gate = None
             self._ran_out = None
+            self._outcome = self._reason = None
+            self._answering = False
             self._task = asyncio.create_task(self._run(fix_id, config))
         finally:
             self._starting = False
@@ -734,7 +777,14 @@ class Executor:
             log.error("A fix hit a problem: %s", type(exc).__name__)
             status, report = "failed", PROBLEM
         try:
-            await self._finish(fix_id, status, report, ran_out=self._ran_out)
+            await self._finish(
+                fix_id,
+                status,
+                report,
+                ran_out=self._ran_out,
+                outcome=self._outcome,
+                reason=self._reason,
+            )
         except Exception as exc:
             log.error("Could not record the end of a fix: %s", type(exc).__name__)
 
@@ -841,7 +891,9 @@ class Executor:
                 # a call to any other is refused, not a step
                 own_tools = acting_tools(fix["kind"])
                 recorder.add("request", prompts.fix_request)
-                stream = agent.stream(prompts.fix_request)
+                began = time.monotonic()
+                conversation = Conversation()  # in memory: the outcome is asked in it after
+                stream = agent.stream(prompts.fix_request, conversation=conversation)
                 said: list[str] = []  # the text of the turn under way
                 async with aclosing(stream) as events:
                     async for event in events:
@@ -874,6 +926,12 @@ class Executor:
                                 del pending[at]
                         elif isinstance(event, RunEnd):
                             text = event.result.text or ""
+                left = opts.fixes.time_limit.total_seconds() - (time.monotonic() - began)
+                if not self._stopping:
+                    answered = await self._ask_outcome(agent, conversation, recorder, left)
+                    if answered is not None:
+                        self._outcome = answered.outcome
+                        self._reason = one_line(answered.reason)
             except AuthError:
                 now = datetime.now(UTC)
                 await self._db(lambda c: ai_store.mark_key_rejected(c, now))
@@ -895,9 +953,11 @@ class Executor:
                 if agent is not None:
                     with contextlib.suppress(Exception):
                         await agent.aclose()
-        # The fix is done only if an action succeeded: what the model writes is not evidence.
-        # Structured output is not asked for, since some providers then answer at once
-        # without calling any tool.
+        # The fix is done only if an action succeeded and its agent, asked afterwards, says the
+        # change is in place: a command that worked may only have read, and what the model
+        # writes is not evidence on its own. Structured output is not asked for while it works,
+        # since some providers then answer at once without calling any tool. With no answer
+        # (a provider error, one that doesn't parse), the successful action alone decides.
         report = text.strip()
         gate = self._gate
         if gate is not None and gate.acts_used_up:
@@ -908,13 +968,55 @@ class Executor:
         if await self._db(lambda c: store.pending_count(c, fix_id)):
             # Commands wait for the administrator: the fix ends when they are decided.
             return "waiting", self._still_acting(report or NO_REPORT)
+        said = store.outcome_note(self._outcome, self._reason)
         if self._acted == 0:
             none = NO_COMMAND_WORKED if fix["kind"] == "host" else NO_ACTION
-            return "failed", self._still_acting(f"{none}\n\n{report}" if report else none)
+            first = f"{none}\n\n{said}" if said else none
+            return "failed", self._still_acting(f"{first}\n\n{report}" if report else first)
+        if said:  # the agent says the change isn't (all) in place
+            return "failed", self._still_acting(f"{said}\n\n{report}" if report else said)
         report = report or NO_REPORT
         if self._changed == 0 and fix["kind"] == "container":
             report = f"{report}\n\n{NOTHING_CHANGED}"
         return "done", self._still_acting(report)
+
+    async def _ask_outcome(
+        self, agent: Agent, conversation: Conversation, recorder: RunRecorder, left: float
+    ) -> FixOutcome | None:
+        """Ask the agent, in the run's conversation, what its fix achieved: one fixed request,
+        no tools, at most `OUTCOME_TURNS` turns and `OUTCOME_TIME_LIMIT` (never past the fix's
+        own time limit, `left` seconds away). None when it wasn't asked or gave no usable
+        answer; any failure is logged by its type and never ends the fix."""
+        if left < OUTCOME_MIN_TIME:
+            return None
+        recorder.add("request", OUTCOME_REQUEST)
+        output: FixOutcome | None = None
+        self._answering = True
+        try:
+            async with asyncio.timeout(min(left, OUTCOME_TIME_LIMIT)):
+                stream = agent.stream(
+                    OUTCOME_REQUEST, conversation=conversation, output_type=FixOutcome
+                )
+                turns = 0
+                async with aclosing(stream) as events:
+                    async for event in events:
+                        recorder.observe(event)
+                        if isinstance(event, TurnEnd):
+                            turns += 1
+                        if isinstance(event, RunEnd):
+                            got = event.result.output
+                            output = got if isinstance(got, FixOutcome) else None
+                        elif turns >= OUTCOME_TURNS:
+                            break  # it keeps calling tools: no answer
+        except Exception as exc:  # by type only: the text may hold what the model wrote
+            log.warning("Could not read a fix's outcome: %s", type(exc).__name__)
+            output = None
+        finally:
+            self._answering = False
+        if output is not None:
+            recorder.add("answer", output.model_dump_json())
+        await recorder.flush()
+        return output
 
     def _agent(
         self,
@@ -1001,7 +1103,7 @@ class Executor:
             config=config,
             system=build_fix_prompt(host, prompts, finding, fix, **(sections or {})),
             tools=[*reads, *acts],
-            on_tool_call=with_requests(gate),
+            on_tool_call=with_requests(gate, lambda: self._answering),
             max_iterations=limits.max_steps,
             max_tokens=limits.max_tokens,
             run_timeout=limits.time_limit.total_seconds(),
@@ -1080,13 +1182,23 @@ def acting_tools(kind: str) -> tuple[str, ...]:
     return tuple(n for n in tool_names(kind) if n in ACTION_TOOL_NAMES)
 
 
-def with_requests(gate: Callable[[Any], str | None]) -> Callable[[Any], str | None]:
-    """`request_root` runs nothing, so it uses neither budget: any number of requests."""
+def with_requests(
+    gate: Callable[[Any], str | None], answering: Callable[[], bool] = lambda: False
+) -> Callable[[Any], str | None]:
+    """`request_root` runs nothing, so it uses neither budget: any number of requests. While
+    the outcome is asked for (`answering`), every call is refused, requests included."""
 
     def check(call: Any) -> str | None:
+        if answering():
+            return NO_TOOLS_NOW
         return None if call.name == "request_root" else gate(call)
 
     return check
+
+
+def one_line(text: str) -> str:
+    """The agent's reason as one plain line."""
+    return " ".join(str(text or "").split())
 
 
 _LONG = re.compile(r"\b(?:updat|upgrad|pull|recreat)", re.IGNORECASE)

@@ -83,7 +83,7 @@ HOST_ROOT_ONLY = (
 _FIELDS = (
     "id finding_id finding_title kind target_id target_name summary prompt prompt_edited "
     "status report created_at decided_at started_at finished_at steps verification verified_at "
-    "approved_by rollback_container reject_reason"
+    "approved_by rollback_container reject_reason agent_outcome agent_reason"
 ).split()
 
 
