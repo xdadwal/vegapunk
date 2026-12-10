@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 33
+LATEST = 34
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -325,6 +325,19 @@ def test_migration_33_adds_ran_out_to_fixes(tmp_path):
     conn.execute("UPDATE fixes SET ran_out = 'actions' WHERE id = ?", (fix,))
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE fixes SET ran_out = 'lunch' WHERE id = ?", (fix,))
+
+
+def test_migration_34_adds_the_agent_outcome_to_fixes(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 33)
+    fix = _fix(conn, _finding(conn), "done", "d")
+    assert migrate(conn) == LATEST
+    row = conn.execute("SELECT agent_outcome, agent_reason FROM fixes WHERE id = ?", (fix,))
+    assert tuple(row.fetchone()) == (None, None)
+    for said in ("applied", "partly", "not_applied"):
+        conn.execute("UPDATE fixes SET agent_outcome = ? WHERE id = ?", (said, fix))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE fixes SET agent_outcome = 'mostly' WHERE id = ?", (fix,))
 
 
 def test_migration_25_adds_the_two_reasons_and_keeps_existing_rows(tmp_path):

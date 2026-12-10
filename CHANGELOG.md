@@ -11,6 +11,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 ### Added
 - **Published images.** Each release is now published to GitHub Container Registry as `ghcr.io/xdadwal/vegapunk:X.Y.Z` (and `X.Y`), for `linux/amd64` and `linux/arm64`, with a build provenance attestation. `compose.yaml` names the image of its version, and `scripts/setup.sh` pulls it instead of building, unless your folder differs from that release (then it builds, as before); `sh scripts/setup.sh --build` always builds. Upgrading is `git pull && sh scripts/setup.sh`. While the version is 0.y.z there is no `latest` tag. See [docs/install.md](docs/install.md).
 
+### Fixed
+- **A fix that changed nothing is no longer shown as done.** A read command such as `ls` that exited 0 used to be enough. Now, once a fix ends, its agent is asked whether the change is in place; if it says nothing was changed (or it was undone) or only part of it was, the fix ends **Failed** with that reason, and the Fix panel shows what the agent said. The default fix prompt also says plainly that approving a fix approves its changes, so the agent no longer stops to ask again.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

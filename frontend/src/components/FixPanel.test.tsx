@@ -231,6 +231,28 @@ describe('FixPanel', () => {
     expect(within(card).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
   })
 
+  it("names what the agent said when a fix wasn't applied, with its reason", () => {
+    stubApi({})
+    show(
+      fixFixture({
+        status: 'failed',
+        report: 'The agent reports nothing was changed. The plan was unsafe.',
+        agent_outcome: 'not_applied',
+        agent_reason: 'The plan was unsafe.',
+        steps: [RESTART],
+      }),
+    )
+    expect(screen.getByText('Failed')).toBeVisible()
+    const card = screen.getByRole('group', { name: 'Not applied: The plan was unsafe.' })
+    expect(within(card).getByText('The agent reports nothing was changed. The plan was unsafe.')).toBeVisible()
+  })
+
+  it('says what the agent said of a fix that is done', () => {
+    stubApi({})
+    show(fixFixture({ status: 'done', agent_outcome: 'applied', agent_reason: 'It answers again.', steps: [RESTART] }))
+    expect(screen.getByText('The agent says: Applied: It answers again.')).toBeVisible()
+  })
+
   it('says a stopped fix was stopped by you', () => {
     stubApi({})
     show(fixFixture({ status: 'stopped', report: 'The agent was stopped.', steps: [RESTART] }))

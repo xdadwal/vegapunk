@@ -26,7 +26,7 @@ An investigation proposes a fix only for a finding that has never had one. After
 
 1. The badge says **Running**. An executor agent reads with the same tools as chat and acts with one tool for the fix's kind. Each action is a step in the log on the card, with its output.
 2. **Stop** ends it at any time, after a confirmation. An action already sent to Docker may still finish.
-3. When it ends, the badge says **Done**, **Failed** or **Stopped**, with the agent's report and the steps. A container fix is done only if an action worked; a host fix, only if a command exited 0.
+3. When it ends, the badge says **Done**, **Failed** or **Stopped**, with the agent's report and the steps. A container fix is done only if an action worked; a host fix, only if a command exited 0. When it finishes, the agent is also asked whether the change is in place: if it says **Not applied** (nothing changed, or every change was undone) or **Partly applied**, the fix ends **Failed**, with that and its reason above the report, even if a command exited 0. The Fix panel shows what the agent said.
 
 By default a fix may take 15 actions, 50 reads and 20 minutes (Settings > Limits, Fixes). Only an action that actually ran counts: one that was refused, or sent to you for a decision, doesn't. The agent's steps run one at a time, in the order it asked for them. One fix runs at a time. A fix that used all its actions says so at the end of its report ("…so it may not have finished"), and the next fix proposed for the finding is told where it stopped.
 
@@ -59,7 +59,7 @@ A host fix runs its commands as the user who installed Vegapunk. When a command 
 4. If a command didn't exit 0, the next card says so, for example "Command 1 failed: exit code 2. Check its output before running this one." Decide whether to go on.
 5. **Skip the rest** ends the sequence: nothing more runs, and the fix ends with what has run so far.
 
-Once nothing is left to decide, the fix ends Done if any command exited 0, else Failed. A request nobody decides within 24 hours is skipped, and resolving or reviewing the finding skips the rest.
+Once nothing is left to decide, the fix ends Done if a command you ran from a request exited 0. If none did, it ends Done only if the agent said the change was already in place (or wasn't asked) and one of its own commands exited 0; else Failed. A request nobody decides within 24 hours is skipped, and resolving or reviewing the finding skips the rest.
 
 ## The agent permission level
 
