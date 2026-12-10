@@ -5,7 +5,7 @@ services:
     # step). Compose pulls it when it is missing and builds this folder instead if the pull
     # fails; `docker compose up -d --build` always builds. Set VEGAPUNK_VERSION to run another
     # release. See docs/install.md.
-    image: ghcr.io/xdadwal/vegapunk:${VEGAPUNK_VERSION:-0.2.0}
+    image: ghcr.io/xdadwal/vegapunk:${VEGAPUNK_VERSION:-0.3.0}
     build: .
     pull_policy: missing
     # The host port. Set VEGAPUNK_PORT to use another one if 8000 is taken.
