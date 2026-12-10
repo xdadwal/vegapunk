@@ -356,7 +356,7 @@ export type FixRequest = {
   } | null
 }
 
-export type Verification = 'pending' | 'verified' | 'not_verified' | 'not_applicable'
+export type Verification = 'pending' | 'verified' | 'not_verified' | 'not_seen' | 'not_applicable'
 
 export type Fix = {
   id: number
@@ -397,6 +397,13 @@ export type Fix = {
   can_discard_rollback?: boolean
   /** Minutes the finding's signal is watched after the fix. */
   verify_minutes?: number
+  /** For a fix on a daily check's finding, how many daily checks judged it so far; null
+   * when its finding's rule signal is watched instead. */
+  verify_checks?: number | null
+  /** How many daily checks may judge a fix before it ends as not seen. */
+  verify_max_checks?: number
+  /** What the newest verification step said: a daily check's verdict and its reason. */
+  verify_note?: string | null
   /** Hours a kept copy stays after the fix is verified. */
   rollback_keep_hours?: number
   /** Seconds one host command may run before it is stopped. */

@@ -373,10 +373,12 @@ def build_investigation_prompt(
     fixes: str = "",
     approvable: str = "",
     host_tools: str = "",
+    awaiting: str = "",
 ) -> str:
     """What the agent is told for a check: the `check` prompt (by default the same limits
     and data rules as chat, and the answer shape), the host and its instructions, what
-    started the check, and which subjects already have an open finding.
+    started the check, which subjects already have an open finding, and (a daily check) the
+    fixes awaiting its verdict (`awaiting`, from `history.awaiting_verdicts`).
 
     Like `build_system_prompt`, it takes no API key. Earlier findings' titles are not an
     input either: they are model text written from logs.
@@ -390,7 +392,7 @@ def build_investigation_prompt(
     if open_subjects:
         listed = ", ".join(f"`{s}`" for s in open_subjects)
         parts.append(f"These subjects already have an open finding: {listed}.")
-    parts += [history, fixes, approvable]  # what `ai/history.py` read; empty when nothing
+    parts += [history, fixes, approvable, awaiting]  # from `ai/history.py`; empty when nothing
     return "\n\n".join(p for p in parts if p)
 
 

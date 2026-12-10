@@ -45,6 +45,10 @@ Regenerated on purpose on 2026-12-10 for check_bare, check_daily, check_focus, p
 propose_bare, fix and fix_bare, when the `fix` default said that approving a fix approves the
 changes it describes (carry them out, never ask again; only root asks, through `request_root`),
 and the `check` and `propose` defaults said to write a fix's prompt as instructions to carry out.
+
+Regenerated on purpose on 2026-12-10 for check_bare, check_daily and check_focus, when the `check`
+default told the agent to judge the fixes awaiting a verdict listed in its instructions and answer
+in `verdicts`.
 """
 
 import dataclasses
