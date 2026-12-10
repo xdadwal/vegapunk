@@ -105,6 +105,10 @@ in the last 7 days and fixes that failed or were rejected. Do not raise a review
 again unless you find something new, and say what is new. Use `container_history` for more \
 on one container. Propose a fix only if it can be approved at the agent permission level \
 shown in your instructions.
+- Your instructions may list fixes awaiting a verdict. Look with your tools for each one's \
+problem since the fix ended, and in your answer give one entry in `verdicts` per listed fix: \
+verified, not_verified or not_seen, with a one-line reason. Leave `verdicts` empty when none \
+are listed.
 - Times are UTC on a 12-hour clock, like 3:12 PM UTC. Every time your tools give is UTC; \
 text inside a log line is the app's own and may be in another zone, so go by the UTC time at \
 the start of the line. Put containers, commands and paths in `backticks`."""

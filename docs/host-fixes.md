@@ -54,7 +54,7 @@ A host fix also gets the finding's **earlier fixes**: each earlier host fix's li
 
 ## Verification
 
-When a fix ends `done` and its finding is a rule's and still open (storage filling up, high CPU or memory, a host running hot), Vegapunk watches the rule's signal, as for container fixes. A finding that was resolved or reviewed while the fix ran is not verified. There is no rollback: a host command can't be undone by Vegapunk.
+When a fix ends `done` and its finding is a rule's and still open (storage filling up, high CPU or memory, a host running hot), Vegapunk watches the rule's signal, as for container fixes. When the daily check raised the finding, the next 3 daily checks judge the fix instead (Verified, Not verified, or Not seen), as for container fixes. A finding that was resolved or reviewed while the fix ran is not verified. There is no rollback: a host command can't be undone by Vegapunk.
 
 ## What this does and doesn't protect
 

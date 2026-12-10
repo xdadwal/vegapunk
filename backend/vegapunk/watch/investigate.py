@@ -53,6 +53,7 @@ from vegapunk.ai.store import AiConfig
 from vegapunk.ai.tools import TOOL_NAMES, build_tools
 from vegapunk.config import Settings
 from vegapunk.fixes.store import MAX_PROMPT, MAX_SUMMARY, FixDraft, Kind
+from vegapunk.fixes.verify import MAX_VERDICT_REASON, VERDICTS, CheckVerdict
 from vegapunk.github.access import RepoAccess
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, capture_interval
@@ -119,8 +120,19 @@ class ReportedFinding(BaseModel):
     fix: ReportedFix | None = None
 
 
+class ReportedVerdict(BaseModel):
+    """A daily check's verdict on one fix it was shown: `verdict` is verified, not_verified
+    or not_seen (checked after parsing, like a fix's kind)."""
+
+    fix_id: int
+    verdict: str
+    reason: str
+
+
 class CheckReport(BaseModel):
     findings: list[ReportedFinding]
+    # Only when the check was shown fixes awaiting a verdict; optional like a finding's fix.
+    verdicts: list[ReportedVerdict] | None = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +168,7 @@ class InvestigationAgentFactory:
         approvable: str = "",
         host_tools: str = "",
         finding_id: int | None = None,
+        awaiting: str = "",
     ) -> Agent:
         """With `finding`, the agent is asked for a fix to that finding instead of a check.
         `finding_id` (else `finding`'s id) is the finding the run is about: its tools leave it
@@ -182,6 +195,7 @@ class InvestigationAgentFactory:
                 fixes=fixes,
                 approvable=approvable,
                 host_tools=host_tools,
+                awaiting=awaiting,
             )
         )
         return build_agent(
@@ -294,8 +308,15 @@ async def investigate(
     approvable: str = "",
     host_tools: str = "",
     finding_id: int | None = None,
+    awaiting: str = "",
+    offered: Collection[int] = (),
+    verdicts: list[CheckVerdict] | None = None,
 ) -> list[FindingDraft]:
     """Run one check and return its verified drafts (an empty list when nothing is wrong).
+
+    `awaiting` is the section listing the fixes awaiting a verdict (a daily check), and
+    `offered` their ids: the check's verdicts on those fixes, and only those, are cleaned and
+    appended to `verdicts` when it is given.
 
     `finding_id` is the open finding an investigation looks into (its rule's finding), kept
     out of what the agent's tools show of the container's past.
@@ -328,9 +349,12 @@ async def investigate(
         host_tools=host_tools,
         # Only when there is one: a plain factory (as in tests) need not take it.
         **({"finding_id": finding_id} if finding_id is not None else {}),
+        **({"awaiting": awaiting} if awaiting else {}),
     )
     if not isinstance(output, CheckReport):
         raise InvestigationError("error", "The check ended without an answer.")
+    if verdicts is not None:
+        verdicts.extend(_verdicts(output, offered))
     return _drafts(
         output,
         reads,
@@ -587,6 +611,21 @@ def fix_draft(subject: str, fix: ReportedFix | None) -> FixDraft | None:
     if subject.strip() == HOST and fix.kind not in ("host", "docker"):
         return None  # a finding about the host can only get a host or Docker fix
     return FixDraft(cast(Kind, fix.kind), summary, prompt)
+
+
+def _verdicts(report: CheckReport, offered: Collection[int]) -> list[CheckVerdict]:
+    """The report's verdicts on the fixes it was shown: a known verdict, the first per fix,
+    the reason one redacted line. Anything about another fix id is dropped."""
+    out: list[CheckVerdict] = []
+    seen: set[int] = set()
+    for item in report.verdicts or ():
+        verdict = item.verdict.strip().lower()
+        if item.fix_id not in offered or item.fix_id in seen or verdict not in VERDICTS:
+            continue
+        seen.add(item.fix_id)
+        reason = " ".join(redact(item.reason).split())[:MAX_VERDICT_REASON].strip()
+        out.append(CheckVerdict(item.fix_id, verdict, reason))
+    return out
 
 
 def _drafts(

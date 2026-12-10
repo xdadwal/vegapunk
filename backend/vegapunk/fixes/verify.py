@@ -8,8 +8,17 @@ When a fix ends `done`, Vegapunk watches the rule that raised its finding:
   `not_verified`. A rule that never clears within the window plus the rule's own look-back
   (a restart loop counts restarts over `rules.restart_window`, high CPU or memory over
   `rules.sustain`, so a signal can outlast a fix that worked) is `not_verified` too.
-- Any other fix (a daily-check finding, or one whose finding is gone) is `not_applicable`:
-  the administrator checks it.
+- The finding came from the daily check (its key starts `scheduled:`) and is still open
+  (decided 2026-12-10): the fix is `pending` and the next daily checks judge it. Each is
+  shown the fixes awaiting a verdict (`ai/history.py` `awaiting_verdicts`) and may answer
+  `verified` (the problem is gone) or `not_verified` (it came back), which settle it, or
+  `not_seen`. After `VERIFY_CHECKS` scheduled checks that gave no settling verdict it ends
+  `not_seen`; an on-demand check may settle it but never counts towards the three. A fix
+  still pending `CHECKS_DEADLINE` after it ended (the daily check off, or failing) ends
+  `not_seen` too, so a kept copy is never held for ever. If its finding is reviewed, or
+  pruned, first, it ends `not_applicable` with a step saying so.
+- Any other fix (one whose finding is gone, or was closed while the fix ran) is
+  `not_applicable`: the administrator checks it.
 
 Each verdict is recorded as a step of the fix, with the rule's fact line when it fired. The
 runner calls `Verifier.tick` once per pass with the signals it evaluated, so nothing here
@@ -18,6 +27,8 @@ after a restart, the window starts again from the next clear tick.
 """
 
 import sqlite3
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from vegapunk.fixes import store
@@ -29,6 +40,38 @@ VERIFY_WINDOW = timedelta(minutes=5)
 
 SCHEDULED = "scheduled:"  # a daily check's finding keys start with this (watch/runner.py)
 VERIFY_TOOL = "verify"
+
+# How many daily checks may judge a fix on a daily check's finding before it ends not seen,
+# and how long after the fix ended it may wait for them at most.
+VERIFY_CHECKS = 3
+CHECKS_DEADLINE = timedelta(days=VERIFY_CHECKS + 1)
+VERDICTS = ("verified", "not_verified", "not_seen")  # what a daily check may answer
+MAX_VERDICT_REASON = 300
+NO_VERDICT = "the check gave no verdict for it"
+NOT_SEEN = "Not seen: the problem didn't come up in 3 daily checks."
+OVERDUE = "Not seen: no daily check judged this fix within 4 days."
+CLOSED = "Not judged: the finding was closed before the daily checks judged this fix."
+
+
+@dataclass(frozen=True)
+class CheckVerdict:
+    """What one daily check said of a fix it was shown, already checked and cleaned."""
+
+    fix_id: int
+    verdict: str  # one of VERDICTS
+    reason: str
+
+
+def check_verified_text(reason: str) -> str:
+    return f"Verified by the daily check: {reason}".strip()
+
+
+def check_not_verified_text(reason: str) -> str:
+    return f"Not verified: the daily check saw the problem again. {reason}".strip()
+
+
+def check_not_seen_text(count: int, reason: str) -> str:
+    return f"Not seen in daily check {count} of {VERIFY_CHECKS}: {reason}".strip()
 
 
 def minutes(span: timedelta) -> str:
@@ -71,8 +114,13 @@ def lookback(key: str, opts: Options) -> timedelta:
     return timedelta(0)
 
 
+def _check_key(key: str | None) -> bool:
+    return bool(key) and key.startswith(SCHEDULED)  # type: ignore[union-attr]
+
+
 def begin(conn: sqlite3.Connection, fix_id: int, now: datetime) -> str:
-    """After a fix ended done: `pending` when its finding came from a rule, else
+    """After a fix ended done: `pending` when its finding is still open (watched through its
+    rule's signal, or judged by the next daily checks when the daily check raised it), else
     `not_applicable`. Returns the verification set."""
     row = conn.execute(
         "SELECT findings.key, findings.status FROM fixes "
@@ -80,10 +128,64 @@ def begin(conn: sqlite3.Connection, fix_id: int, now: datetime) -> str:
         "WHERE fixes.id = ?",
         (fix_id,),
     ).fetchone()
-    watch = row is not None and _rule_key(row["key"]) and row["status"] == "open"
+    is_open = row is not None and row["status"] == "open"
+    by_checks = is_open and _check_key(row["key"])
+    watch = is_open and (_rule_key(row["key"]) or by_checks)
     verification = "pending" if watch else "not_applicable"
-    store.set_verification(conn, fix_id, verification, now)  # type: ignore[arg-type]
+    store.set_verification(conn, fix_id, verification, now, by_checks=by_checks)  # type: ignore[arg-type]
     return verification
+
+
+def _verify_step(conn: sqlite3.Connection, fix_id: int, text: str, ok: bool, now: datetime) -> None:
+    store.add_step(
+        conn, fix_id, tool=VERIFY_TOOL, input="", output=text, ok=ok, now=now, running_only=False
+    )
+
+
+def _settle_with(
+    conn: sqlite3.Connection, fix_id: int, verification: str, text: str, now: datetime
+) -> bool:
+    """Settle a pending fix and record why; False when something else settled it first."""
+    if not store.settle_pending(conn, fix_id, verification, now):  # type: ignore[arg-type]
+        return False
+    _verify_step(conn, fix_id, text, verification != "not_verified", now)
+    return True
+
+
+def judge(
+    conn: sqlite3.Connection,
+    offered: Collection[int],
+    verdicts: Sequence[CheckVerdict],
+    now: datetime,
+    *,
+    counts: bool = True,
+) -> None:
+    """Apply one daily check's verdicts on the fixes it was shown (`offered`; anything else
+    is ignored, as is a second verdict on the same fix). `verified` and `not_verified`
+    settle a fix. `not_seen`, or no verdict, counts one check (only when `counts`: a
+    scheduled check, not one run on demand), and the `VERIFY_CHECKS`th ends it `not_seen`."""
+    given: dict[int, CheckVerdict] = {}
+    for v in verdicts:
+        if v.fix_id in offered and v.verdict in VERDICTS:
+            given.setdefault(v.fix_id, v)
+    for fix_id in offered:
+        said = given.get(fix_id)
+        if said is not None and said.verdict == "verified":
+            _settle_with(conn, fix_id, "verified", check_verified_text(said.reason), now)
+            continue
+        if said is not None and said.verdict == "not_verified":
+            _settle_with(conn, fix_id, "not_verified", check_not_verified_text(said.reason), now)
+            continue
+        if not counts:
+            continue
+        count = store.count_check(conn, fix_id, VERIFY_CHECKS)
+        if count is None:
+            continue  # settled meanwhile
+        reason = said.reason if said is not None and said.reason else NO_VERDICT
+        if count >= VERIFY_CHECKS:
+            _settle_with(conn, fix_id, "not_seen", f"{NOT_SEEN} Last: {reason}", now)
+        else:
+            _verify_step(conn, fix_id, check_not_seen_text(count, reason), True, now)
 
 
 def settle_interrupted(conn: sqlite3.Connection, now: datetime) -> list[int]:
@@ -111,7 +213,8 @@ class Verifier:
         firing = {s.key: s.summary for s in signals}
         window = VERIFY_WINDOW
         rows = conn.execute(
-            "SELECT fixes.id, fixes.finished_at, findings.key FROM fixes "
+            "SELECT fixes.id, fixes.finished_at, fixes.verify_checks, findings.key, "
+            "findings.status FROM fixes "
             "LEFT JOIN findings ON findings.id = fixes.finding_id "
             "WHERE fixes.verification = 'pending' ORDER BY fixes.id"
         ).fetchall()
@@ -119,6 +222,9 @@ class Verifier:
         for row in rows:
             fid, key = row["id"], row["key"]
             pending.add(fid)
+            if row["verify_checks"] is not None:  # the daily checks judge it
+                self._by_checks(conn, row, now)
+                continue
             if not _rule_key(key) or row["finished_at"] is None:
                 store.settle_pending(conn, fid, "not_applicable", now)
                 continue
@@ -141,19 +247,21 @@ class Verifier:
             if fid not in pending:
                 del self._clear_since[fid]
 
+    @staticmethod
+    def _by_checks(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> None:
+        """A fix the daily checks judge: ended `not_applicable` once its finding is closed or
+        gone, `not_seen` once it waited `CHECKS_DEADLINE`; otherwise left to the checks."""
+        if row["status"] != "open":
+            _settle_with(conn, row["id"], "not_applicable", CLOSED, now)
+            return
+        ended = row["finished_at"]
+        if ended is None or now - datetime.fromisoformat(ended) >= CHECKS_DEADLINE:
+            _settle_with(conn, row["id"], "not_seen", OVERDUE, now)
+
     def _settle(
         self, conn: sqlite3.Connection, fix_id: int, verification: str, text: str, now: datetime
     ) -> None:
         self._clear_since.pop(fix_id, None)
         if not store.settle_pending(conn, fix_id, verification, now):  # type: ignore[arg-type]
             return  # settled meanwhile (a rollback)
-        store.add_step(
-            conn,
-            fix_id,
-            tool=VERIFY_TOOL,
-            input="",
-            output=text,
-            ok=verification == "verified",
-            now=now,
-            running_only=False,
-        )
+        _verify_step(conn, fix_id, text, verification == "verified", now)
