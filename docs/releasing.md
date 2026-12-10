@@ -1,6 +1,6 @@
 # Releasing
 
-Nothing is published to a registry. A release is a version tag and GitHub release notes; users build the image from the repository with `docker compose up --build`.
+A release is a version tag, GitHub release notes, and the image, published to GitHub Container Registry as `ghcr.io/xdadwal/vegapunk` for `linux/amd64` and `linux/arm64` (decided 2026-12-10). Users clone the repository; `compose.yaml` names the image of the checked-out version and `scripts/setup.sh` pulls it, or builds it from the folder ([install guide](install.md#install)).
 
 ## Versioning policy
 
@@ -49,7 +49,7 @@ A heading counts only when it has an entry. After a pre-release such as `1.0.0-r
 
 ### 1. Check the release pull request
 
-1. Open the pull request labelled `release`. Its description is that version's release notes, its one commit is what `scripts/release.sh` changed (the version in `backend/pyproject.toml`, `backend/uv.lock`, `frontend/package.json` and `frontend/package-lock.json`, and the Unreleased entries moved under `## [X.Y.Z] - <date>`), and CI runs on it like any pull request.
+1. Open the pull request labelled `release`. Its description is that version's release notes, its one commit is what `scripts/release.sh` changed (the version in `backend/pyproject.toml`, `backend/uv.lock`, `frontend/package.json` and `frontend/package-lock.json`, the image's default tag in `compose.yaml` (`${VEGAPUNK_VERSION:-X.Y.Z}`), and the Unreleased entries moved under `## [X.Y.Z] - <date>`), and CI runs on it like any pull request.
 2. Check the [dependencies updated by hand](#dependencies-updated-by-hand).
 3. To fix a changelog entry, change it on `main` (a pull request like any other), not on `release/next`: the release pull request is rebuilt from `main` after the merge, and anything committed to `release/next` by hand is lost.
 4. To release a higher version than the changelog asks for (a `1.0.0`, or a release candidate such as `1.0.0-rc.1`), run the workflow by hand: Actions → Release PR → Run workflow, with `version` set. A version lower than the changelog's is refused. The next merge to `main` goes back to the changelog's version, so run it again after that merge if you still want yours.
@@ -66,17 +66,23 @@ Merge it once CI is green. The push to `main` runs the `Release PR` workflow aga
 
 `.github/workflows/release.yml` runs on a pushed `vX.Y.Z` tag, or called by the `Release PR` workflow with the version:
 
-1. **verify** checks that the tag is on `main`, that it matches the version in `backend/pyproject.toml`, `frontend/package.json`, `frontend/package-lock.json` and `backend/uv.lock`, and that `CHANGELOG.md` has entries for it.
+1. **verify** checks that the tag is on `main`, that it matches the version in `backend/pyproject.toml`, `frontend/package.json`, `frontend/package-lock.json`, `backend/uv.lock` and `compose.yaml`'s image tag, and that `CHANGELOG.md` has entries for it. It also chooses the image's tags (below).
 2. **ci** runs the whole of `ci.yml`: lint, tests with coverage, the frontend build, and the image build with the smoke test.
-3. **release** (only if both passed) creates the GitHub release with `gh release create`, unless it exists already. The notes are that version's changelog section, from `scripts/release-notes.sh`. A version that starts with `0.` or has a suffix such as `-rc.1` is marked as a pre-release.
+3. **image** (only if both passed) builds the image twice in parallel, for `linux/amd64` on `ubuntu-latest` and for `linux/arm64` on GitHub's ARM runner `ubuntu-24.04-arm` (native, no emulation), each with its own GitHub Actions build cache. Each one is started and must become healthy and answer `/api/health` and `/api/setup/status` before it is pushed, by digest only, to `ghcr.io/<owner>/<repo>` (the repository's name, lowercased). The image carries OCI labels: source, version, revision (the tagged commit) and license (MIT).
+4. **merge** makes the multi-platform image from the two digests (`docker buildx imagetools create`), tags it, and pushes a build provenance attestation beside it (`actions/attest-build-provenance`), which anyone can check with `gh attestation verify oci://ghcr.io/xdadwal/vegapunk:X.Y.Z -R xdadwal/vegapunk`.
+5. **release** (only once the image is published) creates the GitHub release with `gh release create`, unless it exists already. The notes are that version's changelog section, from `scripts/release-notes.sh`. A version that starts with `0.` or has a suffix such as `-rc.1` is marked as a pre-release.
 
-Nothing is built or pushed to a registry. The release is the tag, the notes and the source.
+**Image tags.** `X.Y.Z` always. `X.Y` too, unless a higher `X.Y.Z` is already released. `latest` only from 1.0.0, and only for the highest release: **while the version is 0.y.z there is no `latest`**, so nobody gets a pre-1.0 image by accident. A pre-release (`1.0.0-rc.1`) is tagged with its own version only. Re-running a release pushes the same tags again, which replaces them with the new build of the same commit and never fails because a tag exists; `X.Y` and `latest` never move back to an older release.
+
+**Permissions.** Only the image and merge jobs can write packages (`packages: write`, with the workflow's `GITHUB_TOKEN`), and only merge can attest (`id-token: write`, `attestations: write`). When `release-pr.yml` calls `release.yml`, its calling job grants these, since a called workflow's jobs get at most what the caller gives.
+
+**The package's visibility.** The first push creates the package `vegapunk` under the owner's packages. If it shows as private, make it public once (the package's settings → Change visibility), and check that it is connected to this repository (the `org.opencontainers.image.source` label normally does that).
 
 ### The workflow's identity
 
-The `Release PR` workflow acts as the project's GitHub App when the repository has the variable `RELEASE_APP_ID` (the app's App ID or Client ID) and the secret `RELEASE_APP_KEY` (its private key), set under Settings → Secrets and variables → Actions. The app is installed on this repository only, with Contents, Pull requests and Issues set to Read and write. Its commit on `release/next` is signed and shows as the app, CI runs on the release pull request, and its tag push starts `release.yml`.
+The `Release PR` workflow acts as the project's GitHub App when the repository has the variable `RELEASE_APP_ID` (the app's App ID or Client ID) and the secret `RELEASE_APP_KEY` (its private key), set under Settings → Secrets and variables → Actions. The app is installed on this repository only, with Contents and Pull requests set to Read and write. Its commit on `release/next` is signed and shows as the app, CI runs on the release pull request, its tag push starts `release.yml`, and `release.yml` creates the GitHub release with the app's token too, so the release shows as the app. Every token it asks for has Contents (and, in the `Release PR` workflow's prepare job, Pull requests) only: GitHub refuses a token that asks for a permission the app doesn't have. When `release-pr.yml` calls `release.yml`, it passes the secret with `secrets: inherit`.
 
-Without them it falls back to `GITHUB_TOKEN` (the repository setting "Allow GitHub Actions to create and approve pull requests" must be on). That works, with two differences, because GitHub starts no workflow for what `GITHUB_TOKEN` pushes: the `Release PR` workflow calls `release.yml` itself after tagging, and CI does not start on the release pull request, so close and reopen it to run the checks before merging.
+Without them it falls back to `GITHUB_TOKEN` (the release then shows as github-actions[bot]) (the repository setting "Allow GitHub Actions to create and approve pull requests" must be on). That works, with two differences, because GitHub starts no workflow for what `GITHUB_TOKEN` pushes: the `Release PR` workflow calls `release.yml` itself after tagging, and CI does not start on the release pull request, so close and reopen it to run the checks before merging.
 
 Either way the release is published once: with the app the tag push runs `release.yml` and the workflow doesn't call it; with `GITHUB_TOKEN` the tag push runs nothing and the workflow calls it; and `release.yml` leaves a release that exists already alone.
 
@@ -88,6 +94,8 @@ Read the failed job. If the tag is right and something passing by (a flaky test,
 git push origin --delete vX.Y.Z
 gh release delete vX.Y.Z --yes    # only if the release was already created
 ```
+
+If the merge job already pushed the image, its tags stay until the release is redone (which pushes them again) or you delete that version under the repository's Packages → `vegapunk` → Manage versions. A version pushed by digest only (the image job ran, merge didn't) has no tag and does no harm.
 
 Fix the problem with a pull request (a version file that is out of step, a failing test, an empty changelog section) and merge it. As long as the version in `main` has no tag and has changelog entries, the next run of the `Release PR` workflow tags it again, on the commit that set the version; run it by hand (Actions → Release PR → Run workflow) to do it at once. If the fix had to change that commit's content, tag the fixed commit by hand instead (below). Do not move a tag that someone may already have used: if the release was public for a while, publish a patch version instead.
 
@@ -115,7 +123,3 @@ If the workflow can't be used, the release can be cut the old way:
 ## Dependencies updated by hand
 
 Dependabot does not bump these, so check them when preparing a release: `logpose`, a git dependency pinned to a tag in `backend/pyproject.toml` (change the tag, then run `uv lock`), and the digest-pinned proxy image in `compose.socket-proxy.yaml` (see [the image](socket-proxy.md#the-image) in the socket proxy guide).
-
-## Publishing later
-
-To publish an image, add a workflow that builds the image on a version tag and pushes it to a registry, and point `compose.yaml` at it with an `image:` line.

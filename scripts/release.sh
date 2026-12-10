@@ -1,6 +1,7 @@
 #!/bin/sh
-# Prepare a release: set the version everywhere and move the changelog's Unreleased entries into
-# the version's section. It changes files only; it never commits, tags or pushes.
+# Prepare a release: set the version everywhere (compose.yaml's image tag included) and move the
+# changelog's Unreleased entries into the version's section. It changes files only; it never
+# commits, tags or pushes.
 #
 #   sh scripts/release.sh 0.2.0          # or: make release VERSION=0.2.0
 #
@@ -31,7 +32,7 @@ fi
 command -v git >/dev/null 2>&1 || fail "git is not installed."
 command -v uv >/dev/null 2>&1 || fail "uv is not installed (it updates backend/uv.lock)."
 command -v npm >/dev/null 2>&1 || fail "npm is not installed (it updates the frontend version)."
-for f in CHANGELOG.md backend/pyproject.toml frontend/package.json; do
+for f in CHANGELOG.md backend/pyproject.toml frontend/package.json compose.yaml; do
 	[ -f "$f" ] || fail "$f not found."
 done
 
@@ -171,6 +172,11 @@ grep -q '^version = "' backend/pyproject.toml || fail "could not find the versio
 awk -v v="$version" '!done && /^version = "/ { print "version = \"" v "\""; done = 1; next } { print }' \
 	backend/pyproject.toml >"$tmp.2"
 cat "$tmp.2" >backend/pyproject.toml
+
+# compose.yaml: the published image's default tag, `${VEGAPUNK_VERSION:-X.Y.Z}`.
+grep -q 'VEGAPUNK_VERSION:-[^}]*}' compose.yaml || fail "could not find the image's version in compose.yaml."
+sed "s/VEGAPUNK_VERSION:-[^}]*}/VEGAPUNK_VERSION:-$version}/" compose.yaml >"$tmp.2"
+cat "$tmp.2" >compose.yaml
 
 printf 'release: setting the version in frontend/package.json and package-lock.json...\n'
 (cd frontend && npm version "$version" --no-git-tag-version --allow-same-version >/dev/null) \

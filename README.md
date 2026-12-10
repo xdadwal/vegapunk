@@ -50,7 +50,7 @@ cd vegapunk
 sh scripts/setup.sh
 ```
 
-The script builds and starts Vegapunk, waits until it is healthy, and prints the address and a **setup token**. Open http://localhost:8000, create the admin account with that token, and add an AI provider (or skip it for now). If port 8000 is taken, run `VEGAPUNK_PORT=8080 sh scripts/setup.sh`. Behind a reverse proxy, give Vegapunk a hostname of its own (such as `vegapunk.home.example`), not a port beside other web apps on one hostname.
+The script pulls the published image of the version you cloned (`ghcr.io/xdadwal/vegapunk`, for amd64 and arm64; it builds from the folder instead when that isn't a release's code or the pull fails, and `--build` always builds), starts Vegapunk, waits until it is healthy, and prints the address and a **setup token**. Open http://localhost:8000, create the admin account with that token, and add an AI provider (or skip it for now). If port 8000 is taken, run `VEGAPUNK_PORT=8080 sh scripts/setup.sh`. To upgrade later: `git pull && sh scripts/setup.sh`. Behind a reverse proxy, give Vegapunk a hostname of its own (such as `vegapunk.home.example`), not a port beside other web apps on one hostname.
 
 **Next: [Using Vegapunk](docs/guide/README.md)**, walkthroughs of the web interface: getting started, handling a finding, approving a fix, chatting with the agent, and Settings.
 
@@ -113,8 +113,8 @@ Contributions, ideas and bug reports are welcome. Vegapunk has one maintainer, s
 
 ## Project status and roadmap
 
-Vegapunk 0.1.0 is the first version, on one Docker host. The [roadmap](docs/plans/roadmap.md) shows how it was built and what comes next (repository fixes, a published image). What changed is in the [changelog](CHANGELOG.md), and what is known to be wrong or unverified (including Linux) is in [known issues](docs/known-issues.md).
+Vegapunk 0.1.0 is the first version, on one Docker host. The [roadmap](docs/plans/roadmap.md) shows how it was built and what comes next (repository fixes). What changed is in the [changelog](CHANGELOG.md), and what is known to be wrong or unverified (including Linux) is in [known issues](docs/known-issues.md).
 
 ## License
 
-Released under the [MIT License](LICENSE). The image you build also bundles fonts, icons and libraries under their own licenses (IBM Plex under the SIL Open Font License, Lucide under ISC, and others): see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Released under the [MIT License](LICENSE). The image also bundles fonts, icons and libraries under their own licenses (IBM Plex under the SIL Open Font License, Lucide under ISC, and others): see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,10 +1,17 @@
 #!/bin/sh
 # Install or update Vegapunk on this machine with Docker Compose, wait until it is healthy,
 # and say what to do next: the address, the version, and the setup token if no admin account
-# exists yet. Safe to run again: it rebuilds from this folder and keeps the data volume.
+# exists yet. Safe to run again: it keeps the data volume. To upgrade: git pull, then run it.
 #
 #   sh scripts/setup.sh              # port 8000, or VEGAPUNK_PORT from the environment or .env
 #   VEGAPUNK_PORT=8080 sh scripts/setup.sh
+#   sh scripts/setup.sh --build      # build the image from this folder, never pull it
+#
+# The image: the published one for this checkout's version (ghcr.io/xdadwal/vegapunk:X.Y.Z,
+# the version in backend/pyproject.toml), unless what goes into the image differs from that
+# release's tag in git (an unreleased commit on main, or local changes), or the pull fails
+# (offline, a version not published yet): then it builds from this folder. VEGAPUNK_VERSION
+# (environment or .env) asks for another release; that one is pulled, never built.
 #
 # It changes nothing outside Docker and this folder's .env (which it only writes when it has
 # to remember DOCKER_GID on Linux and the user Vegapunk runs as). The only secret it prints
@@ -25,6 +32,14 @@ trap on_exit EXIT
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'setup: %s\n' "$*" >&2; exit 1; }
+
+build=0
+case "${1:-}" in
+'') ;;
+--build) build=1 ;;
+*) fail "Unknown option '$1'. Usage: sh scripts/setup.sh [--build]" ;;
+esac
+[ $# -le 1 ] || fail "Too many arguments. Usage: sh scripts/setup.sh [--build]"
 
 command -v docker >/dev/null 2>&1 || fail "Docker is not installed. Install Docker Engine (Linux) or Docker Desktop (macOS, Windows) first."
 docker info >/dev/null 2>&1 || fail "Docker is installed but not running, or this user can't reach it. Start Docker (or Docker Desktop) and try again."
@@ -52,8 +67,45 @@ if [ "$(uname -s)" = Linux ] && [ -S /var/run/docker.sock ] && [ -z "${DOCKER_GI
 	say "Saved DOCKER_GID=$gid (the Docker socket's group) in .env."
 fi
 
-say "Building the Vegapunk image (the first build takes a few minutes)..."
-docker compose build || fail "Building the image failed (see the output above). Nothing was saved; run setup again."
+# The version this checkout is, and the one asked for (VEGAPUNK_VERSION picks another release).
+checkout=$(sed -n 's/^version = "\(.*\)"$/\1/p' backend/pyproject.toml | head -n 1)
+wanted="${VEGAPUNK_VERSION:-$(env_value VEGAPUNK_VERSION)}"
+image=$(docker compose config --images 2>/dev/null | head -n 1)
+[ -n "$image" ] || fail "docker compose config failed: check compose.yaml and .env."
+
+# Whether this folder is the release's code: no git (a downloaded release) counts as yes, and so
+# does a tag git doesn't have; then the pull decides. Only the files that go into the image count.
+is_release() {
+	command -v git >/dev/null 2>&1 || return 0
+	git rev-parse --git-dir >/dev/null 2>&1 || return 0
+	git rev-parse -q --verify "refs/tags/v$1" >/dev/null || return 0
+	git diff --quiet "v$1" -- Dockerfile .dockerignore backend/pyproject.toml backend/uv.lock \
+		backend/.python-version backend/vegapunk frontend 2>/dev/null
+}
+
+build_image() {
+	say "Building the Vegapunk image from this folder (the first build takes a few minutes)..."
+	docker compose build || fail "Building the image failed (see the output above). Nothing was saved; run setup again."
+}
+
+if [ "$build" = 1 ]; then
+	build_image
+elif [ -n "$wanted" ] && [ "$wanted" != "$checkout" ]; then
+	say "Pulling $image (VEGAPUNK_VERSION=$wanted)..."
+	docker pull "$image" ||
+		fail "Could not pull $image. Check VEGAPUNK_VERSION=$wanted is a released version (it is never built: this folder is version $checkout), or remove it."
+elif ! is_release "$checkout"; then
+	say "This folder differs from the $checkout release (an unreleased commit, or local changes)."
+	build_image
+else
+	say "Pulling $image..."
+	if docker pull "$image"; then
+		say "Using the published image $image."
+	else
+		say "Could not pull $image (offline, or not published yet)."
+		build_image
+	fi
+fi
 
 # Vegapunk, and the host commands it runs, run as the user who installs it (under sudo, the
 # user who ran sudo). The data volume is handed to that user once, when the identity is first
@@ -81,8 +133,6 @@ if [ -z "${VEGAPUNK_UID:-}" ] && [ -z "$(env_value VEGAPUNK_UID)" ]; then
 	project=$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -n 1 || true)
 	project="${project:-vegapunk}"
 	volume="${project}_vegapunk-data"
-	image=$(docker compose config --images 2>/dev/null | head -n 1)
-	[ -n "$image" ] || fail "Could not find the image Compose built. Nothing was saved; run setup again."
 	if ! docker volume inspect "$volume" >/dev/null 2>&1; then
 		docker volume create --label "com.docker.compose.project=$project" --label com.docker.compose.volume=vegapunk-data "$volume" >/dev/null ||
 			fail "Could not create the data volume $volume. Nothing was saved; run setup again."
@@ -113,7 +163,7 @@ if [ -z "$running" ] && command -v nc >/dev/null 2>&1 && nc -z 127.0.0.1 "$port"
 fi
 
 say "Starting Vegapunk on port $port..."
-VEGAPUNK_PORT="$port" docker compose up -d
+VEGAPUNK_PORT="$port" docker compose up -d --no-build
 stopped=0
 
 say "Waiting for it to become healthy..."

@@ -159,7 +159,7 @@ A change that breaks a [stable interface](docs/releasing.md#versioning-policy) (
 
 ## How a release is cut
 
-The maintainer cuts releases by merging the release pull request. A workflow keeps one open, "Release X.Y.Z", with the version worked out from the changelog's headings, the version set in every file and the `Unreleased` entries moved under it; it is rebuilt after every merge to `main`. Merging it tags `vX.Y.Z` on `main` and starts a workflow that runs the checks again and creates the GitHub release. No image is published. The steps are in [docs/releasing.md](docs/releasing.md). You don't need to do anything for a release beyond adding your change's entry under `Unreleased`.
+The maintainer cuts releases by merging the release pull request. A workflow keeps one open, "Release X.Y.Z", with the version worked out from the changelog's headings, the version set in every file and the `Unreleased` entries moved under it; it is rebuilt after every merge to `main`. Merging it tags `vX.Y.Z` on `main` and starts a workflow that runs the checks again and creates the GitHub release, after publishing the image to GitHub Container Registry. The steps are in [docs/releasing.md](docs/releasing.md). You don't need to do anything for a release beyond adding your change's entry under `Unreleased`.
 
 ## AI-assisted contributions
 

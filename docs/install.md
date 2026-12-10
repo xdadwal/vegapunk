@@ -2,7 +2,7 @@
 
 This guide covers installing Vegapunk, configuring it, backing it up, upgrading, removing it, and fixing common problems. The [README](../README.md) has the short version, and [Using Vegapunk](guide/README.md) walks through the web interface once it runs.
 
-Vegapunk is built from this repository on your machine. No image is published to a registry.
+Each release is published as an image, `ghcr.io/xdadwal/vegapunk:X.Y.Z`, for `linux/amd64` and `linux/arm64`. You still clone the repository: `compose.yaml` and the setup script come from it, and `compose.yaml` names the image of the version you checked out. You can also [build the image yourself](#building-the-image-yourself).
 
 - [What you need](#what-you-need)
 - [Install](#install)
@@ -11,6 +11,8 @@ Vegapunk is built from this repository on your machine. No image is published to
 - [Configuration](#configuration)
 - [Data and backups](#data-and-backups)
 - [Upgrading](#upgrading)
+- [Checking the image](#checking-the-image)
+- [Building the image yourself](#building-the-image-yourself)
 - [Uninstalling](#uninstalling)
 - [Troubleshooting](#troubleshooting)
 - [What has been verified](#what-has-been-verified)
@@ -36,18 +38,22 @@ git clone https://github.com/xdadwal/vegapunk.git
 cd vegapunk
 ```
 
-Then build and start it. The easiest way is the setup script, which does the steps below for you (including `DOCKER_GID` on Linux), waits until Vegapunk is healthy, and prints the address and the setup token:
+Then start it. The easiest way is the setup script, which does the steps below for you (including `DOCKER_GID` on Linux), waits until Vegapunk is healthy, and prints the address and the setup token:
 
 ```sh
 sh scripts/setup.sh
 ```
+
+The script pulls the published image of the version you checked out (the version in `backend/pyproject.toml`). It builds the image from the folder instead when the folder isn't that release's code (an unreleased commit on `main`, or your own changes: it compares the files that go into the image with the release's tag in git), or when the pull fails (offline, or a version not published yet). Building takes a few minutes the first time. To always build, run `sh scripts/setup.sh --build`. To run another release than the one checked out, set `VEGAPUNK_VERSION` (for example `VEGAPUNK_VERSION=0.2.0` in `.env`); that one is only pulled, never built.
+
+Before 1.0.0 there is no `latest` tag: each image is tagged with its version (`0.2.0`) and its minor version (`0.2`, the newest patch of 0.2). From 1.0.0 the newest release is also `latest`. `compose.yaml` always names an exact version, so an install changes version only when you upgrade.
 
 A coding agent can do this for you: see [agent-setup.md](agent-setup.md). To run the steps by hand instead, the command differs between Linux and Docker Desktop.
 
 **On Linux,** the container reaches the Docker socket through the group that owns it (usually `docker`), and that group's id differs from machine to machine. Pass it in with `DOCKER_GID`:
 
 ```sh
-DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose up -d --build
+DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose up -d
 ```
 
 `stat -c` is the GNU (Linux) form; it does not work on macOS. Not verified: this command has not been run on a Linux host yet (see [What has been verified](#what-has-been-verified)).
@@ -55,15 +61,15 @@ DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose up -d --build
 **On Docker Desktop (macOS or Windows),** leave `DOCKER_GID` out:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
 
 `DOCKER_GID` defaults to `0`, the root group. That works where the socket is open to the root group or to everyone, as it is inside Docker Desktop's VM (`root:root`, mode 660). It does not work on a normal Linux host, where the socket is `root:docker`.
 
-The first build takes a few minutes. When it is done, open http://localhost:8000. If port 8000 is already taken, pick another one with `VEGAPUNK_PORT`:
+Compose pulls the image named in `compose.yaml` if it isn't on the machine yet, and builds it from the folder if the pull fails. Unlike the setup script, it doesn't check whether the folder is that release's code: on an unreleased commit or with changes of your own, add `--build` to build from the folder. When it is up, open http://localhost:8000. If port 8000 is already taken, pick another one with `VEGAPUNK_PORT`:
 
 ```sh
-VEGAPUNK_PORT=8080 docker compose up -d --build
+VEGAPUNK_PORT=8080 docker compose up -d
 ```
 
 To avoid typing `DOCKER_GID` or `VEGAPUNK_PORT` every time, put them in a file called `.env` next to `compose.yaml`; Compose reads it on its own, and git ignores it:
@@ -255,17 +261,16 @@ Sign in with the same username and password as before.
 
 ## Upgrading
 
-Upgrades are done by pulling the new code and rebuilding. The database is updated on start.
+Upgrades are done by pulling the new code and running the setup script again, which pulls the new version's image (or builds it, as when installing). The database is updated on start.
 
 1. Back up first ([Back up](#back-up)). Going back to an older version means restoring that backup: an older Vegapunk refuses a database written by a newer one.
-2. Get the new code and rebuild:
+2. Get the new code and start the new version:
 
    ```sh
-   git pull
-   docker compose up -d --build
+   git pull && sh scripts/setup.sh
    ```
 
-   On Linux, pass `DOCKER_GID` as you did when installing (or keep it in `.env`). If you use the [socket proxy](socket-proxy.md), give both `-f` files (or `COMPOSE_FILE` in `.env`) here too.
+   By hand instead: `git pull`, then `docker compose up -d` (Compose pulls the new version's image, since `compose.yaml` now names it), or `docker compose up -d --build` to build it. On Linux, pass `DOCKER_GID` as you did when installing (or keep it in `.env`). If you use the [socket proxy](socket-proxy.md), give both `-f` files (or `COMPOSE_FILE` in `.env`) here too.
 3. Check the version and that it is healthy:
 
    ```sh
@@ -274,6 +279,26 @@ Upgrades are done by pulling the new code and rebuilding. The database is update
    ```
 
 The admin account, settings, history and findings carry over. The changes between versions are in the [changelog](../CHANGELOG.md).
+
+## Checking the image
+
+Each published image has a build provenance attestation: a signed statement from GitHub that it was built by this repository's release workflow, from the tagged commit. Check it with the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify oci://ghcr.io/xdadwal/vegapunk:X.Y.Z -R xdadwal/vegapunk
+```
+
+The image's labels also name its source, version and commit (`docker image inspect ghcr.io/xdadwal/vegapunk:X.Y.Z`).
+
+## Building the image yourself
+
+To run what is in your folder rather than a published image (your own changes, an unreleased commit, or a machine that can't reach `ghcr.io`), build it:
+
+```sh
+sh scripts/setup.sh --build
+```
+
+or by hand, `docker compose up -d --build`. The build tags the image with the name in `compose.yaml`, so on this machine it takes the place of the published image of that version until that is pulled again (`docker compose pull`, or `sh scripts/setup.sh` on the release's code). The first build takes a few minutes, and needs to reach PyPI, npm and GitHub (one Python dependency is installed from GitHub).
 
 ## Uninstalling
 
@@ -286,10 +311,10 @@ docker compose down
 To remove the data too, add `-v`. **This deletes the admin account, settings, history, findings, chats and the saved API key, and cannot be undone.** Back up first if you might want them:
 
 ```sh
-docker compose down -v --rmi local
+docker compose down -v --rmi all
 ```
 
-`--rmi local` also removes the image that was built. Then delete the cloned folder.
+`--rmi all` also removes Vegapunk's image, pulled or built. Then delete the cloned folder.
 
 ## Troubleshooting
 
@@ -365,5 +390,6 @@ Vegapunk cannot write to `/data`. This happens with a folder mount (or a restore
 - **Linux** is the supported target, but it has not been run by the author yet. The `DOCKER_GID` line and the folder mount are therefore not verified.
 - **AI providers**: no hosted provider has been tried, and neither has Ollama. The one local model tried is Gemma (`docker.io/ai/gemma4:latest`) through Docker Model Runner.
 - **The socket proxy** was checked on Docker Desktop for macOS; see [socket-proxy.md](socket-proxy.md).
+- **Published images** (from 0.3.0, the first release with them): the setup script's choice between pulling and building was checked on Docker Desktop for macOS with the pull failing (no image published yet), and Compose's pull-then-build with both `image:` and `build:` in `compose.yaml`. Pulling a published image, the arm64 image and `gh attestation verify` have not been tried yet.
 
 Known problems are listed in [known-issues.md](known-issues.md).

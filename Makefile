@@ -66,7 +66,7 @@ release: ## Prepare a release: make release VERSION=X.Y.Z (sets versions, moves 
 	@test -n "$(VERSION)" || { echo "Usage: make release VERSION=X.Y.Z" >&2; exit 1; }
 	sh scripts/release.sh "$(VERSION)"
 
-up: ## Build and start the Compose install (scripts/setup.sh: waits until healthy, prints the setup token)
+up: ## Pull (or build) and start the Compose install (scripts/setup.sh: waits until healthy, prints the setup token)
 	sh scripts/setup.sh
 
 down: ## Stop the Compose install run from this folder (keeps the data volume); stops the instance you started from this clone

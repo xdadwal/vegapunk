@@ -131,11 +131,18 @@ jobs:
   release:
     needs: [plan, publish]
     if: needs.publish.result == 'success' && vars.RELEASE_APP_ID == ''
+    # A called workflow's jobs get at most what the caller grants: release.yml pushes the image
+    # (packages), attests it (id-token, attestations) and creates the release (contents).
     permissions:
       contents: write
+      packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.plan.outputs.version }}
+    # release.yml reads RELEASE_APP_KEY when the app is set up.
+    secrets: inherit
 
   prepare:
     needs: plan
