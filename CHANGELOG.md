@@ -8,6 +8,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Fixed
+- **A fix that changed nothing is no longer shown as done.** A read command such as `ls` that exited 0 used to be enough. Now, once a fix ends, its agent is asked whether the change is in place; if it says nothing was changed (or it was undone) or only part of it was, the fix ends **Failed** with that reason, and the Fix panel shows what the agent said. The default fix prompt also says plainly that approving a fix approves its changes, so the agent no longer stops to ask again.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

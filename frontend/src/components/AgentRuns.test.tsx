@@ -323,6 +323,7 @@ describe('AgentRunList', () => {
     ['{"fix":{"kind":"container","summary":"Restart `web`.","prompt":"p"}}', 'Proposed a fix: Restart web.'],
     ['{"fix":null}', 'No fix proposed.'],
     ['Restarted web; it answers again.', 'Restarted web; it answers again.'],
+    ['{"outcome":"not_applied","reason":"The plan was unsafe."}', 'Not applied: The plan was unsafe.'],
   ])('says in words what the answer %s was', async (answer, words) => {
     show({
       'GET /agent-runs?finding_id=1': { body: { runs: [agentRun()] } },
@@ -336,6 +337,30 @@ describe('AgentRunList', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Investigation/ }))
     const result = (await screen.findByRole('heading', { name: 'Result' })).closest('section') as HTMLElement
     expect(result).toHaveTextContent(words)
+  })
+
+  it("shows a fix's report and then what its agent said it achieved", async () => {
+    show({
+      'GET /agent-runs?finding_id=1': { body: { runs: [agentRun()] } },
+      'GET /agent-runs/7': {
+        body: {
+          ...agentRun(),
+          events: [
+            { position: 0, at: '2026-11-26T15:01:02Z', kind: 'answer', name: null, text: 'I restarted web.' },
+            {
+              position: 1,
+              at: '2026-11-26T15:01:03Z',
+              kind: 'answer',
+              name: null,
+              text: '{"outcome":"partly","reason":"Only one of two."}',
+            },
+          ],
+        },
+      },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: /Investigation/ }))
+    const result = (await screen.findByRole('heading', { name: 'Result' })).closest('section') as HTMLElement
+    expect(result).toHaveTextContent('I restarted web.Partly applied: Only one of two.')
   })
 
   it('opens with the keyboard', async () => {

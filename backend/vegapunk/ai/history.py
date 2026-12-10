@@ -51,6 +51,8 @@ _EXIT = re.compile(r"Exit code (\d+)\.")
 BAD_ENDS = ("failed", "stopped")
 # What `fixes.ran_out` says, as a fact on the fix's line: its agent did not finish.
 _RAN_OUT = {"steps": "ran out of steps", "time": "ran out of time"}
+# What `fixes.agent_outcome` says, as a fact on the fix's line, when the change isn't in place.
+_OUTCOME = {"not_applied": "agent says nothing was changed", "partly": "agent says partly applied"}
 
 _INTRO = {
     "Container history": (
@@ -224,10 +226,18 @@ def _ran_out(row) -> str:
     return _RAN_OUT.get(why or "", "")
 
 
+def _outcome(row) -> str:
+    """What the fix's agent said when the change isn't (all) in place, in words; else ""."""
+    said = row["agent_outcome"] if "agent_outcome" in row.keys() else None
+    return _OUTCOME.get(said or "", "")
+
+
 def _facts(row, steps) -> list[str]:
-    """Outcome, whether it finished, approver, verification, rollback and the end date of a
-    fix, in order."""
+    """Outcome, what its agent said, whether it finished, approver, verification, rollback and
+    the end date of a fix, in order."""
     out = [row["status"]]
+    if said := _outcome(row):
+        out.append(said)
     if ran_out := _ran_out(row):
         out.append(f"did not finish: {ran_out}")
     if row["status"] != "rejected" and row["approved_by"] == "auto-fix":
@@ -270,7 +280,7 @@ def container_section(
     fixes = conn.execute(
         "SELECT x.id, x.kind, x.summary, x.prompt, x.status, x.approved_by, x.verification, "
         "x.rollback_container, x.created_at, x.decided_at, x.finished_at, x.reject_reason, "
-        "x.ran_out FROM fixes x "
+        "x.ran_out, x.agent_outcome FROM fixes x "
         f"JOIN findings f ON f.id = x.finding_id WHERE {fixes_where} "
         "ORDER BY x.id DESC LIMIT ?",
         (name, since, exclude, CONTAINER_FIXES),
@@ -307,13 +317,15 @@ def _fix_item(conn: sqlite3.Connection, x, secret: str | None = None) -> str:
     note = _actions(x, steps, conn, secret) if x["kind"] == "host" else ""
     what = f"{x['kind']} fix, {note}" if note else f"{x['kind']} fix"
     head = f"- {what}: {_line(x['summary'], SUMMARY_CAP)} ({', '.join(_facts(x, steps))})"
-    # A fix whose agent ran out of actions, steps or time is shown in detail even if a
-    # command worked: it did not finish, and the next one should know where it stopped.
+    # A fix whose agent ran out of actions, steps or time, or said the change isn't (all) in
+    # place, is shown in detail even if a command worked: it did not finish, and the next one
+    # should know where it stopped.
     detailed = (
         x["status"] in BAD_ENDS
         or x["verification"] == "not_verified"
         or rolled
         or bool(_ran_out(x))
+        or bool(_outcome(x))
     )
     if x["status"] == "rejected":
         report = str(x["report"] or "")
@@ -379,8 +391,8 @@ def finding_fixes_section(
     where = "finding_id = ? AND id != ?"
     rows = conn.execute(
         "SELECT id, kind, summary, status, report, approved_by, verification, "
-        "rollback_container, created_at, decided_at, finished_at, reject_reason, ran_out "
-        f"FROM fixes WHERE {where} ORDER BY id DESC LIMIT ?",
+        "rollback_container, created_at, decided_at, finished_at, reject_reason, ran_out, "
+        f"agent_outcome FROM fixes WHERE {where} ORDER BY id DESC LIMIT ?",
         (finding_id, exclude, FINDING_FIXES),
     ).fetchall()
     total = conn.execute(

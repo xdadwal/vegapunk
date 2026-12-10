@@ -108,6 +108,11 @@ def report(text="I restarted `web` and it answers again.") -> Turn:
     return Turn.text(text)
 
 
+def outcome(said: str, reason: str = "Because.") -> Turn:
+    """The agent's answer to the outcome request."""
+    return Turn.text(json.dumps({"outcome": said, "reason": reason}))
+
+
 async def run_to_end(ex: Executor, fid: int) -> None:
     await ex.start(fid, CONFIG)
     assert ex.busy()
@@ -145,12 +150,15 @@ def test_a_fix_runs_and_records_its_steps(settings, db_path):
     assert kw["tool_timeout"] == 90  # fixes.tool_time_limit, above 2 x the Docker stop + 20 s
 
 
-def test_the_executor_does_not_ask_for_structured_output(settings, db_path):
-    # Asked for structured output, some providers answer at once without calling any tool.
+def test_the_executor_does_not_ask_for_structured_output_while_it_works(settings, db_path):
+    # Asked for structured output, some providers answer at once without calling any tool:
+    # only the outcome, asked once the work is over, has a shape.
     fid = make_fix(db_path)
-    provider = FakeProvider([Turn.tool("container_action", {"action": "restart"}), report()])
+    provider = FakeProvider(
+        [Turn.tool("container_action", {"action": "restart"}), report(), outcome("applied")]
+    )
     asyncio.run(run_to_end(executor(settings, provider), fid))
-    assert all("response_format" not in r.extra for r in provider.requests)
+    assert ["response_format" in r.extra for r in provider.requests] == [False, False, True]
     assert read_fix(db_path, fid)["status"] == "done"
 
 

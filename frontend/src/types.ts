@@ -383,6 +383,9 @@ export type Fix = {
   repeats?: { fix_id: number; outcome: 'failed' | 'rolled_back' | 'not_verified' | 'rejected'; at: string } | null
   /** The administrator's reason for rejecting this fix, if they gave one. */
   reject_reason?: string | null
+  /** What the fix's agent said it achieved once it ended, and why; null when not asked. */
+  agent_outcome?: 'applied' | 'partly' | 'not_applied' | null
+  agent_reason?: string | null
   /** The approval card's reason line: the level that applies, or that it always asks. */
   approval_reason?: string
   verification?: Verification

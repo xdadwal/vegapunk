@@ -670,6 +670,7 @@ def test_a_fix_is_recorded_with_its_fix_and_finding(settings, db_path):
     turns = [
         with_usage(Turn.tool("container_action", {"action": "restart"}), U1),
         with_usage(Turn.text("Restarted web."), U2),
+        Turn.text(json.dumps({"outcome": "applied", "reason": "It runs."})),
     ]
     fid = fix_run(settings, db_path, turns)
     run = only_run(db_path)
@@ -685,8 +686,9 @@ def test_a_fix_is_recorded_with_its_fix_and_finding(settings, db_path):
         "web",
     )
     assert (run["outcome"], run["error"], run["model"]) == ("done", None, "m")
-    assert kinds(run) == ["request", "tool_call", "tool_result", "answer"]
-    assert run["requests"] == 2
+    # the report, then the outcome asked for after it
+    assert kinds(run) == ["request", "tool_call", "tool_result", "answer", "request", "answer"]
+    assert run["requests"] == 3
 
 
 def test_a_fix_with_no_action_is_recorded_failed(settings, db_path):
