@@ -31,7 +31,7 @@ from vegapunk.fixes.execute import (
     RequestConflict,
 )
 from vegapunk.fixes.tools import ROOT_TIMEOUTS
-from vegapunk.fixes.verify import VERIFY_WINDOW
+from vegapunk.fixes.verify import VERIFY_CHECKS, VERIFY_TOOL, VERIFY_WINDOW
 from vegapunk.host.actions import DOCKER_STOP_TIMEOUT, KEPT_GONE, Outcome
 from vegapunk.host.docker import DockerError
 from vegapunk.host.shell import CommandRefused, check_command
@@ -83,7 +83,7 @@ HOST_ROOT_ONLY = (
 _FIELDS = (
     "id finding_id finding_title kind target_id target_name summary prompt prompt_edited "
     "status report created_at decided_at started_at finished_at steps verification verified_at "
-    "approved_by rollback_container reject_reason agent_outcome agent_reason"
+    "approved_by rollback_container reject_reason agent_outcome agent_reason verify_checks"
 ).split()
 
 
@@ -161,6 +161,8 @@ def fix_payload(
     keep = (options or Options.defaults()).fixes
     return {
         "verify_minutes": int(VERIFY_WINDOW.total_seconds() // 60),
+        "verify_max_checks": VERIFY_CHECKS,
+        "verify_note": _verify_note(fix),
         "rollback_keep_hours": int(ROLLBACK_KEEP.total_seconds() // 3600),
         "requests": _requests_view(fix, folder),
         "command_limit_seconds": HOST_COMMAND_TIMEOUT,
@@ -173,6 +175,13 @@ def fix_payload(
         "can_rollback": _kept_problem(fix, busy, rollback=True) is None,
         "can_discard_rollback": _kept_problem(fix, busy, rollback=False) is None,
     }
+
+
+def _verify_note(fix: dict) -> str | None:
+    """What the newest verification step said (a daily check's verdict and its reason, or
+    the signal's), or None before there is one."""
+    notes = [s["output"] for s in fix.get("steps", ()) if s["tool"] == VERIFY_TOOL]
+    return notes[-1] if notes else None
 
 
 _EXIT = re.compile(r"Exit code (\d+)\.")

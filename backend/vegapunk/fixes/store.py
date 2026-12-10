@@ -13,9 +13,10 @@ from vegapunk.fixes.permissions import main_action, ran_actions
 from vegapunk.timefmt import z
 
 Kind = Literal["container", "host", "repository", "docker"]
-Verification = Literal["pending", "verified", "not_verified", "not_applicable"]
+Verification = Literal["pending", "verified", "not_verified", "not_seen", "not_applicable"]
 ApprovedBy = Literal["you", "auto-fix"]
-VERIFICATIONS = ("pending", "verified", "not_verified", "not_applicable")
+VERIFICATIONS = ("pending", "verified", "not_verified", "not_seen", "not_applicable")
+SETTLED_AT = ("verified", "not_verified", "not_seen")  # the verdicts that set `verified_at`
 APPROVERS = ("you", "auto-fix")
 LIVE = ("proposed", "approved", "running", "waiting")
 ROOT_TOOL = "root_command"  # the step of a command the administrator approved
@@ -49,7 +50,7 @@ _COLUMNS = (
     "id, finding_id, finding_title, kind, target_id, target_name, summary, prompt, "
     "prompt_edited, status, report, created_at, decided_at, started_at, finished_at, "
     "verification, verified_at, approved_by, rollback_container, new_container_id, "
-    "rollback_policy, reject_reason, agent_outcome, agent_reason"
+    "rollback_policy, reject_reason, agent_outcome, agent_reason, verify_checks"
 )
 
 
@@ -466,17 +467,24 @@ def set_request_step(conn: sqlite3.Connection, request_id: int, position: int | 
 
 
 def set_verification(
-    conn: sqlite3.Connection, fix_id: int, verification: Verification, now: datetime
+    conn: sqlite3.Connection,
+    fix_id: int,
+    verification: Verification,
+    now: datetime,
+    *,
+    by_checks: bool = False,
 ) -> bool:
-    """Record whether the fix held. `verified_at` is when it was settled: set for verified
-    and not verified, cleared for pending and not applicable."""
+    """Record whether the fix held. `verified_at` is when it was settled: set for verified,
+    not verified and not seen, cleared for pending and not applicable. `by_checks`: a pending
+    fix the daily checks judge (`verify_checks` starts at 0); otherwise it is NULL."""
     if verification not in VERIFICATIONS:
         raise ValueError(f"Unknown verification: {verification!r}")
-    settled = z(now) if verification in ("verified", "not_verified") else None
+    settled = z(now) if verification in SETTLED_AT else None
+    checks = 0 if by_checks and verification == "pending" else None
     with transaction(conn):
         cur = conn.execute(
-            "UPDATE fixes SET verification = ?, verified_at = ? WHERE id = ?",
-            (verification, settled, fix_id),
+            "UPDATE fixes SET verification = ?, verified_at = ?, verify_checks = ? WHERE id = ?",
+            (verification, settled, checks, fix_id),
         )
         return cur.rowcount == 1
 
@@ -485,10 +493,10 @@ def settle_pending(
     conn: sqlite3.Connection, fix_id: int, verification: Verification, now: datetime
 ) -> bool:
     """Settle a fix that is still pending: True only for the caller that settled it, so a
-    rollback and the verifier never both decide."""
+    rollback, the verifier and a daily check never both decide."""
     if verification not in VERIFICATIONS or verification == "pending":
         raise ValueError(f"Not a settled verification: {verification!r}")
-    settled = z(now) if verification in ("verified", "not_verified") else None
+    settled = z(now) if verification in SETTLED_AT else None
     with transaction(conn):
         cur = conn.execute(
             "UPDATE fixes SET verification = ?, verified_at = ? "
@@ -496,6 +504,21 @@ def settle_pending(
             (verification, settled, fix_id),
         )
         return cur.rowcount == 1
+
+
+def count_check(conn: sqlite3.Connection, fix_id: int, most: int) -> int | None:
+    """One more daily check judged a pending fix without a verdict: its new count (at most
+    `most`), or None when the fix is no longer pending or the daily checks don't judge it."""
+    with transaction(conn):
+        cur = conn.execute(
+            "UPDATE fixes SET verify_checks = MIN(verify_checks + 1, ?) "
+            "WHERE id = ? AND verification = 'pending' AND verify_checks IS NOT NULL",
+            (most, fix_id),
+        )
+        if cur.rowcount != 1:
+            return None
+        row = conn.execute("SELECT verify_checks FROM fixes WHERE id = ?", (fix_id,)).fetchone()
+        return int(row["verify_checks"])
 
 
 def set_approved_by(conn: sqlite3.Connection, fix_id: int, approved_by: ApprovedBy) -> bool:
@@ -530,13 +553,14 @@ def expired_rollbacks(
     conn: sqlite3.Connection, now: datetime, keep: timedelta
 ) -> list[tuple[int, str]]:
     """(fix id, kept copy) of the copies due to go: `keep` after a verified fix was
-    verified, or after a fix that cannot be verified ended. Pending and not verified fixes
-    keep theirs until the administrator decides."""
+    verified (or one the daily checks never saw the problem come back for was settled not
+    seen), or after a fix that cannot be verified ended. Pending and not verified fixes keep
+    theirs until the administrator decides."""
     cutoff = z(now - keep)
     rows = conn.execute(
         "SELECT id, rollback_container FROM fixes WHERE rollback_container IS NOT NULL "
         f"AND kind = 'container' AND status NOT IN {LIVE_SQL} AND ("
-        "(verification = 'verified' AND verified_at <= ?) OR "
+        "(verification IN ('verified', 'not_seen') AND verified_at <= ?) OR "
         "(verification = 'not_applicable' AND COALESCE(finished_at, decided_at) <= ?)"
         ") ORDER BY id",
         (cutoff, cutoff),

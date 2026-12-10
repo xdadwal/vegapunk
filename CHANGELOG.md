@@ -9,6 +9,8 @@ All notable changes to Vegapunk are recorded here. The format follows
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
 ### Added
+- **The daily check judges fixes for its own findings.** A fix for a finding the daily check raised used to end at **Check it yourself**, because no rule watches such a problem (one that only shows under load, say). Now the next 3 daily checks are shown the fix and look for its problem: one that sees the problem gone marks it **Verified**, one that sees it again marks it **Not verified**, and after 3 that didn't see it either way it ends **Not seen**. The Fix panel says which check it is waiting for ("Waiting for the next daily checks (1 of 3)") and what the latest one said. A check you start with **Run check now** can give a verdict but doesn't count towards the 3.
+- **MCP container answers name the GitHub repository.** `list_containers` and `get_container` now give `repo` (owner/name), `repo_choice` (auto, manual or none), `latest_release` and `update` (available, current or unknown), from what Vegapunk has stored; GitHub is not asked.
 - **Published images.** Each release is now published to GitHub Container Registry as `ghcr.io/xdadwal/vegapunk:X.Y.Z` (and `X.Y`), for `linux/amd64` and `linux/arm64`, with a build provenance attestation. `compose.yaml` names the image of its version, and `scripts/setup.sh` pulls it instead of building, unless your folder differs from that release (then it builds, as before); `sh scripts/setup.sh --build` always builds. Upgrading is `git pull && sh scripts/setup.sh`. While the version is 0.y.z there is no `latest` tag. See [docs/install.md](docs/install.md).
 
 ### Fixed

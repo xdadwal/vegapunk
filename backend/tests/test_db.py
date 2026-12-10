@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 34
+LATEST = 35
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -338,6 +338,67 @@ def test_migration_34_adds_the_agent_outcome_to_fixes(tmp_path):
         conn.execute("UPDATE fixes SET agent_outcome = ? WHERE id = ?", (said, fix))
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE fixes SET agent_outcome = 'mostly' WHERE id = ?", (fix,))
+
+
+def test_migration_35_rebuilds_fixes_for_not_seen_keeping_every_row(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 34)
+    done = _fix(conn, _finding(conn), "done", "d")
+    waiting = _fix(conn, _finding(conn, "k2"), "waiting", "d")
+    conn.execute(
+        "UPDATE fixes SET verification = 'pending', ran_out = 'time', agent_outcome = 'applied', "
+        "agent_reason = 'why', rollback_container = 'rb' WHERE id = ?",
+        (done,),
+    )
+    conn.execute(
+        "INSERT INTO fix_steps (fix_id, position, at, tool, input, output, ok) "
+        "VALUES (?, 1, 'a', 'host_command', 'ls', 'Exit code 0.', 1)",
+        (done,),
+    )
+    request = conn.execute(
+        "INSERT INTO command_requests (fix_id, command, reason, as_root, source, created_at, "
+        "timeout) VALUES (?, 'ls /root', 'r', 1, 'agent', 'c', 120)",
+        (waiting,),
+    ).lastrowid
+    run = conn.execute(
+        "INSERT INTO agent_runs (kind, fix_id, model, started_at) VALUES ('fix', ?, 'm', 's')",
+        (done,),
+    ).lastrowid
+    conn.commit()
+    before = [dict(r) for r in conn.execute("SELECT * FROM fixes ORDER BY id")]
+    requests = [dict(r) for r in conn.execute("SELECT * FROM command_requests")]
+
+    assert migrate(conn) == LATEST
+
+    after = [dict(r) for r in conn.execute("SELECT * FROM fixes ORDER BY id")]
+    assert [{k: v for k, v in r.items() if k != "verify_checks"} for r in after] == before
+    assert [r["verify_checks"] for r in after] == [None, None]
+    assert [dict(r) for r in conn.execute("SELECT * FROM command_requests")] == requests
+    steps = conn.execute("SELECT fix_id, position FROM fix_steps").fetchall()
+    assert [tuple(s) for s in steps] == [(done, 1)]
+    assert conn.execute("SELECT fix_id FROM agent_runs WHERE id = ?", (run,)).fetchone()[0] == done
+    assert conn.execute("SELECT name FROM sqlite_temp_master WHERE type='table'").fetchall() == []
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    indexes = {r["name"] for r in conn.execute("PRAGMA index_list(fixes)")}
+    assert "fixes_live" in indexes
+    assert {r["name"] for r in conn.execute("PRAGMA index_list(command_requests)")} >= {
+        "command_requests_fix"
+    }
+
+    conn.execute(
+        "UPDATE fixes SET verification = 'not_seen', verify_checks = 3 WHERE id = ?", (done,)
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE fixes SET verify_checks = 4 WHERE id = ?", (done,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE fixes SET verification = 'maybe' WHERE id = ?", (done,))
+    with pytest.raises(sqlite3.IntegrityError):  # the live index still holds
+        _fix(conn, 2, "approved")
+    conn.execute("DELETE FROM fixes WHERE id = ?", (waiting,))
+    assert (
+        conn.execute("SELECT count(*) FROM command_requests WHERE id = ?", (request,)).fetchone()[0]
+        == 0
+    )
 
 
 def test_migration_25_adds_the_two_reasons_and_keeps_existing_rows(tmp_path):

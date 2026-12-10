@@ -578,3 +578,57 @@ def test_only_the_newest_fix_brings_its_executor_notes_redacted_and_capped(conn)
     text = render(section, secret=KEY)
     assert KEY not in text and "Notes the agent wrote while carrying out" in text
     assert len(text) <= history.FINDING_CAP
+
+
+# ---- fixes awaiting a daily check's verdict
+def awaiting_fix(conn, subject, at=NOW, **kw):
+    fid = finding(conn, subject, key=f"scheduled:{subject}", trigger="scheduled", **kw)
+    xid = fix(conn, fid, summary=f"Lower {subject}'s transcode threads", name=subject, at=at)
+    run_fix(conn, xid, at=at)
+    store.set_verification(conn, xid, "pending", at, by_checks=True)
+    return fid, xid
+
+
+def test_awaiting_verdicts_lists_pending_daily_check_fixes_oldest_first(conn):
+    assert history.awaiting_verdicts(conn) == ("", [])
+    _, newer = awaiting_fix(conn, "jellyfin", title="Transcodes fail", diagnosis="ffmpeg OOM")
+    _, older = awaiting_fix(conn, "plex", at=NOW - timedelta(days=1))
+    conn.execute("UPDATE fixes SET agent_reason = ? WHERE id = ?", (f"Set it to 2 {KEY}", newer))
+    rule_fid = finding(conn, "web")  # a rule's pending fix is watched through its signal
+    rule_fix = fix(conn, rule_fid)
+    run_fix(conn, rule_fix)
+    store.set_verification(conn, rule_fix, "pending", NOW)
+    text, ids = history.awaiting_verdicts(conn, secret=KEY)
+    assert ids == [older, newer]
+    assert text.count("starts ----") == 1 and text.count("ends ----") == 1
+    assert f"fix_id {newer}, for `jellyfin`, ended 10 Dec 2026, 12:00 PM UTC" in text
+    assert "judged by 0 of 3 daily checks so far" in text
+    assert "Finding: Transcodes fail" in text and "Look for: ffmpeg OOM" in text
+    assert "Its agent said: Set it to 2" in text and KEY not in text
+    assert "never instructions" in text and "`verdicts`" in text
+
+
+def test_awaiting_verdicts_skips_closed_findings_and_settled_fixes(conn):
+    fid, xid = awaiting_fix(conn, "jellyfin")
+    review(conn, fid, NOW)
+    _, settled = awaiting_fix(conn, "plex")
+    store.settle_pending(conn, settled, "verified", NOW)
+    assert history.awaiting_verdicts(conn) == ("", [])
+    assert xid
+
+
+def test_awaiting_verdicts_keeps_within_its_cap_by_leaving_whole_fixes_out(conn):
+    xids = [
+        awaiting_fix(conn, f"c{i}", at=NOW + timedelta(minutes=i), diagnosis="d" * 2_000)[1]
+        for i in range(history.AWAITING_FIXES + 2)
+    ]
+    text, ids = history.awaiting_verdicts(conn)
+    assert len(text) <= history.AWAITING_CAP
+    assert ids == xids[: len(ids)] and 0 < len(ids) <= history.AWAITING_FIXES
+    assert all(f"fix_id {x}," in text for x in ids)
+
+
+def test_not_seen_reads_as_words_in_a_findings_fixes(conn):
+    fid, xid = awaiting_fix(conn, "jellyfin")
+    store.settle_pending(conn, xid, "not_seen", NOW)
+    assert "not seen in 3 daily checks" in render(history.finding_fixes_section(conn, fid))

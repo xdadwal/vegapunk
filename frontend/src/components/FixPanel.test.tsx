@@ -412,17 +412,53 @@ describe('FixPanel', () => {
     ['pending', 'Checking', "Vegapunk is watching the finding's signal for 10 minutes after it clears."],
     ['verified', 'Verified', "The finding's signal stayed clear for 10 minutes."],
     ['not_verified', 'Not verified', "The finding's signal came back."],
-    [
-      'not_applicable',
-      'Check it yourself',
-      'This finding came from the daily check, so Vegapunk has no signal to watch.',
-    ],
+    ['not_applicable', 'Check it yourself', 'Vegapunk had nothing to watch for this fix, so check it yourself.'],
   ] as const)('shows a done fix as %s', (verification, label, text) => {
     stubApi({})
     show(fixFixture({ status: 'done', verification, verify_minutes: 10, approved_by: 'you' }))
     expect(screen.getByText(label)).toBeVisible()
     expect(screen.getByText(text)).toBeVisible()
     expect(screen.getByText('Approved by you')).toBeVisible()
+  })
+
+  it.each([
+    [
+      'pending',
+      1,
+      'Checking',
+      'Waiting for the next daily checks (2 of 3). Each one looks for the problem and says whether the fix held.',
+    ],
+    ['verified', 0, 'Verified', 'A daily check saw that the problem is gone.'],
+    ['not_verified', 0, 'Not verified', 'A daily check saw the problem again.'],
+    [
+      'not_seen',
+      3,
+      'Not seen',
+      "Not seen: the problem didn't come up in 3 daily checks, so nothing shows whether the fix held. Check it yourself if it comes back.",
+    ],
+    ['not_applicable', 0, 'Check it yourself', 'The finding was closed before the daily checks judged this fix.'],
+  ] as const)('shows a fix the daily checks judge as %s', (verification, checks, label, text) => {
+    stubApi({})
+    show(
+      fixFixture({
+        status: 'done',
+        verification,
+        verify_checks: checks,
+        verify_max_checks: 3,
+        verify_note: 'Verified by the daily check: transcodes in `jellyfin` finished without errors.',
+      }),
+    )
+    expect(screen.getByText(label)).toBeVisible()
+    expect(screen.getByText(text)).toBeVisible()
+    const note = screen.getByText(/^Latest daily check:/)
+    expect(note).toHaveTextContent('Verified by the daily check: transcodes in jellyfin finished without errors.')
+    expect(within(note).getByText('jellyfin').tagName).toBe('CODE')
+  })
+
+  it('shows no daily-check note for a fix watched through its signal', () => {
+    stubApi({})
+    show(fixFixture({ status: 'done', verification: 'verified', verify_checks: null, verify_note: 'Verified: x' }))
+    expect(screen.queryByText(/^Latest daily check:/)).toBeNull()
   })
 
   it('says when Auto-fix approved it', () => {
