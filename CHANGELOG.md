@@ -8,6 +8,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Fixed
+- **Reading an answer while it is written.** Scrolling up, even a little, now stops the chat from following the answer, so new text no longer pulls you back down; it follows again when you scroll back to the end, press **Jump to latest**, or send a question. The answer also appears at a steady pace instead of in bursts.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
