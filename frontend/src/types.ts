@@ -557,3 +557,10 @@ export type AccessState = { tokens: AccessToken[]; uses: AccessUse[]; max_tokens
 
 /** The answer to making a token: the only time the token itself is sent. */
 export type AccessCreated = AccessState & { token: string; id: number }
+
+/** The Web search tab: whether the agent may search, through which SearXNG, and the sites checks may open. */
+export type WebSettings = {
+  enabled: boolean
+  searxng_url: string
+  trusted_sites: string[]
+}
