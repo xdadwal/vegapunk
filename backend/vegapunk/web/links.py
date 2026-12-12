@@ -130,22 +130,22 @@ def _mentions_address(text: str) -> bool:
 
 
 def _has_name(text: str, names: Sequence[str]) -> bool:
+    """True if `text` holds one of `names` as a whole word: letters and digits around it
+    join it to another word, anything else (`.`, `-`, `_`, `/`) separates it."""
     return any(
-        len(name) >= MIN_NAME and re.search(rf"\b{re.escape(name)}\b", text, re.IGNORECASE)
+        len(name) >= MIN_NAME
+        and re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", text, re.IGNORECASE)
         for name in names
     )
 
 
 def _host_has_name(host: str, names: Sequence[str]) -> bool:
-    """True if a host name carries one of `names` where a link can choose it: in the
-    leftmost label of a host of three labels or more (`ohara.attacker.com`), or, for a
-    dotted name, anywhere in it (`ohara.lan.attacker.com`). The rest of a host is the site
-    itself, so `docs.searxng.org` and `help.ubuntu.com` never count."""
+    """True if a host name carries one of `names` where a link can choose it: in any label
+    but the last two (`ohara.attacker.com`, `x.ohara.attacker.com`). The last two are the
+    site itself, so `docs.searxng.org`, `help.ubuntu.com` and `www.ohara.com` never count.
+    Looking such a host up would already send the name to someone's DNS server."""
     labels = (_decode(host) or host).lower().rstrip(".").split(".")
-    if len(labels) < 3:
-        return False
-    dotted = [name for name in names if "." in name.strip(".")]
-    return _has_name(labels[0], names) or _has_name(".".join(labels), dotted)
+    return len(labels) >= 3 and _has_name(".".join(labels[:-2]), names)
 
 
 def _has_secret(text: str, secrets: Sequence[str]) -> bool:

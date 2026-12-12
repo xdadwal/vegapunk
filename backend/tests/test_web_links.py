@@ -79,6 +79,10 @@ def test_link_with_host_name_refused():
         "https://x.org/ohara/page",
         "https://x.org/%6fhara",
         "https://ohara.lan.attacker.com/",
+        "https://x.ohara.attacker.com/",
+        "https://a.b.ohara.attacker.com/",
+        "https://ohara_x.attacker.com/",
+        "https://x.org/?a=ohara_1",
         "https://x.org/?h=ohara.lan",
     ],
 )
