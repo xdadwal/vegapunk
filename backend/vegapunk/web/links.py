@@ -35,6 +35,7 @@ REFUSED_PORT = "Refused: only the standard web ports, 80 and 443, can be used."
 REFUSED_HOST = "Refused: the address has no usable host name."
 REFUSED_ADDRESS = "Refused: the address points inside this network."
 REFUSED_IP = "Refused: the address is an IP address. Use a host name."
+REFUSED_ADDRESS_TEXT = "Refused: the address carries an IP address."
 REFUSED_TOKEN = "Refused: the address carries something that looks like a token."
 REFUSED_SECRET = "Refused: the address carries a secret."
 REFUSED_NAME = "Refused: the address carries the name of a host or container."
@@ -87,12 +88,21 @@ def _entropy(text: str) -> float:
     return -sum(n / len(text) * math.log2(n / len(text)) for n in counts.values())
 
 
-def _pieces(parts) -> list[str]:
-    """The path segments and the query values, decoded."""
-    out = [unquote(seg) for seg in parts.path.split("/")]
-    for pair in parts.query.split("&"):
-        out.append(unquote(pair.partition("=")[2].replace("+", " ")))
-    return out
+def _decode(text: str) -> str | None:
+    """Percent-decode until nothing changes, or None if it still changes after 5 rounds."""
+    for _ in range(5):
+        step = unquote(text)
+        if step == text:
+            return text
+        text = step
+    return text if unquote(text) == text else None
+
+
+def _pieces(parts) -> list[str] | None:
+    """The path segments and the query keys and values, decoded; None if undecodable."""
+    raw = parts.path.split("/") + re.split(r"[&=]", parts.query.replace("+", " "))
+    out = [_decode(piece) for piece in raw]
+    return None if None in out else out  # type: ignore[return-value]
 
 
 def _is_blob(piece: str) -> bool:
@@ -100,7 +110,23 @@ def _is_blob(piece: str) -> bool:
         return False
     if _ENCODED.fullmatch(piece) or _HEX.fullmatch(piece):
         return True
-    return _entropy(piece) > MAX_ENTROPY
+    if _entropy(piece) > MAX_ENTROPY:
+        return True
+    bare = re.sub(r"[-_.]", "", piece)
+    if len(bare) <= MAX_PIECE:
+        return False
+    return bool(_HEX.fullmatch(bare)) or _entropy(bare) > MAX_ENTROPY
+
+
+def _mentions_address(text: str) -> bool:
+    """True if `text` holds an IPv4 or IPv6 address anywhere."""
+    if _V4_IN_TEXT.search(text):
+        return True
+    for word in re.split(r"[\s,;()\[\]<>\"'/?=&]+", text):
+        word = word.strip(".")
+        if ":" in word and _address(word) is not None:
+            return True
+    return False
 
 
 def _has_name(text: str, names: Sequence[str]) -> bool:
@@ -135,14 +161,19 @@ def check_link(url: str, *, secrets: Sequence[str], names: Sequence[str]) -> str
     ip = _address(host)
     if ip is not None:
         return REFUSED_IP if is_public(ip) else REFUSED_ADDRESS
-    decoded = unquote(unquote(url))
+    decoded = _decode(url)
+    pieces = _pieces(parts)
+    if decoded is None or pieces is None:
+        return REFUSED_BLOB
     if redact(decoded) != decoded:
         return REFUSED_TOKEN
     if _has_secret(decoded, secrets):
         return REFUSED_SECRET
     if _has_name(decoded, names):
         return REFUSED_NAME
-    if any(_is_blob(piece) for piece in _pieces(parts)):
+    if _mentions_address(_decode(parts.path + "?" + parts.query) or ""):
+        return REFUSED_ADDRESS_TEXT
+    if any(_is_blob(piece) for piece in pieces):
         return REFUSED_BLOB
     return None
 
@@ -155,12 +186,8 @@ def check_query(query: str, *, secrets: Sequence[str], names: Sequence[str]) -> 
         return REFUSED_QUERY_LONG
     if not query.isprintable():
         return REFUSED_QUERY_TEXT
-    if _V4_IN_TEXT.search(query):
+    if _mentions_address(query):
         return REFUSED_QUERY_IP
-    for word in re.split(r"[\s,;()\[\]<>\"']+", query):
-        word = word.strip(".")
-        if ":" in word and _address(word) is not None:
-            return REFUSED_QUERY_IP
     if _has_name(query, names):
         return REFUSED_QUERY_IP
     if redact(query) != query:

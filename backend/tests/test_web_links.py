@@ -106,3 +106,46 @@ def test_clean_site():
     for bad in ("*.x.org", "1.2.3.4", "https://x.org", "x", "x.org/path"):
         with pytest.raises(ValueError):
             clean_site(bad)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://x.org/?ip=10.0.0.5",
+        "https://x.org/192.168.1.20",
+        "https://x.org/?h=%31%30.0.0.5",
+    ],
+)
+def test_link_with_ip_in_path_or_query_refused(url):
+    assert check_link(url, secrets=(), names=()) is not None
+
+
+@pytest.mark.parametrize(
+    "url,secret,name",
+    [
+        ("https://x.org/?q=%252573k-abc123def", "sk-abc123def", "zzz"),
+        ("https://x.org/?q=%25256fhara", "zzzzzzzz", "ohara"),
+        ("https://x.org/?q=" + "%41".replace("%", "%2525252525"), "zzzzzzzz", "zzz"),
+    ],
+)
+def test_link_decoded_until_stable(url, secret, name):
+    assert check_link(url, secrets=(secret,), names=(name,)) is not None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://x.org/?" + "aGVsbG8gd29ybGQ" * 6,
+        "https://x.org/?" + "aGVsbG8gd29ybGQ" * 6 + "=1",
+        "https://x.org/?a=1&" + "aGVsbG8gd29ybGQ" * 6,
+        "https://x.org/" + "-".join(["deadbeef"] * 10),
+        "https://x.org/" + ".".join(["0123abcd"] * 10),
+    ],
+)
+def test_blob_in_any_place_refused(url):
+    assert check_link(url, secrets=(), names=()) is not None
+
+
+def test_long_slug_passes():
+    slug = "how-to-enable-hardware-acceleration-in-jellyfin-with-intel-quick-sync-video"
+    assert check_link(f"https://x.org/{slug}", secrets=(), names=()) is None
