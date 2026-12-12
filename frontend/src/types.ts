@@ -561,6 +561,6 @@ export type AccessCreated = AccessState & { token: string; id: number }
 /** The Web search tab: whether the agent may search, through which SearXNG, and the sites checks may open. */
 export type WebSettings = {
   enabled: boolean
-  searxng_url: string
+  searxng_url: string | null
   trusted_sites: string[]
 }

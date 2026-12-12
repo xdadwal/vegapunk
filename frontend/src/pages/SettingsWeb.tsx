@@ -38,7 +38,7 @@ export function WebSection({ ref, onDirty }: Props) {
   function load(settings: WebSettings) {
     setSaved(settings)
     setEnabled(settings.enabled)
-    setUrl(settings.searxng_url)
+    setUrl(settings.searxng_url ?? '')
     setSites(toLines(settings.trusted_sites))
   }
 
@@ -60,7 +60,7 @@ export function WebSection({ ref, onDirty }: Props) {
   const dirty =
     saved !== null &&
     (enabled !== saved.enabled ||
-      url.trim() !== saved.searxng_url ||
+      url.trim() !== (saved.searxng_url ?? '') ||
       fromLines(sites).join('\n') !== saved.trusted_sites.join('\n'))
   useEffect(() => onDirty(dirty), [dirty, onDirty])
 
@@ -135,7 +135,10 @@ export function WebSection({ ref, onDirty }: Props) {
         spellCheck={false}
         value={url}
         disabled={!enabled}
-        onChange={(e) => setUrl(e.target.value)}
+        onChange={(e) => {
+          setUrl(e.target.value)
+          setResult(null)
+        }}
         placeholder="http://searxng:8080"
         hint="Its address inside your network, for example http://searxng:8080. Its JSON format must be on."
       />

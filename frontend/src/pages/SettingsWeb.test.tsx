@@ -87,12 +87,28 @@ describe('Settings Web search', () => {
         status: 422,
         body: { detail: 'Enter the SearXNG address to turn web search on.' },
       },
-      'GET /settings/web': { body: { enabled: false, searxng_url: '', trusted_sites: [] } },
+      'GET /settings/web': { body: { enabled: false, searxng_url: null, trusted_sites: [] } },
     })
     const box = await panel()
     await userEvent.click(within(box).getByLabelText('Enabled'))
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await within(box).findByText('Enter the SearXNG address to turn web search on.')).toBeVisible()
     expect(screen.getByRole('tab', { name: /^Web search/ })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('renders with no address saved (null from the server)', async () => {
+    page({ 'GET /settings/web': { body: { enabled: false, searxng_url: null, trusted_sites: [] } } })
+    const box = await panel()
+    expect(within(box).getByLabelText('SearXNG address')).toHaveValue('')
+    expect(screen.getByRole('tab', { name: /^Web search/ })).not.toHaveTextContent('edited')
+  })
+
+  it('clears the Test result when the address is edited', async () => {
+    page({ 'POST /settings/web/test': { body: { ok: true, message: 'Found 1.' } } })
+    const box = await panel()
+    await userEvent.click(within(box).getByRole('button', { name: 'Test' }))
+    expect(await within(box).findByText(/Works\./)).toBeVisible()
+    await userEvent.type(within(box).getByLabelText('SearXNG address'), 'x')
+    expect(within(box).queryByText(/Works\./)).not.toBeInTheDocument()
   })
 })
