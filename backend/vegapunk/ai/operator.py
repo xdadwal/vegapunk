@@ -21,6 +21,7 @@ from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from logpose import (
     Agent,
@@ -39,7 +40,7 @@ from logpose import (
 )
 
 from vegapunk.ai import history, store
-from vegapunk.ai.gate import make_gate
+from vegapunk.ai.gate import make_gate, with_web_budget
 from vegapunk.ai.prompt import build_system_prompt, build_title_request
 from vegapunk.ai.prompts_store import Prompts, load_prompts
 from vegapunk.ai.reasoning import REFUSED_TEXT, refused
@@ -52,10 +53,13 @@ from vegapunk.capture.hosts import LOCAL_HOST_ID, host_by_key, shown_name
 from vegapunk.config import Settings
 from vegapunk.db import connect
 from vegapunk.github.access import RepoAccess
+from vegapunk.github.store import load_token
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
 from vegapunk.watch.findings import get_finding
+from vegapunk.web.client import WebClient
+from vegapunk.web.tools import WebRun, build_web_tools, load_web_run
 
 log = logging.getLogger(__name__)
 
@@ -187,6 +191,31 @@ def _name(args: dict) -> str | None:
     return value[:60] if isinstance(value, str) and value else None
 
 
+def _query(args: dict) -> str | None:
+    """A search's words as a label shows them: redacted, one line, no backticks, short."""
+    value = args.get("query")
+    if not isinstance(value, str):
+        return None
+    text = " ".join(redact(value).replace("`", "'").split())
+    return text[:80] or None
+
+
+def _page(args: dict) -> str | None:
+    """A page's host and path as a label shows them, as `docs.example.org/guide`."""
+    value = args.get("url")
+    if not isinstance(value, str):
+        return None
+    try:
+        parts = urlsplit(value.strip())
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    if not host:
+        return None
+    text = redact(host + parts.path.rstrip("/")).replace("`", "'")
+    return "".join(c for c in text if c.isprintable())[:80] or None
+
+
 def _lines(args: dict, max_lines: int) -> int:
     value = args.get("lines", 100)
     if isinstance(value, int) and not isinstance(value, bool):
@@ -254,6 +283,10 @@ def step_label(name: Any, args: Any, max_lines: int | None = None) -> str:
                 return f"Read the {phrase or 'last hour'} of {what or 'a host reading'}"
             case "container_logs" if target:
                 return f"Read the last {_lines(args, max_lines)} log lines of `{target}`"
+            case "web_search" if _query(args):
+                return f"Searched the web for `{_query(args)}`"
+            case "read_page" if _page(args):
+                return f"Read `{_page(args)}`"
             case "recall_tool_output":
                 return "Read earlier tool output"
         return f"Ran {str(name)[:40]}"
@@ -277,12 +310,16 @@ _SHORT = {
     "repo_file": "a repository file",
     "repo_search": "code search",
     "recall_tool_output": "earlier output",
+    "web_search": "web search",
+    "read_page": "a web page",
     "docker_cleanup": "Docker clean-up",
     "host_command": "command",
     "request_root": "root request",
 }
 
 _HOST_TOOLS = {"host_overview", "list_containers", "host_details", "host_metrics", "host_history"}
+WEB_SUBJECT = "Web"
+_WEB_TOOLS = {"web_search", "read_page"}
 
 
 def step_parts(name: Any, args: Any, max_lines: int | None = None) -> tuple[str | None, str]:
@@ -296,7 +333,9 @@ def step_parts(name: Any, args: Any, max_lines: int | None = None) -> tuple[str 
         target = _name(args)
         span = args.get("range", "1h")
         span = _SHORT_RANGE.get(span, "1 h") if isinstance(span, str) else "1 h"
-        subject = HOST_SUBJECT if name in _HOST_TOOLS else target
+        subject = (
+            HOST_SUBJECT if name in _HOST_TOOLS else WEB_SUBJECT if name in _WEB_TOOLS else target
+        )
         match name:
             case "host_metrics" | "container_metrics":
                 return subject, f"{span} metrics"
@@ -457,8 +496,10 @@ class Operator:
         make_agent: Callable[..., Agent] | None = None,
         repos: RepoAccess | None = None,
         options: OptionStore | None = None,
+        make_web: Callable[[], WebClient] | None = None,
     ) -> None:
         self._repos = repos  # opens a container's linked GitHub repository for the tools
+        self._make_web = make_web  # the web client, for web search while it is on
         # The settings file; each answer reads it once, when it starts.
         self._options = options
         self._settings = settings
@@ -769,26 +810,42 @@ class Operator:
             async with recorder:
                 agent: Agent | None = None
                 try:
-                    facts, finding, about_container, about_host, sections = await self._db(
-                        lambda c: self._context(c, cid, config.api_key)
+                    (facts, finding, about_container, about_host, sections), web = await self._db(
+                        lambda c: (self._context(c, cid, config.api_key), self._web(c))
                     )
+                    tools = build_tools(
+                        self._settings.db_path,
+                        self._docker,
+                        interval=capture_interval(opts),
+                        started_at=self._started_at,
+                        host_mounted=self._settings.host_root is not None,
+                        repos=self._repos,
+                        options=opts,
+                        secret=config.api_key,
+                    )
+                    gate = make_gate((*TOOL_NAMES, RECALL_TOOL), opts.chat.max_lookups)
+                    if web is not None:
+                        run_web, github_token = web
+                        tools += build_web_tools(
+                            run_web,
+                            unattended=False,
+                            secrets=(config.api_key or "", github_token or ""),
+                            options=opts,
+                        )
+                        gate = with_web_budget(
+                            gate,
+                            max_searches=opts.web.max_searches,
+                            max_pages=opts.web.max_pages,
+                            unattended=False,
+                        )
                     agent = build_agent(
                         self._make_agent,
                         config=config,
                         system=build_system_prompt(
                             facts, prompts, finding, about_container, about_host, **sections
                         ),
-                        tools=build_tools(
-                            self._settings.db_path,
-                            self._docker,
-                            interval=capture_interval(opts),
-                            started_at=self._started_at,
-                            host_mounted=self._settings.host_root is not None,
-                            repos=self._repos,
-                            options=opts,
-                            secret=config.api_key,
-                        ),
-                        on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), opts.chat.max_lookups),
+                        tools=tools,
+                        on_tool_call=gate,
                         max_iterations=opts.chat.max_steps,
                         max_tokens=opts.chat.max_tokens,
                         run_timeout=opts.chat.time_limit.total_seconds(),
@@ -897,6 +954,12 @@ class Operator:
         if row is None:
             return None
         return {"name": row["name"], "hostname": row["hostname"], "os": row["os"]}
+
+    def _web(self, conn) -> tuple[WebRun, str | None] | None:
+        """The web for one answer and the GitHub token to keep out of it, or None while web
+        search is off."""
+        run = load_web_run(conn, self._make_web)
+        return None if run is None else (run, load_token(conn, self._crypto_key))
 
     @classmethod
     def _context(

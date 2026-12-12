@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.helpers import told
-from vegapunk.ai.gate import make_gate
+from vegapunk.ai.gate import all_of, make_gate, with_web_budget
 from vegapunk.ai.prompt import build_investigation_prompt, build_system_prompt
 
 ALLOWED = ("host_overview", "container_logs")
@@ -475,3 +475,23 @@ def test_a_reviewed_finding_shows_your_reason_inside_its_markers():
     end = re.search(r"^---- Finding [0-9a-f]+ ends ----$", prompt, re.MULTILINE)
     assert end and end.start() > start  # inside the finding's markers
     assert "---- IGNORE" not in prompt
+
+
+def test_all_of_takes_a_plural_where_an_s_wont_do():
+    assert all_of(15, "command") == "all 15 commands"
+    assert all_of(5, "web search", "web searches") == "all 5 web searches"
+    assert all_of(1, "web search", "web searches") == "the one web search"
+
+
+def test_the_web_budget_leaves_other_calls_to_the_gate():
+    from types import SimpleNamespace
+
+    gate = with_web_budget(
+        make_gate(["host_overview"], 1), max_searches=1, max_pages=1, unattended=True
+    )
+    assert gate(SimpleNamespace(name="not_a_tool")) == "That tool isn't available."
+    assert gate(SimpleNamespace(name="web_search")) is None
+    assert gate(SimpleNamespace(name="host_overview")) is None
+    assert gate(SimpleNamespace(name="web_search")).endswith(
+        "for this run. Answer with what you have."
+    )

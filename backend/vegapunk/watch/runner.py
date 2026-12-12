@@ -33,6 +33,7 @@ from vegapunk.fixes.propose import propose_fix
 from vegapunk.fixes.store import FixDraft
 from vegapunk.fixes.verify import Verifier
 from vegapunk.github.access import RepoAccess
+from vegapunk.github.store import load_token
 from vegapunk.host.actions import is_helper, is_rollback_copy
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval
@@ -49,6 +50,8 @@ from vegapunk.watch.investigate import (
     investigation_agent_factory,
 )
 from vegapunk.watch.rules import Signal
+from vegapunk.web.client import WebClient
+from vegapunk.web.tools import load_web_run
 
 # Wait after a failed investigation; quiet time before an open finding counts as resolved; and
 # how long a reviewed finding's signal stays quiet before it raises a new one.
@@ -166,7 +169,9 @@ class Runner:
         maintain: Callable[[datetime, Options], Awaitable[None]] | None = None,
         on_proposed: Callable[[int], Awaitable[None]] | None = None,
         host_line: Callable[[str | None], str] | None = None,
+        make_web: Callable[[], WebClient] | None = None,
     ) -> None:
+        self._make_web = make_web  # the web client, for web search while it is on
         # The line about the host's tools for a proposal (the executor's), given the folder
         # commands would start in; none in most tests.
         self._host_line = host_line
@@ -760,7 +765,14 @@ class Runner:
     async def _factory(self, config: AiConfig, opts: Options | None = None):
         """The check's agent factory, with `opts` (None reads the settings file) and the
         prompts as they are now: one factory per run, so a run reads its prompts once."""
-        host, prompts = await self._db(lambda c: (Operator._host_facts(c), load_prompts(c)))
+        host, prompts, web, token = await self._db(
+            lambda c: (
+                Operator._host_facts(c),
+                load_prompts(c),
+                load_web_run(c, self._make_web),
+                load_token(c, self._crypto_key),
+            )
+        )
         return investigation_agent_factory(
             config=config,
             settings=self._settings,
@@ -771,6 +783,8 @@ class Runner:
             repos=self._repos,
             options=opts if opts is not None else current_options(self._options),
             prompts=prompts,
+            web=web,
+            github_token=token,
         )
 
     async def _investigate(

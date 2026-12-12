@@ -127,6 +127,7 @@ def create_app(
             make_agent,
             repos,
             app.state.options,
+            make_web=app.state.make_web,
         )
         conn = connect(settings.db_path)
         try:
@@ -199,6 +200,7 @@ def create_app(
                 maintain=app.state.executor.maintain,
                 on_proposed=lambda fix_id: auto_approve(app, fix_id),
                 host_line=app.state.executor.host_line,
+                make_web=app.state.make_web,
             )
             app.state.runner.start()
             refresher = Refresher(

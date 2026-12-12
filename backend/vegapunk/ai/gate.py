@@ -18,9 +18,10 @@ FIX_ACTS_USED = (
 )
 
 
-def all_of(n: int, word: str) -> str:
-    """ "all 15 commands", or "the one command" when there is one."""
-    return f"the one {word}" if n == 1 else f"all {n} {word}s"
+def all_of(n: int, word: str, plural: str | None = None) -> str:
+    """ "all 15 commands", or "the one command" when there is one. `plural` where adding
+    an s won't do ("web searches")."""
+    return f"the one {word}" if n == 1 else f"all {n} {plural or word + 's'}"
 
 
 def fix_budget_texts(kind: str, max_reads: int, max_acts: int) -> tuple[str, str]:
@@ -134,3 +135,35 @@ def make_split_gate(
         reads_text=reads_text,
         acts_text=acts_text,
     )
+
+
+WEB_BUDGET_USED = "You have used {all} allowed for {where}. Answer with what you have."
+WEB_NONE_ALLOWED = "No {words} are allowed for {where}. Answer with what you have."
+_WEB_WORDS = {"web_search": ("web search", "web searches"), "read_page": ("web page", "web pages")}
+
+
+def with_web_budget(
+    gate: Callable[[Any], str | None], *, max_searches: int, max_pages: int, unattended: bool
+) -> Callable[[Any], str | None]:
+    """`gate` with the web tools counted apart, so web use never takes the lookups a run
+    needs for the host: `web_search` past `max_searches` and `read_page` past `max_pages`
+    are refused, saying which limit; every other call goes to `gate`. Make one per run."""
+    where = "this run" if unattended else "one answer"
+    limits = {"web_search": max_searches, "read_page": max_pages}
+    used = dict.fromkeys(limits, 0)
+    lock = threading.Lock()
+
+    def gated(call: Any) -> str | None:
+        if call.name not in limits:
+            return gate(call)
+        one, many = _WEB_WORDS[call.name]
+        limit = limits[call.name]
+        with lock:
+            used[call.name] += 1
+            if used[call.name] <= limit:
+                return None
+        if limit <= 0:
+            return WEB_NONE_ALLOWED.format(words=many, where=where)
+        return WEB_BUDGET_USED.format(all=all_of(limit, one, many), where=where)
+
+    return gated
