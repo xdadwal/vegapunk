@@ -163,7 +163,8 @@ export function WebSection({ ref, onDirty }: Props) {
         hint="Checks and investigations open only pages their own search found, or pages on these sites and their sub-domains. Chat can open any public page. Empty means none. One domain per line."
       />
       <p className="vp-hint">
-        The limits on searches and pages are in <Link to="/settings?tab=limits&open=web">Limits, Web</Link>.
+        The limits on searches and pages are in{' '}
+        <Link to="/settings?tab=limits&open=web">Settings › Limits › Web search</Link>.
       </p>
       {failure && <Alert tone="danger" title={failure} />}
     </div>

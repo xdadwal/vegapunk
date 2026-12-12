@@ -218,19 +218,21 @@ class InvestigationAgentFactory:
         )
         gate = make_gate((*TOOL_NAMES, RECALL_TOOL), checks.max_lookups, RUN_BUDGET_USED)
         if self.web is not None:
+            web_gate = with_web_budget(
+                gate,
+                max_searches=self.options.web.max_searches,
+                max_pages=self.options.web.max_pages,
+                unattended=True,
+            )
             # Nobody watches this run: it opens only the pages it found itself.
             tools += build_web_tools(
                 self.web,
                 unattended=True,
                 secrets=(self.config.api_key or "", self.github_token or ""),
                 options=self.options,
+                refund=web_gate.refund,
             )
-            gate = with_web_budget(
-                gate,
-                max_searches=self.options.web.max_searches,
-                max_pages=self.options.web.max_pages,
-                unattended=True,
-            )
+            gate = web_gate
         return build_agent(
             self.make_agent,
             config=self.config,

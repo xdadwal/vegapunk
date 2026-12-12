@@ -7,7 +7,7 @@ from tests.conftest import CREDENTIALS, NO_APP_HEADER
 from vegapunk.app import create_app
 from vegapunk.options.schema import OPTIONS, Options
 from vegapunk.web.client import JSON_OFF
-from vegapunk.web.store import identity_names
+from vegapunk.web.store import identity_names, image_name
 
 
 class FakeWeb:
@@ -154,3 +154,51 @@ def test_identity_names(api, conn):
     conn.execute("UPDATE hosts SET hostname = 'ohara', name = '' WHERE id = 1")
     conn.commit()
     assert identity_names(conn) == ("ohara",)
+
+
+def add_container(conn, cid, name, image, removed=None):
+    conn.execute(
+        "INSERT INTO containers (id, name, image, state, restart_count, first_seen_at, "
+        "last_seen_at, removed_at) VALUES (?, ?, ?, 'running', 0, '2026-12-13T00:00:00Z', "
+        "'2026-12-13T00:00:00Z', ?)",
+        (cid, name, image, removed),
+    )
+    conn.commit()
+
+
+def test_image_name():
+    assert image_name("ghcr.io/searxng/searxng:2024.1.1") == "searxng"
+    assert image_name("jellyfin/jellyfin") == "jellyfin"
+    assert image_name("nginx@sha256:abc") == "nginx"
+    assert image_name("registry:5000/team/app:1") == "app"
+
+
+def test_identity_names_keep_the_software_out(api, conn):
+    # A display name that isn't a host name gives no first label.
+    conn.execute("UPDATE hosts SET hostname = 'nas', name = 'My server v1.2' WHERE id = 1")
+    conn.commit()
+    assert identity_names(conn) == ("nas", "My server v1.2")
+    # A dotted display name gives its first label.
+    conn.execute("UPDATE hosts SET name = 'Ohara.home.arpa' WHERE id = 1")
+    conn.commit()
+    assert identity_names(conn) == ("nas", "Ohara.home.arpa", "Ohara")
+    # The SearXNG host only when dotted.
+    assert identity_names(conn, "searxng") == ("nas", "Ohara.home.arpa", "Ohara")
+    assert identity_names(conn, "SearXNG.lan")[-1] == "searxng.lan"
+    # Common default host names name the OS, not this host.
+    for generic in ("ubuntu", "RaspberryPi", "docker-desktop", "truenas", "localhost"):
+        conn.execute("UPDATE hosts SET hostname = ?, name = '' WHERE id = 1", (generic,))
+        conn.commit()
+        assert identity_names(conn) == ()
+    conn.execute("UPDATE hosts SET hostname = 'raspberrypi.local' WHERE id = 1")
+    conn.commit()
+    assert identity_names(conn) == ("raspberrypi.local",)
+    # A current container's name or its image's name is the software's.
+    conn.execute("UPDATE hosts SET hostname = 'jellyfin', name = 'Nextcloud' WHERE id = 1")
+    conn.commit()
+    assert identity_names(conn) == ("jellyfin", "Nextcloud")
+    add_container(conn, "a" * 64, "media", "jellyfin/jellyfin:10.10")
+    add_container(conn, "b" * 64, "nextcloud", "nextcloud:29")
+    assert identity_names(conn) == ()
+    add_container(conn, "c" * 64, "searxng.lan", "searxng/searxng", removed="2026-12-13T01:00Z")
+    assert identity_names(conn, "searxng.lan") == ("searxng.lan",)  # removed: still a name

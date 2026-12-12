@@ -36,7 +36,10 @@ describe('Settings Web search', () => {
     expect(within(box).getByLabelText('SearXNG address')).toHaveValue('http://searxng:8080')
     expect(within(box).getByLabelText('Sites checks can open directly')).toHaveValue('docs.docker.com')
     expect(within(box).getByLabelText('Enabled')).toBeChecked()
-    expect(within(box).getByRole('link', { name: /Limits/ })).toHaveAttribute('href', '/settings?tab=limits&open=web')
+    expect(within(box).getByRole('link', { name: 'Settings › Limits › Web search' })).toHaveAttribute(
+      'href',
+      '/settings?tab=limits&open=web',
+    )
   })
 
   it('disables the fields under Enabled while it is off', async () => {

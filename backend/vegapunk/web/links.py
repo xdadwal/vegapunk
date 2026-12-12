@@ -136,6 +136,18 @@ def _has_name(text: str, names: Sequence[str]) -> bool:
     )
 
 
+def _host_has_name(host: str, names: Sequence[str]) -> bool:
+    """True if a host name carries one of `names` where a link can choose it: in the
+    leftmost label of a host of three labels or more (`ohara.attacker.com`), or, for a
+    dotted name, anywhere in it (`ohara.lan.attacker.com`). The rest of a host is the site
+    itself, so `docs.searxng.org` and `help.ubuntu.com` never count."""
+    labels = (_decode(host) or host).lower().rstrip(".").split(".")
+    if len(labels) < 3:
+        return False
+    dotted = [name for name in names if "." in name.strip(".")]
+    return _has_name(labels[0], names) or _has_name(".".join(labels), dotted)
+
+
 def _has_secret(text: str, secrets: Sequence[str]) -> bool:
     return any(len(s) >= MIN_SECRET and s in text for s in secrets)
 
@@ -169,9 +181,10 @@ def check_link(url: str, *, secrets: Sequence[str], names: Sequence[str]) -> str
         return REFUSED_TOKEN
     if _has_secret(decoded, secrets):
         return REFUSED_SECRET
-    if _has_name(decoded, names):
+    rest = _decode(parts.path + "?" + parts.query) or ""
+    if _has_name(rest, names) or _host_has_name(host, names):
         return REFUSED_NAME
-    if _mentions_address(_decode(parts.path + "?" + parts.query) or ""):
+    if _mentions_address(rest):
         return REFUSED_ADDRESS_TEXT
     if any(_is_blob(piece) for piece in pieces):
         return REFUSED_BLOB

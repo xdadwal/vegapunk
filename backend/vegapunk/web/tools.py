@@ -45,21 +45,18 @@ def load_web_run(
     conn: sqlite3.Connection, make_web: Callable[[], WebClient] | None
 ) -> WebRun | None:
     """The web for a run, or None unless web search is on with an address (then the
-    tools are not offered at all). The names kept out are the host's own and the SearXNG
-    address's host."""
+    tools are not offered at all). The names kept out are the host's own and a dotted
+    SearXNG host, less the software's own names (`identity_names`)."""
     if make_web is None:
         return None
     settings = load_web(conn)
     if not settings.enabled or not settings.searxng_url:
         return None
-    names = list(identity_names(conn))
     try:
-        searxng = (urlsplit(settings.searxng_url).hostname or "").lower()
+        searxng = urlsplit(settings.searxng_url).hostname or ""
     except ValueError:
         searxng = ""
-    if searxng:
-        names.append(searxng)
-    return WebRun(make_web(), settings, tuple(dict.fromkeys(names)))
+    return WebRun(make_web(), settings, identity_names(conn, searxng))
 
 
 def _printable(text: str, *, lines: bool) -> str:
@@ -78,12 +75,19 @@ def _clean(text: str, secrets: Sequence[str], cap: int, *, lines: bool = False) 
 
 
 def build_web_tools(
-    run: WebRun, *, unattended: bool, secrets: Sequence[str], options: Options
+    run: WebRun,
+    *,
+    unattended: bool,
+    secrets: Sequence[str],
+    options: Options,
+    refund: Callable[[str], None] | None = None,
 ) -> list[ToolDef]:
     """`web_search` and `read_page` for one run, with their own set of the links it may
     open: make them once per run. `unattended` is a run nobody watches, which opens only
     what it found; chat may open any link that passes the checks. `secrets` (the API key,
-    the GitHub token) are refused in searches and links and removed from what comes back."""
+    the GitHub token) are refused in searches and links and removed from what comes back.
+    `refund` (the run's `WebGate.refund`) hands back a call refused before anything was
+    sent, so a refusal never uses up the web budget."""
     secrets = tuple(s for s in secrets if s)
     caps = options.web
     allowed: set[str] = set()
@@ -121,6 +125,8 @@ def build_web_tools(
         """
         refusal = check_query(query, secrets=secrets, names=run.names)
         if refusal:
+            if refund:
+                refund("web_search")
             return refusal
         try:
             results = run.client.search(run.settings.searxng_url or "", query, MAX_RESULTS)
@@ -149,21 +155,23 @@ def build_web_tools(
             url: The page's full http or https address.
         """
         first = True
+        sent = False  # whether a request went out: a refusal before that is handed back
 
         def allow(link: str) -> str | None:
-            nonlocal first
-            refusal = check_link(link, secrets=secrets, names=run.names)
-            if refusal:
-                return refusal
+            nonlocal first, sent
             was_first, first = first, False
+            refusal = check_link(link, secrets=secrets, names=run.names)
             # A redirect from a page this run may open is that page's to make.
-            if not unattended or not was_first or may_open(link):
-                return None
-            return NOT_OPENED
+            if not refusal and unattended and was_first and not may_open(link):
+                refusal = NOT_OPENED
+            sent = sent or not refusal
+            return refusal
 
         try:
             page = run.client.read(url, max_chars=caps.max_page_chars, allow=allow)
         except WebError as error:
+            if not sent and refund:
+                refund("read_page")
             return _clean(str(error), secrets, 300)
         remember([page.url, *page.links])
         shown = [

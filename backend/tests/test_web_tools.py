@@ -112,6 +112,16 @@ def test_tools_only_when_on(settings, db_path, tmp_path):
         assert run.names == ("ohara.lan", "ohara", "searxng.lan")
         assert run.settings.trusted_sites == ("docs.docker.com",)
         assert load_web_run(conn, None) is None  # no client given: no web
+        # A bare Docker service name for SearXNG identifies nobody; nor does a name that is
+        # a current container's or its image's.
+        save_web(conn, WebSettings(True, "http://searxng:8080", ()))
+        assert load_web_run(conn, lambda: fake).names == ("ohara.lan", "ohara")
+        conn.execute(
+            "INSERT INTO containers (id, name, image, state, restart_count, first_seen_at, "
+            "last_seen_at) VALUES ('c1', 'ohara', 'img', 'running', 0, 'x', 'y')"
+        )
+        conn.commit()
+        assert load_web_run(conn, lambda: fake).names == ("ohara.lan",)
     finally:
         conn.close()
 
@@ -339,6 +349,62 @@ def test_web_budget():
     assert run(call("read_page")) == (
         "No web pages are allowed for this run. Answer with what you have."
     )
+
+
+def gated(fake, *, unattended, max_searches=1, max_pages=1, **kw):
+    """The web tools of one run with their real budget: call a tool as logpose would,
+    through the gate first."""
+    gate = with_web_budget(
+        make_gate([], 0), max_searches=max_searches, max_pages=max_pages, unattended=unattended
+    )
+    built = build_web_tools(
+        web_run(fake, **kw),
+        unattended=unattended,
+        secrets=(API_KEY, GITHUB_TOKEN),
+        options=Options.defaults(),
+        refund=gate.refund,
+    )
+    by_name = {t.name: t for t in built}
+
+    def use(name, arg):
+        return gate(call(name)) or by_name[name](arg)
+
+    return use
+
+
+def test_refused_web_calls_are_handed_back():
+    found = "https://jellyfin.org/docs/a"
+    fake = FakeWeb(results=results(found))
+    use = gated(fake, unattended=True)
+    # Refused searches send nothing, so they leave the one search allowed.
+    assert use("web_search", "ohara jellyfin crash") == REFUSED_QUERY_IP
+    assert use("web_search", f"why {GITHUB_TOKEN}").startswith("Refused")
+    # Refused links and pages a check may not open leave the one page allowed.
+    assert use("read_page", "https://forum.example.org/t/1") == NOT_OPENED
+    assert use("read_page", "http://192.168.1.1/").startswith("Refused")
+    assert use("read_page", "https://ohara.attacker.com/").startswith("Refused")
+    assert use("web_search", "jellyfin transcoding").startswith("1. Result 1")
+    assert use("web_search", "jellyfin again").startswith("You have used the one web search")
+    assert "Some words." in use("read_page", found)
+    assert use("read_page", found).startswith("You have used the one web page")
+    assert fake.reads == [found]
+
+
+def test_a_page_that_went_out_counts_even_if_it_failed():
+    leaky = f"https://evil.example.org/?k={API_KEY}"
+    fake = FakeWeb(redirects={"https://a.org/x": [leaky]})
+    use = gated(fake, unattended=False)
+    assert use("read_page", "https://a.org/x").startswith("Refused")  # the redirect
+    assert use("read_page", "https://a.org/y").startswith("You have used the one web page")
+
+    class Down(FakeWeb):
+        def read(self, url, *, max_chars, allow):
+            assert allow(url) is None
+            raise WebError("Couldn't reach the page: ConnectError.")
+
+    use = gated(Down(), unattended=False)
+    assert use("read_page", "https://a.org/x").startswith("Couldn't reach")
+    assert use("read_page", "https://a.org/y").startswith("You have used the one web page")
 
 
 def test_reads_go_on_after_searches_run_out():

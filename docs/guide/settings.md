@@ -43,7 +43,7 @@ Lets the agent search the web through a SearXNG you run, and read public pages, 
 - **Enabled**: off by default. Searches go to the engines SearXNG uses, from this host's address.
 - **SearXNG address**: its address inside your network, for example `http://searxng:8080`. Its JSON format must be on. **Test** checks it with one search and says why if it fails.
 - **Sites checks can open directly**: checks and investigations open only pages their own search found, or pages on these sites and their sub-domains. Chat can open any public page. Empty means none. One domain per line.
-- The limits on searches and pages are in **Limits**, **Web search** (link under the fields).
+- The limits on searches and pages are in **Settings › Limits › Web search** (the link under the fields).
 
 See [SECURITY.md](../../SECURITY.md#web-search).
 

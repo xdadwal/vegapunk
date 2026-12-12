@@ -171,6 +171,59 @@ def test_page_text():
     assert links == ["https://example.org/rel", "https://o.org/x"]
 
 
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        "<div hidden>SECRET</div>",
+        '<div HIDDEN="">SECRET</div>',
+        '<span aria-hidden="true">SECRET</span>',
+        '<span aria-hidden=" TRUE ">SECRET</span>',
+        '<p style="display:none">SECRET</p>',
+        '<p style="color: red; DISPLAY : None !important">SECRET</p>',
+        '<p style="visibility:hidden">SECRET</p>',
+        '<p style="Visibility:  Hidden">SECRET</p>',
+        "<template><p>SECRET</p></template>",
+        "<noscript>SECRET</noscript>",
+        "<svg><text>SECRET</text></svg>",
+        '<iframe srcdoc="x">SECRET</iframe>',
+        "<div hidden><div>SECRET</div><div>SECRET</div></div>",
+        "<div hidden><p>SECRET<div hidden>SECRET</div>SECRET</p></div>",
+    ],
+)
+def test_page_text_drops_hidden(hidden):
+    title, text, links = page_text(f"<p>before</p>{hidden}<p>after</p>")
+    assert "SECRET" not in text
+    assert "before" in text and "after" in text
+
+
+def test_page_text_keeps_shown():
+    body = (
+        '<p aria-hidden="false">one</p><p style="display:block">two</p>'
+        '<img hidden src="x.png"><p>three</p><input type="hidden" value="v"><p>four</p>'
+    )
+    text = page_text(body)[1]
+    assert all(word in text for word in ("one", "two", "three", "four"))
+
+
+def test_page_text_links_without_fragments_or_self():
+    body = (
+        '<a href="#a">a</a><a href="#b">b</a><a href="/dir/page#c">c</a>'
+        '<a href="https://EXAMPLE.org:443/dir/page">self</a>'
+        '<a href="/other#x">x</a><a href="/other#y">y</a><a href="/other">z</a>'
+        '<a href="https://o.org/p#top">o</a>'
+    )
+    links = page_text(body, "https://example.org/dir/page#here")[2]
+    assert links == ["https://example.org/other", "https://o.org/p"]
+
+
+def test_page_text_link_cap_counts_distinct_links():
+    toc = "".join(f'<a href="#s{i}">s</a><a href="/p{i % 3}#x{i}">p</a>' for i in range(200))
+    real = "".join(f'<a href="/r{i}">r</a>' for i in range(200))
+    links = page_text(toc + real, "https://d.org/doc")[2]
+    assert links[:3] == ["https://d.org/p0", "https://d.org/p1", "https://d.org/p2"]
+    assert len(links) == 100 and links[3] == "https://d.org/r0"
+
+
 def test_test_ok_and_reasons():
     c, _ = client(lambda r: httpx.Response(200, json={"results": []}))
     assert c.test("http://searx.lan") is None

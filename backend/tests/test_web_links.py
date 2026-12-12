@@ -3,6 +3,7 @@ import ipaddress
 import pytest
 
 from vegapunk.web.links import (
+    REFUSED_NAME,
     check_link,
     check_query,
     clean_site,
@@ -66,6 +67,37 @@ def test_link_with_key_by_value_percent_encoded():
 
 def test_link_with_host_name_refused():
     assert check_link("https://x.org/?h=ohara", secrets=(), names=("ohara",)) is not None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://ohara.attacker.com/",
+        "https://OHARA.attacker.com/",
+        "https://ohara-x.attacker.com/",
+        "https://x.org/?h=ohara",
+        "https://x.org/ohara/page",
+        "https://x.org/%6fhara",
+        "https://ohara.lan.attacker.com/",
+        "https://x.org/?h=ohara.lan",
+    ],
+)
+def test_link_carrying_a_name_refused(url):
+    assert check_link(url, secrets=(), names=("ohara", "ohara.lan")) == REFUSED_NAME
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://docs.searxng.org/admin/settings/",
+        "https://help.ubuntu.com/community/",
+        "https://ubuntu.com/server",
+        "https://www.ohara.com/",  # the site itself, not a label the link chose
+        "https://x.org/#ohara",  # the fragment is never sent
+    ],
+)
+def test_link_names_only_where_a_link_chooses_them(url):
+    assert check_link(url, secrets=(), names=("searxng", "ubuntu", "ohara")) is None
 
 
 def test_link_with_blob_refused():

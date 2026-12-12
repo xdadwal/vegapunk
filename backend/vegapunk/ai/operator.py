@@ -826,18 +826,20 @@ class Operator:
                     gate = make_gate((*TOOL_NAMES, RECALL_TOOL), opts.chat.max_lookups)
                     if web is not None:
                         run_web, github_token = web
-                        tools += build_web_tools(
-                            run_web,
-                            unattended=False,
-                            secrets=(config.api_key or "", github_token or ""),
-                            options=opts,
-                        )
-                        gate = with_web_budget(
+                        web_gate = with_web_budget(
                             gate,
                             max_searches=opts.web.max_searches,
                             max_pages=opts.web.max_pages,
                             unattended=False,
                         )
+                        tools += build_web_tools(
+                            run_web,
+                            unattended=False,
+                            secrets=(config.api_key or "", github_token or ""),
+                            options=opts,
+                            refund=web_gate.refund,
+                        )
+                        gate = web_gate
                     agent = build_agent(
                         self._make_agent,
                         config=config,
