@@ -110,29 +110,35 @@ def _line(text: object, limit: int) -> str:
     return " ".join(str(text).split())[:limit]
 
 
-class _Watch:
-    """Ends a read at its deadline from outside, whatever the connection is doing."""
+def _bounded(work: Callable[[], object], deadline: float, client: list[httpx.Client]) -> object:
+    """Run `work` in a thread and stop waiting for it at the deadline.
 
-    def __init__(self, seconds: float) -> None:
-        self.client: httpx.Client | None = None
-        self.expired = False
-        self._timer = threading.Timer(seconds, self._fire)
-        self._timer.daemon = True
+    The HTTP library's timeouts apply to each socket operation, so a server that
+    sends a byte now and then could hold a read for ever. When the time is used, the
+    request's client is closed and the thread is left to end on its own.
+    """
+    outcome: list[object] = []
 
-    def start(self) -> None:
-        self._timer.start()
+    def run() -> None:
+        try:
+            outcome.append(work())
+        except BaseException as error:  # noqa: BLE001 - handed to the caller's thread
+            outcome.append(error)
 
-    def stop(self) -> None:
-        self._timer.cancel()
-
-    def _fire(self) -> None:
-        self.expired = True
-        client = self.client
-        if client is not None:
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(_remaining(deadline))
+    if thread.is_alive():
+        for active in client:
             try:
-                client.close()
-            except Exception:  # noqa: BLE001 - closing is only to wake a blocked read
+                active.close()
+            except Exception:  # noqa: BLE001 - closing is only to hurry the thread along
                 pass
+        raise WebError(REFUSED_TIME)
+    result = outcome[0]
+    if isinstance(result, BaseException):
+        raise result
+    return result
 
 
 class WebClient:
@@ -202,22 +208,17 @@ class WebClient:
 
     def read(self, url: str, *, max_chars: int, allow: Callable[[str], str | None]) -> Page:
         deadline = time.monotonic() + READ_TIMEOUT
-        watch = _Watch(READ_TIMEOUT)
-        watch.start()
         current = url.strip()
-        try:
-            for _hop in range(MAX_REDIRECTS + 1):
-                got = self._hop(current, allow, deadline, watch)
-                if isinstance(got, str):
-                    current = got
-                    continue
-                return self._page(current, max_chars, *got)
-            raise WebError(REFUSED_REDIRECTS)
-        finally:
-            watch.stop()
+        for _hop in range(MAX_REDIRECTS + 1):
+            got = self._hop(current, allow, deadline)
+            if isinstance(got, str):
+                current = got
+                continue
+            return self._page(current, max_chars, *got)
+        raise WebError(REFUSED_REDIRECTS)
 
     def _hop(
-        self, url: str, allow: Callable[[str], str | None], deadline: float, watch: _Watch
+        self, url: str, allow: Callable[[str], str | None], deadline: float
     ) -> str | tuple[str, bytes, bool]:
         """One request after its checks: the redirect target, or the body, type and cut."""
         refusal = check_link(url, secrets=(), names=()) or allow(url)
@@ -246,9 +247,11 @@ class WebClient:
             request_url += "?" + parts.query
         host_header = host if parts.port is None else f"{host}:{parts.port}"
         extensions = {"sni_hostname": host} if https else {}
-        try:
+        active: list[httpx.Client] = []
+
+        def fetch() -> str | tuple[str, bytes, bool]:
             client = self._client(_remaining(deadline))
-            watch.client = client
+            active.append(client)
             with (
                 client,
                 client.stream(
@@ -270,11 +273,14 @@ class WebClient:
                     raise WebError(REFUSED_TYPE)
                 body, cut = _collect(response, deadline)
                 return kind, body, cut
+
+        try:
+            return _bounded(fetch, deadline, active)  # type: ignore[return-value]
+        except WebError:
+            raise
         except httpx.TimeoutException:
             raise WebError(REFUSED_TIME) from None
         except (httpx.HTTPError, httpx.InvalidURL, ValueError, RuntimeError) as error:
-            if watch.expired:
-                raise WebError(REFUSED_TIME) from None
             raise WebError(f"Couldn't open the page: {type(error).__name__}.") from None
 
     def _lookup(self, host: str, port: int, deadline: float) -> list[str]:
