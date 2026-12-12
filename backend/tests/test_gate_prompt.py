@@ -85,6 +85,7 @@ def test_prompt_never_contains_secrets_by_construction():
         "finding",
         "fixes",
         "history",
+        "web",
     }
 
 

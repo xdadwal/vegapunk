@@ -842,7 +842,13 @@ class Operator:
                         self._make_agent,
                         config=config,
                         system=build_system_prompt(
-                            facts, prompts, finding, about_container, about_host, **sections
+                            facts,
+                            prompts,
+                            finding,
+                            about_container,
+                            about_host,
+                            web=web is not None,
+                            **sections,
                         ),
                         tools=tools,
                         on_tool_call=gate,

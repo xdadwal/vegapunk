@@ -189,6 +189,7 @@ class InvestigationAgentFactory:
                 fixes=fixes,
                 approvable=approvable,
                 host_tools=host_tools,
+                web=self.web is not None,
             )
             if finding is not None
             else build_investigation_prompt(
@@ -201,6 +202,7 @@ class InvestigationAgentFactory:
                 approvable=approvable,
                 host_tools=host_tools,
                 awaiting=awaiting,
+                web=self.web is not None,
             )
         )
         tools = build_tools(

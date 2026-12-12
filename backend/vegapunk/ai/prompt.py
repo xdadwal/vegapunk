@@ -94,6 +94,11 @@ def _instructions(prompts: Prompts) -> str | None:
     return "Instructions from the administrator about this host:\n" + text
 
 
+def _web(prompts: Prompts, web: bool) -> str | None:
+    """The `web` prompt when web tools are offered; nothing when off or blank."""
+    return prompts.web.strip() or None if web else None
+
+
 def build_system_prompt(
     host: dict | None,
     prompts: Prompts,
@@ -102,6 +107,7 @@ def build_system_prompt(
     about_host: bool = False,
     fixes: str = "",
     history: str = "",
+    web: bool = False,
 ) -> str:
     """The `chat` prompt, the host's name and OS when known, and the administrator's own
     instructions about this host (`about_host`) when there are any. With `finding` (from
@@ -113,7 +119,7 @@ def build_system_prompt(
 
     The administrator's API key is deliberately not an input: it cannot end up here.
     """
-    parts = [prompts.chat, _host_line(host), _instructions(prompts)]
+    parts = [prompts.chat, _host_line(host), _instructions(prompts), _web(prompts, web)]
     if finding is not None:
         parts.append(_finding_section(finding))
     if container is not None:
@@ -374,6 +380,7 @@ def build_investigation_prompt(
     approvable: str = "",
     host_tools: str = "",
     awaiting: str = "",
+    web: bool = False,
 ) -> str:
     """What the agent is told for a check: the `check` prompt (by default the same limits
     and data rules as chat, and the answer shape), the host and its instructions, what
@@ -384,6 +391,7 @@ def build_investigation_prompt(
     input either: they are model text written from logs.
     """
     parts = [prompts.check, _host_line(host), host_tools, _instructions(prompts)]
+    parts.append(_web(prompts, web))
     if focus_summary:
         parts.append(
             "This check was started by an automatic rule, which saw: "
@@ -462,6 +470,7 @@ def build_proposal_prompt(
     fixes: str = "",
     approvable: str = "",
     host_tools: str = "",
+    web: bool = False,
 ) -> str:
     """What the agent is told when the administrator asks for a fix to a finding: the
     `propose` prompt (by default the same data rules as a check, and the answer's shape),
@@ -486,6 +495,13 @@ def build_proposal_prompt(
             end,
         ]
     )
-    parts = [prompts.propose, _host_line(host), host_tools, _instructions(prompts), section]
+    parts = [
+        prompts.propose,
+        _host_line(host),
+        host_tools,
+        _instructions(prompts),
+        _web(prompts, web),
+    ]
+    parts.append(section)
     parts += [fixes, history, approvable]
     return "\n\n".join(p for p in parts if p)
