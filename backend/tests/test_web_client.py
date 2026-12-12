@@ -27,8 +27,13 @@ def client(handler, hosts=None) -> tuple[WebClient, list[httpx.Request]]:
     return WebClient(resolve, httpx.MockTransport(wrapped)), seen
 
 
+def raw(content: bytes, headers: dict[str, str]) -> httpx.Response:
+    """A reply as a transport gives it: a stream, not yet read."""
+    return httpx.Response(200, headers=headers, stream=httpx.ByteStream(content))
+
+
 def html(body: str = "<p>hi</p>", kind: str = "text/html") -> httpx.Response:
-    return httpx.Response(200, content=body.encode(), headers={"content-type": kind})
+    return raw(body.encode(), {"content-type": kind})
 
 
 def test_search_parses_results():
@@ -131,11 +136,7 @@ def test_read_content_type():
     with pytest.raises(WebError, match="not text"):
         c.read("http://example.org/", max_chars=100, allow=allow_all)
     body = "<p>caf\xe9</p>"
-    reply = httpx.Response(
-        200,
-        content=body.encode("iso-8859-1"),
-        headers={"content-type": "text/html; charset=iso-8859-1"},
-    )
+    reply = raw(body.encode("iso-8859-1"), {"content-type": "text/html; charset=iso-8859-1"})
     c, _ = client(lambda r: reply, {"example.org": [PUBLIC]})
     assert c.read("http://example.org/", max_chars=100, allow=allow_all).text == "caf\xe9"
 
@@ -181,3 +182,152 @@ def test_test_ok_and_reasons():
 
     c, _ = client(boom)
     assert (c.test("http://searx.lan") or "").startswith("Couldn't reach SearXNG")
+
+
+def stream_of(chunk: bytes, counter: list[int], total: int):
+    def chunks():
+        sent = 0
+        while sent < total:
+            counter[0] += len(chunk)
+            sent += len(chunk)
+            yield chunk
+
+    return chunks()
+
+
+def test_read_stops_pulling_at_cap():
+    pulled = [0]
+    reply = httpx.Response(
+        200,
+        content=stream_of(b"a" * 65536, pulled, 500_000_000),
+        headers={"content-type": "text/plain"},
+    )
+    c, _ = client(lambda r: reply, {"example.org": [PUBLIC]})
+    page = c.read("http://example.org/", max_chars=10_000_000, allow=allow_all)
+    assert page.cut and pulled[0] <= MAX_BYTES + 2 * 65536
+
+
+def gzip_bomb(times: int) -> bytes:
+    import gzip
+
+    data = b"\0" * 300_000_000
+    for _ in range(times):
+        data = gzip.compress(data, 9)
+    return data
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "gzip, gzip", "br", "deflate"])
+def test_read_compressed_bomb(encoding):
+    import tracemalloc
+
+    body = gzip_bomb(1) if encoding == "gzip" else gzip_bomb(2)
+    reply = raw(body, {"content-type": "text/plain", "content-encoding": encoding})
+    c, seen = client(lambda r: reply, {"example.org": [PUBLIC]})
+    tracemalloc.start()
+    try:
+        if encoding == "gzip":
+            page = c.read("http://example.org/", max_chars=10_000_000, allow=allow_all)
+            assert page.cut and len(page.text) == MAX_BYTES
+        else:
+            with pytest.raises(WebError, match="compression"):
+                c.read("http://example.org/", max_chars=10_000_000, allow=allow_all)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 20_000_000
+    assert seen[0].headers["accept-encoding"] == "gzip, identity"
+
+
+def test_read_gzip_roundtrip_and_broken():
+    import gzip
+
+    good = raw(
+        gzip.compress(b"<p>zipped</p>"), {"content-type": "text/html", "content-encoding": "gzip"}
+    )
+    c, _ = client(lambda r: good, {"example.org": [PUBLIC]})
+    assert c.read("http://example.org/", max_chars=100, allow=allow_all).text == "zipped"
+    bad = raw(b"not gzip", {"content-type": "text/html", "content-encoding": "gzip"})
+    c, _ = client(lambda r: bad, {"example.org": [PUBLIC]})
+    with pytest.raises(WebError, match="compression"):
+        c.read("http://example.org/", max_chars=100, allow=allow_all)
+
+
+def test_read_slow_resolver_hits_overall_limit(monkeypatch):
+    import time
+
+    from vegapunk.web import client as module
+
+    monkeypatch.setattr(module, "READ_TIMEOUT", 0.1)
+    c = WebClient(lambda h, p: time.sleep(1) or [PUBLIC], httpx.MockTransport(lambda r: html()))
+    start = time.monotonic()
+    with pytest.raises(WebError, match="too long"):
+        c.read("http://example.org/", max_chars=100, allow=allow_all)
+    assert time.monotonic() - start < 0.8
+
+
+def test_read_deadline_spans_chunks(monkeypatch):
+    from types import SimpleNamespace
+
+    from vegapunk.web import client as module
+
+    now = [0.0]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def chunks():
+        while True:
+            now[0] += 6
+            yield b"a" * 10
+
+    reply = httpx.Response(200, content=chunks(), headers={"content-type": "text/plain"})
+    c, _ = client(lambda r: reply, {"example.org": [PUBLIC]})
+    with pytest.raises(WebError, match="too long"):
+        c.read("http://example.org/", max_chars=100, allow=allow_all)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["text/event-stream", "application/xml", "text/css", "application/xhtml+xml", None],
+)
+def test_read_refuses_other_types(kind):
+    headers = {"content-type": kind} if kind else {}
+    c, _ = client(
+        lambda r: httpx.Response(200, content=b"x", headers=headers), {"example.org": [PUBLIC]}
+    )
+    with pytest.raises(WebError, match="not text"):
+        c.read("http://example.org/", max_chars=100, allow=allow_all)
+
+
+@pytest.mark.parametrize("kind", ["text/markdown", "application/json; charset=utf-8", "text/plain"])
+def test_read_allows_listed_types(kind):
+    c, _ = client(
+        lambda r: raw(b"ok", {"content-type": kind}),
+        {"example.org": [PUBLIC]},
+    )
+    assert c.read("http://example.org/", max_chars=100, allow=allow_all).text == "ok"
+
+
+def test_read_odd_charset_falls_back():
+    for charset in ("idna", "rot13", "nonsense"):
+        headers = {"content-type": f"text/plain; charset={charset}"}
+        c, _ = client(lambda r, h=headers: raw(b"plain", h), {"example.org": [PUBLIC]})
+        assert c.read("http://example.org/", max_chars=100, allow=allow_all).text == "plain"
+
+
+def test_read_idna_host():
+    c, seen = client(lambda r: html(), {"xn--exmple-cua.org": [PUBLIC]})
+    c.read("https://exämple.org/", max_chars=100, allow=allow_all)
+    assert seen[0].headers["host"] == "xn--exmple-cua.org"
+    assert seen[0].extensions["sni_hostname"] == "xn--exmple-cua.org"
+
+
+def test_read_bad_host_is_web_error():
+    c, _ = client(lambda r: html(), {})
+    with pytest.raises(WebError):
+        c.read("http://" + "a" * 70 + ".org/", max_chars=100, allow=allow_all)
+
+
+def test_invalid_url_is_web_error():
+    c, _ = client(lambda r: html())
+    for bad in ("http://x:abc", "http://x\x00y", "http://a b\n"):
+        with pytest.raises(WebError, match="Couldn't reach SearXNG"):
+            c.search(bad, "q")

@@ -8,10 +8,14 @@ followed by the HTTP library; each hop passes every check again. No cookies, no
 credentials, no environment proxies.
 """
 
+import codecs
 import ipaddress
 import socket
 import time
+import zlib
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -27,10 +31,11 @@ MAX_REDIRECTS = 5
 MAX_RESULT_TEXT = 500
 USER_AGENT = "Vegapunk (homelab manager; +https://github.com/xdadwal/vegapunk)"
 REDIRECTS = (301, 302, 303, 307, 308)
-TEXT_TYPES = ("application/xhtml+xml", "application/json", "application/xml")
+TEXT_TYPES = ("text/html", "text/plain", "text/markdown", "application/json")
 
 REFUSED_REDIRECTS = "Refused: the page redirected too many times."
 REFUSED_TYPE = "Refused: the page is not text."
+REFUSED_ENCODING = "Refused: the page uses a compression that is not supported."
 REFUSED_TIME = "The page took too long to load."
 JSON_OFF = (
     "SearXNG answered, but its JSON format is switched off. "
@@ -64,6 +69,42 @@ def system_resolve(host: str, port: int) -> list[str]:
     return list(dict.fromkeys(str(item[4][0]).split("%", 1)[0] for item in found))
 
 
+def _remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise WebError(REFUSED_TIME)
+    return left
+
+
+def _collect(response: httpx.Response, deadline: float) -> tuple[bytes, bool]:
+    """The decoded body up to the cap, and whether it was cut.
+
+    Compression is undone here, never by httpx, so what is decoded is bounded: at
+    most MAX_BYTES plus one byte is ever held, however small the compressed reply.
+    """
+    encoding = response.headers.get("content-encoding", "").strip().lower()
+    if encoding not in ("", "identity", "gzip"):
+        raise WebError(REFUSED_ENCODING)
+    inflater = zlib.decompressobj(16 + zlib.MAX_WBITS) if encoding == "gzip" else None
+    body = bytearray()
+    for chunk in response.iter_raw():
+        _remaining(deadline)
+        if inflater is None:
+            body += chunk[: MAX_BYTES + 1 - len(body)]
+        else:
+            data = chunk
+            try:
+                while data and len(body) <= MAX_BYTES:
+                    body += inflater.decompress(data, MAX_BYTES + 1 - len(body))
+                    data = inflater.unconsumed_tail
+            except zlib.error:
+                raise WebError("Couldn't read the page: its compression is broken.") from None
+        if len(body) > MAX_BYTES:
+            del body[MAX_BYTES:]
+            return bytes(body), True
+    return bytes(body), False
+
+
 def _line(text: object, limit: int) -> str:
     return " ".join(str(text).split())[:limit]
 
@@ -80,7 +121,7 @@ class WebClient:
     def _client(self, timeout: float) -> httpx.Client:
         return httpx.Client(
             transport=self._transport,
-            timeout=timeout,
+            timeout=httpx.Timeout(timeout),
             trust_env=False,
             follow_redirects=False,
             headers={"User-Agent": USER_AGENT},
@@ -91,7 +132,7 @@ class WebClient:
         try:
             with self._client(SEARCH_TIMEOUT) as client:
                 reply = client.get(url, params={"q": query, "format": "json"})
-        except (httpx.HTTPError, ValueError) as error:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
             raise WebError(f"Couldn't reach SearXNG: {type(error).__name__}.") from None
         if reply.status_code == 403:
             raise WebError(JSON_OFF)
@@ -152,15 +193,15 @@ class WebClient:
         if refusal:
             raise WebError(refusal)
         parts = urlsplit(url)
-        host = (parts.hostname or "").lower()
         https = parts.scheme.lower() == "https"
         port = parts.port or (443 if https else 80)
+        try:
+            host = (parts.hostname or "").lower().encode("idna").decode("ascii")
+        except UnicodeError:
+            raise WebError(REFUSED_HOST) from None
         if not host:
             raise WebError(REFUSED_HOST)
-        try:
-            addresses = self._resolve(host, port)
-        except (OSError, UnicodeError):
-            raise WebError("Couldn't find that address.") from None
+        addresses = self._lookup(host, port, deadline)
         try:
             parsed = [ipaddress.ip_address(a) for a in addresses]
         except ValueError:
@@ -173,15 +214,14 @@ class WebClient:
         if parts.query:
             request_url += "?" + parts.query
         host_header = host if parts.port is None else f"{host}:{parts.port}"
-        remaining = max(deadline - time.monotonic(), 0.1)
         extensions = {"sni_hostname": host} if https else {}
         try:
             with (
-                self._client(remaining) as client,
+                self._client(_remaining(deadline)) as client,
                 client.stream(
                     "GET",
                     request_url,
-                    headers={"Host": host_header},
+                    headers={"Host": host_header, "Accept-Encoding": "gzip, identity"},
                     extensions=extensions,
                 ) as response,
             ):
@@ -192,24 +232,27 @@ class WebClient:
                     return urljoin(url, location)
                 if response.status_code != 200:
                     raise WebError(f"The page answered with status {response.status_code}.")
-                kind = response.headers.get("content-type", "text/html")
-                media = kind.split(";", 1)[0].strip().lower()
-                if not (media.startswith("text/") or media in TEXT_TYPES):
+                kind = response.headers.get("content-type", "")
+                if kind.split(";", 1)[0].strip().lower() not in TEXT_TYPES:
                     raise WebError(REFUSED_TYPE)
-                body, cut = bytearray(), False
-                for chunk in response.iter_bytes():
-                    body += chunk
-                    if len(body) > MAX_BYTES:
-                        del body[MAX_BYTES:]
-                        cut = True
-                        break
-                    if time.monotonic() > deadline:
-                        raise WebError(REFUSED_TIME)
-                return kind, bytes(body), cut
+                body, cut = _collect(response, deadline)
+                return kind, body, cut
         except httpx.TimeoutException:
             raise WebError(REFUSED_TIME) from None
-        except httpx.HTTPError as error:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
             raise WebError(f"Couldn't open the page: {type(error).__name__}.") from None
+
+    def _lookup(self, host: str, port: int, deadline: float) -> list[str]:
+        """The resolver's answer, given up on when the read's time is used."""
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            return pool.submit(self._resolve, host, port).result(timeout=_remaining(deadline))
+        except FutureTimeout:
+            raise WebError(REFUSED_TIME) from None
+        except (OSError, UnicodeError, ValueError):
+            raise WebError("Couldn't find that address.") from None
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _page(self, url: str, max_chars: int, kind: str, body: bytes, cut: bool) -> Page:
         media, _, rest = kind.partition(";")
@@ -219,10 +262,12 @@ class WebClient:
             if name.strip().lower() == "charset":
                 charset = value.strip().strip("\"'") or "utf-8"
         try:
+            if not getattr(codecs.lookup(charset), "_is_text_encoding", True):
+                raise LookupError(charset)
             text = body.decode(charset, errors="replace")
-        except LookupError:
+        except (LookupError, UnicodeError, ValueError):
             text = body.decode("utf-8", errors="replace")
-        if media.strip().lower() in ("text/html", "application/xhtml+xml"):
+        if media.strip().lower() == "text/html":
             title, text, links = page_text(text, url)
         else:
             title, links = "", []
