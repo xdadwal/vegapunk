@@ -519,6 +519,7 @@ def test_host_containers_metrics_and_configuration(env):
     got = call(env, token, "get_settings")["structuredContent"]
     assert got["ai"]["model"] == "test-model" and got["permission_level"] == "ask_first"
     assert got["limits"]["values"]["capture.interval"] == "30s"
+    assert got["web"] == {"enabled": False, "searxng_url": None, "trusted_sites": []}
     assert got["limits"]["locked"] == [] and "options" not in got["limits"]
     capture = call(env, token, "get_settings", {"group": "capture", "detail": True})
     limits = capture["structuredContent"]["limits"]

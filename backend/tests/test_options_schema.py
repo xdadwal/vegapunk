@@ -38,6 +38,9 @@ EXPECTED = {
     "capture.fix_keep": timedelta(days=30),
     "capture.run_keep": timedelta(days=7),
     "github.refresh_every": timedelta(hours=12),
+    "web.max_searches": 5,
+    "web.max_pages": 5,
+    "web.max_page_chars": 12000,
     "sign_in.session_lifetime": timedelta(days=30),
 }
 
@@ -48,7 +51,7 @@ def test_every_option_has_the_expected_default():
 
 def test_the_groups_are_in_the_page_order():
     assert GROUPS[:6] == ("rules", "investigations", "chat", "checks", "fixes", "tools")
-    assert GROUPS[-4:] == ("titles", "capture", "github", "sign_in")
+    assert GROUPS[-4:] == ("capture", "github", "web", "sign_in")
 
 
 def test_durations_have_no_unit():
@@ -68,7 +71,7 @@ CONTEXT = {
 def test_the_context_options_have_their_defaults():
     assert {o.name: o.default for o in OPTIONS if o.group == "context"} == CONTEXT
     assert GROUPS.index("context") == GROUPS.index("tools") + 1
-    assert len(OPTIONS) == 37
+    assert len(OPTIONS) == 40
 
 
 def test_logpose_options_are_marked():

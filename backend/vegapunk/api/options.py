@@ -26,6 +26,7 @@ GROUP_TITLES = {
     "titles": "Chat titles",
     "capture": "Data kept",
     "github": "GitHub",
+    "web": "Web search",
     "sign_in": "Sign-in",
 }
 

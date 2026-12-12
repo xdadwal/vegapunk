@@ -51,6 +51,7 @@ from vegapunk.options.schema import GROUPS
 from vegapunk.runs import store as runs_store
 from vegapunk.timefmt import z
 from vegapunk.watch import findings as findings_store
+from vegapunk.web.store import web_payload
 
 log = logging.getLogger(__name__)
 
@@ -759,8 +760,9 @@ def build_server(app) -> MCPServer:
         "The settings in effect: each limit of the settings file as `group.key`: value (durations "
         "with units), which are locked by an environment variable, and any error or warning "
         "in the file; the daily check and investigations; the permission level; the AI "
-        "provider's base URL, model, thinking, effort and prices. `detail` adds each limit's "
-        "default, bounds, unit and hint. Never the API key or any token.",
+        "provider's base URL, model, thinking, effort and prices; web search (on or off, the "
+        "SearXNG address, trusted sites). `detail` adds each limit's default, bounds, unit and "
+        "hint. Never the API key or any token.",
     )
     async def get_settings(
         ctx: Context,
@@ -780,6 +782,7 @@ def build_server(app) -> MCPServer:
                 "checks": check_settings_payload(conn),
                 "permission_level": permissions.load_level(conn),
                 "ai": _agent(loaded),
+                "web": web_payload(conn),
             }
 
         return await run(ctx, "get_settings", read)
