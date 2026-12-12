@@ -260,7 +260,7 @@ def test_read_slow_resolver_hits_overall_limit(monkeypatch):
     monkeypatch.setattr(module, "READ_TIMEOUT", 0.1)
     c = WebClient(lambda h, p: time.sleep(1) or [PUBLIC], httpx.MockTransport(lambda r: html()))
     start = time.monotonic()
-    with pytest.raises(WebError, match="too long"):
+    with pytest.raises(WebError, match="took longer"):
         c.read("http://example.org/", max_chars=100, allow=allow_all)
     assert time.monotonic() - start < 0.8
 
@@ -280,7 +280,7 @@ def test_read_deadline_spans_chunks(monkeypatch):
 
     reply = httpx.Response(200, content=chunks(), headers={"content-type": "text/plain"})
     c, _ = client(lambda r: reply, {"example.org": [PUBLIC]})
-    with pytest.raises(WebError, match="too long"):
+    with pytest.raises(WebError, match="took longer"):
         c.read("http://example.org/", max_chars=100, allow=allow_all)
 
 
@@ -331,3 +331,44 @@ def test_invalid_url_is_web_error():
     for bad in ("http://x:abc", "http://x\x00y", "http://a b\n"):
         with pytest.raises(WebError, match="Couldn't reach SearXNG"):
             c.search(bad, "q")
+
+
+def test_read_cut_at_deadline_when_headers_trickle(monkeypatch):
+    import socket
+    import threading
+    import time
+
+    from vegapunk.web import client as module
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    stop = threading.Event()
+
+    def trickle():
+        conn, _ = server.accept()
+        conn.recv(4096)
+        conn.sendall(b"HTTP/1.1 200 OK\r\n")
+        while not stop.is_set():
+            try:
+                conn.sendall(b"X")
+            except OSError:
+                break
+            time.sleep(0.1)
+        conn.close()
+
+    thread = threading.Thread(target=trickle, daemon=True)
+    thread.start()
+    monkeypatch.setattr(module, "READ_TIMEOUT", 1.0)
+    monkeypatch.setattr(module, "is_public", lambda ip: True)
+    monkeypatch.setattr(module, "check_link", lambda *a, **k: None)
+    c = WebClient(lambda host, p: ["127.0.0.1"])
+    start = time.monotonic()
+    try:
+        with pytest.raises(WebError, match="took longer"):
+            c.read(f"http://loopback.test:{port}/", max_chars=100, allow=allow_all)
+        assert time.monotonic() - start < 1.5
+    finally:
+        stop.set()
+        server.close()

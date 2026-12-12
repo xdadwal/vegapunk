@@ -11,6 +11,7 @@ credentials, no environment proxies.
 import codecs
 import ipaddress
 import socket
+import threading
 import time
 import zlib
 from collections.abc import Callable
@@ -36,7 +37,7 @@ TEXT_TYPES = ("text/html", "text/plain", "text/markdown", "application/json")
 REFUSED_REDIRECTS = "Refused: the page redirected too many times."
 REFUSED_TYPE = "Refused: the page is not text."
 REFUSED_ENCODING = "Refused: the page uses a compression that is not supported."
-REFUSED_TIME = "The page took too long to load."
+REFUSED_TIME = "Stopped: the page took longer than 15 seconds."
 JSON_OFF = (
     "SearXNG answered, but its JSON format is switched off. "
     "Add json to search.formats in its settings.yml."
@@ -109,6 +110,31 @@ def _line(text: object, limit: int) -> str:
     return " ".join(str(text).split())[:limit]
 
 
+class _Watch:
+    """Ends a read at its deadline from outside, whatever the connection is doing."""
+
+    def __init__(self, seconds: float) -> None:
+        self.client: httpx.Client | None = None
+        self.expired = False
+        self._timer = threading.Timer(seconds, self._fire)
+        self._timer.daemon = True
+
+    def start(self) -> None:
+        self._timer.start()
+
+    def stop(self) -> None:
+        self._timer.cancel()
+
+    def _fire(self) -> None:
+        self.expired = True
+        client = self.client
+        if client is not None:
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001 - closing is only to wake a blocked read
+                pass
+
+
 class WebClient:
     def __init__(
         self,
@@ -176,17 +202,22 @@ class WebClient:
 
     def read(self, url: str, *, max_chars: int, allow: Callable[[str], str | None]) -> Page:
         deadline = time.monotonic() + READ_TIMEOUT
+        watch = _Watch(READ_TIMEOUT)
+        watch.start()
         current = url.strip()
-        for _hop in range(MAX_REDIRECTS + 1):
-            got = self._hop(current, allow, deadline)
-            if isinstance(got, str):
-                current = got
-                continue
-            return self._page(current, max_chars, *got)
-        raise WebError(REFUSED_REDIRECTS)
+        try:
+            for _hop in range(MAX_REDIRECTS + 1):
+                got = self._hop(current, allow, deadline, watch)
+                if isinstance(got, str):
+                    current = got
+                    continue
+                return self._page(current, max_chars, *got)
+            raise WebError(REFUSED_REDIRECTS)
+        finally:
+            watch.stop()
 
     def _hop(
-        self, url: str, allow: Callable[[str], str | None], deadline: float
+        self, url: str, allow: Callable[[str], str | None], deadline: float, watch: _Watch
     ) -> str | tuple[str, bytes, bool]:
         """One request after its checks: the redirect target, or the body, type and cut."""
         refusal = check_link(url, secrets=(), names=()) or allow(url)
@@ -216,8 +247,10 @@ class WebClient:
         host_header = host if parts.port is None else f"{host}:{parts.port}"
         extensions = {"sni_hostname": host} if https else {}
         try:
+            client = self._client(_remaining(deadline))
+            watch.client = client
             with (
-                self._client(_remaining(deadline)) as client,
+                client,
                 client.stream(
                     "GET",
                     request_url,
@@ -239,7 +272,9 @@ class WebClient:
                 return kind, body, cut
         except httpx.TimeoutException:
             raise WebError(REFUSED_TIME) from None
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, RuntimeError) as error:
+            if watch.expired:
+                raise WebError(REFUSED_TIME) from None
             raise WebError(f"Couldn't open the page: {type(error).__name__}.") from None
 
     def _lookup(self, host: str, port: int, deadline: float) -> list[str]:
