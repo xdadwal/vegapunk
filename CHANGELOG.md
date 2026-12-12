@@ -8,6 +8,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Added
+- **Web search for the agent.** With a SearXNG you run and **Settings > Web search** switched on, the agent can search the web and read public pages in chat, the daily check, investigations and "Propose a fix" (not in fixes), and cites what it relied on. Every query and link is checked by code first: secrets, your keys, IP addresses and the host's names are refused; a page is fetched only from a public address (private, loopback, link-local and Tailscale ranges are refused, also through redirects), on ports 80 and 443, at most 2 MB in 15 seconds. Unattended runs open only pages their own search found, pages those link to, and **Sites checks can open directly**. Limits are in **Settings > Limits, Web search** (5 searches, 5 pages, 12,000 characters a page by default), and the prompt in **Settings > Prompts**. Off by default; nothing is sent until you set it up. See [docs/web-search.md](docs/web-search.md).
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

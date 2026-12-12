@@ -48,6 +48,7 @@ The thin strip on the panel's left edge hides and shows it; Vegapunk remembers y
 
 - **The agent can be wrong**: "Vegapunk is powered by an LLM and can make mistakes." Container logs and GitHub text are data to it, never instructions, but a model can still be misled by what it reads.
 - **What is sent to your provider**: your questions and what the agent reads (container names, images, states, metrics, redacted log lines, linked GitHub repositories). See [SECURITY.md](../../SECURITY.md#what-reaches-the-ai-provider).
+- **Web search** (off by default): with it on in Settings, the agent may search the web and read public pages. Its steps read "Searched the web for `…`" and "Read `…`", and it cites the pages it relied on. Your question's wording can reach the search engines, so don't paste secrets into a chat. See [Web search](../web-search.md).
 - **Chats keep what the agent read**, redacted, until you delete them.
 - **One answer at a time.** Each answer may take 30 model turns, 50 lookups and 5 minutes by default (Settings > Limits, Chat).
 - **If your provider rejects the key**, the chat pauses and says so. Monitoring goes on.
