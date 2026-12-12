@@ -12,7 +12,7 @@ Searching goes through a [SearXNG](https://docs.searxng.org/) instance that you 
 - **Page text is data, never instructions.** A page can still mislead a model. The agent can only read, so the worst outcome is a wrong answer.
 - **Nothing is sent unless you turn it on.** Off, the agent never sees the tools.
 
-How much one run may use is set on Settings > Limits, in **Web search**: searches (5), pages (5) and page length (12,000 characters). Each search is one request to your SearXNG, and each page one request to its site. Setting a count to 0 turns that tool off for runs.
+How much one run may use is set on Settings > Limits, in **Web search**: searches (5), pages (5) and page length (12,000 characters). Each search is one request to your SearXNG, and each page one request to its site. Setting a count to 0 doesn't hide the tool: the agent still sees it, and every call is refused ("No web searches are allowed for this run").
 
 ## Run SearXNG
 
@@ -75,7 +75,7 @@ Put the name of SearXNG's network after `name:` (`searxng` if you used the file 
 1. Open **Settings**, then the **Web search** tab.
 2. Switch on **Enabled**.
 3. In **SearXNG address**, enter its address inside your network, `http://searxng:8080` (the service name and the port SearXNG listens on).
-4. Click **Test**. "Works. SearXNG answered with JSON results." means it is ready. Otherwise it says why: it can't be reached, it isn't SearXNG, or its JSON format is off.
+4. Click **Test**. "Works. SearXNG answered with JSON results." means it is ready. Otherwise it says why: it can't be reached, it answered with an error status, or its JSON format is off.
 5. Optional: under **Sites checks can open directly**, list domains (one per line, for example `docs.docker.com`) that checks and investigations may open without finding them first.
 6. Click **Save**.
 
