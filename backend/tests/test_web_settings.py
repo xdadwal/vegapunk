@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from tests.conftest import CREDENTIALS, NO_APP_HEADER
 from vegapunk.app import create_app
-from vegapunk.options.schema import Options
+from vegapunk.options.schema import OPTIONS, Options
 from vegapunk.web.client import JSON_OFF
 from vegapunk.web.store import identity_names
 
@@ -138,6 +138,12 @@ def test_web_routes_need_admin_and_header(client, signed_in):
 def test_web_options_defaults():
     web = Options.defaults().web
     assert (web.max_searches, web.max_pages, web.max_page_chars) == (5, 5, 12000)
+    bounds = {o.name: (o.min, o.max) for o in OPTIONS if o.group == "web"}
+    assert bounds == {
+        "web.max_searches": (0, 20),
+        "web.max_pages": (0, 20),
+        "web.max_page_chars": (2000, 50_000),
+    }
 
 
 def test_identity_names(api, conn):
