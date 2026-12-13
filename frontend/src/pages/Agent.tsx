@@ -41,6 +41,7 @@ import type {
   Host,
 } from '../types'
 import { usePolling } from '../usePolling'
+import { useReveal } from '../useReveal'
 import { chatSections } from './chatDetails'
 import './agent.css'
 import './overview.css'
@@ -202,6 +203,24 @@ function sameThread(a: Msg[], b: Msg[]): boolean {
       ]),
     )
   return key(a) === key(b)
+}
+
+/** One message of the thread. An answer being written is shown at a steady pace
+ * (`useReveal`), not in the bursts it arrives in. */
+function PacedMessage({ m }: { m: Msg }) {
+  const live = m.status === 'streaming' || m.status === 'thinking'
+  const text = useReveal(m.text, live)
+  return (
+    <ChatMessage
+      role={m.role}
+      text={text}
+      steps={m.steps}
+      status={m.status}
+      thinking={m.thinking}
+      thinkingSince={m.thinkingSince}
+      thoughtSeconds={m.thoughtSeconds}
+    />
+  )
 }
 
 export default function Agent() {
@@ -854,7 +873,7 @@ export default function Agent() {
 
       <div className="agent-body">
         <div className="agent-thread">
-          <ChatThread composer={composer}>
+          <ChatThread composer={composer} followKey={messages.filter((m) => m.role === 'user').length}>
             {loadingHistory ? (
               <div className="agent-history-loading" aria-busy="true">
                 <span className="vp-sr-only">Loading the chat</span>
@@ -867,15 +886,7 @@ export default function Agent() {
             ) : (
               messages.map((m, i) => (
                 <div key={i}>
-                  <ChatMessage
-                    role={m.role}
-                    text={m.text}
-                    steps={m.steps}
-                    status={m.status}
-                    thinking={m.thinking}
-                    thinkingSince={m.thinkingSince}
-                    thoughtSeconds={m.thoughtSeconds}
-                  />
+                  <PacedMessage m={m} />
                   {m.error && <Alert tone="danger" title={m.error} />}
                   {m.stopped && <p className="page-note agent-stopped">Stopped.</p>}
                 </div>

@@ -11,6 +11,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 ### Changed
 - **Images are amd64 only.** From the next release, `ghcr.io/xdadwal/vegapunk` is published for `linux/amd64` only (0.3.0 has `linux/arm64` too). On an arm64 host, such as a Raspberry Pi, `scripts/setup.sh` finds no image for it and builds from the folder instead.
 
+### Fixed
+- **Reading an answer while it is written.** Scrolling up, even a little, now stops the chat from following the answer, so new text no longer pulls you back down; it follows again when you scroll back to the end, press **Jump to latest**, or send a question. The answer also appears at a steady pace instead of in bursts.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
