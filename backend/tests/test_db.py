@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 35
+LATEST = 36
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -532,3 +532,10 @@ def test_migration_32_adds_access_tokens_and_their_uses(tmp_path):
     )
     conn.execute("DELETE FROM access_tokens")
     assert conn.execute("SELECT count(*) FROM access_token_uses").fetchone()[0] == 0
+
+
+def test_migration_36_adds_web_settings_off(conn):
+    row = conn.execute("SELECT enabled, searxng_url, trusted_sites FROM web_settings").fetchone()
+    assert tuple(row) == (0, None, "[]")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO web_settings (id) VALUES (2)")

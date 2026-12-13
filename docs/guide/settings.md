@@ -1,6 +1,6 @@
 # Settings
 
-Open Settings from your account at the foot of the sidebar. It has six tabs: **AI provider**, **Checks**, **GitHub**, **Limits**, **Prompts** and **Access**. Every field says under it what it does and what it costs.
+Open Settings from your account at the foot of the sidebar. It has seven tabs: **AI provider**, **Checks**, **GitHub**, **Web search**, **Limits**, **Prompts** and **Access**. Every field says under it what it does and what it costs.
 
 ## Change a setting
 
@@ -36,9 +36,20 @@ Link the repositories your containers are built from, to see each container's la
 
 Vegapunk only reads from `api.github.com`, and checks each repository's latest release every 12 hours by default. A newer release never updates a container by itself; only a fix you approve can. See [SECURITY.md](../../SECURITY.md#github).
 
+## Web search
+
+Lets the agent search the web through a SearXNG you run, and read public pages, in chat, checks and investigations. Set SearXNG up first: [Web search](../web-search.md).
+
+- **Enabled**: off by default. Searches go to the engines SearXNG uses, from this host's address.
+- **SearXNG address**: its address inside your network, for example `http://searxng:8080`. Its JSON format must be on. **Test** checks it with one search and says why if it fails.
+- **Sites checks can open directly**: checks and investigations open only pages their own search found, or pages on these sites and their sub-domains. Chat can open any public page. Empty means none. One domain per line.
+- The limits on searches and pages are in **Settings › Limits › Web search** (the link under the fields).
+
+See [SECURITY.md](../../SECURITY.md#web-search).
+
 ## Limits
 
-Every tunable limit, in folding sections: **Problems** (the rules' thresholds), **Investigations**, **Chat**, **Checks and investigations**, **Fixes**, **Agent tools**, **Model context (logpose)**, **Chat titles**, **Data kept**, **GitHub** and **Sign-in**. A section's title says how many of its settings differ from the default; each field gives its default and bounds. Durations take `s`, `m`, `h` or `d` (`6h`); sizes take KB, MB or GB.
+Every tunable limit, in folding sections: **Problems** (the rules' thresholds), **Investigations**, **Chat**, **Checks and investigations**, **Fixes**, **Agent tools**, **Model context (logpose)**, **Chat titles**, **Data kept**, **GitHub**, **Web search** and **Sign-in**. A section's title says how many of its settings differ from the default; each field gives its default and bounds. Durations take `s`, `m`, `h` or `d` (`6h`); sizes take KB, MB or GB.
 
 Settings tagged `logpose` are passed to the agent library. In **Model context (logpose)**, set the window to your model's real context window.
 
@@ -46,12 +57,14 @@ These live in `vegapunk.toml` in the data folder, which you can also edit by han
 
 ## Prompts
 
-What the agent is told for each job: **This host** (shared by every job: tell the agent about your setup here), **Chat**, **Checks**, **Fix proposals**, **Fix executor** and **Titles**.
+What the agent is told for each job: **This host** (shared by every job: tell the agent about your setup here), **Web search**, **Chat**, **Checks**, **Fix proposals**, **Fix executor** and **Titles**.
 
 1. Open a section and edit its text. "Changed from default" shows beside a changed field.
 2. **Preview** shows what the agent would get, built from fixed example data. Nothing is sent to your provider.
 3. **Reset to default** brings back Vegapunk's own wording.
 4. Click **Save**.
+
+**Web search** is added to the prompts of chat, checks and proposals only while web search is on; it says when to search and what never to put in a query.
 
 Vegapunk adds the data itself (the host, the finding, the container) after your text, so editing never removes it. The limits that matter (approval, the fix's one container, redaction, evidence checks, tool and time limits) are enforced by code, not by prompts. To measure a change, run the [evals](../evals.md).
 

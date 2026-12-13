@@ -7,6 +7,7 @@ import { ADMIN, renderApp, stubApi } from '../test-utils'
 
 const KEYS = [
   'about_host',
+  'web',
   'chat',
   'check',
   'check_request_daily',
@@ -88,7 +89,7 @@ describe('Settings prompts', () => {
     await section('This host')
     const panel = document.getElementById('settings-panel-prompts') as HTMLElement
     const titles = [...panel.querySelectorAll('.fold-section-title')].map((t) => t.textContent)
-    expect(titles).toEqual(['This host', 'Chat', 'Checks', 'Fix proposals', 'Fix executor', 'Titles'])
+    expect(titles).toEqual(['This host', 'Web search', 'Chat', 'Checks', 'Fix proposals', 'Fix executor', 'Titles'])
     const checks = await section('Checks')
     expect(checks.open).toBe(false)
     expect(checks.querySelector('summary')).toHaveTextContent(/^Checks · 2 changed$/)
@@ -114,6 +115,20 @@ describe('Settings prompts', () => {
     expect(within(chat).queryByText('Changed from default')).not.toBeInTheDocument()
     expect(within(chat).getByRole('button', { name: 'Reset to default' })).toBeDisabled()
     expect(chat.open).toBe(true)
+  })
+
+  it('has a Web search section that saves like the others', async () => {
+    const { sent } = await promptsPage(items(), {
+      'PUT /prompts': { body: items({ web: { text: 'Mine.', edited: true } }) },
+    })
+    const web = await openSection('Web search')
+    const field = within(web).getByLabelText('Web search', { selector: 'textarea' })
+    expect(field).toHaveValue('default web')
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Mine.')
+    await userEvent.click(saveButton())
+    expect((await screen.findAllByText('Settings saved'))[0]).toBeVisible()
+    expect(sent('PUT /prompts')).toEqual([{ changes: { web: 'Mine.' } }])
   })
 
   it('says what an empty field means', async () => {

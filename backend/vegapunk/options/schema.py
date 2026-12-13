@@ -275,6 +275,16 @@ OPTIONS: tuple[Option, ...] = (
     _dur("github", "refresh_every", _h(12), _m(10), _d(7),
         "How often each linked repository's latest release is checked. Each check is one "
         "request to GitHub."),
+    # Web search: what one agent run may spend on it.
+    _int("web", "max_searches", 5, 0, 20, "searches",
+        "Most web searches one agent run may make. Each is one request to your SearXNG and "
+        "one tool call. 0 turns searching off for runs."),
+    _int("web", "max_pages", 5, 0, 20, "pages",
+        "Most web pages one agent run may read. Each is one request to the page's site "
+        "and its text goes to the model. 0 turns page reading off for runs."),
+    _int("web", "max_page_chars", 12000, 2000, 50_000, "characters",
+        "Most characters of one page's text given to the model. Longer pages are cut; "
+        "the model reads every character, so this is also the token cost of a page."),
     # Sign-in.
     _dur("sign_in", "session_lifetime", _d(30), _h(1), _d(365),
         "How long a sign-in lasts before you must sign in again."),

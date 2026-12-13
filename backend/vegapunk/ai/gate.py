@@ -18,9 +18,10 @@ FIX_ACTS_USED = (
 )
 
 
-def all_of(n: int, word: str) -> str:
-    """ "all 15 commands", or "the one command" when there is one."""
-    return f"the one {word}" if n == 1 else f"all {n} {word}s"
+def all_of(n: int, word: str, plural: str | None = None) -> str:
+    """ "all 15 commands", or "the one command" when there is one. `plural` where adding
+    an s won't do ("web searches")."""
+    return f"the one {word}" if n == 1 else f"all {n} {plural or word + 's'}"
 
 
 def fix_budget_texts(kind: str, max_reads: int, max_acts: int) -> tuple[str, str]:
@@ -134,3 +135,58 @@ def make_split_gate(
         reads_text=reads_text,
         acts_text=acts_text,
     )
+
+
+WEB_BUDGET_USED = "You have used {all} allowed for {where}. Answer with what you have."
+WEB_NONE_ALLOWED = "No {words} are allowed for {where}. Answer with what you have."
+_WEB_WORDS = {"web_search": ("web search", "web searches"), "read_page": ("web page", "web pages")}
+
+
+class WebGate:
+    """`gate` with the web tools counted apart, so web use never takes the lookups a run
+    needs for the host: `web_search` past `max_searches` and `read_page` past `max_pages`
+    are refused, saying which limit; every other call goes to `gate`. Make one per run.
+
+    A web call the tool refuses before sending anything (a search or link the checks
+    refuse, a page a check may not open) is handed back with `refund`, from any thread,
+    like `SplitGate.refund_action`: only a call that went out counts."""
+
+    def __init__(
+        self,
+        gate: Callable[[Any], str | None],
+        *,
+        max_searches: int,
+        max_pages: int,
+        unattended: bool,
+    ) -> None:
+        self._gate = gate
+        self._where = "this run" if unattended else "one answer"
+        self._limits = {"web_search": max_searches, "read_page": max_pages}
+        self._used = dict.fromkeys(self._limits, 0)
+        self._lock = threading.Lock()  # the tools of one turn run at once, in threads
+
+    def __call__(self, call: Any) -> str | None:
+        if call.name not in self._limits:
+            return self._gate(call)
+        one, many = _WEB_WORDS[call.name]
+        limit = self._limits[call.name]
+        with self._lock:
+            if self._used[call.name] < limit:
+                self._used[call.name] += 1
+                return None
+        if limit <= 0:
+            return WEB_NONE_ALLOWED.format(words=many, where=self._where)
+        return WEB_BUDGET_USED.format(all=all_of(limit, one, many), where=self._where)
+
+    def refund(self, name: str) -> None:
+        """Give back one `name` call (`web_search` or `read_page`) that sent nothing."""
+        with self._lock:
+            if name in self._used:
+                self._used[name] = max(0, self._used[name] - 1)
+
+
+def with_web_budget(
+    gate: Callable[[Any], str | None], *, max_searches: int, max_pages: int, unattended: bool
+) -> WebGate:
+    """A `WebGate` (see there)."""
+    return WebGate(gate, max_searches=max_searches, max_pages=max_pages, unattended=unattended)

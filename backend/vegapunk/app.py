@@ -30,6 +30,7 @@ from vegapunk.api.prompts import router as prompts_router
 from vegapunk.api.runs import router as runs_router
 from vegapunk.api.security import AppHeaderMiddleware, SecurityHeadersMiddleware
 from vegapunk.api.settings import router as settings_router
+from vegapunk.api.web import router as web_router
 from vegapunk.auth import admin as admin_store
 from vegapunk.auth import setup_token
 from vegapunk.auth.routes import router as auth_router
@@ -51,6 +52,7 @@ from vegapunk.host.shell import HostShell
 from vegapunk.options import OptionStore
 from vegapunk.runs import store as runs_store
 from vegapunk.watch.runner import Runner
+from vegapunk.web.client import WebClient
 
 log = logging.getLogger(__name__)
 
@@ -99,6 +101,7 @@ def create_app(
     docker: DockerHost | None = None,
     make_agent=None,
     make_github=None,
+    make_web=None,
     make_actions=None,
     options: OptionStore | None = None,
     make_shell=None,
@@ -124,6 +127,7 @@ def create_app(
             make_agent,
             repos,
             app.state.options,
+            make_web=app.state.make_web,
         )
         conn = connect(settings.db_path)
         try:
@@ -196,6 +200,7 @@ def create_app(
                 maintain=app.state.executor.maintain,
                 on_proposed=lambda fix_id: auto_approve(app, fix_id),
                 host_line=app.state.executor.host_line,
+                make_web=app.state.make_web,
             )
             app.state.runner.start()
             refresher = Refresher(
@@ -230,6 +235,7 @@ def create_app(
     app.state.probes = Probes()  # thinking checks, at most one per server
     # Builds the one client that talks to GitHub, given the saved token (or None).
     app.state.make_github = make_github or GitHub
+    app.state.make_web = make_web or WebClient
     app.state.mcp_lockout = Lockout()  # wrong access tokens per address, in memory
     # /mcp is served ahead of the routes, with its own token check; no cookie, no app header.
     app.add_middleware(McpMiddleware)
@@ -246,6 +252,7 @@ def create_app(
     app.include_router(finding_fix_router)
     app.include_router(fixes_router)
     app.include_router(github_router)
+    app.include_router(web_router)
     app.include_router(options_router)
     app.include_router(prompts_router)
     app.include_router(runs_router)

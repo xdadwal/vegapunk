@@ -56,6 +56,9 @@ TOOL_NAMES = (
     "repo_file",
     "repo_search",
 )
+# Offered to chat, checks, investigations and proposals only while web search is on, and
+# never to a fix's executor, whose allowed list is TOOL_NAMES (`web/tools.py`).
+WEB_TOOL_NAMES = ("web_search", "read_page")
 
 MAX_RELEASE_NOTES = 1_500  # characters of each release's notes
 MAX_ISSUE_BODY = 600

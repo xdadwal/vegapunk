@@ -519,6 +519,7 @@ def test_host_containers_metrics_and_configuration(env):
     got = call(env, token, "get_settings")["structuredContent"]
     assert got["ai"]["model"] == "test-model" and got["permission_level"] == "ask_first"
     assert got["limits"]["values"]["capture.interval"] == "30s"
+    assert got["web"] == {"enabled": False, "searxng_url": None, "trusted_sites": []}
     assert got["limits"]["locked"] == [] and "options" not in got["limits"]
     capture = call(env, token, "get_settings", {"group": "capture", "detail": True})
     limits = capture["structuredContent"]["limits"]
@@ -526,10 +527,10 @@ def test_host_containers_metrics_and_configuration(env):
     assert {o["key"] for o in limits["options"]} == set(limits["values"])
     assert all("hint" in o and "default" in o for o in limits["options"])
     listed = call(env, token, "get_prompts")["structuredContent"]["items"]
-    assert {"key": "chat", "edited": False} == {k: listed[1][k] for k in ("key", "edited")}
+    assert {"key": "web", "edited": False} == {k: listed[1][k] for k in ("key", "edited")}
     assert "text" not in listed[1] and listed[1]["chars"] > 0
     chat = call(env, token, "get_prompts", {"key": "chat"})["structuredContent"]
-    assert chat["key"] == "chat" and len(chat["text"]) == listed[1]["chars"]
+    assert chat["key"] == "chat" and len(chat["text"]) == listed[2]["chars"]
     assert "default" not in chat
     assert call(env, token, "get_prompts", {"key": "nope"})["isError"] is True
     usage = call(env, token, "get_usage")["structuredContent"]

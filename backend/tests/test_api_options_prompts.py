@@ -137,7 +137,7 @@ def test_env_locked_refused(settings, monkeypatch):
 
 def test_prompts_get_save_reset(api):
     items = api.get("/api/prompts").json()["items"]
-    assert [i["key"] for i in items][:2] == ["about_host", "chat"]
+    assert [i["key"] for i in items][:3] == ["about_host", "web", "chat"]
     assert set(items[0]) == {"key", "text", "default", "edited", "hint", "max_length"}
     assert not any(i["edited"] for i in items)
     text = '  "quotes" \\ unicode é\n'

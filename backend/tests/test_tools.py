@@ -4,7 +4,7 @@ from datetime import timedelta
 import pytest
 
 from tests.helpers import facts, host_sample, listing, now, obs, sample, set_status
-from vegapunk.ai.tools import TOOL_NAMES, build_tools
+from vegapunk.ai.tools import TOOL_NAMES, WEB_TOOL_NAMES, build_tools
 from vegapunk.api.payloads import container_payload, containers_payload, host_payload, utcnow
 from vegapunk.db import connect
 from vegapunk.host.docker import DockerError
@@ -88,6 +88,8 @@ def test_tool_names_are_pinned(env):
         "repo_file",
         "repo_search",
     )
+    assert WEB_TOOL_NAMES == ("web_search", "read_page")
+    assert set(WEB_TOOL_NAMES).isdisjoint(TOOL_NAMES)
 
 
 def test_no_tool_takes_anything_that_could_change_the_host(env):

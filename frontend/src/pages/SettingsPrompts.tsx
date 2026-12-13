@@ -21,6 +21,7 @@ type Task = 'chat' | 'check' | 'propose' | 'fix' | 'title'
 /** One folding section per job, in the order a run meets them. */
 const JOBS: { id: string; title: string; keys: string[]; task: Task | null }[] = [
   { id: 'about_host', title: 'This host', keys: ['about_host'], task: null },
+  { id: 'web', title: 'Web search', keys: ['web'], task: null },
   { id: 'chat', title: 'Chat', keys: ['chat'], task: 'chat' },
   {
     id: 'check',
@@ -35,6 +36,7 @@ const JOBS: { id: string; title: string; keys: string[]; task: Task | null }[] =
 
 const LABELS: Record<string, string> = {
   about_host: 'About this host',
+  web: 'Web search',
   chat: 'System prompt',
   check: 'System prompt',
   check_request_daily: 'Daily check request',

@@ -46,6 +46,7 @@ def db(tmp_path):
 def test_the_keys_hints_and_defaults():
     assert PROMPT_KEYS == (
         "about_host",
+        "web",
         "chat",
         "check",
         "check_request_daily",
@@ -147,6 +148,29 @@ def test_about_host_goes_into_every_task():
     assert told in build_proposal_prompt(None, prompts, FINDING)
     assert told in build_fix_prompt(None, prompts, FINDING, FIX)
     assert "Instructions from" not in build_system_prompt(None, with_(about_host=" \n "))
+
+
+def test_web_prompt_only_when_on():
+    text = DEFAULTS.web
+    assert "Searching the web" in text
+    assert "Searching the web" not in build_system_prompt(None, DEFAULTS)
+    assert "Searching the web" not in build_investigation_prompt(None, DEFAULTS)
+    assert "Searching the web" not in build_proposal_prompt(None, DEFAULTS, FINDING)
+    assert text in build_system_prompt(None, DEFAULTS, web=True)
+    assert text in build_investigation_prompt(None, DEFAULTS, web=True)
+    assert text in build_proposal_prompt(None, DEFAULTS, FINDING, web=True)
+    assert text not in build_fix_prompt(None, DEFAULTS, FINDING, FIX)
+    # after the main text and the about-host section
+    told = build_system_prompt(None, with_(about_host="Media."), web=True)
+    assert told.index("Instructions from") < told.index("Searching the web")
+
+
+def test_web_prompt_editable():
+    assert "WEB RULES" in build_system_prompt(None, with_(web="WEB RULES"), web=True)
+    assert "Searching the web" not in build_system_prompt(None, with_(web="WEB RULES"), web=True)
+    empty = with_(chat="", check="", propose="", web=" \n ")
+    assert build_system_prompt(None, empty, web=True) == ""
+    assert build_investigation_prompt(None, empty, web=True) == ""
 
 
 def test_an_empty_prompt_leaves_only_the_data():

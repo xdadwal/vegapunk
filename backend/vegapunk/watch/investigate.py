@@ -43,7 +43,7 @@ from logpose import (
 )
 from pydantic import BaseModel
 
-from vegapunk.ai.gate import RUN_BUDGET_USED, make_gate
+from vegapunk.ai.gate import RUN_BUDGET_USED, make_gate, with_web_budget
 from vegapunk.ai.operator import RECALL_TOOL, build_agent, default_make_agent
 from vegapunk.ai.prompt import build_investigation_prompt, build_proposal_prompt
 from vegapunk.ai.prompts_store import DEFAULT_PROMPTS, SUBJECT, Prompts
@@ -69,6 +69,7 @@ from vegapunk.watch.findings import (
     FindingDraft,
 )
 from vegapunk.watch.rules import Signal
+from vegapunk.web.tools import WebRun, build_web_tools
 
 log = logging.getLogger(__name__)
 
@@ -151,6 +152,10 @@ class InvestigationAgentFactory:
     repos: RepoAccess | None = None
     options: Options = field(default_factory=Options.defaults)
     prompts: Prompts = field(default_factory=Prompts.defaults)
+    # The web while web search is on (else no web tools), and the GitHub token to keep
+    # out of searches and links beside the API key.
+    web: WebRun | None = None
+    github_token: str | None = field(default=None, repr=False)
 
     @property
     def secret(self) -> str | None:
@@ -184,6 +189,7 @@ class InvestigationAgentFactory:
                 fixes=fixes,
                 approvable=approvable,
                 host_tools=host_tools,
+                web=self.web is not None,
             )
             if finding is not None
             else build_investigation_prompt(
@@ -196,24 +202,43 @@ class InvestigationAgentFactory:
                 approvable=approvable,
                 host_tools=host_tools,
                 awaiting=awaiting,
+                web=self.web is not None,
             )
         )
+        tools = build_tools(
+            self.settings.db_path,
+            self.docker,
+            interval=capture_interval(self.options),
+            started_at=self.started_at,
+            host_mounted=self.settings.host_root is not None,
+            repos=self.repos,
+            options=self.options,
+            secret=self.config.api_key,
+            exclude_finding_id=about if isinstance(about, int) else None,
+        )
+        gate = make_gate((*TOOL_NAMES, RECALL_TOOL), checks.max_lookups, RUN_BUDGET_USED)
+        if self.web is not None:
+            web_gate = with_web_budget(
+                gate,
+                max_searches=self.options.web.max_searches,
+                max_pages=self.options.web.max_pages,
+                unattended=True,
+            )
+            # Nobody watches this run: it opens only the pages it found itself.
+            tools += build_web_tools(
+                self.web,
+                unattended=True,
+                secrets=(self.config.api_key or "", self.github_token or ""),
+                options=self.options,
+                refund=web_gate.refund,
+            )
+            gate = web_gate
         return build_agent(
             self.make_agent,
             config=self.config,
             system=system,
-            tools=build_tools(
-                self.settings.db_path,
-                self.docker,
-                interval=capture_interval(self.options),
-                started_at=self.started_at,
-                host_mounted=self.settings.host_root is not None,
-                repos=self.repos,
-                options=self.options,
-                secret=self.config.api_key,
-                exclude_finding_id=about if isinstance(about, int) else None,
-            ),
-            on_tool_call=make_gate((*TOOL_NAMES, RECALL_TOOL), checks.max_lookups, RUN_BUDGET_USED),
+            tools=tools,
+            on_tool_call=gate,
             max_iterations=checks.max_steps,
             max_tokens=checks.max_tokens,
             run_timeout=checks.time_limit.total_seconds(),
@@ -236,6 +261,8 @@ def investigation_agent_factory(
     repos: RepoAccess | None = None,
     options: Options | None = None,
     prompts: Prompts | None = None,
+    web: WebRun | None = None,
+    github_token: str | None = None,
 ) -> InvestigationAgentFactory:
     """The factory `investigate` calls once, with a throwaway database path and what the
     prompt needs to know about this check. `options` and `prompts` are read once when the
@@ -250,6 +277,8 @@ def investigation_agent_factory(
         repos,
         options if options is not None else Options.defaults(),
         prompts if prompts is not None else Prompts.defaults(),
+        web,
+        github_token,
     )
 
 
