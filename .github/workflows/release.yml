@@ -1,10 +1,10 @@
 name: Release
 
 # Publishes the release of a version tag: checks the tag against the files, runs all of CI (which
-# builds the image and runs the smoke test), builds the image for linux/amd64 and linux/arm64 on
-# native runners, checks each one starts healthy, pushes them to GitHub Container Registry
-# (ghcr.io/<owner>/<repo>, lowercased) as one multi-platform image with a build provenance
-# attestation, then creates the GitHub release.
+# builds the image and runs the smoke test), builds the image for linux/amd64 (the owner chose
+# amd64 only on 2026-12-10, to save compute; arm64 hosts build it themselves), checks it starts
+# healthy, pushes it to GitHub Container Registry (ghcr.io/<owner>/<repo>, lowercased) with a
+# build provenance attestation, then creates the GitHub release.
 #
 # Image tags: X.Y.Z always; X.Y and, from 1.0.0, latest, unless a higher release already has them
 # (re-running an old release never moves them back). A pre-release (X.Y.Z-rc.N) gets X.Y.Z-rc.N
@@ -99,7 +99,8 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   # One image per platform, each on a native runner (no emulation), checked, then pushed by digest
-  # only; the merge job tags them once both exist.
+  # only; the merge job tags them. Only linux/amd64 is built (2026-12-10); another platform is one
+  # more `include` entry (linux/arm64 on ubuntu-24.04-arm).
   image:
     needs: [verify, ci]
     strategy:
@@ -107,8 +108,6 @@ jobs:
         include:
           - platform: linux/amd64
             runner: ubuntu-latest
-          - platform: linux/arm64
-            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -197,7 +196,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The multi-platform image: one manifest list over both digests, with its tags, and a build
+  # The image: one manifest list over the platforms' digests, with its tags, and a build
   # provenance attestation pushed beside it (gh attestation verify oci://<image>:X.Y.Z -R <repo>).
   merge:
     needs: [verify, image]
@@ -231,7 +230,8 @@ jobs:
           set --
           for tag in $(printf '%s' "$TAGS" | tr ',' ' '); do set -- "$@" -t "$tag"; done
           for file in "$RUNNER_TEMP"/digests/*; do set -- "$@" "$IMAGE@sha256:$(basename "$file")"; done
-          [ "$(find "$RUNNER_TEMP/digests" -type f | wc -l)" -eq 2 ] || { echo "::error::Expected two digests."; exit 1; }
+          # One digest per platform built (the image job's matrix); at least one.
+          [ "$(find "$RUNNER_TEMP/digests" -type f | wc -l)" -ge 1 ] || { echo "::error::No image digests to merge."; exit 1; }
           docker buildx imagetools create \
             --annotation "index:org.opencontainers.image.title=Vegapunk" \
             --annotation "index:org.opencontainers.image.description=Manage a homelab host and its Docker services through a web interface, with an AI operator." \
