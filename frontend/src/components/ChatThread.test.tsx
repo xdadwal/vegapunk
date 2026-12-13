@@ -87,4 +87,70 @@ describe('ChatThread', () => {
     fireEvent.scroll(log)
     expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument()
   })
+
+  async function grow(
+    rerender: (ui: React.ReactElement) => void,
+    state: { scrollHeight: number },
+    by = 100,
+    followKey?: unknown,
+  ) {
+    state.scrollHeight += by
+    await act(async () => {
+      rerender(
+        <ChatThread followKey={followKey}>
+          one<p>{state.scrollHeight}</p>
+        </ChatThread>,
+      )
+    })
+  }
+
+  it('stops following after even a small scroll up, while new text keeps coming', async () => {
+    const { rerender } = render(<ChatThread>one</ChatThread>)
+    const log = screen.getByRole('log')
+    const state = geometry(log, { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 })
+    fireEvent.scroll(log)
+    state.scrollTop = 780 // 20px up: still "near" the bottom, but the reader chose to move
+    fireEvent.scroll(log)
+    await grow(rerender, state)
+    await screen.findByRole('button', { name: 'Jump to latest' })
+    expect(state.scrollTop).toBe(780)
+    await grow(rerender, state)
+    expect(state.scrollTop).toBe(780)
+  })
+
+  it('stops following as soon as the wheel turns up, before the scroll lands', async () => {
+    const { rerender } = render(<ChatThread>one</ChatThread>)
+    const log = screen.getByRole('log')
+    const state = geometry(log, { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 })
+    fireEvent.wheel(log, { deltaY: -40 })
+    await grow(rerender, state)
+    expect(state.scrollTop).toBe(800)
+    await screen.findByRole('button', { name: 'Jump to latest' })
+  })
+
+  it('does not move the text under a finger, and follows again once it lifts at the bottom', async () => {
+    const { rerender } = render(<ChatThread>one</ChatThread>)
+    const log = screen.getByRole('log')
+    const state = geometry(log, { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 })
+    fireEvent.touchStart(log)
+    await grow(rerender, state)
+    expect(state.scrollTop).toBe(800)
+    state.scrollTop = 900 // dragged to the new end
+    fireEvent.touchEnd(log)
+    await grow(rerender, state)
+    expect(state.scrollTop).toBe(1200)
+  })
+
+  it('follows again when a new question is sent, wherever the reader was', async () => {
+    const { rerender } = render(<ChatThread followKey={1}>one</ChatThread>)
+    const log = screen.getByRole('log')
+    const state = geometry(log, { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 })
+    state.scrollTop = 100
+    fireEvent.scroll(log)
+    await grow(rerender, state, 100, 1)
+    expect(state.scrollTop).toBe(100)
+    await grow(rerender, state, 100, 2)
+    expect(state.scrollTop).toBe(1200)
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument()
+  })
 })

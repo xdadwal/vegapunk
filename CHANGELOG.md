@@ -11,6 +11,12 @@ All notable changes to Vegapunk are recorded here. The format follows
 ### Added
 - **Web search for the agent.** With a SearXNG you run and **Settings > Web search** switched on, the agent can search the web and read public pages in chat, the daily check, investigations and "Propose a fix" (not in fixes), and cites what it relied on. Every query and link is checked by code first: secrets, your keys, IP addresses and the host's names (not the names of your containers' software) are refused; a page is fetched only from a public address (private, loopback, link-local and Tailscale ranges are refused, also through redirects), on ports 80 and 443, at most 2 MB in 15 seconds. Unattended runs open only pages their own search found, pages those link to, and **Sites checks can open directly**. Limits are in **Settings › Limits › Web search** (5 searches, 5 pages, 12,000 characters a page by default), and the prompt in **Settings > Prompts**. Off by default; nothing is sent until you set it up. See [docs/web-search.md](docs/web-search.md).
 
+### Changed
+- **Images are amd64 only.** From the next release, `ghcr.io/xdadwal/vegapunk` is published for `linux/amd64` only (0.3.0 has `linux/arm64` too). On an arm64 host, such as a Raspberry Pi, `scripts/setup.sh` finds no image for it and builds from the folder instead.
+
+### Fixed
+- **Reading an answer while it is written.** Scrolling up, even a little, now stops the chat from following the answer, so new text no longer pulls you back down; it follows again when you scroll back to the end, press **Jump to latest**, or send a question. The answer also appears at a steady pace instead of in bursts.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
