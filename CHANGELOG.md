@@ -8,6 +8,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Changed
+- **Images are amd64 only.** From the next release, `ghcr.io/xdadwal/vegapunk` is published for `linux/amd64` only (0.3.0 has `linux/arm64` too). On an arm64 host, such as a Raspberry Pi, `scripts/setup.sh` finds no image for it and builds from the folder instead.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
