@@ -159,7 +159,14 @@ def _on_linked_repo(parts, repos: Sequence[str]) -> bool:
         return False
     if (parts.hostname or "") != "github.com":
         return False
-    path = parts.path.lower()
+    # Matched on the decoded path, and never through a dot segment or a backslash: a client
+    # removes `..` before sending, so `/<owner>/<name>/../other` would reach another page.
+    path = _decode(parts.path)
+    if path is None or "\\" in path:
+        return False
+    if any(segment in (".", "..") for segment in path.split("/")):
+        return False
+    path = path.lower()
     return any(path == f"/{repo}" or path.startswith(f"/{repo}/") for repo in repos if repo)
 
 

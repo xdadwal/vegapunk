@@ -618,10 +618,14 @@ def build_tools(
         return {
             **pull,
             "title": _cut(pull["title"], 200),
+            "state": _cut(pull["state"], 40),
             "author": _cut(pull["author"], 100),
+            "created_at": _cut(pull["created_at"] or "", 40) or None,
+            "updated_at": _cut(pull["updated_at"] or "", 40) or None,
+            "merged_at": _cut(pull["merged_at"] or "", 40) or None,
             "labels": [_cut(label, 50) for label in pull["labels"]],
-            "head": _cut(pull["head"], 200),
-            "base": _cut(pull["base"], 200),
+            "head": _cut(pull["head"], 100),
+            "base": _cut(pull["base"], 100),
             "body": _cut(pull["body"], body_cap),
         }
 
@@ -670,7 +674,7 @@ def build_tools(
             files = [
                 {
                     "filename": _cut(f["filename"], 300),
-                    "status": f["status"][:20],
+                    "status": _cut(f["status"], 40),
                     "additions": f["additions"],
                     "deletions": f["deletions"],
                     "patch": _cut(f["patch"], MAX_PATCH),
@@ -690,9 +694,19 @@ def build_tools(
             # Files go from the end first; then, if it still doesn't fit, the description.
             while files and len(json.dumps(answer())) > max_chars:
                 files.pop()
+            # Then the description, the labels, the title and the names, until it fits.
             over = len(json.dumps(answer())) - max_chars
             if over > 0:
                 result["body"] = _cut(pull["body"], max(0, len(pull["body"]) - over - 20))
+            if len(json.dumps(answer())) > max_chars:
+                result["body"] = ""
+                result["labels"] = []
+            over = len(json.dumps(answer())) - max_chars
+            if over > 0:
+                result["title"] = _cut(pull["title"], max(0, len(pull["title"]) - over - 20))
+            if len(json.dumps(answer())) > max_chars:
+                for key in ("author", "head", "base", "title"):
+                    result[key] = _cut(pull[key], 20)
             return answer()
 
         return _repo(name, read)

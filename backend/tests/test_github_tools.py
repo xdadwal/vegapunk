@@ -83,6 +83,8 @@ class Hub:
             {"path": "evil.py", "repository": {"full_name": "other/repo"}, "text_matches": []},
         ]
         self.big = False
+        self.pull_one = PULL_ONE
+        self.pull_files = PULL_FILES
 
     def make(self, token):
         return GitHub(token, transport=httpx.MockTransport(self.handle))
@@ -131,10 +133,10 @@ class Hub:
         if rest == "pulls":
             return httpx.Response(200, json=[PULL_ROW, {"number": "x"}, "junk"])
         if rest == "pulls/93":
-            return httpx.Response(200, json=PULL_ONE)
+            return httpx.Response(200, json=self.pull_one)
         if rest == "pulls/93/files":
             per_page = int(request.url.params["per_page"])
-            return httpx.Response(200, json=PULL_FILES[:per_page])
+            return httpx.Response(200, json=self.pull_files[:per_page])
         if rest.startswith("pulls/"):
             return httpx.Response(404, json={})
         if rest.startswith("contents"):
@@ -424,6 +426,39 @@ def test_repo_pull_fits_a_small_max_chars(db_path, hub, env):
     pull = {t.name: t for t in tools}["repo_pull"]("web", 93)
     assert size(pull) <= 1000
     assert pull["files"] == [] and pull["files_left_out"] == 140
+
+
+def test_repo_pull_cuts_every_field_and_fits_1000_at_worst(db_path, hub, env):
+    from vegapunk.options import Options
+
+    worst = {
+        **PULL_ONE,
+        "title": "T" * 5000,
+        "state": "open token=abcdef1234567890abcdef " + "s" * 500,
+        "created_at": "c" * 500,
+        "updated_at": "u" * 500,
+        "merged_at": "m" * 500,
+        "user": {"login": "a" * 500},
+        "labels": [{"name": "l" * 500} for _ in range(10)],
+        "head": {"ref": "h" * 500},
+        "base": {"ref": "b" * 500},
+    }
+    hub.pull_one = worst
+    hub.pull_files = [{**PULL_FILES[0], "status": "x token=abcdef1234567890abcdef " * 20}]
+    full = env["repo_pull"]("web", 93)
+    for key in ("state", "created_at", "updated_at", "merged_at"):
+        assert len(full[key]) <= 40 + len(" … (cut)"), key
+    assert len(full["head"]) <= 100 + len(" … (cut)")
+    assert len(full["base"]) <= 100 + len(" … (cut)")
+    assert "abcdef1234567890abcdef" not in json.dumps(full)
+    assert len(full["files"][0]["status"]) <= 40 + len(" … (cut)")
+
+    small = Options.defaults().replace({"tools.max_chars": 1000})
+    tools = build_tools(
+        db_path, FakeDocker(), interval=15, started_at=now(), repos=env["_access"], options=small
+    )
+    pull = {t.name: t for t in tools}["repo_pull"]("web", 93)
+    assert size(pull) <= 1000
 
 
 @pytest.mark.parametrize("number", [0, 1_000_000_001, -5])

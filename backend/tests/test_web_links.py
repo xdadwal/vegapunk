@@ -137,6 +137,16 @@ def test_a_linked_repository_page_may_carry_the_host_name(url):
         "https://github.com.attacker.com/xdadwal/ohara/ohara",
         "https://github.com/x/xdadwal/ohara/ohara",
         "https://ohara.github.com/xdadwal/ohara",
+        "https://github.com/xdadwal/ohara/../other/ohara",
+        "https://github.com/xdadwal/ohara/./../../evil/ohara",
+        "https://github.com/xdadwal/ohara/%2e%2e/other/ohara",
+        "https://github.com/xdadwal/ohara/%2E%2E/other/ohara",
+        "https://github.com/xdadwal/ohara/.%2e/other/ohara",
+        "https://github.com/xdadwal/ohara/%252e%252e/other/ohara",
+        "https://github.com/xdadwal/ohara/./x/ohara",
+        "https://github.com/xdadwal/ohara/x\\..\\..\\evil/ohara",
+        "https://github.com/xdadwal/ohara/x%5c..%5cevil/ohara",
+        "https://github.com/xdadwal%2fohara/../evil/ohara",
     ],
 )
 def test_only_a_linked_repository_on_github_skips_the_name_check(url):
