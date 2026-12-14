@@ -8,6 +8,8 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+## [0.5.0] - 2026-12-14
+
 ### Added
 - **The agent reads pull requests.** For a container linked to a GitHub repository, the agent can now list the repository's pull requests (open, closed or all, the 15 most recently updated) and read one: its description, commit and line counts, and the files it changes with their patches. Like the other repository tools, these only read from `api.github.com` and need no web search.
 
