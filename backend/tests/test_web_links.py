@@ -3,7 +3,12 @@ import ipaddress
 import pytest
 
 from vegapunk.web.links import (
+    REFUSED_ADDRESS_TEXT,
+    REFUSED_BLOB,
     REFUSED_NAME,
+    REFUSED_PORT,
+    REFUSED_SECRET,
+    REFUSED_TOKEN,
     check_link,
     check_query,
     clean_site,
@@ -102,6 +107,55 @@ def test_link_carrying_a_name_refused(url):
 )
 def test_link_names_only_where_a_link_chooses_them(url):
     assert check_link(url, secrets=(), names=("searxng", "ubuntu", "ohara")) is None
+
+
+LINKED = ("xdadwal/ohara",)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/xdadwal/ohara/pull/93",
+        "https://github.com/xdadwal/ohara",
+        "https://github.com/xdadwal/ohara/",
+        "https://GitHub.com/XDadwal/Ohara/issues?q=ohara",
+        "https://github.com:443/xdadwal/ohara/blob/main/ohara.py",
+    ],
+)
+def test_a_linked_repository_page_may_carry_the_host_name(url):
+    assert check_link(url, secrets=(), names=("ohara",), repos=LINKED) is None
+    assert check_link(url, secrets=(), names=("ohara",)) == REFUSED_NAME
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/someone/ohara-leak/",
+        "https://gist.github.com/xdadwal/ohara",
+        "http://github.com/xdadwal/ohara/pull/93",
+        "https://github.com/xdadwal/oharax/blob/main/ohara",
+        "https://github.com.attacker.com/xdadwal/ohara/ohara",
+        "https://github.com/x/xdadwal/ohara/ohara",
+        "https://ohara.github.com/xdadwal/ohara",
+    ],
+)
+def test_only_a_linked_repository_on_github_skips_the_name_check(url):
+    assert check_link(url, secrets=(), names=("ohara",), repos=LINKED) == REFUSED_NAME
+
+
+@pytest.mark.parametrize(
+    "url,refusal",
+    [
+        ("https://github.com/xdadwal/ohara/pull/93?k=sk-abc123def", REFUSED_SECRET),
+        ("https://github.com/xdadwal/ohara/issues?q=ghp_" + "A" * 36, REFUSED_TOKEN),
+        ("https://github.com/xdadwal/ohara/issues?q=10.0.0.5", REFUSED_ADDRESS_TEXT),
+        ("https://github.com/xdadwal/ohara/" + "aGVsbG8gd29ybGQ" * 6, REFUSED_BLOB),
+        ("https://github.com:8443/xdadwal/ohara", REFUSED_PORT),
+    ],
+)
+def test_a_linked_repository_page_still_passes_every_other_rule(url, refusal):
+    found = check_link(url, secrets=("sk-abc123def",), names=("ohara",), repos=LINKED)
+    assert found == refusal
 
 
 def test_link_with_blob_refused():

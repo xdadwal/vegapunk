@@ -152,8 +152,24 @@ def _has_secret(text: str, secrets: Sequence[str]) -> bool:
     return any(len(s) >= MIN_SECRET and s in text for s in secrets)
 
 
-def check_link(url: str, *, secrets: Sequence[str], names: Sequence[str]) -> str | None:
-    """None if `url` may be opened, else the line saying why not."""
+def _on_linked_repo(parts, repos: Sequence[str]) -> bool:
+    """True for an https link to github.com whose path is a linked repository's
+    (`/<owner>/<name>`, or under it). `repos` are `owner/name` in lower case."""
+    if not repos or parts.scheme.lower() != "https" or parts.port not in (None, 443):
+        return False
+    if (parts.hostname or "") != "github.com":
+        return False
+    path = parts.path.lower()
+    return any(path == f"/{repo}" or path.startswith(f"/{repo}/") for repo in repos if repo)
+
+
+def check_link(
+    url: str, *, secrets: Sequence[str], names: Sequence[str], repos: Sequence[str] = ()
+) -> str | None:
+    """None if `url` may be opened, else the line saying why not. `repos` are the
+    repositories linked in Settings, `owner/name` in lower case: a page of one of them on
+    github.com may carry the host's names (a repository is often named after the host),
+    and every other rule still holds."""
     if len(url) > MAX_LINK:
         return REFUSED_LONG
     try:
@@ -182,7 +198,9 @@ def check_link(url: str, *, secrets: Sequence[str], names: Sequence[str]) -> str
     if _has_secret(decoded, secrets):
         return REFUSED_SECRET
     rest = _decode(parts.path + "?" + parts.query) or ""
-    if _has_name(rest, names) or _host_has_name(host, names):
+    if not _on_linked_repo(parts, repos) and (
+        _has_name(rest, names) or _host_has_name(host, names)
+    ):
         return REFUSED_NAME
     if _mentions_address(rest):
         return REFUSED_ADDRESS_TEXT
