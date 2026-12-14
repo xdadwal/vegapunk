@@ -68,8 +68,8 @@ class FakeWeb:
         return page
 
 
-def web_run(fake, sites=(), names=("ohara", "searxng.lan")):
-    return WebRun(fake, WebSettings(True, SEARXNG, tuple(sites)), names)
+def web_run(fake, sites=(), names=("ohara", "searxng.lan"), repos=()):
+    return WebRun(fake, WebSettings(True, SEARXNG, tuple(sites)), names, tuple(repos))
 
 
 def tools(fake, *, unattended=False, options=None, **kw):
@@ -111,6 +111,14 @@ def test_tools_only_when_on(settings, db_path, tmp_path):
         assert run is not None and run.client is fake
         assert run.names == ("ohara.lan", "ohara", "searxng.lan")
         assert run.settings.trusted_sites == ("docs.docker.com",)
+        assert run.repos == ()
+        from vegapunk.github import store as github_store
+
+        github_store.add_repo(
+            conn, {"owner": "XDadwal", "name": "Ohara", "default_branch": "main"}, now()
+        )
+        github_store.add_repo(conn, {"owner": "acme", "name": "web"}, now())
+        assert load_web_run(conn, lambda: fake).repos == ("acme/web", "xdadwal/ohara")
         assert load_web_run(conn, None) is None  # no client given: no web
         # A bare Docker service name for SearXNG identifies nobody; nor does a name that is
         # a current container's or its image's.
@@ -287,6 +295,50 @@ def test_chat_any_public_link():
     assert run["read_page"]("https://ohara.example.org/x").startswith("Refused")
     assert run["read_page"](f"https://a.org/?q={GITHUB_TOKEN}") == REFUSED_TOKEN
     assert fake.reads == ["https://forum.example.org/t/123"]
+
+
+def test_a_linked_repository_page_may_carry_the_host_name():
+    pull = "https://github.com/xdadwal/ohara/pull/93"
+    fake = FakeWeb(
+        redirects={
+            "https://github.com/xdadwal/ohara/pull/94": [
+                f"https://github.com/xdadwal/ohara/pull/94?k={API_KEY}"
+            ]
+        }
+    )
+    run = tools(fake, repos=("xdadwal/ohara",))
+    assert "Some words." in run["read_page"](pull)
+    for url in (
+        "https://github.com/someone/ohara-leak/",
+        "https://gist.github.com/xdadwal/ohara",
+        "http://github.com/xdadwal/ohara/pull/93",
+        "https://github.com/xdadwal/oharax/blob/main/ohara",
+    ):
+        assert run["read_page"](url).startswith("Refused"), url
+    # every other rule still holds, on each hop
+    assert run["read_page"](f"{pull}?k={API_KEY}").startswith("Refused")
+    assert run["read_page"]("https://github.com/xdadwal/ohara/pull/94").startswith("Refused")
+    assert fake.reads == [pull]
+    # without the link, the host's name is refused as before
+    assert tools(FakeWeb())["read_page"](pull).startswith("Refused")
+
+
+def test_a_linked_repository_page_is_still_not_opened_unattended_unless_allowed():
+    pull = "https://github.com/xdadwal/ohara/pull/93"
+    fake = FakeWeb()
+    run = tools(fake, unattended=True, repos=("xdadwal/ohara",))
+    assert run["read_page"](pull) == NOT_OPENED
+    trusted = tools(fake, unattended=True, repos=("xdadwal/ohara",), sites=("github.com",))
+    assert "Some words." in trusted["read_page"](pull)
+
+
+def test_a_page_on_a_linked_repository_lists_its_links():
+    url = "https://github.com/xdadwal/ohara/pull/93"
+    links = ["https://github.com/xdadwal/ohara/pull/92", "https://x.org/ohara"]
+    fake = FakeWeb(pages={url: Page(url, "P", "Text.", links, False)})
+    out = tools(fake, repos=("xdadwal/ohara",))["read_page"](url)
+    assert "- https://github.com/xdadwal/ohara/pull/92" in out
+    assert "x.org/ohara" not in out
 
 
 def test_page_cut_to_option():

@@ -26,6 +26,8 @@ MAX_FILE_BYTES = 400_000  # larger files are not read
 MAX_QUERY = 100
 MAX_LISTED = 300  # repositories offered to pick from
 FINE_GRAINED = "github_pat_"
+MAX_PULL_NUMBER = 1_000_000_000
+PULL_STATES = ("open", "closed", "all")
 PROBES_AT_ONCE = 8
 
 
@@ -53,6 +55,52 @@ def repo_path(path: str) -> str:
 
 def _text(value: Any) -> str | None:
     return value if isinstance(value, str) else None
+
+
+def _count(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def check_number(number: Any) -> int:
+    """A pull request's number, 1 to MAX_PULL_NUMBER. Raises GitHubError."""
+    if isinstance(number, bool) or not isinstance(number, int):
+        raise GitHubError("That isn't a pull request number.")
+    if not 1 <= number <= MAX_PULL_NUMBER:
+        raise GitHubError("That isn't a pull request number.")
+    return number
+
+
+def _pull_row(item: dict) -> dict:
+    """One pull request as the list and the single read both give it."""
+    labels = [
+        label["name"]
+        for label in item.get("labels") or []
+        if isinstance(label, dict) and isinstance(label.get("name"), str)
+    ]
+    merged_at = _text(item.get("merged_at"))
+    merged = item.get("merged")
+    return {
+        "number": item["number"],
+        "title": _text(item.get("title")) or "",
+        "state": _text(item.get("state")) or "",
+        "merged": merged if isinstance(merged, bool) else merged_at is not None,
+        "author": _text((item.get("user") or {}).get("login")) or "",
+        "created_at": _text(item.get("created_at")),
+        "updated_at": _text(item.get("updated_at")),
+        "merged_at": merged_at,
+        "labels": labels[:10],
+        "head": _text((item.get("head") or {}).get("ref")) or "",
+        "base": _text((item.get("base") or {}).get("ref")) or "",
+        "body": _text(item.get("body")) or "",
+    }
+
+
+def _is_pull(item: Any) -> bool:
+    return (
+        isinstance(item, dict)
+        and isinstance(item.get("number"), int)
+        and not isinstance(item.get("number"), bool)
+    )
 
 
 class GitHub:
@@ -261,6 +309,60 @@ class GitHub:
             if len(out) >= limit:
                 break
         return out
+
+    def pulls(self, owner: str, name: str, state: str = "open", limit: int = 15) -> list[dict]:
+        """Pull requests (`open`, `closed` or `all`), most recently updated first."""
+        check_names(owner, name)
+        if state not in PULL_STATES:
+            raise GitHubError("A pull request's state is open, closed or all.")
+        data = self._get(
+            f"/repos/{owner}/{name}/pulls",
+            {
+                "state": state,
+                "sort": "updated",
+                "direction": "desc",
+                "per_page": max(1, min(limit, 100)),
+            },
+        )
+        rows = data if isinstance(data, list) else []
+        return [_pull_row(item) for item in rows if _is_pull(item)][:limit]
+
+    def pull(self, owner: str, name: str, number: int) -> dict:
+        """One pull request, with its commit, line and file counts."""
+        check_names(owner, name)
+        check_number(number)
+        data = self._get(f"/repos/{owner}/{name}/pulls/{number}")
+        if not _is_pull(data):
+            raise GitHubError("GitHub's answer could not be read.")
+        return {
+            **_pull_row(data),
+            "commits": _count(data.get("commits")),
+            "additions": _count(data.get("additions")),
+            "deletions": _count(data.get("deletions")),
+            "changed_files": _count(data.get("changed_files")),
+        }
+
+    def pull_files(self, owner: str, name: str, number: int, limit: int = 100) -> list[dict]:
+        """The files a pull request changes (at most `limit`, up to 100), with their
+        patches."""
+        check_names(owner, name)
+        check_number(number)
+        data = self._get(
+            f"/repos/{owner}/{name}/pulls/{number}/files", {"per_page": max(1, min(limit, 100))}
+        )
+        out = []
+        for item in data if isinstance(data, list) else []:
+            if isinstance(item, dict) and isinstance(item.get("filename"), str):
+                out.append(
+                    {
+                        "filename": item["filename"],
+                        "status": _text(item.get("status")) or "",
+                        "additions": _count(item.get("additions")),
+                        "deletions": _count(item.get("deletions")),
+                        "patch": _text(item.get("patch")) or "",
+                    }
+                )
+        return out[:limit]
 
     def directory(
         self, owner: str, name: str, path: str = "", ref: str | None = None

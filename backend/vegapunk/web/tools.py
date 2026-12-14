@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from logpose import ToolDef, tool
 
 from vegapunk.ai.redact import REDACTED, redact
+from vegapunk.github.store import list_repos
 from vegapunk.options import Options
 from vegapunk.web.client import WebClient, WebError
 from vegapunk.web.links import check_link, check_query, normalise, on_trusted_site
@@ -39,6 +40,9 @@ class WebRun:
     client: WebClient
     settings: WebSettings
     names: tuple[str, ...] = field(default=())  # kept out of searches and links
+    # Repositories linked in Settings, `owner/name` in lower case: their GitHub pages may
+    # carry the names above (`check_link`).
+    repos: tuple[str, ...] = field(default=())
 
 
 def load_web_run(
@@ -46,7 +50,8 @@ def load_web_run(
 ) -> WebRun | None:
     """The web for a run, or None unless web search is on with an address (then the
     tools are not offered at all). The names kept out are the host's own and a dotted
-    SearXNG host, less the software's own names (`identity_names`)."""
+    SearXNG host, less the software's own names (`identity_names`). The repositories are
+    the ones linked in Settings, whose GitHub pages may carry those names."""
     if make_web is None:
         return None
     settings = load_web(conn)
@@ -56,7 +61,8 @@ def load_web_run(
         searxng = urlsplit(settings.searxng_url).hostname or ""
     except ValueError:
         searxng = ""
-    return WebRun(make_web(), settings, identity_names(conn, searxng))
+    repos = tuple(f"{r['owner']}/{r['name']}".lower() for r in list_repos(conn))
+    return WebRun(make_web(), settings, identity_names(conn, searxng), repos)
 
 
 def _printable(text: str, *, lines: bool) -> str:
@@ -160,7 +166,7 @@ def build_web_tools(
         def allow(link: str) -> str | None:
             nonlocal first, sent
             was_first, first = first, False
-            refusal = check_link(link, secrets=secrets, names=run.names)
+            refusal = check_link(link, secrets=secrets, names=run.names, repos=run.repos)
             # A redirect from a page this run may open is that page's to make.
             if not refusal and unattended and was_first and not may_open(link):
                 refusal = NOT_OPENED
@@ -178,7 +184,7 @@ def build_web_tools(
             link
             for link in page.links
             if len(link) <= MAX_LINK_SHOWN
-            and check_link(link, secrets=secrets, names=run.names) is None
+            and check_link(link, secrets=secrets, names=run.names, repos=run.repos) is None
         ][:MAX_LINKS_SHOWN]
         parts = [
             f"Page: {_clean(page.url, secrets, 500)}",

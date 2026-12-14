@@ -117,6 +117,9 @@ def test_public_surface_is_exactly_the_read_methods():
         "file",
         "search_code",
         "my_repos",
+        "pulls",
+        "pull",
+        "pull_files",
     }
 
 
