@@ -8,6 +8,12 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Added
+- **The agent reads pull requests.** For a container linked to a GitHub repository, the agent can now list the repository's pull requests (open, closed or all, the 15 most recently updated) and read one: its description, commit and line counts, and the files it changes with their patches. Like the other repository tools, these only read from `api.github.com` and need no web search.
+
+### Fixed
+- **The agent can open your linked repositories' GitHub pages.** With web search on, a page such as `https://github.com/<owner>/<name>/pull/93` was refused when the repository's name was also the host's name. A page of a repository linked in **Settings > GitHub** may now carry it; every other check on links still applies.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added

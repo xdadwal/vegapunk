@@ -274,6 +274,13 @@ def step_label(name: Any, args: Any, max_lines: int | None = None) -> str:
                 return f"Read a file from the repository for `{target}`"
             case "repo_search" if target:
                 return f"Searched the code of the repository for `{target}`"
+            case "repo_pulls" if target:
+                return f"Read the pull requests of the repository for `{target}`"
+            case "repo_pull" if target:
+                number = args.get("number")
+                if type(number) is int and 0 < number <= 1_000_000_000:
+                    return f"Read pull request #{number} of the repository for `{target}`"
+                return f"Read a pull request of the repository for `{target}`"
             case "host_details":
                 return "Read the host's load, filesystems, disks, network and temperatures"
             case "host_history":
@@ -309,6 +316,8 @@ _SHORT = {
     "repo_files": "repository files",
     "repo_file": "a repository file",
     "repo_search": "code search",
+    "repo_pulls": "pull requests",
+    "repo_pull": "a pull request",
     "recall_tool_output": "earlier output",
     "web_search": "web search",
     "read_page": "a web page",

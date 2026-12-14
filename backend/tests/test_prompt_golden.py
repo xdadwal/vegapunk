@@ -49,6 +49,10 @@ and the `check` and `propose` defaults said to write a fix's prompt as instructi
 Regenerated on purpose on 2026-12-10 for check_bare, check_daily and check_focus, when the `check`
 default told the agent to judge the fixes awaiting a verdict listed in its instructions and answer
 in `verdicts`.
+
+Regenerated on purpose on 2026-12-14 for the fourteen cases built from the `chat`, `check`,
+`propose` and `fix` defaults, when the lines on what a linked repository offers and what is data
+added pull requests.
 """
 
 import dataclasses

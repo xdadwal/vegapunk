@@ -145,7 +145,7 @@ export function GitHubSection({ ref, onDirty }: Props) {
         hint={
           state.token_saved
             ? 'Saved token. Type a new one to replace it.'
-            : 'Optional. Without one, only public repositories can be read, at 60 requests an hour. A fine-grained token with read-only access to Contents, Issues and Metadata reads private ones too, at 5,000 an hour.'
+            : 'Optional. Without one, only public repositories can be read, at 60 requests an hour. A fine-grained token with read-only access to Contents, Issues, Pull requests and Metadata reads private ones too, at 5,000 an hour.'
         }
       />
       {state.token_saved && (
@@ -305,7 +305,7 @@ export function GitHubSection({ ref, onDirty }: Props) {
         }}
       >
         {removing?.kind === 'repo'
-          ? 'The agent can no longer read its releases, issues or code, and containers matched to it lose the link. You can add it again.'
+          ? 'The agent can no longer read its releases, issues, pull requests or code, and containers matched to it lose the link. You can add it again.'
           : 'Only public repositories can be read without it, at 60 requests an hour, and the list of your repositories goes. The token can\u2019t be shown again.'}
       </ConfirmDialog>
     </div>

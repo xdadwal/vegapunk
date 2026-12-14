@@ -87,6 +87,8 @@ def test_tool_names_are_pinned(env):
         "repo_files",
         "repo_file",
         "repo_search",
+        "repo_pulls",
+        "repo_pull",
     )
     assert WEB_TOOL_NAMES == ("web_search", "read_page")
     assert set(WEB_TOOL_NAMES).isdisjoint(TOOL_NAMES)

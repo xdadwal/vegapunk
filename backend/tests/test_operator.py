@@ -406,6 +406,18 @@ def test_a_follow_up_can_recall_an_earlier_long_tool_output(ready):
             {"name": "web", "query": "x"},
             "Searched the code of the repository for `web`",
         ),
+        ("repo_pulls", {"name": "web"}, "Read the pull requests of the repository for `web`"),
+        (
+            "repo_pull",
+            {"name": "web", "number": 93},
+            "Read pull request #93 of the repository for `web`",
+        ),
+        ("repo_pull", {"name": "web"}, "Read a pull request of the repository for `web`"),
+        (
+            "repo_pull",
+            {"name": "web", "number": "93; x"},
+            "Read a pull request of the repository for `web`",
+        ),
         ("container_history", {"name": "web"}, "Read the history of `web`"),
         ("repo_file", {}, "Ran repo_file"),
         ("recall_tool_output", {"call_id": "x"}, "Read earlier tool output"),
