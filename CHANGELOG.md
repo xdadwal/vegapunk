@@ -9,8 +9,6 @@ All notable changes to Vegapunk are recorded here. The format follows
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
 ### Fixed
-- **A fix's steps name what they did.** In **Agent runs**, a fix's host command now shows the command itself ("Ran `df -h /`"), a root request "Asked to run `…` as root", and container and Docker actions what they did ("Restarted the container"), in place of "Ran host_command" and the like. Commands are redacted and cut to 200 characters there.
-- **The Fix panel's steps in words.** Its steps box was titled with tool names ("host_command, root_command, verify on the host"); it now says "Commands, root commands and verification on the host". A Docker clean-up step reads "unused images → …" rather than its raw arguments, and a verification shows only what it found.
 
 ## [0.5.0] - 2026-12-14
 
