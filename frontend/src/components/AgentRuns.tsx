@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
-import { formatDayTime, formatSeconds, zoneLabel } from '../format'
+import { formatCost, formatDayTime, formatSeconds, zoneLabel } from '../format'
 import type { AgentRun, AgentRunDetail, AgentRunEvent, Status } from '../types'
 import { AgentInline, AgentText } from './AgentText'
 import { Alert } from './Alert'
@@ -16,7 +16,7 @@ import { LogView } from './LogView'
 import type { LogLine } from './LogView'
 import { Skeleton } from './Skeleton'
 import { StatusBadge } from './StatusBadge'
-import { formatCount, formatCost, outputWords, runWord, thinkingWords } from './runFormat'
+import { formatCount, outputWords, runWord, thinkingWords } from './runFormat'
 import './agent-runs.css'
 
 const OUTCOMES: Record<string, { status: Status; label: string }> = {
@@ -381,7 +381,7 @@ function RunRow({ run }: { run: AgentRun }) {
         <span className="run-figure run-tokens">
           {formatCount(run.input_tokens)} in · {outputWords(run.output_tokens, run.reasoning_tokens)}
         </span>
-        {run.cost !== null && <span className="run-figure run-cost">{formatCost(run.cost)}</span>}
+        {run.cost !== null && <span className="run-figure run-cost">{formatCost(run.cost, run.currency)}</span>}
       </button>
       {open && (
         <div id={panel} className="run-body">

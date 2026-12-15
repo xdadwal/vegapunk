@@ -19,13 +19,13 @@ from vegapunk.ai.operator import (
     UnknownFinding,
     UnknownHost,
 )
-from vegapunk.api.runs import prices_of
 from vegapunk.api.security import AppHeader
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.db import connect
 from vegapunk.options import current
 from vegapunk.runs.chat import chat_details
+from vegapunk.runs.cost import prices_of
 
 log = logging.getLogger(__name__)
 

@@ -18,6 +18,8 @@ from vegapunk.ai.reasoning import (
 from vegapunk.api.queries import z
 from vegapunk.crypto import CryptoError, decrypt, encrypt, key_hint
 from vegapunk.db import transaction
+from vegapunk.runs.cost import CURRENCIES, DEFAULT_CURRENCY
+from vegapunk.timefmt import z_fixed
 
 MAX_URL = 2_048
 MAX_MODEL = 200
@@ -59,6 +61,11 @@ class LoadedAi:
     # Optional prices per million tokens (not secret), for the cost of runs.
     price_in: float | None = None
     price_out: float | None = None
+    # Cached input tokens, priced as input while None; the currency the prices are typed
+    # in (nothing is converted); and when the cost totals were last started again.
+    price_cached: float | None = None
+    currency: str = DEFAULT_CURRENCY
+    costs_since: datetime | None = None
     # Thinking and effort, one setting for every run; None is the model's default.
     thinking: Thinking | None = None
     effort: Effort | None = None
@@ -74,6 +81,12 @@ def check_price(value: float | None) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= MAX_PRICE:
         raise ValueError(f"A price per million tokens is a number from 0 to {MAX_PRICE:,}.")
     return float(value)
+
+
+def check_currency(value: object) -> str:
+    if not isinstance(value, str) or value not in CURRENCIES:
+        raise ValueError(f"Currency is one of {', '.join(CURRENCIES)}.")
+    return value
 
 
 def normalise_base_url(value: str) -> str:
@@ -127,6 +140,7 @@ def load_ai(conn: sqlite3.Connection, crypto_key: bytes) -> LoadedAi | None:
             unreadable = True
     rejected = row["key_rejected_at"]
     refused = row["thinking_refused_at"]
+    since = row["costs_since"]
     thinking = row["thinking"] if row["thinking"] in THINKING else None
     effort = row["effort"] if row["effort"] in EFFORTS else None
     measured = load_capabilities(conn, row["base_url"], row["model"])
@@ -147,6 +161,9 @@ def load_ai(conn: sqlite3.Connection, crypto_key: bytes) -> LoadedAi | None:
         active=bool(row["active"]),
         price_in=row["price_in"],
         price_out=row["price_out"],
+        price_cached=row["price_cached"],
+        currency=row["currency"] if row["currency"] in CURRENCIES else DEFAULT_CURRENCY,
+        costs_since=datetime.fromisoformat(since) if since else None,
         thinking=thinking,
         effort=effort,
         thinking_refused_at=datetime.fromisoformat(refused) if refused else None,
@@ -172,6 +189,8 @@ def save_ai(
     instructions: str | None = None,
     price_in: "float | None | _Keep" = KEEP,
     price_out: "float | None | _Keep" = KEEP,
+    price_cached: "float | None | _Keep" = KEEP,
+    currency: "str | _Keep" = KEEP,
     thinking: "Thinking | None | _Keep" = KEEP,
     effort: "Effort | None | _Keep" = KEEP,
 ) -> None:
@@ -186,7 +205,11 @@ def save_ai(
         raise ValueError(f"Enter a model name of 1 to {MAX_MODEL} characters.")
     if instructions is not None and len(instructions) > MAX_INSTRUCTIONS:
         raise ValueError(f"Instructions can be up to {MAX_INSTRUCTIONS:,} characters.")
-    prices = [p if isinstance(p, _Keep) else check_price(p) for p in (price_in, price_out)]
+    prices = [
+        p if isinstance(p, _Keep) else check_price(p) for p in (price_in, price_out, price_cached)
+    ]
+    if not isinstance(currency, _Keep):
+        check_currency(currency)
     check_thinking(
         None if isinstance(thinking, _Keep) else thinking,
         None if isinstance(effort, _Keep) else effort,
@@ -210,8 +233,13 @@ def save_ai(
         kept = existing["instructions"] if existing else ""
         prices = [
             (existing[col] if existing else None) if isinstance(p, _Keep) else p
-            for p, col in zip(prices, ("price_in", "price_out"), strict=True)
+            for p, col in zip(prices, ("price_in", "price_out", "price_cached"), strict=True)
         ]
+        money = (
+            (existing["currency"] if existing else DEFAULT_CURRENCY)
+            if isinstance(currency, _Keep)
+            else currency
+        )
         think = [
             (existing[col] if existing else None) if isinstance(v, _Keep) else v
             for v, col in zip((thinking, effort), ("thinking", "effort"), strict=True)
@@ -226,14 +254,15 @@ def save_ai(
             refused = None
         conn.execute(
             "INSERT INTO ai_settings (id, base_url, model, instructions, api_key_encrypted, "
-            "key_hint, key_rejected_at, updated_at, active, price_in, price_out, "
-            "thinking, effort, thinking_refused_at) "
-            "VALUES (1, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?) "
+            "key_hint, key_rejected_at, updated_at, active, price_in, price_out, price_cached, "
+            "currency, thinking, effort, thinking_refused_at) "
+            "VALUES (1, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (id) DO UPDATE SET base_url = excluded.base_url, model = excluded.model, "
             "instructions = excluded.instructions, api_key_encrypted = excluded.api_key_encrypted, "
             "key_hint = excluded.key_hint, key_rejected_at = NULL, "
             "updated_at = excluded.updated_at, active = excluded.active, "
             "price_in = excluded.price_in, price_out = excluded.price_out, "
+            "price_cached = excluded.price_cached, currency = excluded.currency, "
             "thinking = excluded.thinking, effort = excluded.effort, "
             "thinking_refused_at = excluded.thinking_refused_at",
             (
@@ -245,10 +274,19 @@ def save_ai(
                 now.isoformat(),
                 int(switch),
                 *prices,
+                money,
                 *think,
                 refused,
             ),
         )
+
+
+def reset_costs(conn: sqlite3.Connection, now: datetime) -> bool:
+    """Start the cost totals again from `now`. Nothing is deleted: the totals count only
+    runs started from then. False when the provider was never saved."""
+    with transaction(conn):
+        cur = conn.execute("UPDATE ai_settings SET costs_since = ? WHERE id = 1", (z_fixed(now),))
+    return cur.rowcount == 1
 
 
 def clear_ai(conn: sqlite3.Connection) -> None:

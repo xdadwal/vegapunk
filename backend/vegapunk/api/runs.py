@@ -11,6 +11,8 @@ from vegapunk.ai.operator import step_label, step_parts
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.runs import store
+from vegapunk.runs.cost import Prices, cost_of, prices_of, run_cost
+from vegapunk.timefmt import z
 
 router = APIRouter(prefix="/api/agent-runs")
 Admin_ = Annotated[Admin, Depends(require_admin)]
@@ -27,26 +29,6 @@ def _run_id(raw: str) -> int:
     return int(raw)
 
 
-def prices_of(conn) -> tuple[float | None, float | None]:
-    row = conn.execute("SELECT price_in, price_out FROM ai_settings WHERE id = 1").fetchone()
-    return (row["price_in"], row["price_out"]) if row else (None, None)
-
-
-def cost_of(
-    input_tokens: int,
-    cached_tokens: int,
-    output_tokens: int,
-    prices: tuple[float | None, float | None],
-) -> float | None:
-    """Cached tokens count as input. None unless both prices are set."""
-    price_in, price_out = prices
-    if price_in is None or price_out is None:
-        return None
-    return round(
-        (input_tokens + cached_tokens) * price_in / 1e6 + output_tokens * price_out / 1e6, 4
-    )
-
-
 def with_extras(conn, rows: list[dict]) -> list[dict]:
     prices = prices_of(conn)
     items = []
@@ -56,9 +38,8 @@ def with_extras(conn, rows: list[dict]) -> list[dict]:
         ).fetchone()
         item = dict(row)
         item["event_count"] = counts["n"]
-        item["cost"] = cost_of(
-            row["input_tokens"] or 0, row["cached_tokens"] or 0, row["output_tokens"] or 0, prices
-        )
+        item["cost"] = run_cost(row, prices)
+        item["currency"] = prices.currency
         if row["kind"] == "check":
             item["findings_raised"] = _findings_raised(conn, row)
         items.append(item)
@@ -105,8 +86,14 @@ async def list_runs(
     return {"runs": await run_in_threadpool(read)}
 
 
-def _totals(conn, since: datetime, prices) -> dict:
-    by_kind = store.usage_totals(conn, since)
+def _from(since: datetime, prices: Prices) -> datetime:
+    """The later of `since` and the last reset of the cost totals."""
+    reset = datetime.fromisoformat(prices.since) if prices.since else None
+    return max(since, reset) if reset else since
+
+
+def _totals(conn, since: datetime, prices: Prices) -> dict:
+    by_kind = store.usage_totals(conn, _from(since, prices))
     total = {"runs": 0, "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0}
     for t in by_kind.values():
         for k in total:
@@ -123,14 +110,17 @@ def _totals(conn, since: datetime, prices) -> dict:
 
 def usage_payload(conn) -> dict:
     """Runs and tokens today and over the last 7 days (days in UTC), with cost when both
-    prices are set, and the week's by kind of run."""
+    prices are set, and the week's by kind of run. Only runs started at or after the last
+    reset of the cost totals (`since`) count."""
     now = datetime.now(UTC)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     week_start = midnight - timedelta(days=6)
     prices = prices_of(conn)
-    by_kind = store.usage_totals(conn, week_start)
+    by_kind = store.usage_totals(conn, _from(week_start, prices))
     return {
         "days_in": "UTC",
+        "currency": prices.currency,
+        "since": z(prices.since),
         "today": _totals(conn, midnight, prices),
         "week": _totals(conn, week_start, prices),
         "by_kind": {

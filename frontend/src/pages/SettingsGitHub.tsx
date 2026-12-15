@@ -130,6 +130,36 @@ export function GitHubSection({ ref, onDirty }: Props) {
     )
   }
 
+  // The repositories GitHub listed, to pick from; Add sits beside whichever field it adds from.
+  const picker = listed !== null && (
+    <Select
+      label="Add a repository"
+      value={pick}
+      onChange={(e) => setPick(e.target.value)}
+      options={[
+        {
+          value: '',
+          label: choices.length > 0 ? 'Choose a repository' : 'Every listed repository is linked',
+        },
+        ...choices.map((r) => ({
+          value: `${r.owner}/${r.name}`,
+          label: `${r.owner}/${r.name}${r.private ? ' (private)' : ''}`,
+        })),
+        { value: OTHER, label: 'Other…' },
+      ]}
+      hint={
+        state.available_fetched_at
+          ? `The repositories your token can read, listed by GitHub on ${formatDayTime(state.available_fetched_at)} ${zoneLabel()}. Other… takes any public repository by name.`
+          : undefined
+      }
+    />
+  )
+  const addButton = (
+    <Button type="submit" disabled={busy !== null || chosen === ''} loading={busy === 'add'}>
+      Add
+    </Button>
+  )
+
   return (
     <div className="profile-form">
       <Input
@@ -154,7 +184,21 @@ export function GitHubSection({ ref, onDirty }: Props) {
         </Button>
       )}
 
-      <h3 className="settings-subhead">Repositories</h3>
+      <div className="settings-subhead-row">
+        <h3 className="settings-subhead">Repositories</h3>
+        {state.token_saved && (
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={busy !== null}
+            loading={busy === 'list'}
+            onClick={() => void act('list', () => request<GitHubState>('/github/available', { method: 'POST' }))}
+          >
+            <Icon icon={RefreshCw} />
+            {listed === null ? 'List my repositories' : 'Refresh list'}
+          </Button>
+        )}
+      </div>
       <p className="page-note">
         Each container is matched to a repository here by its image or its name, and shows that repository&apos;s latest
         release. Change a match on the container&apos;s own page.
@@ -234,58 +278,31 @@ export function GitHubSection({ ref, onDirty }: Props) {
         </ul>
       )}
       <form className="settings-repo-add" onSubmit={(e) => void add(e)} noValidate>
-        {state.token_saved && (
-          <div className="settings-repo-pick">
-            {listed !== null && (
-              <Select
-                label="Add a repository"
-                value={pick}
-                onChange={(e) => setPick(e.target.value)}
-                options={[
-                  {
-                    value: '',
-                    label: choices.length > 0 ? 'Choose a repository' : 'Every listed repository is linked',
-                  },
-                  ...choices.map((r) => ({
-                    value: `${r.owner}/${r.name}`,
-                    label: `${r.owner}/${r.name}${r.private ? ' (private)' : ''}`,
-                  })),
-                  { value: OTHER, label: 'Other…' },
-                ]}
-                hint={
-                  state.available_fetched_at
-                    ? `The repositories your token can read, listed by GitHub on ${formatDayTime(state.available_fetched_at)} ${zoneLabel()}. Other… takes any public repository by name.`
-                    : undefined
-                }
-              />
-            )}
-            <Button
-              disabled={busy !== null}
-              loading={busy === 'list'}
-              aria-label="Refresh the repository list"
-              onClick={() => void act('list', () => request<GitHubState>('/github/available', { method: 'POST' }))}
-            >
-              <Icon icon={RefreshCw} />
-              {listed === null ? 'List my repositories' : 'Refresh'}
-            </Button>
+        {listed !== null &&
+          (typing ? (
+            picker
+          ) : (
+            <div className="settings-repo-row">
+              {picker}
+              {addButton}
+            </div>
+          ))}
+        {typing && (
+          <div className="settings-repo-row">
+            <Input
+              label={listed === null ? 'Add a repository' : 'Repository name'}
+              mono
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="owner/name"
+              value={adding}
+              onChange={(e) => setAdding(e.target.value)}
+              hint="owner/name, or its github.com address. It is added at once, after GitHub confirms it can be read."
+            />
+            {addButton}
           </div>
         )}
-        {typing && (
-          <Input
-            label={listed === null ? 'Add a repository' : 'Repository name'}
-            mono
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder="owner/name"
-            value={adding}
-            onChange={(e) => setAdding(e.target.value)}
-            hint="owner/name, or its github.com address. It is added at once, after GitHub confirms it can be read."
-          />
-        )}
-        <Button type="submit" disabled={busy !== null || chosen === ''} loading={busy === 'add'}>
-          Add repository
-        </Button>
       </form>
       {failure && <Alert tone="danger" title={failure} />}
       <ConfirmDialog

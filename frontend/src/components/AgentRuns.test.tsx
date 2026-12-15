@@ -163,7 +163,7 @@ describe('AgentRunList', () => {
       'GET /agent-runs?finding_id=1': {
         body: {
           runs: [
-            agentRun({ id: 2, kind: 'fix', outcome: 'failed', tool_calls: 1, cost: 0.0123 }),
+            agentRun({ id: 2, kind: 'fix', outcome: 'failed', tool_calls: 1, cost: 0.0123, currency: 'INR' }),
             agentRun({ id: 1, kind: 'proposal', outcome: 'timeout' }),
           ],
         },
@@ -177,7 +177,7 @@ describe('AgentRunList', () => {
     expect(within(fix).getByText('Failed')).toBeVisible()
     expect(within(fix).getByText('1 tool call')).toBeVisible()
     expect(within(fix).getByText('12,345 in · 678 out')).toHaveClass('run-tokens')
-    expect(within(fix).getByText('$0.0123')).toBeVisible()
+    expect(within(fix).getByText('₹0.0123')).toBeVisible()
     expect(within(proposal).getByText('Fix proposal')).toBeVisible()
     expect(within(proposal).getByText('Timed out')).toBeVisible()
     expect(within(proposal).getByText('2 tool calls')).toBeVisible()

@@ -15,8 +15,11 @@ Closing or reloading the browser tab with unsaved changes asks first.
 - **Enabled**: off pauses chat, the daily check and investigations, and nothing is sent to your provider. Every setting and the key are kept.
 - **Base URL**, **API key** and **Model**: the provider the agent uses for everything. **Test connection** checks the server, lists its models, and measures whether the model's thinking can be changed (a few short requests, about 2,000 tokens). The refresh button beside Model lists the models again. A saved key is only sent to the base URL it was saved for.
 - **Thinking** and **Effort**: offered only when Test connection found the model responds to them. One setting for chat, checks and fixes.
-- **Price per million input tokens** and **output tokens**: optional. With both set, the usage summary and Chat details show a cost.
-- The usage summary shows runs and tokens for **Today** and the **Last 7 days**, in UTC.
+- **Currency**: the currency you type the prices in (USD by default; also INR, EUR, GBP, JPY, CNY, CAD, AUD, CHF and SGD). Costs are shown in it and nothing is converted, so they match your bill. Changing it, or a price, re-prices past runs.
+- **Input**, **Cached input** and **Output, per million tokens**: optional. With input and output set, the usage summary, Agent runs and Chat details show a cost. Cached input is what your provider charges for tokens it served from its cache; left empty, they are priced as input.
+- The usage summary shows runs, tokens and cost for **Today** and the **Last 7 days**, in UTC. To start the totals again from zero:
+  1. Click **Reset cost metrics** under the summary.
+  2. Click **Reset cost metrics** in the dialog. "Cost metrics reset" confirms it, and the summary and Chat details say "Since" the time you reset. Runs from before the reset show no cost; each run keeps its token counts, and nothing is deleted.
 - **Remove API key** asks first; the agent then stops until you enter a key again.
 
 ## Checks
@@ -31,7 +34,7 @@ Closing or reloading the browser tab with unsaved changes asks first.
 Link the repositories your containers are built from, to see each container's latest release beside its running tag and to let the agent read the repository's releases, issues, pull requests and code.
 
 1. Optional: paste a **GitHub token**. Only private repositories need one; code search needs one too. A token GitHub rejects is not saved. Give it read-only access to Contents, Issues, Pull requests and Metadata.
-2. Under **Repositories**, **Add a repository**: pick one the token can read, or type `owner/name` or its github.com address.
+2. Under **Repositories**, **Add a repository**: pick one the token can read, or choose **Other…** and type `owner/name` or its github.com address, then click **Add**. Without a token, type it. **Refresh list**, beside the **Repositories** heading, asks GitHub again for the repositories your token can read (**List my repositories** the first time).
 3. Vegapunk matches each container to a repository by its image or name. To choose another, or **None**, use **Repository** on the container's page.
 
 Vegapunk only reads from `api.github.com`, and checks each repository's latest release every 12 hours by default. A newer release never updates a container by itself; only a fix you approve can. See [SECURITY.md](../../SECURITY.md#github).

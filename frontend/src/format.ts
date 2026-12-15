@@ -198,3 +198,26 @@ export function parseSize(text: string): number | null {
   const whole = Math.round(bytes)
   return Number.isFinite(bytes) && Math.abs(bytes - whole) < 1e-6 ? whole : null
 }
+
+/** The currencies a price can be typed in (ISO 4217), as the server lists them. */
+export const CURRENCIES = ['USD', 'INR', 'EUR', 'GBP', 'JPY', 'CNY', 'CAD', 'AUD', 'CHF', 'SGD'] as const
+
+const money = new Map<string, Intl.NumberFormat>()
+
+/** "$0.0123", "₹12.50", "¥1,234", "CA$1.50", "SGD 1.50": a cost in its currency, nothing converted, with 2 to 4
+ * decimals as the server rounds it (yen 0 to 2). An unknown code reads as dollars. */
+export function formatCost(cost: number, currency: string): string {
+  const code = (CURRENCIES as readonly string[]).includes(currency) ? currency : 'USD'
+  let found = money.get(code)
+  if (!found) {
+    const yen = code === 'JPY'
+    found = new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: code,
+      minimumFractionDigits: yen ? 0 : 2,
+      maximumFractionDigits: yen ? 2 : 4,
+    })
+    money.set(code, found)
+  }
+  return plain(found.format(cost))
+}

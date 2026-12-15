@@ -438,8 +438,8 @@ def build_server(app) -> MCPServer:
         "list_runs",
         "Agent runs, newest first: kind (check, investigation, proposal, fix, chat, title), "
         "subject, model, outcome (done, failed, timeout, cancelled, interrupted; null while it "
-        "runs), error, token use and cost (null unless both prices are set), tool calls, and "
-        "the finding, fix or chat it belongs to.",
+        "runs), error, token use and cost in `currency` (null unless the input and output "
+        "prices are set), tool calls, and the finding, fix or chat it belongs to.",
     )
     async def list_runs(
         ctx: Context,
@@ -760,7 +760,8 @@ def build_server(app) -> MCPServer:
         "The settings in effect: each limit of the settings file as `group.key`: value (durations "
         "with units), which are locked by an environment variable, and any error or warning "
         "in the file; the daily check and investigations; the permission level; the AI "
-        "provider's base URL, model, thinking, effort and prices; web search (on or off, the "
+        "provider's base URL, model, thinking, effort, prices (input, cached input, output) and "
+        "their currency; web search (on or off, the "
         "SearXNG address, trusted sites). `detail` adds each limit's default, bounds, unit and "
         "hint. Never the API key or any token.",
     )
@@ -824,7 +825,9 @@ def build_server(app) -> MCPServer:
     @tool(
         "get_usage",
         "Agent runs and tokens today and over the last 7 days (days in UTC), with cost when "
-        "both prices are set, and the week's runs and tokens by kind of run.",
+        "the input and output prices are set, in `currency`, and the week's runs and tokens "
+        "by kind of run. Only runs started since the last reset of the cost totals count "
+        "(`since`; null: never).",
     )
     async def get_usage(ctx: Context) -> dict[str, Any]:
         return await run(ctx, "get_usage", usage_payload)
@@ -868,6 +871,9 @@ def _agent(loaded) -> dict:
         "thinking_refused_at": z(loaded.thinking_refused_at),
         "price_in": loaded.price_in,
         "price_out": loaded.price_out,
+        "price_cached": loaded.price_cached,
+        "currency": loaded.currency,
+        "costs_since": z(loaded.costs_since),
     }
 
 

@@ -4,6 +4,13 @@ import userEvent from '@testing-library/user-event'
 import { CONFIGURED, SOURCE_NEVER, aiSettings, gitHubState, hostPayload, metricsPayload, repo } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi, pickOption, selectValue, openOptions } from '../test-utils'
 
+const PRICE_HINT =
+  'Optional. With input and output set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page.'
+const CACHED_AS_INPUT =
+  'Cached tokens are priced as input while no cached price is set, so the cost may be a little high.'
+const CACHED_HINT =
+  'Optional. Input tokens your provider served from its cache, usually cheaper. Empty prices them as input.'
+
 function settingsPage(payload: object | (() => object), extra: Parameters<typeof stubApi>[0] = {}, path = '/settings') {
   const api = stubApi({
     'GET /setup/status': { body: { admin_created: true } },
@@ -214,35 +221,137 @@ describe('Settings', () => {
       'GET /agent-runs/usage': {
         body: {
           days_in: 'UTC',
+          currency: 'USD',
+          since: null,
           today: { runs: 3, input_tokens: 12000, output_tokens: 800, cost: 0.0456 },
           week: { runs: 20, input_tokens: 90000, output_tokens: 5000, cost: null },
           by_kind: {},
         },
       },
     })
-    const input = await screen.findByLabelText('Price per million input tokens')
-    const output = screen.getByLabelText('Price per million output tokens')
-    const hint =
-      'Optional. With both set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page. Cached tokens are counted as input, so the cost may be a little high.'
-    expect(input).toHaveAccessibleDescription(hint)
-    expect(output).toHaveAccessibleDescription(hint)
+    const input = await screen.findByLabelText('Input, per million tokens (USD)')
+    const cached = screen.getByLabelText('Cached input, per million tokens (USD)')
+    const output = screen.getByLabelText('Output, per million tokens (USD)')
+    expect(input).toHaveAccessibleDescription(PRICE_HINT + ' ' + CACHED_AS_INPUT)
+    expect(output).toHaveAccessibleDescription(PRICE_HINT + ' ' + CACHED_AS_INPUT)
+    expect(cached).toHaveAccessibleDescription(CACHED_HINT)
     const today = await screen.findByRole('region', { name: 'Today (UTC)' })
     expect(within(today).getByText('12,000')).toBeVisible()
     expect(within(today).getByText('$0.0456')).toBeVisible()
     const week = screen.getByRole('region', { name: 'Last 7 days (UTC)' })
     expect(within(week).getByText('90,000')).toBeVisible()
-    expect(within(week).getByText('Set both prices to see it.')).toBeVisible()
+    expect(within(week).getByText('Set the input and output prices to see it.')).toBeVisible()
+    expect(screen.queryByText(/^Since /)).not.toBeInTheDocument()
 
     await userEvent.type(input, '2.5')
     await userEvent.type(output, '10')
     await userEvent.click(saveButton())
     await screen.findAllByText('Settings saved')
-    expect(sent('PUT /settings/ai')[0]).toMatchObject({ price_in: 2.5, price_out: 10 })
+    const body = sent('PUT /settings/ai')[0] as Record<string, unknown>
+    expect(body).toMatchObject({ price_in: 2.5, price_out: 10, price_cached: null })
+    expect(body).not.toHaveProperty('currency')
+  })
+
+  it('picks a currency and a cached price, names the currency in the labels, and sends only what changed', async () => {
+    const { sent } = settingsPage(CONFIGURED, {
+      'PUT /settings/ai': ({ body }) => ({ body: { ...CONFIGURED, ...(body as object) } }),
+    })
+    const currency = await screen.findByRole('combobox', { name: 'Currency' })
+    expect(selectValue(currency)).toBe('USD')
+    expect(currency).toHaveAccessibleDescription(
+      'Type the prices in this currency, and costs are shown in it. Nothing is converted: changing it or a price re-prices past runs.',
+    )
+    await pickOption(currency, 'INR')
+    const input = screen.getByLabelText('Input, per million tokens (INR)')
+    const cached = screen.getByLabelText('Cached input, per million tokens (INR)')
+    await userEvent.type(cached, '0.25')
+    // With a cached price, cached tokens are no longer said to be priced as input.
+    expect(input).toHaveAccessibleDescription(PRICE_HINT)
+    await userEvent.click(saveButton())
+    await screen.findAllByText('Settings saved')
+    expect(sent('PUT /settings/ai')[0]).toMatchObject({ currency: 'INR', price_cached: 0.25 })
+  })
+
+  it('refuses a cached price out of range without sending anything', async () => {
+    const { sent } = settingsPage(CONFIGURED)
+    await userEvent.type(await screen.findByLabelText('Cached input, per million tokens (USD)'), '1001')
+    expect(screen.getByText('Enter a price from 0 to 1,000.')).toBeVisible()
+    await userEvent.click(saveButton())
+    expect(await screen.findByText("Couldn't save AI provider.")).toBeVisible()
+    expect(sent('PUT /settings/ai')).toHaveLength(0)
+  })
+
+  it('says the totals are unchanged when a reset fails', async () => {
+    settingsPage(CONFIGURED, {
+      'GET /agent-runs/usage': {
+        body: {
+          days_in: 'UTC',
+          currency: 'USD',
+          since: null,
+          today: { runs: 1, input_tokens: 10, output_tokens: 1, cost: null },
+          week: { runs: 1, input_tokens: 10, output_tokens: 1, cost: null },
+          by_kind: {},
+        },
+      },
+      'POST /settings/ai/reset-costs': { status: 409, body: { detail: 'Save the AI provider first.' } },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Reset cost metrics' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Reset cost metrics?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reset cost metrics' }))
+    expect(
+      await screen.findByText(
+        'Couldn\u2019t reset cost metrics. The totals are unchanged. Save the AI provider first.',
+      ),
+    ).toBeVisible()
+  })
+
+  it('shows costs in the chosen currency and since when, and resets cost metrics after asking', async () => {
+    const usage = {
+      days_in: 'UTC',
+      currency: 'INR',
+      since: '2026-11-20T09:30:00Z',
+      today: { runs: 3, input_tokens: 12000, output_tokens: 800, cost: 12.5 },
+      week: { runs: 20, input_tokens: 90000, output_tokens: 5000, cost: 40 },
+      by_kind: {},
+    }
+    const { sent } = settingsPage(
+      { ...CONFIGURED, currency: 'INR', price_in: 1, price_out: 2 },
+      {
+        'GET /agent-runs/usage': { body: usage },
+        'POST /settings/ai/reset-costs': {
+          body: {
+            ...usage,
+            since: '2026-11-25T10:00:00Z',
+            today: { runs: 0, input_tokens: 0, output_tokens: 0, cost: 0 },
+            week: { runs: 0, input_tokens: 0, output_tokens: 0, cost: 0 },
+          },
+        },
+      },
+    )
+    const today = await screen.findByRole('region', { name: 'Today (UTC)' })
+    expect(within(today).getByText('₹12.50')).toBeVisible()
+    expect(screen.getByText(/^Since Nov 20, .*9:30 AM UTC$/)).toHaveClass('usage-since')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reset cost metrics' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Reset cost metrics?' })
+    expect(
+      within(dialog).getByText(
+        'Usage and cost totals start again from zero, and earlier runs show no cost. Each run\u2019s token counts are kept, and nothing is deleted.',
+      ),
+    ).toBeVisible()
+    expect(sent('POST /settings/ai/reset-costs')).toHaveLength(0)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reset cost metrics' }))
+    expect((await screen.findAllByText('Cost metrics reset'))[0]).toBeVisible()
+    expect(sent('POST /settings/ai/reset-costs')).toHaveLength(1)
+    expect(screen.getByText(/^Since Nov 25, .*10:00 AM UTC$/)).toBeVisible()
+    expect(within(screen.getByRole('region', { name: 'Today (UTC)' })).getAllByText('₹0.00')).toHaveLength(1)
+    // Resetting is not a change for the page's Save.
+    expect(screen.queryByText('edited')).not.toBeInTheDocument()
   })
 
   it('refuses a negative price without sending anything', async () => {
     const { sent } = settingsPage(CONFIGURED)
-    await userEvent.type(await screen.findByLabelText('Price per million input tokens'), '-1')
+    await userEvent.type(await screen.findByLabelText('Input, per million tokens (USD)'), '-1')
     expect(screen.getByText('Enter a price from 0 to 1,000.')).toBeVisible()
     await userEvent.click(saveButton())
     expect(await screen.findByText("Couldn't save AI provider.")).toBeVisible()
@@ -625,7 +734,7 @@ describe('Settings GitHub', () => {
     )
     expect(within(box).getByText('No repositories are linked yet.')).toBeVisible()
     expect(within(box).queryByRole('button', { name: 'Remove GitHub token' })).not.toBeInTheDocument()
-    expect(within(box).getByRole('button', { name: 'Add repository' })).toBeDisabled()
+    expect(within(box).getByRole('button', { name: 'Add' })).toBeDisabled()
   })
 
   it('lists linked repositories with their release and containers', async () => {
@@ -661,7 +770,7 @@ describe('Settings GitHub', () => {
     const { sent } = settingsPage(CONFIGURED, { 'POST /github/repos': { status: 201, body: gitHubState() } })
     const box = await openTab('GitHub')
     await userEvent.type(await within(box).findByLabelText('Add a repository'), ' acme/web ')
-    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Add' }))
     expect(await within(box).findByRole('link', { name: 'Acme/Web' })).toBeVisible()
     expect(sent('POST /github/repos')).toEqual([{ repo: 'acme/web' }])
     expect(within(box).getByLabelText('Add a repository')).toHaveValue('')
@@ -679,7 +788,7 @@ describe('Settings GitHub', () => {
     })
     const box = await openTab('GitHub')
     await userEvent.type(await within(box).findByLabelText('Add a repository'), 'acme/secret')
-    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Add' }))
     expect(await within(box).findByText(/A private repository needs a GitHub token\./)).toBeVisible()
     expect(within(box).getByLabelText('Add a repository')).toHaveValue('acme/secret')
   })
@@ -778,7 +887,7 @@ describe('Settings GitHub', () => {
     expect(select).toHaveAccessibleDescription(
       'The repositories your token can read, listed by GitHub on Nov 30, 2:05 PM UTC. Other… takes any public repository by name.',
     )
-    expect(within(box).getByRole('button', { name: 'Add repository' })).toBeDisabled()
+    expect(within(box).getByRole('button', { name: 'Add' })).toBeDisabled()
     expect(within(box).queryByLabelText('Repository name')).not.toBeInTheDocument()
   })
 
@@ -797,7 +906,7 @@ describe('Settings GitHub', () => {
     })
     const box = await openTab('GitHub')
     await pickOption(await within(box).findByLabelText('Add a repository'), 'acme/api')
-    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Add' }))
     expect(await within(box).findByRole('link', { name: 'acme/api' })).toBeVisible()
     expect(sent('POST /github/repos')).toEqual([{ repo: 'acme/api' }])
     const select = within(box).getByLabelText('Add a repository')
@@ -813,8 +922,26 @@ describe('Settings GitHub', () => {
     const box = await openTab('GitHub')
     await pickOption(await within(box).findByLabelText('Add a repository'), 'Other…')
     await userEvent.type(within(box).getByLabelText('Repository name'), 'docker/compose')
-    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Add' }))
     await vi.waitFor(() => expect(sent('POST /github/repos')).toEqual([{ repo: 'docker/compose' }]))
+  })
+
+  it('puts Refresh list by the Repositories heading and Add beside the field it adds from', async () => {
+    settingsPage(CONFIGURED, { 'GET /github': { body: WITH_TOKEN } })
+    const box = await openTab('GitHub')
+    const select = await within(box).findByLabelText('Add a repository')
+    const heading = within(box).getByRole('heading', { name: 'Repositories' })
+    const refresh = within(box).getByRole('button', { name: 'Refresh list' })
+    expect(refresh).toHaveClass('vp-btn-quiet')
+    expect(heading.parentElement).toContainElement(refresh)
+    const add = within(box).getByRole('button', { name: 'Add' })
+    expect(add.closest('.settings-repo-row')).toContainElement(select)
+    // Other… swaps in the name field, and Add follows it to its row.
+    await pickOption(select, 'Other…')
+    const name = within(box).getByLabelText('Repository name')
+    const row = within(box).getByRole('button', { name: 'Add' }).closest('.settings-repo-row')
+    expect(row).toContainElement(name)
+    expect(row).not.toContainElement(within(box).getByLabelText('Add a repository'))
   })
 
   it('refreshes the list on demand', async () => {
@@ -831,7 +958,7 @@ describe('Settings GitHub', () => {
       },
     })
     const box = await openTab('GitHub')
-    await userEvent.click(await within(box).findByRole('button', { name: 'Refresh the repository list' }))
+    await userEvent.click(await within(box).findByRole('button', { name: 'Refresh list' }))
     const select = within(box).getByLabelText('Add a repository')
     await vi.waitFor(() => expect(select).toHaveAccessibleDescription(/listed by GitHub on Dec 1, 9:30 AM UTC/))
     expect((await openOptions(select)).map((o) => o.textContent)).toContain('acme/new')
@@ -849,7 +976,7 @@ describe('Settings GitHub', () => {
       'Every listed repository is linked',
       'Other…',
     ])
-    await userEvent.click(within(box).getByRole('button', { name: 'Refresh the repository list' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Refresh list' }))
     expect(await within(box).findByText("Couldn't reach GitHub.")).toBeVisible()
   })
 
@@ -860,7 +987,7 @@ describe('Settings GitHub', () => {
     })
     const box = await openTab('GitHub')
     expect((await within(box).findByLabelText('Add a repository')).tagName).toBe('INPUT')
-    await userEvent.click(within(box).getByRole('button', { name: 'Refresh the repository list' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'List my repositories' }))
     await vi.waitFor(() => expect(within(box).getByLabelText('Add a repository')).toHaveRole('combobox'))
   })
 
@@ -868,7 +995,8 @@ describe('Settings GitHub', () => {
     settingsPage(CONFIGURED)
     const box = await openTab('GitHub')
     expect((await within(box).findByLabelText('Add a repository')).tagName).toBe('INPUT')
-    expect(within(box).queryByRole('button', { name: 'Refresh the repository list' })).not.toBeInTheDocument()
+    expect(within(box).queryByRole('button', { name: 'Refresh list' })).not.toBeInTheDocument()
+    expect(within(box).queryByRole('button', { name: 'List my repositories' })).not.toBeInTheDocument()
   })
 
   it('retries loading from its own tab', async () => {

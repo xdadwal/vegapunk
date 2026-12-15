@@ -10,6 +10,8 @@ const DETAILS: ChatDetails = {
   tokens: { input: 40000, cached: 12000, output: 2100, reasoning: 0 },
   cost: 0.0213,
   priced: true,
+  currency: 'INR',
+  since: null,
   context: { used: 18200, budget: 64000, compact_at: 0.85 },
   average_seconds: 74,
   tokens_per_second: 28.4,
@@ -51,7 +53,7 @@ describe('chat details', () => {
       'Tokens in': '52,000',
       'From cache': '12,000',
       'Tokens out': '2,100',
-      Cost: '$0.0213',
+      Cost: '₹0.0213',
     })
     expect(rows(s, 'Answers')).toMatchObject({
       Answers: '3 (1 failed)',
@@ -66,6 +68,12 @@ describe('chat details', () => {
     expect(s.find((x) => x.title === 'Context')?.note).toBe('Shown after the next answer.')
     expect(rows(s, 'Usage')['Tokens in']).toBeNull()
     expect(rows(s, 'Answers')).toMatchObject({ Answers: '0', Started: null })
+  })
+
+  it('says since when the totals count after a reset', () => {
+    const s = chatSections({ ...DETAILS, since: '2026-12-05T13:50:00Z' }, {})
+    expect(s.find((x) => x.title === 'Usage')?.note).toMatch(/^Since .*1:50 PM UTC$/)
+    expect(chatSections(DETAILS, {}).find((x) => x.title === 'Usage')?.note).toBeUndefined()
   })
 
   it('links to the prices when none are set', () => {
