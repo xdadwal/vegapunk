@@ -30,6 +30,14 @@ function page(routes: Parameters<typeof stubApi>[0]) {
 }
 
 describe('Finding detail', () => {
+  it('reads the finding again every 2 seconds while Run all is at work', async () => {
+    const fix = fixFixture({ kind: 'host', target_name: 'Host', status: 'waiting', requests: [], batch_running: true })
+    const { sent } = page({ 'GET /findings/f1': { body: findingDetail({ fix }) } })
+    renderApp('/findings/f1')
+    await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })
+    await waitFor(() => expect(sent('GET /findings/f1').length).toBeGreaterThanOrEqual(2), { timeout: 3500 })
+  })
+
   it('shows placeholder text before the finding arrives', async () => {
     page({ 'GET /findings/f1': () => new Promise<never>(() => {}) })
     renderApp('/findings/f1')

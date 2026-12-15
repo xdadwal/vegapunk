@@ -414,6 +414,8 @@ export type Fix = {
   rollback_keep_hours?: number
   /** Seconds one host command may run before it is stopped. */
   command_limit_seconds?: number
+  /** Run all is at work on this fix's command requests: the page polls and shows it busy. */
+  batch_running?: boolean
   /** Most actions (host commands) one fix may take. */
   max_actions?: number
 }

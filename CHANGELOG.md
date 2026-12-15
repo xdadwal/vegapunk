@@ -8,6 +8,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Changed
+- **Run a fix's commands together.** A host fix waiting for you no longer asks you to run each command on its own. Edit or skip any command in **Needs your approval**, then one button, **Run N commands as root** (or **Run N commands** when none needs root), opens a dialog listing every command as it will run, and runs them in order in the background. The run stops at the first command that fails and leaves the rest waiting; the button runs them again. **Skip** now works on any waiting command, not only the next. There is no time limit to choose: a root command may take up to 10 minutes, one as your user 60 seconds.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

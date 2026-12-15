@@ -38,8 +38,9 @@ export default function FindingDetail() {
     proposing ||
     fetched?.status === 'approved' ||
     fetched?.status === 'running' ||
-    // Waiting on the administrator: no polling needed, until a command is running.
-    (fetched?.status === 'waiting' && (fetched.requests ?? []).some((r) => r.state === 'running'))
+    // Waiting on the administrator: no polling needed, until a command or Run all is at work.
+    (fetched?.status === 'waiting' &&
+      (fetched.batch_running === true || (fetched.requests ?? []).some((r) => r.state === 'running')))
   const { data, error, loading, reload } = usePolling<Detail>(`/findings/${encodeURIComponent(id)}`, {
     intervalMs: fastPoll ? 2_000 : 30_000,
   })

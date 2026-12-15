@@ -6,7 +6,7 @@ import { api } from '../api'
 import { AuthContext } from '../auth/auth-context'
 import type { Auth } from '../auth/auth-context'
 import { fixFixture } from '../test-fixtures'
-import { stubApi, pickOption, openOptions, selectValue } from '../test-utils'
+import { stubApi } from '../test-utils'
 import type { Fix, FixRequest } from '../types'
 import { FixPanel } from './FixPanel'
 import { ToastProvider } from './Toast'
@@ -702,22 +702,21 @@ describe('FixPanel', () => {
       expect(root).toHaveAccessibleDescription('systemctl restart nginx')
       expect(await within(user).findByText('alice')).toHaveClass('vp-mono')
       expect(user).toHaveTextContent('as alice')
-      expect(within(root).getByRole('button', { name: 'Run as root' })).toBeVisible()
     })
 
-    it('offers Run, Edit and Skip only on the next request', () => {
+    it('offers Edit and Skip on every pending request, and no Run of its own', () => {
       stubApi(context)
       show(hostFix([asked(), asked({ id: 4, command: 'df -h', as_root: false }), asked({ id: 5, command: 'ls' })]))
-      const [first, second, third] = screen.getAllByRole('group', { name: /^Command \d of 3$/ })
-      expect(
-        within(first)
-          .getAllByRole('button')
-          .map((b) => b.textContent),
-      ).toEqual(['Run as root', 'Edit', 'Skip'])
-      for (const card of [second, third]) {
-        expect(within(card).queryByRole('button')).not.toBeInTheDocument()
-        expect(within(card).getByText('Waits for command 1')).toBeVisible()
+      for (const card of screen.getAllByRole('group', { name: /^Command \d of 3$/ })) {
+        expect(
+          within(card)
+            .getAllByRole('button')
+            .map((b) => b.textContent),
+        ).toEqual(['Edit', 'Skip'])
+        expect(card).not.toHaveTextContent('Waits for')
       }
+      expect(screen.queryByRole('button', { name: /^Run as root$|^Run$/ })).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Time limit')).not.toBeInTheDocument()
     })
 
     it('shows how each earlier request ended', () => {
@@ -740,7 +739,8 @@ describe('FixPanel', () => {
       expect(within(ran).queryByRole('button')).not.toBeInTheDocument()
       expect(within(mine).getByText('Skipped by you.')).toBeVisible()
       expect(within(auto).getByText('Skipped automatically.')).toBeVisible()
-      expect(within(next).getByRole('button', { name: 'Run as root' })).toBeEnabled()
+      expect(within(next).getByRole('button', { name: 'Edit' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Run 1 command as root' })).toBeEnabled()
     })
 
     it.each([
@@ -755,7 +755,8 @@ describe('FixPanel', () => {
       const alert = within(next).getByRole('alert')
       expect(alert).toHaveTextContent(title)
       expect(alert).toHaveTextContent('Check its output before running this one.')
-      expect(within(next).getByRole('button', { name: 'Run as root' })).toBeEnabled()
+      // The button runs the rest again.
+      expect(screen.getByRole('button', { name: 'Run 1 command as root' })).toBeEnabled()
     })
 
     it('skips the rest after a confirmation', async () => {
@@ -785,70 +786,99 @@ describe('FixPanel', () => {
       expect(screen.getByText('/srv/web')).toHaveClass('vp-mono')
     })
 
-    it('confirms Run as root with a time limit, default 1 minute', async () => {
-      const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/3/run': { body: hostFix([]) } })
-      const onChange = show(hostFix([asked()]))
-      await userEvent.click(screen.getByRole('button', { name: 'Run as root' }))
-      const dialog = await screen.findByRole('alertdialog', { name: 'Run as root on Mac mini?' })
-      expect(within(dialog).getByText('systemctl restart nginx')).toBeVisible()
-      const limit = within(dialog).getByLabelText('Time limit')
-      expect(selectValue(limit)).toBe('60')
-      expect(limit).toHaveAccessibleDescription('The command and everything it started are stopped then.')
-      expect((await openOptions(limit)).map((o) => o.textContent)).toEqual([
-        '1 minute',
-        '2 minutes',
-        '5 minutes',
-        '10 minutes',
-      ])
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Run as root' }))
+    it('says where a command run as the user starts too', () => {
+      stubApi(context)
+      show(hostFix([asked({ as_root: false, folder: '/srv/web' })]))
+      expect(screen.getByText('/srv/web')).toHaveClass('vp-mono')
+    })
+
+    it.each([
+      [[true, false], 'Run 2 commands as root', 'danger'],
+      [[false, false], 'Run 2 commands', 'primary'],
+      [[true], 'Run 1 command as root', 'danger'],
+      [[false], 'Run 1 command', 'primary'],
+    ])('names the one button by count and who runs it (%o)', (roots, label, variant) => {
+      stubApi(context)
+      show(hostFix(roots.map((as_root, i) => asked({ id: 10 + i, command: `c${i}`, as_root }))))
+      const button = screen.getByRole('button', { name: label })
+      expect(button).toHaveClass(`vp-btn-${variant}`)
+      expect(button).toHaveAccessibleDescription(
+        'Runs them in order and stops at the first that fails. Each may take up to 10 minutes.',
+      )
+    })
+
+    it('confirms every command as it will run, then runs them all', async () => {
+      const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/run-all': { status: 202, body: hostFix([]) } })
+      const onChange = show(hostFix([asked(), asked({ id: 4, command: 'df -h', as_root: false })]))
+      await userEvent.click(screen.getByRole('button', { name: 'Run 2 commands as root' }))
+      const dialog = await screen.findByRole('alertdialog', { name: 'Run 2 commands on Mac mini?' })
+      const items = within(dialog).getAllByRole('listitem')
+      expect(items.map((i) => i.textContent)).toEqual(['systemctl restart nginxas root', 'df -has alice'])
+      expect(within(items[0]).getByText('systemctl restart nginx')).toHaveClass('vp-mono')
+      expect(sent('POST /fixes/7/requests/run-all')).toHaveLength(0)
+      const confirm = within(dialog).getByRole('button', { name: 'Run 2 commands as root' })
+      expect(confirm).toHaveClass('vp-btn-danger')
+      await userEvent.click(confirm)
       await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
-      expect(sent('POST /fixes/7/requests/3/run')).toEqual([{ timeout: 60 }])
+      // Nothing edited: the stored commands run, so nothing is sent for them.
+      expect(sent('POST /fixes/7/requests/run-all')).toEqual([undefined])
     })
 
-    it('sends the chosen time limit', async () => {
-      const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/3/run': { body: hostFix([]) } })
-      show(hostFix([asked()]))
-      await userEvent.click(screen.getByRole('button', { name: 'Run as root' }))
-      const dialog = await screen.findByRole('alertdialog')
-      await pickOption(within(dialog).getByLabelText('Time limit'), '600')
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Run as root' }))
-      await vi.waitFor(() => expect(sent('POST /fixes/7/requests/3/run')).toEqual([{ timeout: 600 }]))
-    })
-
-    it('runs a user command at once, with no time limit', async () => {
-      const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/4/run': { body: hostFix([]) } })
+    it('confirms commands run as the user in the primary tone', async () => {
+      stubApi(context)
       show(hostFix([asked({ id: 4, command: 'df -h', as_root: false })]))
-      await userEvent.click(screen.getByRole('button', { name: 'Run' }))
-      await vi.waitFor(() => expect(sent('POST /fixes/7/requests/4/run')).toHaveLength(1))
-      expect(sent('POST /fixes/7/requests/4/run')).toEqual([undefined])
+      await userEvent.click(screen.getByRole('button', { name: 'Run 1 command' }))
+      const dialog = await screen.findByRole('alertdialog', { name: 'Run 1 command on Mac mini?' })
+      expect(within(dialog).getByRole('button', { name: 'Run 1 command' })).toHaveClass('vp-btn-primary')
     })
 
-    it('runs an edited command, and sends nothing for an unedited one', async () => {
-      const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/4/run': { body: hostFix([]) } })
-      show(hostFix([asked({ id: 4, command: 'df -h', as_root: false })]))
-      await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
-      const field = screen.getByLabelText('Command')
+    it('sends only the edited commands, exactly as typed, and lists them so', async () => {
+      const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/run-all': { status: 202, body: hostFix([]) } })
+      show(hostFix([asked(), asked({ id: 4, command: 'df -h', as_root: false })]))
+      const second = screen.getByRole('group', { name: 'Command 2 of 2' })
+      await userEvent.click(within(second).getByRole('button', { name: 'Edit' }))
+      const field = within(second).getByLabelText('Command')
       expect(field).toHaveValue('df -h')
       expect(field).toHaveAccessibleDescription(/exactly what you type/)
       await userEvent.type(field, ' /')
-      await userEvent.click(screen.getByRole('button', { name: 'Run' }))
-      await vi.waitFor(() => expect(sent('POST /fixes/7/requests/4/run')).toEqual([{ command: 'df -h /' }]))
+      expect(within(second).getByText(/edited/)).toBeVisible()
+      await userEvent.click(screen.getByRole('button', { name: 'Run 2 commands as root' }))
+      const dialog = await screen.findByRole('alertdialog')
+      expect(within(dialog).getByText('df -h /')).toBeVisible()
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Run 2 commands as root' }))
+      await vi.waitFor(() => expect(sent('POST /fixes/7/requests/run-all')).toEqual([{ commands: { '4': 'df -h /' } }]))
     })
 
-    it('sends nothing when the command was not edited, so the stored one runs', async () => {
-      const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/4/run': { body: hostFix([]) } })
-      show(hostFix([asked({ id: 4, command: 'curl -u me:secret x', as_root: false })]))
-      await userEvent.click(screen.getByRole('button', { name: 'Run' }))
-      await vi.waitFor(() => expect(sent('POST /fixes/7/requests/4/run')).toHaveLength(1))
-      expect(sent('POST /fixes/7/requests/4/run')).toEqual([undefined])
+    it('goes back to the agent’s command with Undo edits', async () => {
+      const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/run-all': { status: 202, body: hostFix([]) } })
+      show(hostFix([asked({ id: 4, command: 'df -h', as_root: false })]))
+      await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      await userEvent.type(screen.getByLabelText('Command'), ' /')
+      await userEvent.click(screen.getByRole('button', { name: 'Undo edits' }))
+      expect(screen.queryByLabelText('Command')).not.toBeInTheDocument()
+      expect(screen.queryByText(/edited/)).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Run 1 command' }))
+      const dialog = await screen.findByRole('alertdialog')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Run 1 command' }))
+      await vi.waitFor(() => expect(sent('POST /fixes/7/requests/run-all')).toEqual([undefined]))
     })
 
-    it('skips', async () => {
-      const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/3/skip': { body: hostFix([]) } })
-      const onChange = show(hostFix([asked()]))
-      await userEvent.click(screen.getByRole('button', { name: 'Skip' }))
+    it('sends nothing when Run all is cancelled', async () => {
+      const { sent } = stubApi(context)
+      show(hostFix([asked()]))
+      await userEvent.click(screen.getByRole('button', { name: 'Run 1 command as root' }))
+      const dialog = await screen.findByRole('alertdialog')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      expect(sent('POST /fixes/7/requests/run-all')).toHaveLength(0)
+    })
+
+    it('skips any pending request, not only the first', async () => {
+      const { sent } = stubApi({ ...context, 'POST /fixes/7/requests/5/skip': { body: hostFix([]) } })
+      const onChange = show(hostFix([asked(), asked({ id: 5, command: 'ls' })]))
+      const second = screen.getByRole('group', { name: 'Command 2 of 2' })
+      await userEvent.click(within(second).getByRole('button', { name: 'Skip' }))
       await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
-      expect(sent('POST /fixes/7/requests/3/skip')).toHaveLength(1)
+      expect(sent('POST /fixes/7/requests/5/skip')).toHaveLength(1)
     })
 
     it('shows the server message on a 409 and reads the fix again', async () => {
@@ -906,22 +936,50 @@ describe('FixPanel', () => {
       stubApi(context)
       show(hostFix([asked({ state: 'running' })]))
       expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible()
-      expect(screen.queryByRole('button', { name: 'Run as root' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Run \d command/ })).not.toBeInTheDocument()
     })
 
-    it('keeps Stop available while a command the administrator ran is still running', async () => {
+    it('shows the batch at work: the card running, the button busy, Stop offered', () => {
+      stubApi(context)
+      show(hostFix([asked({ state: 'running' }), asked({ id: 4, command: 'df -h' })], { batch_running: true }))
+      const [running, next] = screen.getAllByRole('group', { name: /^Command \d of 2$/ })
+      expect(within(running).getByText('Running…')).toBeVisible()
+      const button = screen.getByRole('button', { name: /Running…/ })
+      expect(button).toBeDisabled()
+      expect(within(next).getByRole('button', { name: 'Edit' })).toBeDisabled()
+      expect(within(next).getByRole('button', { name: 'Skip' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled()
+    })
+
+    it('stays busy between two commands of a batch', () => {
+      stubApi(context)
+      show(
+        hostFix([asked({ state: 'ran', step_position: 1 }), asked({ id: 4, command: 'df -h' })], {
+          batch_running: true,
+        }),
+      )
+      expect(screen.getByRole('button', { name: /Running…/ })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled()
+    })
+
+    it('keeps Stop available while a batch the administrator started is running', async () => {
       const never = new Promise<never>(() => undefined)
       const { sent } = stubApi({
         ...context,
-        'POST /fixes/7/requests/4/run': () => never,
+        'POST /fixes/7/requests/run-all': () => never,
         'POST /fixes/7/stop': { status: 204 },
       })
       const waitingFix = hostFix([asked({ id: 4, command: 'df -h', as_root: false })])
       const view = (fix: Fix) =>
         frame(<FixPanel findingId="f1" findingOpen={true} fix={fix} onChange={vi.fn()} proposing={false} />)
       const { rerender } = render(view(waitingFix))
-      await userEvent.click(screen.getByRole('button', { name: 'Run' }))
-      rerender(view(hostFix([asked({ id: 4, command: 'df -h', as_root: false, state: 'running' })])))
+      await userEvent.click(screen.getByRole('button', { name: 'Run 1 command' }))
+      await userEvent.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Run 1 command' }),
+      )
+      rerender(
+        view(hostFix([asked({ id: 4, command: 'df -h', as_root: false, state: 'running' })], { batch_running: true })),
+      )
       const stop = screen.getByRole('button', { name: 'Stop' })
       expect(stop).toBeEnabled()
       await userEvent.click(stop)
@@ -931,30 +989,11 @@ describe('FixPanel', () => {
       await vi.waitFor(() => expect(sent('POST /fixes/7/stop')).toHaveLength(1))
     })
 
-    it('says what Run as root, Run, Edit and Skip do', () => {
+    it('says what Edit and Skip do', () => {
       stubApi(context)
-      show(hostFix([asked(), asked({ id: 4, command: 'df -h', as_root: false })]))
-      const [root] = screen.getAllByRole('group', { name: /^Command \d of 2$/ })
-      const hint = (card: HTMLElement, name: string) => within(card).getByRole('button', { name })
-      expect(hint(root, 'Run as root')).toHaveAccessibleDescription(/confirm.*as root/i)
-      expect(hint(root, 'Edit')).toHaveAccessibleDescription(/exactly what you type/)
-      expect(hint(root, 'Skip')).toHaveAccessibleDescription(/Nothing runs/)
-    })
-
-    it('says what Run as the user does', () => {
-      stubApi(context)
-      show(hostFix([asked({ command: 'df -h', as_root: false })]))
-      expect(screen.getByRole('button', { name: 'Run' })).toHaveAccessibleDescription(/60 seconds/)
-    })
-
-    it('makes the next request wait while one is running', () => {
-      stubApi(context)
-      show(hostFix([asked({ state: 'running' }), asked({ id: 4, command: 'df -h', as_root: false })]))
-      const [running, next] = screen.getAllByRole('group', { name: /^Command \d of 2$/ })
-      expect(within(running).getByText('Running now.')).toBeVisible()
-      expect(within(next).getByText('Waits for command 1')).toBeVisible()
-      expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'Skip' })).not.toBeInTheDocument()
+      show(hostFix([asked()]))
+      expect(screen.getByRole('button', { name: 'Edit' })).toHaveAccessibleDescription(/exactly what you type/)
+      expect(screen.getByRole('button', { name: 'Skip' })).toHaveAccessibleDescription(/Nothing runs/)
     })
   })
 })
