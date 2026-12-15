@@ -625,7 +625,7 @@ describe('Settings GitHub', () => {
     )
     expect(within(box).getByText('No repositories are linked yet.')).toBeVisible()
     expect(within(box).queryByRole('button', { name: 'Remove GitHub token' })).not.toBeInTheDocument()
-    expect(within(box).getByRole('button', { name: 'Add repository' })).toBeDisabled()
+    expect(within(box).getByRole('button', { name: 'Add' })).toBeDisabled()
   })
 
   it('lists linked repositories with their release and containers', async () => {
@@ -661,7 +661,7 @@ describe('Settings GitHub', () => {
     const { sent } = settingsPage(CONFIGURED, { 'POST /github/repos': { status: 201, body: gitHubState() } })
     const box = await openTab('GitHub')
     await userEvent.type(await within(box).findByLabelText('Add a repository'), ' acme/web ')
-    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Add' }))
     expect(await within(box).findByRole('link', { name: 'Acme/Web' })).toBeVisible()
     expect(sent('POST /github/repos')).toEqual([{ repo: 'acme/web' }])
     expect(within(box).getByLabelText('Add a repository')).toHaveValue('')
@@ -679,7 +679,7 @@ describe('Settings GitHub', () => {
     })
     const box = await openTab('GitHub')
     await userEvent.type(await within(box).findByLabelText('Add a repository'), 'acme/secret')
-    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Add' }))
     expect(await within(box).findByText(/A private repository needs a GitHub token\./)).toBeVisible()
     expect(within(box).getByLabelText('Add a repository')).toHaveValue('acme/secret')
   })
@@ -778,7 +778,7 @@ describe('Settings GitHub', () => {
     expect(select).toHaveAccessibleDescription(
       'The repositories your token can read, listed by GitHub on Nov 30, 2:05 PM UTC. Other… takes any public repository by name.',
     )
-    expect(within(box).getByRole('button', { name: 'Add repository' })).toBeDisabled()
+    expect(within(box).getByRole('button', { name: 'Add' })).toBeDisabled()
     expect(within(box).queryByLabelText('Repository name')).not.toBeInTheDocument()
   })
 
@@ -797,7 +797,7 @@ describe('Settings GitHub', () => {
     })
     const box = await openTab('GitHub')
     await pickOption(await within(box).findByLabelText('Add a repository'), 'acme/api')
-    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Add' }))
     expect(await within(box).findByRole('link', { name: 'acme/api' })).toBeVisible()
     expect(sent('POST /github/repos')).toEqual([{ repo: 'acme/api' }])
     const select = within(box).getByLabelText('Add a repository')
@@ -813,8 +813,26 @@ describe('Settings GitHub', () => {
     const box = await openTab('GitHub')
     await pickOption(await within(box).findByLabelText('Add a repository'), 'Other…')
     await userEvent.type(within(box).getByLabelText('Repository name'), 'docker/compose')
-    await userEvent.click(within(box).getByRole('button', { name: 'Add repository' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Add' }))
     await vi.waitFor(() => expect(sent('POST /github/repos')).toEqual([{ repo: 'docker/compose' }]))
+  })
+
+  it('puts Refresh list by the Repositories heading and Add beside the field it adds from', async () => {
+    settingsPage(CONFIGURED, { 'GET /github': { body: WITH_TOKEN } })
+    const box = await openTab('GitHub')
+    const select = await within(box).findByLabelText('Add a repository')
+    const heading = within(box).getByRole('heading', { name: 'Repositories' })
+    const refresh = within(box).getByRole('button', { name: 'Refresh list' })
+    expect(refresh).toHaveClass('vp-btn-quiet')
+    expect(heading.parentElement).toContainElement(refresh)
+    const add = within(box).getByRole('button', { name: 'Add' })
+    expect(add.closest('.settings-repo-row')).toContainElement(select)
+    // Other… swaps in the name field, and Add follows it to its row.
+    await pickOption(select, 'Other…')
+    const name = within(box).getByLabelText('Repository name')
+    const row = within(box).getByRole('button', { name: 'Add' }).closest('.settings-repo-row')
+    expect(row).toContainElement(name)
+    expect(row).not.toContainElement(within(box).getByLabelText('Add a repository'))
   })
 
   it('refreshes the list on demand', async () => {
@@ -831,7 +849,7 @@ describe('Settings GitHub', () => {
       },
     })
     const box = await openTab('GitHub')
-    await userEvent.click(await within(box).findByRole('button', { name: 'Refresh the repository list' }))
+    await userEvent.click(await within(box).findByRole('button', { name: 'Refresh list' }))
     const select = within(box).getByLabelText('Add a repository')
     await vi.waitFor(() => expect(select).toHaveAccessibleDescription(/listed by GitHub on Dec 1, 9:30 AM UTC/))
     expect((await openOptions(select)).map((o) => o.textContent)).toContain('acme/new')
@@ -849,7 +867,7 @@ describe('Settings GitHub', () => {
       'Every listed repository is linked',
       'Other…',
     ])
-    await userEvent.click(within(box).getByRole('button', { name: 'Refresh the repository list' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'Refresh list' }))
     expect(await within(box).findByText("Couldn't reach GitHub.")).toBeVisible()
   })
 
@@ -860,7 +878,7 @@ describe('Settings GitHub', () => {
     })
     const box = await openTab('GitHub')
     expect((await within(box).findByLabelText('Add a repository')).tagName).toBe('INPUT')
-    await userEvent.click(within(box).getByRole('button', { name: 'Refresh the repository list' }))
+    await userEvent.click(within(box).getByRole('button', { name: 'List my repositories' }))
     await vi.waitFor(() => expect(within(box).getByLabelText('Add a repository')).toHaveRole('combobox'))
   })
 
@@ -868,7 +886,8 @@ describe('Settings GitHub', () => {
     settingsPage(CONFIGURED)
     const box = await openTab('GitHub')
     expect((await within(box).findByLabelText('Add a repository')).tagName).toBe('INPUT')
-    expect(within(box).queryByRole('button', { name: 'Refresh the repository list' })).not.toBeInTheDocument()
+    expect(within(box).queryByRole('button', { name: 'Refresh list' })).not.toBeInTheDocument()
+    expect(within(box).queryByRole('button', { name: 'List my repositories' })).not.toBeInTheDocument()
   })
 
   it('retries loading from its own tab', async () => {

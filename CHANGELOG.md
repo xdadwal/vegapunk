@@ -8,6 +8,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Changed
+- **Adding a repository in Settings › GitHub.** **Add** is now a normal-sized button beside the field it adds from, instead of a full-width button under the form, and **Refresh list** moves to the **Repositories** heading as a quiet action.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
