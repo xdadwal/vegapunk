@@ -89,29 +89,54 @@ function question(fix: Fix): ReactNode {
   return <>Apply this fix to {name(fix)}?</>
 }
 
+/** What each kind of step is, in words, for the steps log's title. */
+const STEP_KINDS: Record<string, string> = {
+  container_action: 'container actions',
+  docker_cleanup: 'Docker clean-up',
+  host_command: 'commands',
+  root_command: 'root commands',
+  verify: 'verification',
+  rollback: 'rollback',
+  discard_rollback: 'discarded rollback',
+}
+
+const CLEANUPS: Record<string, string> = { dangling_images: 'unused images', build_cache: 'build cache' }
+
+/** "Commands, root commands and verification": the kinds of steps, in words. */
+function stepKinds(fix: Fix): string {
+  const kinds = [...new Set(fix.steps.map((s) => STEP_KINDS[s.tool] ?? s.tool))]
+  if (kinds.length === 0) return 'Host commands'
+  const text = kinds.length === 1 ? kinds[0] : `${kinds.slice(0, -1).join(', ')} and ${kinds[kinds.length - 1]}`
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
 /** "restart → Restarted." (or "$ df -h / → Exit code 0. …") from the step's JSON arguments
- * and what the tool said. */
+ * and what the tool said; a verification is only what it found. */
 function stepText(step: FixStep, approved = false, edited = false): string {
   let args = step.input
-  try {
-    const parsed: unknown = JSON.parse(step.input)
-    if (parsed && typeof parsed === 'object' && 'action' in parsed && typeof parsed.action === 'string') {
-      args = parsed.action
+  if (step.tool === 'verify') args = ''
+  else if (step.tool === 'rollback') args = 'roll back'
+  else if (step.tool === 'discard_rollback') args = 'discard the kept copy'
+  else {
+    try {
+      const parsed: unknown = JSON.parse(step.input)
+      if (parsed && typeof parsed === 'object') {
+        if ('action' in parsed && typeof parsed.action === 'string') args = parsed.action
+        if ('command' in parsed && typeof parsed.command === 'string') args = `$ ${parsed.command}`
+        if ('what' in parsed && typeof parsed.what === 'string') args = CLEANUPS[parsed.what] ?? parsed.what
+      }
+    } catch {
+      // Not JSON: shown as stored.
     }
-    if (parsed && typeof parsed === 'object' && 'command' in parsed && typeof parsed.command === 'string') {
-      args = `$ ${parsed.command}`
-    }
-  } catch {
-    // Not JSON: shown as stored.
   }
-  return `${args} → ${step.output}${approved ? ' (approved by you)' : ''}${edited ? ' (edited)' : ''}`
+  const text = args ? `${args} → ${step.output}` : step.output
+  return `${text}${approved ? ' (approved by you)' : ''}${edited ? ' (edited)' : ''}`
 }
 
 function Steps({ fix }: { fix: Fix }) {
   const requests = fix.requests ?? []
   const skipped = requests.filter((r) => r.state === 'skipped' && r.decided_at)
   if (fix.steps.length === 0 && skipped.length === 0) return null
-  const tools = [...new Set(fix.steps.map((s) => s.tool))].join(', ') || 'host commands'
   const where = target(fix)
   const ran = new Map(
     requests.filter((r) => r.state === 'ran' && r.step_position !== null).map((r) => [r.step_position, r]),
@@ -128,7 +153,7 @@ function Steps({ fix }: { fix: Fix }) {
       text: `${r.skipped_by === 'admin' ? 'Skipped by you' : 'Skipped automatically'}: $ ${r.command}`,
     })),
   ].sort((a, b) => a.time.localeCompare(b.time))
-  return <LogView title={`${tools} on ${where} · times in ${zoneLabel()}`} lines={lines} height={200} />
+  return <LogView title={`${stepKinds(fix)} on ${where} · times in ${zoneLabel()}`} lines={lines} height={200} />
 }
 
 /** What approving will do, under the Apply button. */

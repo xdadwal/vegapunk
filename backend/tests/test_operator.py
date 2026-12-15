@@ -422,6 +422,29 @@ def test_a_follow_up_can_recall_an_earlier_long_tool_output(ready):
         ("repo_file", {}, "Ran repo_file"),
         ("recall_tool_output", {"call_id": "x"}, "Read earlier tool output"),
         ("something_else", {}, "Ran something_else"),
+        # A fix's actions name what they did, the command itself for a host command.
+        ("host_command", {"command": "df -h /"}, "Ran `df -h /`"),
+        (
+            "host_command",
+            {"command": "cd /srv &&\n  docker compose ps"},
+            "Ran `cd /srv && docker compose ps`",
+        ),
+        ("host_command", {"command": "echo `id`"}, "Ran `echo 'id'`"),
+        ("host_command", {}, "Ran a command on the host"),
+        (
+            "request_root",
+            {"command": "systemctl restart docker", "reason": "x"},
+            "Asked to run `systemctl restart docker` as root",
+        ),
+        ("request_root", {}, "Asked to run a command as root"),
+        ("container_action", {"action": "restart"}, "Restarted the container"),
+        ("container_action", {"action": "start"}, "Started the container"),
+        ("container_action", {"action": "stop"}, "Stopped the container"),
+        ("container_action", {"action": "update"}, "Updated the container"),
+        ("container_action", {"action": "rm -rf"}, "Acted on the container"),
+        ("docker_cleanup", {"what": "dangling_images"}, "Removed Docker's unused images"),
+        ("docker_cleanup", {"what": "build_cache"}, "Removed Docker's build cache"),
+        ("docker_cleanup", {}, "Freed Docker's disk space"),
     ],
 )
 def test_step_labels(name, args, label):
@@ -575,3 +598,16 @@ def test_text_from_separate_turns_is_not_glued_together(ready):
     events = run(collect(make_operator(ready, provider), "hi"))
     shown = "".join(e["text"] for e in events if e["type"] == "text")
     assert shown == "Let me check.\n\nAll fine."
+
+
+def test_a_host_command_label_is_redacted_and_cut():
+    label = step_label(
+        "host_command",
+        {
+            "command": "curl -H 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456' "
+            + "x" * 500
+        },
+    )
+    assert "abcdefghijklmnopqrstuvwxyz123456" not in label
+    assert label.startswith("Ran `curl") and label.endswith("…`")
+    assert len(label) <= 220
