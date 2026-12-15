@@ -31,7 +31,7 @@ Closing or reloading the browser tab with unsaved changes asks first.
 Link the repositories your containers are built from, to see each container's latest release beside its running tag and to let the agent read the repository's releases, issues, pull requests and code.
 
 1. Optional: paste a **GitHub token**. Only private repositories need one; code search needs one too. A token GitHub rejects is not saved. Give it read-only access to Contents, Issues, Pull requests and Metadata.
-2. Under **Repositories**, **Add a repository**: pick one the token can read, or type `owner/name` or its github.com address.
+2. Under **Repositories**, **Add a repository**: pick one the token can read, or choose **Other…** and type `owner/name` or its github.com address, then click **Add**. Without a token, type it. **Refresh list**, beside the **Repositories** heading, asks GitHub again for the repositories your token can read (**List my repositories** the first time).
 3. Vegapunk matches each container to a repository by its image or name. To choose another, or **None**, use **Repository** on the container's page.
 
 Vegapunk only reads from `api.github.com`, and checks each repository's latest release every 12 hours by default. A newer release never updates a container by itself; only a fix you approve can. See [SECURITY.md](../../SECURITY.md#github).
