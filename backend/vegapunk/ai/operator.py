@@ -216,6 +216,33 @@ def _page(args: dict) -> str | None:
     return "".join(c for c in text if c.isprintable())[:80] or None
 
 
+_COMMAND_CHARS = 200
+
+_ACTION_DONE = {
+    "start": "Started",
+    "stop": "Stopped",
+    "restart": "Restarted",
+    "update": "Updated",
+}
+
+_CLEANUP_DONE = {
+    "dangling_images": "Removed Docker's unused images",
+    "build_cache": "Removed Docker's build cache",
+}
+
+
+def _command(args: dict) -> str | None:
+    """A host command as a label shows it: redacted, on one line, no backticks, cut short."""
+    value = args.get("command")
+    if not isinstance(value, str):
+        return None
+    text = " ".join(redact(value).replace("`", "'").split())
+    text = "".join(c for c in text if c.isprintable())
+    if len(text) > _COMMAND_CHARS:
+        text = text[:_COMMAND_CHARS].rstrip() + "…"
+    return text or None
+
+
 def _lines(args: dict, max_lines: int) -> int:
     value = args.get("lines", 100)
     if isinstance(value, int) and not isinstance(value, bool):
@@ -296,6 +323,21 @@ def step_label(name: Any, args: Any, max_lines: int | None = None) -> str:
                 return f"Read `{_page(args)}`"
             case "recall_tool_output":
                 return "Read earlier tool output"
+            case "host_command":
+                command = _command(args)
+                return f"Ran `{command}`" if command else "Ran a command on the host"
+            case "request_root":
+                command = _command(args)
+                return (
+                    f"Asked to run `{command}` as root"
+                    if command
+                    else "Asked to run a command as root"
+                )
+            case "container_action":
+                done = _ACTION_DONE.get(args.get("action"))  # type: ignore[arg-type]
+                return f"{done} the container" if done else "Acted on the container"
+            case "docker_cleanup":
+                return _CLEANUP_DONE.get(args.get("what"), "Freed Docker's disk space")  # type: ignore[arg-type]
         return f"Ran {str(name)[:40]}"
     except Exception:
         return "Ran a tool"
