@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 36
+LATEST = 37
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -539,3 +539,12 @@ def test_migration_36_adds_web_settings_off(conn):
     assert tuple(row) == (0, None, "[]")
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO web_settings (id) VALUES (2)")
+
+
+def test_migration_37_adds_currency_cached_price_and_reset_to_saved_settings(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 36)
+    _ai_settings(conn, "")
+    assert migrate(conn) == LATEST
+    row = conn.execute("SELECT currency, price_cached, costs_since FROM ai_settings").fetchone()
+    assert tuple(row) == ("USD", None, None)

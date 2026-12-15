@@ -6,16 +6,18 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from logpose import AuthError, ProviderError
-from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt
+from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt, StrictStr
 
 from vegapunk.ai import reasoning, store
 from vegapunk.ai.probes import Busy, Probe
 from vegapunk.ai.redact import scrub_secret
 from vegapunk.api.queries import z
+from vegapunk.api.runs import usage_payload
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.db import connect
 from vegapunk.fixes import permissions
+from vegapunk.runs.cost import DEFAULT_CURRENCY
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +42,9 @@ class AiIn(BaseModel):
     # Optional prices per million tokens. Left out, they stay as they are; null clears one.
     price_in: StrictInt | StrictFloat | None = None
     price_out: StrictInt | StrictFloat | None = None
+    price_cached: StrictInt | StrictFloat | None = None
+    # The currency the prices are typed in. Left out, it stays as it is.
+    currency: StrictStr | None = None
     # Thinking and effort for every run. Left out, they stay as they are; null is the
     # model's default. Checked against the fixed values, so nothing else can be sent.
     thinking: str | None = None
@@ -74,6 +79,9 @@ def _payload(conn, loaded: store.LoadedAi | None) -> dict:
             "models_fetched_at": None,
             "price_in": None,
             "price_out": None,
+            "price_cached": None,
+            "currency": DEFAULT_CURRENCY,
+            "costs_since": None,
             "thinking": None,
             "effort": None,
             "thinking_refused_at": None,
@@ -96,6 +104,9 @@ def _payload(conn, loaded: store.LoadedAi | None) -> dict:
         "models_fetched_at": z(kept[1]) if kept else None,
         "price_in": loaded.price_in,
         "price_out": loaded.price_out,
+        "price_cached": loaded.price_cached,
+        "currency": loaded.currency,
+        "costs_since": z(loaded.costs_since),
         "thinking": loaded.thinking,
         "effort": loaded.effort,
         "thinking_refused_at": z(loaded.thinking_refused_at),
@@ -125,12 +136,25 @@ def put_ai(body: AiIn, conn: Db, request: Request, _: Admin_) -> dict:
             active=body.active,
             price_in=body.price_in if "price_in" in body.model_fields_set else store.KEEP,
             price_out=body.price_out if "price_out" in body.model_fields_set else store.KEEP,
+            price_cached=(
+                body.price_cached if "price_cached" in body.model_fields_set else store.KEEP
+            ),
+            currency=body.currency if "currency" in body.model_fields_set else store.KEEP,  # type: ignore[arg-type]
             thinking=body.thinking if "thinking" in body.model_fields_set else store.KEEP,  # type: ignore[arg-type]
             effort=body.effort if "effort" in body.model_fields_set else store.KEEP,  # type: ignore[arg-type]
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     return _payload(conn, store.load_ai(conn, crypto_key))
+
+
+@router.post("/ai/reset-costs")
+def reset_costs(conn: Db, _: Admin_) -> dict:
+    """Start the usage and cost totals again from now. Nothing is deleted: each run keeps
+    its own tokens and cost. Returns the usage from the new start."""
+    if not store.reset_costs(conn, datetime.now(UTC)):
+        raise HTTPException(409, "Save the AI provider first.")
+    return usage_payload(conn)
 
 
 @router.delete("/ai", status_code=204)

@@ -518,6 +518,8 @@ def test_host_containers_metrics_and_configuration(env):
 
     got = call(env, token, "get_settings")["structuredContent"]
     assert got["ai"]["model"] == "test-model" and got["permission_level"] == "ask_first"
+    assert got["ai"]["currency"] == "USD" and got["ai"]["price_cached"] is None
+    assert got["ai"]["costs_since"] is None
     assert got["limits"]["values"]["capture.interval"] == "30s"
     assert got["web"] == {"enabled": False, "searxng_url": None, "trusted_sites": []}
     assert got["limits"]["locked"] == [] and "options" not in got["limits"]
@@ -535,6 +537,11 @@ def test_host_containers_metrics_and_configuration(env):
     assert call(env, token, "get_prompts", {"key": "nope"})["isError"] is True
     usage = call(env, token, "get_usage")["structuredContent"]
     assert usage["days_in"] == "UTC" and usage["today"]["runs"] >= 2
+    assert usage["currency"] == "USD" and usage["since"] is None
+    run = call(env, token, "get_run", {"run_id": env.seed["run"]})["structuredContent"]
+    assert run["currency"] == "USD"
+    runs = call(env, token, "list_runs")["structuredContent"]["items"]
+    assert all(r["currency"] == "USD" for r in runs)
 
 
 ARGUMENTS = {

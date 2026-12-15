@@ -1,14 +1,14 @@
 """One chat's details for the Agent page's side panel: the model its newest answer used, how
 full the context is, and the token use and cost of its recorded answers. Read-only, from
 `agent_runs` (kind `chat`), which keeps runs for `capture.run_keep`, so the totals cover the
-answers still kept."""
+answers still kept. Tokens and cost count only the answers started at or after the last reset
+of the cost totals; everything else counts every answer."""
 
 import sqlite3
 from datetime import datetime
 
+from vegapunk.runs.cost import Prices, cost_of
 from vegapunk.timefmt import z
-
-PricePair = tuple[float | None, float | None]
 
 
 def _seconds(start: str | None, end: str | None) -> float | None:
@@ -24,7 +24,7 @@ def chat_details(
     conn: sqlite3.Connection,
     conversation_id: str,
     *,
-    prices: PricePair,
+    prices: Prices,
     budget: int,
     compact_at: float,
     keep_days: float,
@@ -39,22 +39,15 @@ def chat_details(
         "ORDER BY started_at DESC, id DESC",
         (conversation_id,),
     ).fetchall()
+    reset = datetime.fromisoformat(prices.since) if prices.since else None
+    counted = [r for r in rows if reset is None or datetime.fromisoformat(r["started_at"]) >= reset]
     tokens = {
-        "input": sum((r["input_tokens"] or 0) for r in rows),
-        "cached": sum((r["cached_tokens"] or 0) for r in rows),
-        "output": sum((r["output_tokens"] or 0) for r in rows),
-        "reasoning": sum((r["reasoning_tokens"] or 0) for r in rows),
+        "input": sum((r["input_tokens"] or 0) for r in counted),
+        "cached": sum((r["cached_tokens"] or 0) for r in counted),
+        "output": sum((r["output_tokens"] or 0) for r in counted),
+        "reasoning": sum((r["reasoning_tokens"] or 0) for r in counted),
     }
-    price_in, price_out = prices
-    cost = (
-        round(
-            (tokens["input"] + tokens["cached"]) * price_in / 1e6
-            + tokens["output"] * price_out / 1e6,
-            4,
-        )
-        if rows and price_in is not None and price_out is not None
-        else None
-    )
+    cost = cost_of(tokens["input"], tokens["cached"], tokens["output"], prices) if rows else None
     timed = [
         (s, r["output_tokens"] or 0)
         for r in rows
@@ -75,7 +68,9 @@ def chat_details(
         "effort": newest["effort"] if newest else None,
         "tokens": tokens,
         "cost": cost,
-        "priced": price_in is not None and price_out is not None,
+        "priced": prices.priced,
+        "currency": prices.currency,
+        "since": z(prices.since),
         "context": {"used": context, "budget": budget, "compact_at": compact_at},
         "average_seconds": round(sum(times) / len(times), 1) if times else None,
         "tokens_per_second": per_second,
