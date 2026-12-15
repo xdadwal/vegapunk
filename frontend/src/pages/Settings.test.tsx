@@ -240,7 +240,7 @@ describe('Settings', () => {
     expect(within(today).getByText('$0.0456')).toBeVisible()
     const week = screen.getByRole('region', { name: 'Last 7 days (UTC)' })
     expect(within(week).getByText('90,000')).toBeVisible()
-    expect(within(week).getByText('Set both prices to see it.')).toBeVisible()
+    expect(within(week).getByText('Set the input and output prices to see it.')).toBeVisible()
     expect(screen.queryByText(/^Since /)).not.toBeInTheDocument()
 
     await userEvent.type(input, '2.5')
@@ -281,6 +281,30 @@ describe('Settings', () => {
     expect(sent('PUT /settings/ai')).toHaveLength(0)
   })
 
+  it('says the totals are unchanged when a reset fails', async () => {
+    settingsPage(CONFIGURED, {
+      'GET /agent-runs/usage': {
+        body: {
+          days_in: 'UTC',
+          currency: 'USD',
+          since: null,
+          today: { runs: 1, input_tokens: 10, output_tokens: 1, cost: null },
+          week: { runs: 1, input_tokens: 10, output_tokens: 1, cost: null },
+          by_kind: {},
+        },
+      },
+      'POST /settings/ai/reset-costs': { status: 409, body: { detail: 'Save the AI provider first.' } },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Reset cost tracking' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Reset cost tracking?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reset cost tracking' }))
+    expect(
+      await screen.findByText(
+        'Couldn\u2019t reset cost tracking. The totals are unchanged. Save the AI provider first.',
+      ),
+    ).toBeVisible()
+  })
+
   it('shows costs in the chosen currency and since when, and resets cost tracking after asking', async () => {
     const usage = {
       days_in: 'UTC',
@@ -306,7 +330,7 @@ describe('Settings', () => {
     )
     const today = await screen.findByRole('region', { name: 'Today (UTC)' })
     expect(within(today).getByText('₹12.50')).toBeVisible()
-    expect(screen.getByText(/^Since Nov 20, .*9:30 AM UTC$/)).toBeVisible()
+    expect(screen.getByText(/^Since Nov 20, .*9:30 AM UTC$/)).toHaveClass('usage-since')
 
     await userEvent.click(screen.getByRole('button', { name: 'Reset cost tracking' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Reset cost tracking?' })

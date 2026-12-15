@@ -300,3 +300,11 @@
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* After a reset of cost tracking: when the usage totals start. */
+.usage-since {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}

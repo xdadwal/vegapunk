@@ -24,7 +24,7 @@ function Totals({ title, totals, currency }: { title: string; totals: UsageTotal
         <Stat
           label="Cost"
           value={totals.cost === null ? null : formatCost(totals.cost, currency)}
-          hint={totals.cost === null ? 'Set both prices to see it.' : undefined}
+          hint={totals.cost === null ? 'Set the input and output prices to see it.' : undefined}
         />
       </div>
     </section>
@@ -107,8 +107,10 @@ export function UsageSummary({ refreshKey }: { refreshKey?: string }) {
     <div className="usage">
       <Totals title={`Today (${usage.days_in})`} totals={usage.today} currency={usage.currency} />
       <Totals title={`Last 7 days (${usage.days_in})`} totals={usage.week} currency={usage.currency} />
-      {usage.since && <p className="page-note">Since {formatClock(usage.since)}</p>}
-      {resetFailed && <Alert tone="danger" title={`Couldn\u2019t reset cost tracking. ${resetFailed}`} />}
+      {usage.since && <p className="usage-since">Since {formatClock(usage.since)}</p>}
+      {resetFailed && (
+        <Alert tone="danger" title={`Couldn\u2019t reset cost tracking. The totals are unchanged. ${resetFailed}`} />
+      )}
       <div>
         <Button variant="quiet" onClick={() => setAsking(true)}>
           Reset cost tracking

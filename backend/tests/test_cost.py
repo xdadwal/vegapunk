@@ -177,3 +177,21 @@ def test_saving_the_settings_keeps_the_reset_time(db, signed_in):
     put(signed_in)
     since = signed_in.post("/api/settings/ai/reset-costs").json()["since"]
     assert put(signed_in, currency="EUR").json()["costs_since"] == since
+
+
+def test_a_reset_on_a_whole_second_still_counts_runs_later_in_that_second(db, signed_in):
+    """Times are compared as text: a reset written without microseconds ("…:00Z") would sort
+    after a run at "…:00.500000Z" in the same second and leave it out."""
+    from vegapunk.ai.store import reset_costs
+
+    put(signed_in, price_in=2, price_out=10)
+    whole = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=1)
+    assert reset_costs(db, whole)
+    stored = db.execute("SELECT costs_since FROM ai_settings").fetchone()[0]
+    assert stored.endswith(".000000Z")
+    make(db, "check", whole + timedelta(microseconds=500_000), usage=RunUsage(1, 100, 10, 0, 0))
+    make(db, "check", whole - timedelta(microseconds=1), usage=RunUsage(1, 7, 7, 0, 0))
+    usage = signed_in.get("/api/agent-runs/usage").json()
+    assert usage["week"]["runs"] == 1 and usage["week"]["input_tokens"] == 100
+    since = signed_in.get("/api/settings/ai").json()["costs_since"]
+    assert since is not None and since.endswith("Z")

@@ -204,7 +204,7 @@ export const CURRENCIES = ['USD', 'INR', 'EUR', 'GBP', 'JPY', 'CNY', 'CAD', 'AUD
 
 const money = new Map<string, Intl.NumberFormat>()
 
-/** "$0.0123", "₹12.50", "¥1,234": a cost in its currency, nothing converted, with 2 to 4
+/** "$0.0123", "₹12.50", "¥1,234", "CA$1.50", "SGD 1.50": a cost in its currency, nothing converted, with 2 to 4
  * decimals as the server rounds it (yen 0 to 2). An unknown code reads as dollars. */
 export function formatCost(cost: number, currency: string): string {
   const code = (CURRENCIES as readonly string[]).includes(currency) ? currency : 'USD'
@@ -214,7 +214,6 @@ export function formatCost(cost: number, currency: string): string {
     found = new Intl.NumberFormat('en-US', {
       style: 'currency',
       currency: code,
-      currencyDisplay: 'narrowSymbol',
       minimumFractionDigits: yen ? 0 : 2,
       maximumFractionDigits: yen ? 2 : 4,
     })

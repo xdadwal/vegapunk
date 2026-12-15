@@ -19,6 +19,7 @@ from vegapunk.api.queries import z
 from vegapunk.crypto import CryptoError, decrypt, encrypt, key_hint
 from vegapunk.db import transaction
 from vegapunk.runs.cost import CURRENCIES, DEFAULT_CURRENCY
+from vegapunk.timefmt import z_fixed
 
 MAX_URL = 2_048
 MAX_MODEL = 200
@@ -284,7 +285,7 @@ def reset_costs(conn: sqlite3.Connection, now: datetime) -> bool:
     """Start the cost totals again from `now`. Nothing is deleted: the totals count only
     runs started from then. False when the provider was never saved."""
     with transaction(conn):
-        cur = conn.execute("UPDATE ai_settings SET costs_since = ? WHERE id = 1", (z(now),))
+        cur = conn.execute("UPDATE ai_settings SET costs_since = ? WHERE id = 1", (z_fixed(now),))
     return cur.rowcount == 1
 
 

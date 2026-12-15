@@ -438,8 +438,8 @@ def build_server(app) -> MCPServer:
         "list_runs",
         "Agent runs, newest first: kind (check, investigation, proposal, fix, chat, title), "
         "subject, model, outcome (done, failed, timeout, cancelled, interrupted; null while it "
-        "runs), error, token use and cost (null unless both prices are set), tool calls, and "
-        "the finding, fix or chat it belongs to.",
+        "runs), error, token use and cost in `currency` (null unless the input and output "
+        "prices are set), tool calls, and the finding, fix or chat it belongs to.",
     )
     async def list_runs(
         ctx: Context,
@@ -825,9 +825,9 @@ def build_server(app) -> MCPServer:
     @tool(
         "get_usage",
         "Agent runs and tokens today and over the last 7 days (days in UTC), with cost when "
-        "both prices are set, in `currency`, and the week's runs and tokens by kind of run. "
-        "Only runs started since the last reset of the cost totals (`since`; null: never) "
-        "count.",
+        "the input and output prices are set, in `currency`, and the week's runs and tokens "
+        "by kind of run. Only runs started since the last reset of the cost totals count "
+        "(`since`; null: never).",
     )
     async def get_usage(ctx: Context) -> dict[str, Any]:
         return await run(ctx, "get_usage", usage_payload)

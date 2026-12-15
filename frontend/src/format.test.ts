@@ -147,6 +147,13 @@ describe('formatCost', () => {
     expect(formatCost(1234.56789, 'INR')).toBe('₹1,234.5679')
   })
 
+  it('tells dollars, yen and yuan of different countries apart', () => {
+    expect(formatCost(1.5, 'CAD')).toBe('CA$1.50')
+    expect(formatCost(1.5, 'AUD')).toBe('A$1.50')
+    expect(formatCost(1.5, 'SGD')).toBe('SGD 1.50')
+    expect(formatCost(1.5, 'CNY')).toBe('CN¥1.50')
+  })
+
   it('keeps at most 2 decimals for yen, which has none of its own', () => {
     expect(formatCost(1234, 'JPY')).toBe('¥1,234')
     expect(formatCost(3.14159, 'JPY')).toBe('¥3.14')
