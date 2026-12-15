@@ -1,13 +1,19 @@
 import { useEffect, useState } from 'react'
 
+import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
+import { formatClock, formatCost } from '../format'
 import type { RunUsage, UsageTotals } from '../types'
+import { Alert } from './Alert'
+import { Button } from './Button'
+import { ConfirmDialog } from './ConfirmDialog'
 import { Line } from './PageSkeleton'
-import { formatCost, formatCount } from './runFormat'
+import { formatCount } from './runFormat'
 import { Stat } from './Stat'
+import { useToast } from './toast-context'
 import './agent-runs.css'
 
-function Totals({ title, totals }: { title: string; totals: UsageTotals }) {
+function Totals({ title, totals, currency }: { title: string; totals: UsageTotals; currency: string }) {
   return (
     <section className="usage-block" aria-label={title}>
       <h3 className="usage-title">{title}</h3>
@@ -17,8 +23,8 @@ function Totals({ title, totals }: { title: string; totals: UsageTotals }) {
         <Stat label="Tokens out" value={formatCount(totals.output_tokens)} />
         <Stat
           label="Cost"
-          value={totals.cost === null ? null : formatCost(totals.cost)}
-          hint={totals.cost === null ? 'Set both prices to see it.' : undefined}
+          value={totals.cost === null ? null : formatCost(totals.cost, currency)}
+          hint={totals.cost === null ? 'Set the input and output prices to see it.' : undefined}
         />
       </div>
     </section>
@@ -51,11 +57,31 @@ function UsageLoading() {
   )
 }
 
-/** What the agent used today and over the last seven days. */
+/** What the agent used today and over the last seven days, since cost metrics were last
+ * reset, with the button that resets it (not part of the page's Save). */
 export function UsageSummary({ refreshKey }: { refreshKey?: string }) {
   const { request } = useAuth()
   const [usage, setUsage] = useState<RunUsage | null>(null)
   const [failed, setFailed] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [resetFailed, setResetFailed] = useState<string | null>(null)
+  const toast = useToast()
+
+  async function reset() {
+    setResetting(true)
+    setResetFailed(null)
+    try {
+      setUsage(await request<RunUsage>('/settings/ai/reset-costs', { method: 'POST' }))
+      setAsking(false)
+      toast.show({ tone: 'success', title: 'Cost metrics reset' })
+    } catch (error) {
+      setAsking(false)
+      setResetFailed(error instanceof ApiError ? error.detail : "Couldn't reach the server.")
+    } finally {
+      setResetting(false)
+    }
+  }
 
   useEffect(() => {
     let ignore = false
@@ -79,8 +105,29 @@ export function UsageSummary({ refreshKey }: { refreshKey?: string }) {
   if (!usage) return <UsageLoading />
   return (
     <div className="usage">
-      <Totals title={`Today (${usage.days_in})`} totals={usage.today} />
-      <Totals title={`Last 7 days (${usage.days_in})`} totals={usage.week} />
+      <Totals title={`Today (${usage.days_in})`} totals={usage.today} currency={usage.currency} />
+      <Totals title={`Last 7 days (${usage.days_in})`} totals={usage.week} currency={usage.currency} />
+      {usage.since && <p className="usage-since">Since {formatClock(usage.since)}</p>}
+      {resetFailed && (
+        <Alert tone="danger" title={`Couldn\u2019t reset cost metrics. The totals are unchanged. ${resetFailed}`} />
+      )}
+      <div>
+        <Button variant="quiet" onClick={() => setAsking(true)}>
+          Reset cost metrics
+        </Button>
+      </div>
+      <ConfirmDialog
+        open={asking}
+        title="Reset cost metrics?"
+        confirmLabel="Reset cost metrics"
+        tone="primary"
+        busy={resetting}
+        onCancel={() => setAsking(false)}
+        onConfirm={() => void reset()}
+      >
+        Usage and cost totals start again from zero, and earlier runs show no cost. Each run’s token counts are kept,
+        and nothing is deleted.
+      </ConfirmDialog>
     </div>
   )
 }

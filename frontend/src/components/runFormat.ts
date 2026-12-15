@@ -37,8 +37,3 @@ export function outputWords(output: number | null, reasoning: number | null): st
   const out = `${formatCount(output)} out`
   return reasoning ? `${out} (${formatCount(reasoning)} thinking)` : out
 }
-
-/** "$0.0123": four decimals, as the server rounds it. */
-export function formatCost(cost: number | null): string {
-  return cost === null ? '' : `$${cost.toFixed(4)}`
-}

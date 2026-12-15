@@ -29,7 +29,7 @@ The panel to the right of the chat (above it on narrow screens) shows:
 - **About**: the chat's title, and what it is about, linked to its page.
 - **Model** and **Thinking**: what answered.
 - **Context**: how full the chat's context is, and where older messages get summarised.
-- **Usage**: tokens in, from cache, out and for thinking, and the cost if you set prices on the AI provider tab.
+- **Usage**: tokens in, from cache, out and for thinking, and the cost if you set prices on the AI provider tab, in their currency. After you reset cost metrics there, these count from the reset, and "Since …" says when.
 - **Answers**: how many, the average time, and **Speed** in tokens a second.
 
 The thin strip on the panel's left edge hides and shows it; Vegapunk remembers your choice.

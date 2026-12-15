@@ -357,7 +357,7 @@ describe('Findings', () => {
     expect(within(second).getByText('On-demand check')).toBeVisible()
     expect(first).toHaveTextContent('Findings reported 1')
     expect(first).toHaveTextContent('12,345 in · 678 out')
-    expect(first).toHaveTextContent('$0.5000')
+    expect(first).toHaveTextContent('$0.50')
     expect(second).toHaveTextContent('Findings reported —')
     await userEvent.click(within(first).getByRole('button'))
     expect(await screen.findByText('All quiet')).toBeVisible()

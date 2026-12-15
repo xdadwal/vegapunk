@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
-import { formatDayTime, zoneLabel } from '../format'
+import { CURRENCIES, formatDayTime, zoneLabel } from '../format'
 import type { AiSettings, Effort, Thinking } from '../types'
 import { Alert } from './Alert'
 import { Button } from './Button'
@@ -51,7 +51,14 @@ function priceText(price: number | null | undefined): string {
 }
 
 const PRICE_HINT =
-  'Optional. With both set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page. Cached tokens are counted as input, so the cost may be a little high.'
+  'Optional. With input and output set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page.'
+const CACHED_AS_INPUT =
+  'Cached tokens are priced as input while no cached price is set, so the cost may be a little high.'
+const CACHED_HINT =
+  'Optional. Input tokens your provider served from its cache, usually cheaper. Empty prices them as input.'
+const CURRENCY_HINT =
+  'Type the prices in this currency, and costs are shown in it. Nothing is converted: changing it or a price re-prices past runs.'
+const PRICE_ERROR = 'Enter a price from 0 to 1,000.'
 
 const OTHER = ' other' // not a name a server can list: the names are trimmed
 const MASK = '•'.repeat(12)
@@ -83,9 +90,18 @@ export function AiProviderForm({
   const off = switchable && !active
   const [priceIn, setPriceIn] = useState(priceText(initial.price_in))
   const [priceOut, setPriceOut] = useState(priceText(initial.price_out))
-  const priceBad = parsePrice(priceIn) === undefined || parsePrice(priceOut) === undefined
+  const [priceCached, setPriceCached] = useState(priceText(initial.price_cached))
+  const savedCurrency = initial.currency ?? 'USD'
+  const [currency, setCurrency] = useState(savedCurrency)
+  const priceBad = [priceIn, priceOut, priceCached].some((p) => parsePrice(p) === undefined)
   const pricesChanged =
-    embedded && (priceIn.trim() !== priceText(initial.price_in) || priceOut.trim() !== priceText(initial.price_out))
+    embedded &&
+    (priceIn.trim() !== priceText(initial.price_in) ||
+      priceOut.trim() !== priceText(initial.price_out) ||
+      priceCached.trim() !== priceText(initial.price_cached))
+  const currencyChanged = embedded && currency !== savedCurrency
+  // While no cached price is typed, cached tokens are priced as input: the hint says so.
+  const priceHint = parsePrice(priceCached) == null ? `${PRICE_HINT} ${CACHED_AS_INPUT}` : PRICE_HINT
   const [thinking, setThinking] = useState<Thinking | null>(initial.thinking ?? null)
   const [effort, setEffort] = useState<Effort | null>(initial.effort ?? null)
   const thinkingChanged = thinking !== (initial.thinking ?? null) || effort !== (initial.effort ?? null)
@@ -154,7 +170,7 @@ export function AiProviderForm({
 
   async function save(removeKey: boolean): Promise<boolean> {
     if (embedded && priceBad) {
-      setFailure('Enter a price from 0 to 1,000.')
+      setFailure(PRICE_ERROR)
       return false
     }
     setBusy('save')
@@ -165,7 +181,9 @@ export function AiProviderForm({
     if (embedded && pricesChanged) {
       body.price_in = parsePrice(priceIn) ?? null
       body.price_out = parsePrice(priceOut) ?? null
+      body.price_cached = parsePrice(priceCached) ?? null
     }
+    if (currencyChanged) body.currency = currency
     if (thinkingChanged) {
       body.thinking = thinking
       body.effort = effort
@@ -197,6 +215,7 @@ export function AiProviderForm({
     model !== initial.model ||
     (switchable && active !== wasActive) ||
     pricesChanged ||
+    currencyChanged ||
     thinkingChanged
   useEffect(() => onDirty?.(dirty), [dirty, onDirty])
   function reset() {
@@ -206,6 +225,8 @@ export function AiProviderForm({
     setActive(wasActive)
     setPriceIn(priceText(initial.price_in))
     setPriceOut(priceText(initial.price_out))
+    setPriceCached(priceText(initial.price_cached))
+    setCurrency(savedCurrency)
     setThinking(initial.thinking ?? null)
     setEffort(initial.effort ?? null)
     setOther(false)
@@ -336,37 +357,64 @@ export function AiProviderForm({
       />
       {embedded && (
         <>
+          <Select
+            disabled={off}
+            label="Currency"
+            value={currency}
+            hint={CURRENCY_HINT}
+            onChange={(e) => {
+              setCurrency(e.target.value)
+              edited()
+            }}
+            options={CURRENCIES.map((c) => ({ value: c, label: c }))}
+          />
           <Input
             disabled={off}
-            label="Price per million input tokens"
+            label={`Input, per million tokens (${currency})`}
             type="number"
             inputMode="decimal"
             min={0}
             step="any"
-            placeholder="USD, such as 2.50"
+            placeholder="Such as 2.50"
             value={priceIn}
-            error={parsePrice(priceIn) === undefined ? 'Enter a price from 0 to 1,000.' : undefined}
+            error={parsePrice(priceIn) === undefined ? PRICE_ERROR : undefined}
             onChange={(e) => {
               setPriceIn(e.target.value)
               edited()
             }}
-            hint={PRICE_HINT}
+            hint={priceHint}
           />
           <Input
             disabled={off}
-            label="Price per million output tokens"
+            label={`Cached input, per million tokens (${currency})`}
             type="number"
             inputMode="decimal"
             min={0}
             step="any"
-            placeholder="USD, such as 10"
+            placeholder="Such as 0.25"
+            value={priceCached}
+            error={parsePrice(priceCached) === undefined ? PRICE_ERROR : undefined}
+            onChange={(e) => {
+              setPriceCached(e.target.value)
+              edited()
+            }}
+            hint={CACHED_HINT}
+          />
+          <Input
+            disabled={off}
+            label={`Output, per million tokens (${currency})`}
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step="any"
+            placeholder="Such as 10"
             value={priceOut}
-            error={parsePrice(priceOut) === undefined ? 'Enter a price from 0 to 1,000.' : undefined}
+            error={parsePrice(priceOut) === undefined ? PRICE_ERROR : undefined}
             onChange={(e) => {
               setPriceOut(e.target.value)
               edited()
             }}
-            hint={PRICE_HINT}
+            hint={priceHint}
           />
         </>
       )}

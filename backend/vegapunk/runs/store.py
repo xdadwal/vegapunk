@@ -14,7 +14,7 @@ from typing import Literal
 from vegapunk.ai.reasoning import EFFORTS, THINKING
 from vegapunk.ai.redact import redact
 from vegapunk.db import transaction
-from vegapunk.timefmt import z
+from vegapunk.timefmt import z, z_fixed
 
 RunKind = Literal["check", "investigation", "proposal", "fix", "chat", "title"]
 EventKind = Literal["request", "tool_call", "tool_result", "notes", "answer", "error"]
@@ -333,7 +333,7 @@ def usage_totals(conn: sqlite3.Connection, since: datetime) -> dict[str, dict[st
         "sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens, "
         "sum(cached_tokens) AS cached_tokens, sum(reasoning_tokens) AS reasoning_tokens "
         "FROM agent_runs WHERE started_at >= ? GROUP BY kind",
-        (z(since),),
+        (z_fixed(since),),
     )
     return {r["kind"]: {k: int(r[k] or 0) for k in r.keys() if k != "kind"} for r in rows}
 
