@@ -14,7 +14,7 @@ The first answer of a new chat also gives it a short title: Vegapunk asks the pr
 
 ## Chat about a finding, a container or the host
 
-Click **Ask agent** on a finding, a container's page, a row on Containers (for a container that isn't running), or the Host page.
+Click **Ask agent** on a finding, a container's page, any row on Containers, or the Host page.
 
 - The chat is about that subject, and says so: "About the finding: …", "About the container …" or "About the host …". With every answer the agent is given the subject's current details (for a finding, its diagnosis, evidence, fixes and your review reason), marked as data to check.
 - Each finding, container and host has one chat. **Ask agent** again carries it on.

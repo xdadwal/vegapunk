@@ -124,12 +124,15 @@ describe('Containers', () => {
     expect(rowOf('web').querySelector('.container-stop')).toBeNull()
   })
 
-  it('offers Ask agent on a container that is not running', async () => {
+  it('offers Ask agent on every container, running or not', async () => {
     list()
     renderApp('/containers')
     await screen.findByRole('table', { name: 'Containers' })
     expect(within(rowOf('db')).getByRole('link', { name: 'Ask agent' })).toHaveAttribute('href', '/agent?container=db')
-    expect(within(rowOf('web')).queryByRole('link', { name: 'Ask agent' })).not.toBeInTheDocument()
+    expect(within(rowOf('web')).getByRole('link', { name: 'Ask agent' })).toHaveAttribute(
+      'href',
+      '/agent?container=web',
+    )
   })
 
   it('shows the pager even when everything fits on one page', async () => {

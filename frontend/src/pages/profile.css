@@ -147,25 +147,34 @@
   gap: var(--space-3);
 }
 
-.settings-repo-pick {
+/* A field to add a repository from, with Add beside it, level with the field and not its label. */
+.settings-repo-row {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: flex-start;
 }
 
-.settings-repo-pick > .vp-field {
+.settings-repo-row > .vp-field {
   flex: 1;
-  min-width: min(100%, 260px);
+  min-width: 0;
 }
 
-/* The button sits beside the list, level with it and not with its label. */
-.settings-repo-pick > .vp-btn {
+.settings-repo-row > .vp-btn {
+  flex: none;
   margin-top: calc(18px + var(--space-1));
 }
 
-.settings-repo-pick > .vp-btn:only-child {
-  margin-top: 0;
+/* A sub-heading with a quiet action at its right (Repositories and Refresh list). */
+.settings-subhead-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.settings-subhead-row > .settings-subhead {
+  margin: 0;
 }
 
 /* Settings: its tabs, cards and Save row at a readable width rather than across the page
