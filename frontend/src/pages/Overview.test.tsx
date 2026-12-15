@@ -360,10 +360,17 @@ describe('Overview needs attention', () => {
     expect(alerts[0]).toHaveClass('vp-alert-info')
     expect(within(alerts[0] as HTMLElement).getByText('Problem 0')).toBeVisible()
     expect(within(alerts[0] as HTMLElement).getByText('svc0')).toHaveClass('vp-mono')
-    expect(within(alerts[0] as HTMLElement).getByRole('link', { name: 'Open finding' })).toHaveAttribute(
+    // The whole row opens the finding (its title is the link); its one button asks the agent.
+    expect(alerts[0]).toHaveClass('attention-finding')
+    expect(within(alerts[0] as HTMLElement).getByRole('link', { name: 'Problem 0' })).toHaveAttribute(
       'href',
       '/findings/f%2F0',
     )
+    expect(within(alerts[0] as HTMLElement).getByRole('link', { name: 'Ask agent' })).toHaveAttribute(
+      'href',
+      '/agent?about=f%2F0',
+    )
+    expect(within(alerts[0] as HTMLElement).queryByRole('link', { name: 'Open finding' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /next/i }))
     alerts = panel().querySelectorAll('.vp-alert')
     expect(alerts).toHaveLength(2)

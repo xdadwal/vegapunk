@@ -130,10 +130,16 @@ export function NeedsAttention({ host, findings, containers, now, findingsFailed
             <Alert
               key={f.id}
               tone="info"
-              title={<AgentInline text={f.title} />}
+              className="attention-finding"
+              title={
+                <Link className="vp-card-link" to={`/findings/${encodeURIComponent(f.id)}`}>
+                  <AgentInline text={f.title} />
+                </Link>
+              }
               action={
-                <Link className="vp-btn vp-btn-secondary vp-btn-sm" to={`/findings/${encodeURIComponent(f.id)}`}>
-                  Open finding
+                <Link className="vp-btn vp-btn-ghost vp-btn-sm" to={`/agent?about=${encodeURIComponent(f.id)}`}>
+                  <Icon icon={Bot} />
+                  Ask agent
                 </Link>
               }
             >

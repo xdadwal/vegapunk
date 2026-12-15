@@ -55,3 +55,30 @@
   min-height: 240px;
   justify-content: center;
 }
+
+/* A finding in Needs attention is a linked row, like the Containers tab's: its title is the link
+ * and covers the row; Ask agent sits above it. */
+.attention-finding {
+  position: relative;
+  transition: border-color var(--m-out) var(--ease);
+}
+
+.attention-finding .vp-btn {
+  position: relative;
+  z-index: 1;
+}
+
+.attention-finding:hover .vp-card-link {
+  text-decoration: underline;
+}
+
+.attention-finding:focus-within:has(.vp-card-link:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .attention-finding:hover {
+    border-color: var(--ink-muted);
+  }
+}
