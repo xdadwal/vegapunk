@@ -260,7 +260,7 @@ def test_an_admin_run_request_starts_in_the_same_folder(settings, db_path):
     conn = connect(db_path)
     [req] = store.requests(conn, fid)
     conn.close()
-    asyncio.run(ex.run_request(fid, req["id"], None, 60))
+    asyncio.run(ex.run_request(fid, req["id"], None))
     assert shell.kwargs["cwd"] == "/srv/web" and shell.kwargs["as_root"] is True
 
 
@@ -352,7 +352,7 @@ def test_the_decision_point_sees_the_folder_the_admin_run_uses(settings, db_path
     conn.commit()
     [req] = store.requests(conn, fid)
     conn.close()
-    asyncio.run(ex.run_request(fid, req["id"], None, 60))
+    asyncio.run(ex.run_request(fid, req["id"], None))
     assert decider.checks[0].cwd == "/srv/web" and shell.kwargs["cwd"] == "/srv/web"
 
 

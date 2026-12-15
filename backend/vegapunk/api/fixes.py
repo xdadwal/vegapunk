@@ -14,7 +14,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, StrictInt, StrictStr
+from pydantic import BaseModel, StrictStr
 
 from vegapunk.ai.prompt import PROJECT_FOLDER, plain_folder
 from vegapunk.ai.store import AiConfig
@@ -30,7 +30,6 @@ from vegapunk.fixes.execute import (
     ExecutorBusy,
     RequestConflict,
 )
-from vegapunk.fixes.tools import ROOT_TIMEOUTS
 from vegapunk.fixes.verify import VERIFY_CHECKS, VERIFY_TOOL, VERIFY_WINDOW
 from vegapunk.host.actions import DOCKER_STOP_TIMEOUT, KEPT_GONE, Outcome
 from vegapunk.host.docker import DockerError
@@ -92,8 +91,14 @@ class PromptIn(BaseModel):
 
 
 class RunIn(BaseModel):
+    # A `timeout` sent by an older page is ignored like any field not named here: the time
+    # limit is fixed (ROOT_COMMAND_TIMEOUT as root, HOST_COMMAND_TIMEOUT as the user).
     command: StrictStr | None = None
-    timeout: StrictInt | None = None
+
+
+class RunAllIn(BaseModel):
+    # Request id -> the command the administrator typed, only for those they edited.
+    commands: dict[str, StrictStr] = {}
 
 
 def _fix_id(raw: str) -> int:
@@ -152,9 +157,11 @@ def fix_payload(
     host_reason: str | None = HOST_UNAVAILABLE,
     folder: str | None = None,
     root_only: str | None = None,
+    batch_running: bool = False,
 ) -> dict:
     """The fix as the API shows it, with whether it can be approved now and, for a proposed
-    fix that cannot, why not. Never probes the host: `host_reason` is the cached answer."""
+    fix that cannot, why not. Never probes the host: `host_reason` is the cached answer.
+    `batch_running`: Run all is at work on this fix's requests."""
     problem, _ = approval(
         conn, fix, own_id=own_id, crypto_key=crypto_key, busy=busy, host_reason=host_reason
     )
@@ -166,6 +173,7 @@ def fix_payload(
         "rollback_keep_hours": int(ROLLBACK_KEEP.total_seconds() // 3600),
         "requests": _requests_view(fix, folder),
         "command_limit_seconds": HOST_COMMAND_TIMEOUT,
+        "batch_running": batch_running,
         "max_actions": keep.max_actions,
         **{k: fix[k] for k in _FIELDS},
         "can_approve": problem is None,
@@ -359,6 +367,7 @@ def _payload(request: Request, conn, fix: dict) -> dict:
         host_reason=executor.host_reason,
         folder=folder,
         root_only=getattr(executor, "root_only", None),
+        batch_running=bool(getattr(executor, "batch_running", lambda _: False)(fix["id"])),
     )
 
 
@@ -587,9 +596,14 @@ def _open_request(conn, fid: int, rid: str) -> dict:
         raise HTTPException(409, NOT_WAITING)
     if request["state"] != "pending":
         raise HTTPException(409, REQUEST_DECIDED)
-    if (ahead := store.blocker(conn, request["id"])) is not None:
-        raise HTTPException(409, store.out_of_turn(*ahead))
     return request
+
+
+def _check_edit(command: str) -> None:
+    try:
+        check_command(command)
+    except CommandRefused as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 @router.post("/{fix_id}/requests/{request_id}/run")
@@ -602,37 +616,73 @@ async def run_request(
     __: None = AppHeader,
     body: RunIn | None = None,
 ) -> dict:
-    """Run a command request as the administrator approved it: as written or edited, and for
-    a root command with the time limit they chose."""
+    """Run a command request as the administrator approved it: as written or edited. Only
+    the next one in the agent's order runs."""
     fid = _fix_id(fix_id)
     executor = request.app.state.executor
     body = body or RunIn()
 
-    def check() -> tuple[str | None, int, int]:
+    def check() -> tuple[str | None, int]:
         req = _open_request(conn, fid, request_id)
-        command = body.command
-        if command is not None:
-            try:
-                check_command(command)
-            except CommandRefused as exc:
-                raise HTTPException(422, str(exc)) from None
-        if req["as_root"]:
-            timeout = 60 if body.timeout is None else body.timeout
-            if timeout not in ROOT_TIMEOUTS:
-                raise HTTPException(422, f"The time limit must be one of {list(ROOT_TIMEOUTS)}.")
-        else:
-            timeout = 60 if body.timeout is None else body.timeout
-            if timeout != 60:
-                raise HTTPException(422, "A command run as the user always has 60 seconds.")
+        if (ahead := store.blocker(conn, req["id"])) is not None:
+            raise HTTPException(409, store.out_of_turn(*ahead))
+        if body.command is not None:
+            _check_edit(body.command)
         if permissions.load_level(conn) == "observe_only":
             raise HTTPException(403, OBSERVE_ONLY)
-        return command, timeout, req["id"]
+        return body.command, req["id"]
 
-    command, timeout, rid = await run_in_threadpool(check)
+    command, rid = await run_in_threadpool(check)
     if executor.busy():
         raise HTTPException(409, ACTION_RUNNING)
     try:
-        await executor.run_request(fid, rid, command, timeout)
+        await executor.run_request(fid, rid, command)
+    except ExecutorBusy:
+        raise HTTPException(409, ACTION_RUNNING) from None
+    except RequestConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    return await run_in_threadpool(lambda: _payload(request, conn, _get(conn, fid)))
+
+
+@router.post("/{fix_id}/requests/run-all", status_code=202)
+async def run_all(
+    fix_id: str,
+    request: Request,
+    conn: Db,
+    _: Admin_,
+    __: None = AppHeader,
+    body: RunAllIn | None = None,
+) -> dict:
+    """Run every pending request of a waiting fix, in the agent's order, in the background:
+    `commands` holds the ones the administrator edited, which run exactly as typed. The batch
+    stops at the first command that fails, leaving the rest pending; Stop on the fix ends
+    it. Answers at once with the fix, `batch_running` true."""
+    fid = _fix_id(fix_id)
+    executor = request.app.state.executor
+    body = body or RunAllIn()
+
+    def check() -> dict[int, str]:
+        fix = _get(conn, fid)
+        if fix["status"] != "waiting":
+            raise HTTPException(409, NOT_WAITING)
+        pending = {r["id"] for r in fix["requests"] if r["state"] == "pending"}
+        if not pending:
+            raise HTTPException(409, NOTHING_PENDING)
+        if executor.busy():
+            raise HTTPException(409, ACTION_RUNNING)
+        edits: dict[int, str] = {}
+        for raw, command in body.commands.items():
+            if not (raw.isascii() and raw.isdigit() and len(raw) <= 19 and int(raw) in pending):
+                raise HTTPException(422, "Only a command still waiting can be edited.")
+            _check_edit(command)
+            edits[int(raw)] = command
+        if permissions.load_level(conn) == "observe_only":
+            raise HTTPException(403, OBSERVE_ONLY)
+        return edits
+
+    edits = await run_in_threadpool(check)
+    try:
+        await executor.run_all(fid, edits)
     except ExecutorBusy:
         raise HTTPException(409, ACTION_RUNNING) from None
     except RequestConflict as exc:
@@ -656,10 +706,7 @@ async def skip_request(
             )
             is None
         ):
-            ahead = store.blocker(conn, req["id"])
-            raise HTTPException(
-                409, REQUEST_DECIDED if ahead is None else store.out_of_turn(*ahead)
-            )
+            raise HTTPException(409, REQUEST_DECIDED)
         return store.pending_count(conn, fid) == 0
 
     if await run_in_threadpool(skip):

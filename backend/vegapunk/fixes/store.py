@@ -742,8 +742,8 @@ def requests(conn: sqlite3.Connection, fix_id: int) -> list[dict]:
     ]
 
 
-# A request is decided in the order the agent asked: only while no earlier request of its fix
-# is pending or running. Part of the statement that claims it, so two decisions can't race.
+# A request runs in the order the agent asked: only while no earlier request of its fix is
+# pending or running. Part of the statement that claims it, so two decisions can't race.
 _IN_TURN = (
     "AND NOT EXISTS (SELECT 1 FROM command_requests e WHERE e.fix_id = command_requests.fix_id "
     "AND e.id < command_requests.id AND e.state IN ('pending', 'running'))"
@@ -782,13 +782,15 @@ def claim_request(
 ) -> dict | None:
     """Skip a pending request. Atomic: only the caller that moves it out of pending gets
     it back (with the new state); a second decision gets None. A request runs only through
-    `start_request` and `finish_request`, so a command in flight is always marked."""
+    `start_request` and `finish_request`, so a command in flight is always marked. Unlike a
+    run, a skip needn't wait its turn: it runs nothing, so the administrator can take any
+    command out of the list before running the rest."""
     if state != "skipped":
         raise ValueError("A request runs through start_request and finish_request.")
     with transaction(conn):
         cur = conn.execute(
             "UPDATE command_requests SET state = ?, decided_at = ?, decided_command = ?, "
-            "timeout = ?, skipped_by = 'admin' WHERE id = ? AND state = 'pending' " + _IN_TURN,
+            "timeout = ?, skipped_by = 'admin' WHERE id = ? AND state = 'pending'",
             (state, z(now), command, timeout, request_id),
         )
         if cur.rowcount != 1:

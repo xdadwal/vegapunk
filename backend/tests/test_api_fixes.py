@@ -237,6 +237,7 @@ def test_finding_detail_has_its_fix(api):
         "verify_checks",
         "verify_note",
         "command_limit_seconds",
+        "batch_running",
         "max_actions",
         "rollback_keep_hours",
         "repeats",
