@@ -8,6 +8,9 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Fixed
+- **Pages under the list on Overview.** Needs attention's Previous and Next now sit under its list, at the right, as on every other table.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

@@ -370,6 +370,18 @@ describe('Overview needs attention', () => {
     expect(within(alerts[0] as HTMLElement).getByText('Problem 5')).toBeVisible()
   })
 
+  it('puts the pages under the list, as the other tables do', async () => {
+    withHost(hostPayload(), { 'GET /findings?status=open': { body: open(7) } })
+    renderApp('/')
+    await screen.findByRole('heading', { level: 2, name: 'Needs attention' })
+    const pages = screen.getByRole('navigation', { name: 'Findings pages' })
+    expect(pages).toHaveClass('table-pages')
+    expect(panel().compareDocumentPosition(pages) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(
+      screen.getByText('7 open findings').compareDocumentPosition(panel()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
   it('lists containers that are not online, worst first, five a page, with Ask agent', async () => {
     const items = [
       containerItem({ id: 'a', name: 'ok' }),

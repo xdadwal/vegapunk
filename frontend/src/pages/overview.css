@@ -43,14 +43,6 @@
   overflow-wrap: anywhere;
 }
 
-.attention-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-  align-items: flex-end;
-  justify-content: space-between;
-}
-
 .attention-panel {
   display: flex;
   flex-direction: column;

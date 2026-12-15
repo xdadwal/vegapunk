@@ -110,19 +110,7 @@ export function NeedsAttention({ host, findings, containers, now, findingsFailed
           { id: 'containers', label: 'Containers', note: note('containers') },
         ]}
       />
-      {counts[tab] > 0 && (
-        <div className="attention-bar">
-          <p className="page-note">{lead[tab]}</p>
-          <Pagination
-            total={counts[tab]}
-            pageSize={PAGE_SIZE}
-            page={page}
-            onPageChange={(next) => setView({ page: pageParam(next) })}
-            label={{ findings: 'Findings pages', hosts: 'Host pages', containers: 'Container pages' }[tab]}
-            itemLabel={tab}
-          />
-        </div>
-      )}
+      {counts[tab] > 0 && <p className="page-note">{lead[tab]}</p>}
       <div
         className={known[tab] && counts[tab] > 0 ? 'attention-panel' : 'attention-panel attention-panel-message'}
         role="tabpanel"
@@ -187,6 +175,17 @@ export function NeedsAttention({ host, findings, containers, now, findingsFailed
           </div>
         )}
       </div>
+      {counts[tab] > 0 && (
+        <Pagination
+          className="table-pages"
+          total={counts[tab]}
+          pageSize={PAGE_SIZE}
+          page={page}
+          onPageChange={(next) => setView({ page: pageParam(next) })}
+          label={{ findings: 'Findings pages', hosts: 'Host pages', containers: 'Container pages' }[tab]}
+          itemLabel={tab}
+        />
+      )}
     </section>
   )
 }
