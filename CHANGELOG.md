@@ -16,7 +16,11 @@ All notable changes to Vegapunk are recorded here. The format follows
 - **Adding a repository in Settings › GitHub.** **Add** is now a normal-sized button beside the field it adds from, instead of a full-width button under the form, and **Refresh list** moves to the **Repositories** heading as a quiet action.
 
 ### Fixed
-
+- **Needs attention on Overview.** Its Previous and Next now sit under its list, at the right, as on every other table. A finding there opens when you click anywhere on its row, and its button is now **Ask agent**, which opens the finding's chat, in place of **Open finding**.
+- **Ask agent on every container.** On **Containers**, every row now has **Ask agent**, not only the rows of containers that aren't running.
+- **A fix's steps name what they did.** In **Agent runs**, a fix's host command now shows the command itself ("Ran `df -h /`"), a root request "Asked to run `…` as root", and container and Docker actions what they did ("Restarted the container"), in place of "Ran host_command" and the like. Commands are redacted and cut to 200 characters there.
+- **The Fix panel's steps in words.** Its steps box was titled with tool names ("host_command, root_command, verify on the host"); it now says "Commands, root commands and verification on the host". A Docker clean-up step reads "unused images → …" rather than its raw arguments, and a verification shows only what it found.
+- **The account menu's width in the sidebar.** Profile, Settings and Sign out now span the sidebar's full width, as the main nav items do, so their hover and selected highlight are no longer cut short beside the version number.
 
 ## [0.5.0] - 2026-12-14
 
