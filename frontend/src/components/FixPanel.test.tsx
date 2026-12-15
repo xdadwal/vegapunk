@@ -175,9 +175,52 @@ describe('FixPanel', () => {
     const card = screen.getByRole('group', { name: 'Apply this fix to web?' })
     expect(within(card).getByRole('button', { name: 'Applying…' })).toBeDisabled()
     expect(within(card).getByRole('button', { name: 'Not now' })).toBeDisabled()
-    const log = screen.getByRole('log', { name: 'container_action on web · times in UTC' })
+    const log = screen.getByRole('log', { name: 'Container actions on web · times in UTC' })
     expect(within(log).getByText('3:01:02 PM')).toBeVisible()
     expect(within(log).getByText('restart → Restarted.')).toBeVisible()
+  })
+
+  it('names its steps in words, never by tool name', () => {
+    stubApi({})
+    show(
+      fixFixture({
+        kind: 'host',
+        target_id: null,
+        target_name: 'Host',
+        status: 'done',
+        steps: [
+          { ...RESTART, tool: 'host_command', input: '{"command":"df -h /"}', output: 'Exit code 0.' },
+          {
+            ...RESTART,
+            position: 2,
+            tool: 'root_command',
+            input: '{"command":"systemctl restart docker"}',
+            output: 'Exit code 0.',
+          },
+          { ...RESTART, position: 3, tool: 'verify', input: '', output: 'Verified: it stayed clear.' },
+        ],
+      }),
+    )
+    const log = screen.getByRole('log', { name: 'Commands, root commands and verification on the host · times in UTC' })
+    expect(within(log).getByText('$ df -h / → Exit code 0.')).toBeVisible()
+    expect(within(log).getByText('Verified: it stayed clear.')).toBeVisible()
+  })
+
+  it.each([
+    ['docker_cleanup', '{"what":"dangling_images"}', 'Docker clean-up', 'unused images → Freed 1 GB.'],
+    ['docker_cleanup', '{"what":"build_cache"}', 'Docker clean-up', 'build cache → Freed 1 GB.'],
+    ['rollback', '{"container":"web.vegapunk-rollback-7"}', 'Rollback', 'roll back → Freed 1 GB.'],
+    [
+      'discard_rollback',
+      '{"container":"web.vegapunk-rollback-7"}',
+      'Discarded rollback',
+      'discard the kept copy → Freed 1 GB.',
+    ],
+  ])('shows a %s step in words', (tool, input, title, text) => {
+    stubApi({})
+    show(fixFixture({ status: 'done', steps: [{ ...RESTART, tool, input, output: 'Freed 1 GB.' }] }))
+    const log = screen.getByRole('log', { name: `${title} on web · times in UTC` })
+    expect(within(log).getByText(text)).toBeVisible()
   })
 
   it('marks a failed step as an error line', () => {

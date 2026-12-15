@@ -112,13 +112,12 @@ function columns(now: Date | null): Column<ContainerItem>[] {
     {
       key: 'agent',
       header: 'Agent',
-      render: (c) =>
-        c.status === 'online' ? null : (
-          <Link className="vp-btn vp-btn-ghost vp-btn-sm" to={`/agent?container=${encodeURIComponent(c.name)}`}>
-            <Icon icon={Bot} />
-            Ask agent
-          </Link>
-        ),
+      render: (c) => (
+        <Link className="vp-btn vp-btn-ghost vp-btn-sm" to={`/agent?container=${encodeURIComponent(c.name)}`}>
+          <Icon icon={Bot} />
+          Ask agent
+        </Link>
+      ),
     },
   ]
 }

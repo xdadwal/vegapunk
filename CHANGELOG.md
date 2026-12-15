@@ -9,7 +9,6 @@ All notable changes to Vegapunk are recorded here. The format follows
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
 ### Fixed
-- **The account menu's width in the sidebar.** Profile, Settings and Sign out now span the sidebar's full width, as the main nav items do, so their hover and selected highlight are no longer cut short beside the version number.
 
 ## [0.5.0] - 2026-12-14
 
