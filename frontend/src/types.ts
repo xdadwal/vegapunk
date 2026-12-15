@@ -242,9 +242,15 @@ export type AiSettings = {
   /** The models the provider last listed for this base URL, or null if it was never asked. */
   models: string[] | null
   models_fetched_at: string | null
-  /** USD per million tokens; both set shows what each run cost. */
+  /** Per million tokens, in `currency`; input and output set shows what each run cost. */
   price_in?: number | null
   price_out?: number | null
+  /** Cached input tokens; null prices them as input. */
+  price_cached?: number | null
+  /** The ISO 4217 code the prices are typed in; nothing is converted. */
+  currency?: string
+  /** When cost tracking was last reset (UTC), or null for never. */
+  costs_since?: string | null
   /** Thinking and effort for every run; null is the model's default. */
   thinking?: Thinking | null
   effort?: Effort | null
@@ -487,6 +493,8 @@ export type AgentRun = {
   event_count: number
   tool_calls: number
   cost: number | null
+  /** The currency of `cost`. */
+  currency: string
   /** Checks only; null while it runs. */
   findings_raised?: number | null
   /** A check started with "Run check now" rather than by the daily schedule. */
@@ -516,6 +524,10 @@ export type RunUsage = {
   week: UsageTotals
   by_kind: Record<string, { runs: number; input_tokens: number; output_tokens: number }>
   days_in: string
+  /** The currency of the costs. */
+  currency: string
+  /** The totals count runs from this time (a reset), or null for never. */
+  since: string | null
 }
 
 /** GET /api/agent/conversations/{id}/details: a chat's side panel. */
@@ -528,6 +540,10 @@ export type ChatDetails = {
   tokens: { input: number; cached: number; output: number; reasoning: number }
   cost: number | null
   priced: boolean
+  /** The currency of `cost`. */
+  currency: string
+  /** Tokens and cost count answers from this time (a reset), or null for never. */
+  since: string | null
   context: { used: number | null; budget: number; compact_at: number }
   average_seconds: number | null
   /** Tokens out per second of answering, tool calls included. */

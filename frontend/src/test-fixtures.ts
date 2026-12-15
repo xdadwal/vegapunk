@@ -304,6 +304,7 @@ export function agentRun(over: Partial<AgentRun> = {}): AgentRun {
     event_count: 4,
     tool_calls: 2,
     cost: null,
+    currency: 'USD',
     ...over,
   }
 }

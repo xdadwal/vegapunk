@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
 
 import type { DetailsSection } from '../components/DetailsPanel'
-import { formatClock } from '../format'
+import { formatClock, formatCost } from '../format'
 import type { ChatDetails, Effort, Thinking } from '../types'
 
 /** "950", "18.2k", "1.4M": token counts short enough for a narrow column. */
@@ -80,9 +80,14 @@ export function chatSections(
       {
         label: 'Cost',
         value:
-          d?.cost != null ? `$${d.cost.toFixed(4)}` : d && !d.priced ? <Link to="/settings">Set prices</Link> : null,
+          d?.cost != null ? (
+            formatCost(d.cost, d.currency)
+          ) : d && !d.priced ? (
+            <Link to="/settings">Set prices</Link>
+          ) : null,
       },
     ],
+    ...(d?.since ? { note: `Since ${formatClock(d.since)}` } : {}),
   })
   sections.push({
     title: 'Answers',

@@ -15,8 +15,11 @@ Closing or reloading the browser tab with unsaved changes asks first.
 - **Enabled**: off pauses chat, the daily check and investigations, and nothing is sent to your provider. Every setting and the key are kept.
 - **Base URL**, **API key** and **Model**: the provider the agent uses for everything. **Test connection** checks the server, lists its models, and measures whether the model's thinking can be changed (a few short requests, about 2,000 tokens). The refresh button beside Model lists the models again. A saved key is only sent to the base URL it was saved for.
 - **Thinking** and **Effort**: offered only when Test connection found the model responds to them. One setting for chat, checks and fixes.
-- **Price per million input tokens** and **output tokens**: optional. With both set, the usage summary and Chat details show a cost.
-- The usage summary shows runs and tokens for **Today** and the **Last 7 days**, in UTC.
+- **Currency**: the currency you type the prices in (USD by default; also INR, EUR, GBP, JPY, CNY, CAD, AUD, CHF and SGD). Costs are shown in it and nothing is converted, so they match your bill. Changing it, or a price, re-prices past runs.
+- **Input**, **Cached input** and **Output, per million tokens**: optional. With input and output set, the usage summary, Agent runs and Chat details show a cost. Cached input is what your provider charges for tokens it served from its cache; left empty, they are priced as input.
+- The usage summary shows runs, tokens and cost for **Today** and the **Last 7 days**, in UTC. To start the totals again from zero:
+  1. Click **Reset cost tracking** under the summary.
+  2. Click **Reset cost tracking** in the dialog. "Cost tracking reset" confirms it, and the summary and Chat details say "Since" the time you reset. Each run keeps its own tokens and cost, and nothing is deleted.
 - **Remove API key** asks first; the agent then stops until you enter a key again.
 
 ## Checks

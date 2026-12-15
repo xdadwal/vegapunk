@@ -380,7 +380,11 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
           initial={data}
           onSaved={reload}
         />
-        {data.configured && <UsageSummary refreshKey={`${data.price_in ?? ''}:${data.price_out ?? ''}`} />}
+        {data.configured && (
+          <UsageSummary
+            refreshKey={[data.price_in, data.price_cached, data.price_out, data.currency].map((v) => v ?? '').join(':')}
+          />
+        )}
       </section>
       <section
         role="tabpanel"

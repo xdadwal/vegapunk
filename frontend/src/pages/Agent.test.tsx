@@ -357,6 +357,8 @@ describe('Agent page: conversations', () => {
                 tokens: { input: 1200, cached: 300, output: 100, reasoning: 0 },
                 cost: 0.012,
                 priced: true,
+                currency: 'USD',
+                since: null,
                 context: { used: 1500, budget: 64000, compact_at: 0.85 },
                 average_seconds: 4,
                 tokens_per_second: 12.5,
@@ -376,7 +378,7 @@ describe('Agent page: conversations', () => {
       const about = within(panel).getByRole('heading', { level: 3, name: 'About' }).closest('section') as HTMLElement
       expect(within(about).getByText('Title')).toBeVisible()
       expect(within(about).getByText('Why is db stopped?')).toBeVisible()
-      expect(within(panel).getByText('$0.0120')).toBeVisible()
+      expect(within(panel).getByText('$0.012')).toBeVisible()
       expect(within(panel).getByRole('meter', { name: 'Used' })).toHaveAttribute('aria-valuetext', '1.5k of 64k tokens')
       expect(within(panel).getByText('Answers from the last 7 days.')).toBeVisible()
       const hide = screen.getByRole('button', { name: 'Hide chat details' })

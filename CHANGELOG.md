@@ -8,6 +8,10 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+### Added
+- **Costs in your currency, with a cached-token price.** **Settings > AI provider** has a **Currency** (USD, INR, EUR, GBP, JPY, CNY, CAD, AUD, CHF or SGD): type your provider's prices in it and every cost is shown in it, with nothing converted. A new optional **Cached input** price prices tokens your provider served from its cache; left empty, they are priced as input, as before.
+- **Reset cost tracking.** A button under the usage summary starts the usage and cost totals, and each chat's token and cost totals, again from zero. Nothing is deleted: each run keeps its own tokens and cost.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

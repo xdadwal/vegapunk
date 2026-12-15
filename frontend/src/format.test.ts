@@ -3,6 +3,7 @@ import {
   formatBytes,
   formatClock,
   formatClockSafe,
+  formatCost,
   formatDayTime,
   formatHour,
   formatPercent,
@@ -134,5 +135,24 @@ describe('sizes', () => {
     expect(parseSize('2 parsecs')).toBeNull()
     expect(parseSize('lots')).toBeNull()
     expect(parseSize('0.5 bytes')).toBeNull()
+  })
+})
+
+describe('formatCost', () => {
+  it('names the currency and keeps 2 to 4 decimals', () => {
+    expect(formatCost(0.0123, 'USD')).toBe('$0.0123')
+    expect(formatCost(0.5, 'USD')).toBe('$0.50')
+    expect(formatCost(0, 'USD')).toBe('$0.00')
+    expect(formatCost(12.5, 'INR')).toBe('₹12.50')
+    expect(formatCost(1234.56789, 'INR')).toBe('₹1,234.5679')
+  })
+
+  it('keeps at most 2 decimals for yen, which has none of its own', () => {
+    expect(formatCost(1234, 'JPY')).toBe('¥1,234')
+    expect(formatCost(3.14159, 'JPY')).toBe('¥3.14')
+  })
+
+  it('falls back to dollars for a code it does not know', () => {
+    expect(formatCost(1, 'nope')).toBe('$1.00')
   })
 })

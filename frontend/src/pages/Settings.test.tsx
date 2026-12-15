@@ -4,6 +4,13 @@ import userEvent from '@testing-library/user-event'
 import { CONFIGURED, SOURCE_NEVER, aiSettings, gitHubState, hostPayload, metricsPayload, repo } from '../test-fixtures'
 import { ADMIN, renderApp, stubApi, pickOption, selectValue, openOptions } from '../test-utils'
 
+const PRICE_HINT =
+  'Optional. With input and output set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page.'
+const CACHED_AS_INPUT =
+  'Cached tokens are priced as input while no cached price is set, so the cost may be a little high.'
+const CACHED_HINT =
+  'Optional. Input tokens your provider served from its cache, usually cheaper. Empty prices them as input.'
+
 function settingsPage(payload: object | (() => object), extra: Parameters<typeof stubApi>[0] = {}, path = '/settings') {
   const api = stubApi({
     'GET /setup/status': { body: { admin_created: true } },
@@ -214,35 +221,113 @@ describe('Settings', () => {
       'GET /agent-runs/usage': {
         body: {
           days_in: 'UTC',
+          currency: 'USD',
+          since: null,
           today: { runs: 3, input_tokens: 12000, output_tokens: 800, cost: 0.0456 },
           week: { runs: 20, input_tokens: 90000, output_tokens: 5000, cost: null },
           by_kind: {},
         },
       },
     })
-    const input = await screen.findByLabelText('Price per million input tokens')
-    const output = screen.getByLabelText('Price per million output tokens')
-    const hint =
-      'Optional. With both set, Vegapunk shows what each agent run cost. Find these on your provider\u2019s pricing page. Cached tokens are counted as input, so the cost may be a little high.'
-    expect(input).toHaveAccessibleDescription(hint)
-    expect(output).toHaveAccessibleDescription(hint)
+    const input = await screen.findByLabelText('Input, per million tokens (USD)')
+    const cached = screen.getByLabelText('Cached input, per million tokens (USD)')
+    const output = screen.getByLabelText('Output, per million tokens (USD)')
+    expect(input).toHaveAccessibleDescription(PRICE_HINT + ' ' + CACHED_AS_INPUT)
+    expect(output).toHaveAccessibleDescription(PRICE_HINT + ' ' + CACHED_AS_INPUT)
+    expect(cached).toHaveAccessibleDescription(CACHED_HINT)
     const today = await screen.findByRole('region', { name: 'Today (UTC)' })
     expect(within(today).getByText('12,000')).toBeVisible()
     expect(within(today).getByText('$0.0456')).toBeVisible()
     const week = screen.getByRole('region', { name: 'Last 7 days (UTC)' })
     expect(within(week).getByText('90,000')).toBeVisible()
     expect(within(week).getByText('Set both prices to see it.')).toBeVisible()
+    expect(screen.queryByText(/^Since /)).not.toBeInTheDocument()
 
     await userEvent.type(input, '2.5')
     await userEvent.type(output, '10')
     await userEvent.click(saveButton())
     await screen.findAllByText('Settings saved')
-    expect(sent('PUT /settings/ai')[0]).toMatchObject({ price_in: 2.5, price_out: 10 })
+    const body = sent('PUT /settings/ai')[0] as Record<string, unknown>
+    expect(body).toMatchObject({ price_in: 2.5, price_out: 10, price_cached: null })
+    expect(body).not.toHaveProperty('currency')
+  })
+
+  it('picks a currency and a cached price, names the currency in the labels, and sends only what changed', async () => {
+    const { sent } = settingsPage(CONFIGURED, {
+      'PUT /settings/ai': ({ body }) => ({ body: { ...CONFIGURED, ...(body as object) } }),
+    })
+    const currency = await screen.findByRole('combobox', { name: 'Currency' })
+    expect(selectValue(currency)).toBe('USD')
+    expect(currency).toHaveAccessibleDescription(
+      'Type the prices in this currency, and costs are shown in it. Nothing is converted: changing it or a price re-prices past runs.',
+    )
+    await pickOption(currency, 'INR')
+    const input = screen.getByLabelText('Input, per million tokens (INR)')
+    const cached = screen.getByLabelText('Cached input, per million tokens (INR)')
+    await userEvent.type(cached, '0.25')
+    // With a cached price, cached tokens are no longer said to be priced as input.
+    expect(input).toHaveAccessibleDescription(PRICE_HINT)
+    await userEvent.click(saveButton())
+    await screen.findAllByText('Settings saved')
+    expect(sent('PUT /settings/ai')[0]).toMatchObject({ currency: 'INR', price_cached: 0.25 })
+  })
+
+  it('refuses a cached price out of range without sending anything', async () => {
+    const { sent } = settingsPage(CONFIGURED)
+    await userEvent.type(await screen.findByLabelText('Cached input, per million tokens (USD)'), '1001')
+    expect(screen.getByText('Enter a price from 0 to 1,000.')).toBeVisible()
+    await userEvent.click(saveButton())
+    expect(await screen.findByText("Couldn't save AI provider.")).toBeVisible()
+    expect(sent('PUT /settings/ai')).toHaveLength(0)
+  })
+
+  it('shows costs in the chosen currency and since when, and resets cost tracking after asking', async () => {
+    const usage = {
+      days_in: 'UTC',
+      currency: 'INR',
+      since: '2026-11-20T09:30:00Z',
+      today: { runs: 3, input_tokens: 12000, output_tokens: 800, cost: 12.5 },
+      week: { runs: 20, input_tokens: 90000, output_tokens: 5000, cost: 40 },
+      by_kind: {},
+    }
+    const { sent } = settingsPage(
+      { ...CONFIGURED, currency: 'INR', price_in: 1, price_out: 2 },
+      {
+        'GET /agent-runs/usage': { body: usage },
+        'POST /settings/ai/reset-costs': {
+          body: {
+            ...usage,
+            since: '2026-11-25T10:00:00Z',
+            today: { runs: 0, input_tokens: 0, output_tokens: 0, cost: 0 },
+            week: { runs: 0, input_tokens: 0, output_tokens: 0, cost: 0 },
+          },
+        },
+      },
+    )
+    const today = await screen.findByRole('region', { name: 'Today (UTC)' })
+    expect(within(today).getByText('₹12.50')).toBeVisible()
+    expect(screen.getByText(/^Since Nov 20, .*9:30 AM UTC$/)).toBeVisible()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reset cost tracking' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Reset cost tracking?' })
+    expect(
+      within(dialog).getByText(
+        'Usage and cost totals start again from zero now. Each run keeps its own tokens and cost, and nothing is deleted.',
+      ),
+    ).toBeVisible()
+    expect(sent('POST /settings/ai/reset-costs')).toHaveLength(0)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reset cost tracking' }))
+    expect((await screen.findAllByText('Cost tracking reset'))[0]).toBeVisible()
+    expect(sent('POST /settings/ai/reset-costs')).toHaveLength(1)
+    expect(screen.getByText(/^Since Nov 25, .*10:00 AM UTC$/)).toBeVisible()
+    expect(within(screen.getByRole('region', { name: 'Today (UTC)' })).getAllByText('₹0.00')).toHaveLength(1)
+    // Resetting is not a change for the page's Save.
+    expect(screen.queryByText('edited')).not.toBeInTheDocument()
   })
 
   it('refuses a negative price without sending anything', async () => {
     const { sent } = settingsPage(CONFIGURED)
-    await userEvent.type(await screen.findByLabelText('Price per million input tokens'), '-1')
+    await userEvent.type(await screen.findByLabelText('Input, per million tokens (USD)'), '-1')
     expect(screen.getByText('Enter a price from 0 to 1,000.')).toBeVisible()
     await userEvent.click(saveButton())
     expect(await screen.findByText("Couldn't save AI provider.")).toBeVisible()
