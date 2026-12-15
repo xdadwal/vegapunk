@@ -150,8 +150,8 @@ def put_ai(body: AiIn, conn: Db, request: Request, _: Admin_) -> dict:
 
 @router.post("/ai/reset-costs")
 def reset_costs(conn: Db, _: Admin_) -> dict:
-    """Start the usage and cost totals again from now. Nothing is deleted: each run keeps
-    its own tokens and cost. Returns the usage from the new start."""
+    """Start the usage and cost totals again from now; earlier runs show no cost. Nothing is
+    deleted: each run keeps its token counts. Returns the usage from the new start."""
     if not store.reset_costs(conn, datetime.now(UTC)):
         raise HTTPException(409, "Save the AI provider first.")
     return usage_payload(conn)

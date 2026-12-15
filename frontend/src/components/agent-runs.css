@@ -301,7 +301,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* After a reset of cost tracking: when the usage totals start. */
+/* After a reset of cost metrics: when the usage totals start. */
 .usage-since {
   margin: 0;
   font-size: 13px;

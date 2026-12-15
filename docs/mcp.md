@@ -68,9 +68,9 @@ Answers are compact JSON, as text and as structured content. A wrong argument is
 | | `list_containers` | Status, state, health, restarts, CPU and memory, how a stopped one exited, and its GitHub repository (`repo`, `repo_choice`, `latest_release`, `update`). |
 | | `get_container` | One container, its restarts in the last 24 hours, its GitHub repository (as above), and its open findings. |
 | | `metric_history` | A chart's data for the host or a container over `1h`, `6h`, `24h`, `7d` or `30d`. |
-| Configuration | `get_settings` | Every limit's value in effect (`group.key`), which are locked by an environment variable, the settings file's error and warnings, the checks, the permission level, and the provider's base URL, model, thinking, prices (`price_in`, `price_cached`, `price_out`), their `currency` and when cost tracking was last reset (`costs_since`); `group` keeps one group, `detail` adds defaults, bounds, units and hints. |
+| Configuration | `get_settings` | Every limit's value in effect (`group.key`), which are locked by an environment variable, the settings file's error and warnings, the checks, the permission level, and the provider's base URL, model, thinking, prices (`price_in`, `price_cached`, `price_out`), their `currency` and when cost metrics were last reset (`costs_since`; a run that started before it has `cost` null in `get_run` and `list_runs`, its tokens kept); `group` keeps one group, `detail` adds defaults, bounds, units and hints. |
 | | `get_prompts` | Each prompt's key, whether you edited it and its length; with `key`, that prompt's text as the agent gets it, and `include_default` adds the built-in wording. |
-| | `get_usage` | Runs and tokens today and over 7 days, by kind, with cost in `currency` when the input and output prices are set; only runs since the last reset of cost tracking count (`since`, null if never). |
+| | `get_usage` | Runs and tokens today and over 7 days, by kind, with cost in `currency` when the input and output prices are set; only runs since the last reset of cost metrics count (`since`, null if never). |
 
 ## Security
 

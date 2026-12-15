@@ -131,7 +131,7 @@ def test_reset_before_the_provider_is_saved_is_409(signed_in):
     assert r.status_code == 409
 
 
-def test_reset_sets_the_time_and_leaves_runs_untouched(db, signed_in):
+def test_reset_sets_the_time_and_deletes_nothing(db, signed_in):
     put(signed_in, price_in=2, price_out=10)
     rid = make(db, "check", NOW - timedelta(minutes=5))
     before = signed_in.get(f"/api/agent-runs/{rid}").json()
@@ -143,7 +143,9 @@ def test_reset_sets_the_time_and_leaves_runs_untouched(db, signed_in):
     assert usage["today"]["runs"] == 0 and usage["by_kind"] == {}
     assert signed_in.get("/api/settings/ai").json()["costs_since"] == usage["since"]
     after = signed_in.get(f"/api/agent-runs/{rid}").json()
-    assert after == before
+    # Only the earlier run's own cost goes; its tokens and everything else stay.
+    assert before["cost"] is not None and after["cost"] is None
+    assert {**after, "cost": before["cost"]} == before
     assert db.execute("SELECT count(*) FROM agent_runs").fetchone()[0] == 1
 
 
@@ -195,3 +197,72 @@ def test_a_reset_on_a_whole_second_still_counts_runs_later_in_that_second(db, si
     assert usage["week"]["runs"] == 1 and usage["week"]["input_tokens"] == 100
     since = signed_in.get("/api/settings/ai").json()["costs_since"]
     assert since is not None and since.endswith("Z")
+
+
+# ---- a reset clears earlier runs' own cost ----------------------------------------------
+
+
+def test_a_run_before_the_reset_has_no_cost_and_keeps_its_tokens(db, signed_in):
+    put(signed_in, price_in=2, price_out=10)
+    old = make(db, "check", NOW - timedelta(minutes=5))
+    assert signed_in.get(f"/api/agent-runs/{old}").json()["cost"] is not None
+    signed_in.post("/api/settings/ai/reset-costs")
+    new = make(db, "check", datetime.now(UTC) + timedelta(seconds=1))
+    listed = {r["id"]: r for r in signed_in.get("/api/agent-runs").json()["runs"]}
+    for got in (listed[old], signed_in.get(f"/api/agent-runs/{old}").json()):
+        assert got["cost"] is None
+        assert (got["input_tokens"], got["cached_tokens"], got["output_tokens"]) == (1000, 500, 100)
+    expected = round((1000 + 500) * 2 / 1e6 + 100 * 10 / 1e6, 4)
+    assert listed[new]["cost"] == expected
+    assert signed_in.get(f"/api/agent-runs/{new}").json()["cost"] == expected
+
+
+def test_run_cost_compares_times_right_on_a_whole_second():
+    from vegapunk.runs.cost import run_cost
+
+    since = "2026-12-15T10:00:00.000000Z"
+    prices = Prices(price_in=1, price_out=1, since=since)
+
+    def at(started):
+        return run_cost(
+            {
+                "started_at": started,
+                "input_tokens": 1000000,
+                "cached_tokens": 0,
+                "output_tokens": 0,
+            },
+            prices,
+        )
+
+    assert at("2026-12-15T10:00:00Z") == 1.0  # the same instant, written without microseconds
+    assert at("2026-12-15T10:00:00.500000Z") == 1.0
+    assert at("2026-12-15T09:59:59.999999Z") is None
+    assert at("2026-12-15T09:59:59Z") is None
+    # A reset on a whole second written by an older z() ("…:00Z") reads the same.
+    old_style = Prices(price_in=1, price_out=1, since="2026-12-15T10:00:00Z")
+    assert (
+        run_cost(
+            {
+                "started_at": "2026-12-15T10:00:00.5Z",
+                "input_tokens": 1000000,
+                "cached_tokens": 0,
+                "output_tokens": 0,
+            },
+            old_style,
+        )
+        == 1.0
+    )
+    # Never reset: every run is priced; a run's missing counts read as 0.
+    never = Prices(price_in=1, price_out=1)
+    assert (
+        run_cost(
+            {
+                "started_at": "2020-01-01T00:00:00Z",
+                "input_tokens": None,
+                "cached_tokens": None,
+                "output_tokens": None,
+            },
+            never,
+        )
+        == 0.0
+    )

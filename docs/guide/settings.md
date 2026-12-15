@@ -18,8 +18,8 @@ Closing or reloading the browser tab with unsaved changes asks first.
 - **Currency**: the currency you type the prices in (USD by default; also INR, EUR, GBP, JPY, CNY, CAD, AUD, CHF and SGD). Costs are shown in it and nothing is converted, so they match your bill. Changing it, or a price, re-prices past runs.
 - **Input**, **Cached input** and **Output, per million tokens**: optional. With input and output set, the usage summary, Agent runs and Chat details show a cost. Cached input is what your provider charges for tokens it served from its cache; left empty, they are priced as input.
 - The usage summary shows runs, tokens and cost for **Today** and the **Last 7 days**, in UTC. To start the totals again from zero:
-  1. Click **Reset cost tracking** under the summary.
-  2. Click **Reset cost tracking** in the dialog. "Cost tracking reset" confirms it, and the summary and Chat details say "Since" the time you reset. Each run keeps its own tokens and cost, and nothing is deleted.
+  1. Click **Reset cost metrics** under the summary.
+  2. Click **Reset cost metrics** in the dialog. "Cost metrics reset" confirms it, and the summary and Chat details say "Since" the time you reset. Runs from before the reset show no cost; each run keeps its token counts, and nothing is deleted.
 - **Remove API key** asks first; the agent then stops until you enter a key again.
 
 ## Checks

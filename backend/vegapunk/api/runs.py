@@ -11,7 +11,7 @@ from vegapunk.ai.operator import step_label, step_parts
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
 from vegapunk.runs import store
-from vegapunk.runs.cost import Prices, cost_of, prices_of
+from vegapunk.runs.cost import Prices, cost_of, prices_of, run_cost
 from vegapunk.timefmt import z
 
 router = APIRouter(prefix="/api/agent-runs")
@@ -38,9 +38,7 @@ def with_extras(conn, rows: list[dict]) -> list[dict]:
         ).fetchone()
         item = dict(row)
         item["event_count"] = counts["n"]
-        item["cost"] = cost_of(
-            row["input_tokens"] or 0, row["cached_tokens"] or 0, row["output_tokens"] or 0, prices
-        )
+        item["cost"] = run_cost(row, prices)
         item["currency"] = prices.currency
         if row["kind"] == "check":
             item["findings_raised"] = _findings_raised(conn, row)

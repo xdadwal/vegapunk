@@ -249,7 +249,7 @@ export type AiSettings = {
   price_cached?: number | null
   /** The ISO 4217 code the prices are typed in; nothing is converted. */
   currency?: string
-  /** When cost tracking was last reset (UTC), or null for never. */
+  /** When cost metrics were last reset (UTC), or null for never. */
   costs_since?: string | null
   /** Thinking and effort for every run; null is the model's default. */
   thinking?: Thinking | null

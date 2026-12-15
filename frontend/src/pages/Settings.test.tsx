@@ -295,17 +295,17 @@ describe('Settings', () => {
       },
       'POST /settings/ai/reset-costs': { status: 409, body: { detail: 'Save the AI provider first.' } },
     })
-    await userEvent.click(await screen.findByRole('button', { name: 'Reset cost tracking' }))
-    const dialog = await screen.findByRole('alertdialog', { name: 'Reset cost tracking?' })
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Reset cost tracking' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Reset cost metrics' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Reset cost metrics?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reset cost metrics' }))
     expect(
       await screen.findByText(
-        'Couldn\u2019t reset cost tracking. The totals are unchanged. Save the AI provider first.',
+        'Couldn\u2019t reset cost metrics. The totals are unchanged. Save the AI provider first.',
       ),
     ).toBeVisible()
   })
 
-  it('shows costs in the chosen currency and since when, and resets cost tracking after asking', async () => {
+  it('shows costs in the chosen currency and since when, and resets cost metrics after asking', async () => {
     const usage = {
       days_in: 'UTC',
       currency: 'INR',
@@ -332,16 +332,16 @@ describe('Settings', () => {
     expect(within(today).getByText('₹12.50')).toBeVisible()
     expect(screen.getByText(/^Since Nov 20, .*9:30 AM UTC$/)).toHaveClass('usage-since')
 
-    await userEvent.click(screen.getByRole('button', { name: 'Reset cost tracking' }))
-    const dialog = await screen.findByRole('alertdialog', { name: 'Reset cost tracking?' })
+    await userEvent.click(screen.getByRole('button', { name: 'Reset cost metrics' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Reset cost metrics?' })
     expect(
       within(dialog).getByText(
-        'Usage and cost totals start again from zero now. Each run keeps its own tokens and cost, and nothing is deleted.',
+        'Usage and cost totals start again from zero, and earlier runs show no cost. Each run\u2019s token counts are kept, and nothing is deleted.',
       ),
     ).toBeVisible()
     expect(sent('POST /settings/ai/reset-costs')).toHaveLength(0)
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Reset cost tracking' }))
-    expect((await screen.findAllByText('Cost tracking reset'))[0]).toBeVisible()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reset cost metrics' }))
+    expect((await screen.findAllByText('Cost metrics reset'))[0]).toBeVisible()
     expect(sent('POST /settings/ai/reset-costs')).toHaveLength(1)
     expect(screen.getByText(/^Since Nov 25, .*10:00 AM UTC$/)).toBeVisible()
     expect(within(screen.getByRole('region', { name: 'Today (UTC)' })).getAllByText('₹0.00')).toHaveLength(1)

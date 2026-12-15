@@ -35,19 +35,23 @@ The owner pays in rupees and wants costs in ₹. Cached tokens are already count
   - Agent runs (`run-cost`);
   - the usage summary on the AI provider tab.
 
-### Reset cost tracking
+### Reset cost metrics
+_2026-12-15, owner: earlier runs' own costs reset too, and the button is "Reset cost metrics"._
+
 - **Nothing is deleted.** `ai_settings.costs_since` (a UTC time, NULL = never reset) marks where the totals start.
 - **What counts only runs started at or after `costs_since`:**
   - the usage summary (`usage_payload`: today, week and by kind);
-  - Chat details' tokens and cost.
-- **What doesn't change:** a run's own tokens and cost, answer counts, speed, context, investigation notes and anything else.
+  - Chat details' tokens and cost;
+  - a run's own cost: a run started before `costs_since` shows `cost: null` everywhere a run's cost is given (run lists and pages, MCP `get_run` and `list_runs`), with its token counts kept. One helper, `runs/cost.py` `run_cost`, decides it, comparing parsed times.
+- **What doesn't change:** a run's own token counts, answer counts, speed, context, investigation notes and anything else.
 - **Payloads:** usage and chat details return `since` (the reset time, or null). The usage summary says "Since <time> UTC" when it is set, and so does Chat details' Usage section.
 - **Route:** `POST /api/settings/ai/reset-costs`, behind `require_admin` and the app header. It sets `costs_since` to now and returns the new usage.
-- **Button:** "Reset cost tracking" (quiet, under the usage summary on the AI provider tab, not part of the page's Save). It opens a ConfirmDialog first:
-  - title "Reset cost tracking?";
-  - text "Usage and cost totals start again from zero now. Each run keeps its own tokens and cost, and nothing is deleted.";
-  - confirm "Reset cost tracking";
-  - afterwards a toast "Cost tracking reset".
+- **Button:** "Reset cost metrics" (quiet, under the usage summary on the AI provider tab, not part of the page's Save). It opens a ConfirmDialog first:
+  - title "Reset cost metrics?";
+  - text "Usage and cost totals start again from zero, and earlier runs show no cost. Each run's token counts are kept, and nothing is deleted.";
+  - confirm "Reset cost metrics";
+  - afterwards a toast "Cost metrics reset";
+  - a failure says "Couldn't reset cost metrics. The totals are unchanged." and why.
 - **MCP:** `get_usage` carries `since` too.
 
 ### Storage

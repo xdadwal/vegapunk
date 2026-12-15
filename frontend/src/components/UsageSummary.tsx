@@ -57,7 +57,7 @@ function UsageLoading() {
   )
 }
 
-/** What the agent used today and over the last seven days, since cost tracking was last
+/** What the agent used today and over the last seven days, since cost metrics were last
  * reset, with the button that resets it (not part of the page's Save). */
 export function UsageSummary({ refreshKey }: { refreshKey?: string }) {
   const { request } = useAuth()
@@ -74,7 +74,7 @@ export function UsageSummary({ refreshKey }: { refreshKey?: string }) {
     try {
       setUsage(await request<RunUsage>('/settings/ai/reset-costs', { method: 'POST' }))
       setAsking(false)
-      toast.show({ tone: 'success', title: 'Cost tracking reset' })
+      toast.show({ tone: 'success', title: 'Cost metrics reset' })
     } catch (error) {
       setAsking(false)
       setResetFailed(error instanceof ApiError ? error.detail : "Couldn't reach the server.")
@@ -109,23 +109,24 @@ export function UsageSummary({ refreshKey }: { refreshKey?: string }) {
       <Totals title={`Last 7 days (${usage.days_in})`} totals={usage.week} currency={usage.currency} />
       {usage.since && <p className="usage-since">Since {formatClock(usage.since)}</p>}
       {resetFailed && (
-        <Alert tone="danger" title={`Couldn\u2019t reset cost tracking. The totals are unchanged. ${resetFailed}`} />
+        <Alert tone="danger" title={`Couldn\u2019t reset cost metrics. The totals are unchanged. ${resetFailed}`} />
       )}
       <div>
         <Button variant="quiet" onClick={() => setAsking(true)}>
-          Reset cost tracking
+          Reset cost metrics
         </Button>
       </div>
       <ConfirmDialog
         open={asking}
-        title="Reset cost tracking?"
-        confirmLabel="Reset cost tracking"
+        title="Reset cost metrics?"
+        confirmLabel="Reset cost metrics"
         tone="primary"
         busy={resetting}
         onCancel={() => setAsking(false)}
         onConfirm={() => void reset()}
       >
-        Usage and cost totals start again from zero now. Each run keeps its own tokens and cost, and nothing is deleted.
+        Usage and cost totals start again from zero, and earlier runs show no cost. Each run’s token counts are kept,
+        and nothing is deleted.
       </ConfirmDialog>
     </div>
   )

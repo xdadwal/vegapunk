@@ -4,7 +4,9 @@ viewed, from the current prices, in the currency they were typed in (nothing is
 converted)."""
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 
 # ISO 4217 codes the administrator can pick; the first is the default.
 CURRENCIES = ("USD", "INR", "EUR", "GBP", "JPY", "CNY", "CAD", "AUD", "CHF", "SGD")
@@ -25,6 +27,14 @@ class Prices:
     @property
     def priced(self) -> bool:
         return self.price_in is not None and self.price_out is not None
+
+    def counts(self, started_at: str) -> bool:
+        """Whether a run started at `started_at` counts towards costs: never reset, or
+        started at or after the reset. Compared as times, not text, so "…:00Z" and
+        "…:00.000000Z" are the same instant."""
+        if not self.since:
+            return True
+        return datetime.fromisoformat(started_at) >= datetime.fromisoformat(self.since)
 
 
 def prices_of(conn: sqlite3.Connection) -> Prices:
@@ -55,4 +65,14 @@ def cost_of(input_tokens: int, cached_tokens: int, output_tokens: int, prices: P
         )
         / 1e6,
         4,
+    )
+
+
+def run_cost(run: Mapping, prices: Prices) -> float | None:
+    """One run's own cost: None for a run started before the last reset of cost metrics
+    (its tokens are kept), else `cost_of` its tokens. The one place a run's cost is made."""
+    if not prices.counts(run["started_at"]):
+        return None
+    return cost_of(
+        run["input_tokens"] or 0, run["cached_tokens"] or 0, run["output_tokens"] or 0, prices
     )

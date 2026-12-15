@@ -717,3 +717,22 @@ def test_containers_carry_their_repository_link_from_what_is_stored(env):
     text = json.dumps(call(env, token, "list_containers"))
     text += json.dumps(call(env, token, "get_container", {"name": "web"}))
     assert GITHUB_TOKEN not in text
+
+
+def test_after_a_reset_earlier_runs_have_no_cost_but_keep_their_tokens(env):
+    token = new_token(env)
+    assert (
+        env.put("/api/settings/ai", json={**AI_BODY, "price_in": 2, "price_out": 10}).status_code
+        == 200
+    )
+    run = env.seed["run"]
+    assert call(env, token, "get_run", {"run_id": run})["structuredContent"]["cost"] is not None
+    assert env.post("/api/settings/ai/reset-costs").status_code == 200
+    later = datetime.now(UTC) + timedelta(seconds=1)
+    after = runs_store.start_run(env.conn, "check", model="m", now=later)
+    runs_store.finish_run(env.conn, after, outcome="done", usage=RunUsage(1, 100, 10), now=later)
+    got = call(env, token, "get_run", {"run_id": run})["structuredContent"]
+    assert got["cost"] is None and got["input_tokens"] == 100 and got["output_tokens"] == 20
+    items = {r["id"]: r for r in call(env, token, "list_runs")["structuredContent"]["items"]}
+    assert items[run]["cost"] is None and items[run]["input_tokens"] == 100
+    assert items[after]["cost"] == round(100 * 2 / 1e6 + 10 * 10 / 1e6, 4)

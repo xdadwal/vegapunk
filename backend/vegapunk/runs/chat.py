@@ -39,8 +39,7 @@ def chat_details(
         "ORDER BY started_at DESC, id DESC",
         (conversation_id,),
     ).fetchall()
-    reset = datetime.fromisoformat(prices.since) if prices.since else None
-    counted = [r for r in rows if reset is None or datetime.fromisoformat(r["started_at"]) >= reset]
+    counted = [r for r in rows if prices.counts(r["started_at"])]
     tokens = {
         "input": sum((r["input_tokens"] or 0) for r in counted),
         "cached": sum((r["cached_tokens"] or 0) for r in counted),
