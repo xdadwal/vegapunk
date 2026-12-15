@@ -10,6 +10,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 ### Fixed
 - **Needs attention on Overview.** Its Previous and Next now sit under its list, at the right, as on every other table. A finding there opens when you click anywhere on its row, and its button is now **Ask agent**, which opens the finding's chat, in place of **Open finding**.
+- **Ask agent on every container.** On **Containers**, every row now has **Ask agent**, not only the rows of containers that aren't running.
 
 ## [0.5.0] - 2026-12-14
 
