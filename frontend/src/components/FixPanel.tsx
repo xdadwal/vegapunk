@@ -154,7 +154,7 @@ function approveHint(fix: Fix): string {
   if (fix.kind === 'host') {
     const most = fix.max_actions ?? 15
     const seconds = fix.command_limit_seconds ?? 60
-    return `The agent will run shell commands on the host as the user Vegapunk runs as (on Docker Desktop, in Docker's Linux VM), one at a time: at most ${most}, each stopped after ${seconds} seconds. A command that needs root asks you again: you see every command, and confirm the list, before it runs. There is no rollback.`
+    return `The agent will run shell commands on the host as the user Vegapunk runs as (on Docker Desktop, in Docker's Linux VM), one at a time: at most ${most}, each stopped after ${seconds} seconds. A command that needs root asks you again: you see every command, and nothing runs until you run it. There is no rollback.`
   }
   if (fix.kind === 'docker') {
     return 'The agent will free Docker disk space now. Running containers, their images and volumes are not touched.'

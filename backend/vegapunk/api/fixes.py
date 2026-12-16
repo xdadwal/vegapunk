@@ -71,7 +71,7 @@ ALWAYS_ASK = "Stopping, updating and cleaning up always ask, at every agent perm
 HOST_ASKS = (
     "Host fixes run commands on the host as the user Vegapunk runs as (as root only if that "
     "user is root); anything that needs root asks you again: you see every command, and "
-    "confirm the list, before it runs. They always ask, at every agent permission level."
+    "nothing runs until you run it. They always ask, at every agent permission level."
 )
 HOST_ROOT_ONLY = (
     "The user Vegapunk runs as has no account on the host, so the agent can't run commands "

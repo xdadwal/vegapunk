@@ -77,7 +77,7 @@ describe('FixPanel', () => {
     show(fixFixture(host))
     const apply = screen.getByRole('button', { name: /^Apply fix to / })
     expect(apply).toHaveAccessibleDescription(
-      "The agent will run shell commands on the host as the user Vegapunk runs as (on Docker Desktop, in Docker's Linux VM), one at a time: at most 15, each stopped after 60 seconds. A command that needs root asks you again: you see every command, and confirm the list, before it runs. There is no rollback.",
+      "The agent will run shell commands on the host as the user Vegapunk runs as (on Docker Desktop, in Docker's Linux VM), one at a time: at most 15, each stopped after 60 seconds. A command that needs root asks you again: you see every command, and nothing runs until you run it. There is no rollback.",
     )
     expect(screen.getByText(/Host fixes run commands on the host as the user/)).toBeVisible()
   })

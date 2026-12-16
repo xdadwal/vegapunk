@@ -289,8 +289,8 @@ def test_a_host_fix_can_be_approved_when_the_host_can_run_commands(api):
         "Host fixes run commands on the host as the user Vegapunk runs as"
     )
     assert (
-        "anything that needs root asks you again: you see every command, and confirm the list, "
-        "before it runs." in fix["approval_reason"]
+        "anything that needs root asks you again: you see every command, and nothing runs until "
+        "you run it." in fix["approval_reason"]
     )
     assert "one command at a time" not in fix["approval_reason"]
     assert fix["command_limit_seconds"] == 60 and fix["max_actions"] == 15
