@@ -278,6 +278,15 @@ def last_pass(conn: sqlite3.Connection) -> dict | None:
     }
 
 
+def _shown_pass(conn: sqlite3.Connection, s: TraceSettings) -> dict | None:
+    """The last pass, its error scrubbed again with the secrets saved now (it was scrubbed
+    when recorded, with the secrets of then)."""
+    passed = last_pass(conn)
+    if passed is not None and passed["error"]:
+        passed["error"] = scrub(passed["error"], s.secrets())
+    return passed
+
+
 def trace_payload(conn: sqlite3.Connection, crypto_key: bytes) -> dict:
     """The settings for the page: everything but secrets, each secret as a hint."""
     s = load_trace(conn, crypto_key)
@@ -294,7 +303,7 @@ def trace_payload(conn: sqlite3.Connection, crypto_key: bytes) -> dict:
         "capture_content": s.capture_content,
         "interval_minutes": s.interval_minutes,
         "configured": s.target() is not None,
-        "last_pass": last_pass(conn),
+        "last_pass": _shown_pass(conn, s),
     }
 
 
@@ -308,5 +317,5 @@ def trace_summary(conn: sqlite3.Connection, crypto_key: bytes) -> dict:
         "host": target.host if target is not None else None,
         "content": s.capture_content,
         "interval_minutes": s.interval_minutes,
-        "last_pass": last_pass(conn),
+        "last_pass": _shown_pass(conn, s),
     }

@@ -25,6 +25,7 @@ from vegapunk.github.store import save_token
 from vegapunk.runs import store as runs_store
 from vegapunk.runs.store import RunEvent, RunUsage
 from vegapunk.timefmt import z
+from vegapunk.trace.store import TraceSettings, record_pass, save_trace
 from vegapunk.watch.findings import EvidenceLine, FindingDraft, upsert_finding
 
 ACCEPT = {"Accept": "application/json, text/event-stream"}
@@ -35,6 +36,8 @@ COMMAND_SECRET = "c0mmandSECRETvalue0123456789"
 PASSWORD = "hunter2hunter2hunter2"
 PROMPT_SECRET = "pr0mptSECRETvalue0123456789"
 SETTINGS_SECRET = "s3ttingsSECRETvalue0123456789"
+TRACE_HEADER = "tr4ceHEADERvalue0123456789"
+TRACE_SECRET = "sk-lf-tr4ceSECRETkey0123456789"
 AI_BODY = {"base_url": "https://api.example.com/v1", "model": "test-model", "api_key": AI_KEY}
 
 
@@ -522,6 +525,14 @@ def test_host_containers_metrics_and_configuration(env):
     assert got["ai"]["costs_since"] is None
     assert got["limits"]["values"]["capture.interval"] == "30s"
     assert got["web"] == {"enabled": False, "searxng_url": None, "trusted_sites": []}
+    assert got["tracing"] == {
+        "enabled": False,
+        "destination": "langfuse",
+        "host": None,
+        "content": True,
+        "interval_minutes": 5,
+        "last_pass": None,
+    }
     assert got["limits"]["locked"] == [] and "options" not in got["limits"]
     capture = call(env, token, "get_settings", {"group": "capture", "detail": True})
     limits = capture["structuredContent"]["limits"]
@@ -581,6 +592,21 @@ def test_no_tool_ever_returns_a_secret(env, settings):
         (f"Use api_key={PROMPT_SECRET} and {GITHUB_TOKEN}", f"password: {PASSWORD}"),
     )
     conn.execute("UPDATE findings SET review_reason = ?, title = ?", (f"secret={PASSWORD}", AI_KEY))
+    # Trace export to an OTLP endpoint with a secret header, a Langfuse secret key, and a
+    # last send whose error quotes the header.
+    save_trace(
+        conn,
+        env.app.state.crypto_key,
+        TraceSettings(
+            enabled=True,
+            destination="otlp",
+            otlp_url="https://otel.example.org/v1/traces",
+            otlp_headers=(("Authorization", f"Bearer {TRACE_HEADER}"),),
+            secret_key=TRACE_SECRET,
+        ),
+    )
+    record_pass(conn, now(), sent=1, dropped=0, caught_up=False, error=f"bad {TRACE_HEADER}")
+    trace_row = conn.execute("SELECT secret_key, otlp_headers FROM trace_settings").fetchone()
     store = env.app.state.options
     store.status()
     store._error = f"Line 2: token = {SETTINGS_SECRET}"
@@ -606,6 +632,10 @@ def test_no_tool_ever_returns_a_secret(env, settings):
         "password": PASSWORD,
         "prompt secret": PROMPT_SECRET,
         "settings secret": SETTINGS_SECRET,
+        "trace header": TRACE_HEADER,
+        "trace secret key": TRACE_SECRET,
+        "trace secret key, stored": trace_row["secret_key"],
+        "trace headers, stored": trace_row["otlp_headers"],
         **{f"session hash {i}": h for i, h in enumerate(sessions)},
         **{f"access token hash {i}": h for i, h in enumerate(hashes)},
     }

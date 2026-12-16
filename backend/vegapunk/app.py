@@ -30,6 +30,7 @@ from vegapunk.api.prompts import router as prompts_router
 from vegapunk.api.runs import router as runs_router
 from vegapunk.api.security import AppHeaderMiddleware, SecurityHeadersMiddleware
 from vegapunk.api.settings import router as settings_router
+from vegapunk.api.tracing import router as tracing_router
 from vegapunk.api.web import router as web_router
 from vegapunk.auth import admin as admin_store
 from vegapunk.auth import setup_token
@@ -51,6 +52,8 @@ from vegapunk.host.docker import DockerHost
 from vegapunk.host.shell import HostShell
 from vegapunk.options import OptionStore
 from vegapunk.runs import store as runs_store
+from vegapunk.trace.probe import post_empty
+from vegapunk.trace.sender import TraceSender
 from vegapunk.watch.runner import Runner
 from vegapunk.web.client import WebClient
 
@@ -106,6 +109,8 @@ def create_app(
     options: OptionStore | None = None,
     make_shell=None,
     make_decider=None,
+    trace_send=None,
+    trace_post=None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -179,6 +184,10 @@ def create_app(
         if settings.setup_token and needs_admin:
             app.state.setup_token = setup_token.new_token()
             setup_token.announce(app.state.setup_token)
+        # Sends finished traces while trace export is on; its loop runs with capture.
+        app.state.trace_sender = TraceSender(
+            settings, app.state.crypto_key, options=app.state.options, send=trace_send
+        )
         scheduler = None
         refresher = None
         app.state.runner = None
@@ -210,6 +219,7 @@ def create_app(
                 options=app.state.options,
             )
             refresher.start()
+            app.state.trace_sender.start()
         try:
             # External agents read over MCP for as long as the app runs (`access/server.py`).
             async with serving(app):
@@ -226,6 +236,7 @@ def create_app(
                 await app.state.runner.stop()
             if refresher is not None:
                 await refresher.stop()
+            await app.state.trace_sender.stop()
             if scheduler is not None:
                 scheduler.stop()
 
@@ -236,6 +247,8 @@ def create_app(
     # Builds the one client that talks to GitHub, given the saved token (or None).
     app.state.make_github = make_github or GitHub
     app.state.make_web = make_web or WebClient
+    # The Test button's one request to a trace destination.
+    app.state.trace_post = trace_post or post_empty
     app.state.mcp_lockout = Lockout()  # wrong access tokens per address, in memory
     # /mcp is served ahead of the routes, with its own token check; no cookie, no app header.
     app.add_middleware(McpMiddleware)
@@ -253,6 +266,7 @@ def create_app(
     app.include_router(fixes_router)
     app.include_router(github_router)
     app.include_router(web_router)
+    app.include_router(tracing_router)
     app.include_router(options_router)
     app.include_router(prompts_router)
     app.include_router(runs_router)

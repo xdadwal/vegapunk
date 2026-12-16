@@ -50,6 +50,7 @@ from vegapunk.options import app_options, capture_interval
 from vegapunk.options.schema import GROUPS
 from vegapunk.runs import store as runs_store
 from vegapunk.timefmt import z
+from vegapunk.trace.store import trace_summary
 from vegapunk.watch import findings as findings_store
 from vegapunk.web.store import web_payload
 
@@ -784,6 +785,7 @@ def build_server(app) -> MCPServer:
                 "permission_level": permissions.load_level(conn),
                 "ai": _agent(loaded),
                 "web": web_payload(conn),
+                "tracing": trace_summary(conn, app.state.crypto_key),
             }
 
         return await run(ctx, "get_settings", read)
