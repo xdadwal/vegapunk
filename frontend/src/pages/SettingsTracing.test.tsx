@@ -107,6 +107,65 @@ describe('Settings Tracing', () => {
     ])
   })
 
+  it('sends only the chosen destination and region', async () => {
+    const otlp: TraceSettings = {
+      ...SAVED,
+      destination: 'otlp',
+      otlp_url: 'https://otel.example.org/v1/traces',
+      otlp_headers: [{ name: 'Authorization', hint: 'Bea…mnop' }],
+    }
+    const api = page({ 'PUT /settings/tracing': (r) => ({ body: { ...otlp, ...(r.body as object) } }) }, otlp)
+    await screen.findByRole('tab', { name: /^Tracing/ })
+    const box = screen.getByRole('tabpanel', { name: /^Tracing/ })
+    await within(box).findByLabelText('Traces URL')
+    await pickOption(within(box).getByLabelText('Send every'), 'Every 15 minutes')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findAllByText('Settings saved')
+    const [sent] = api.sent('PUT /settings/tracing') as Record<string, unknown>[]
+    expect(sent.otlp_url).toBe('https://otel.example.org/v1/traces')
+    for (const field of ['langfuse_region', 'langfuse_url', 'public_key', 'secret_key']) {
+      expect(sent).not.toHaveProperty(field)
+    }
+  })
+
+  it('leaves out a self-hosted address typed and then hidden', async () => {
+    const api = page({ 'PUT /settings/tracing': (r) => ({ body: { ...SAVED, ...(r.body as object) } }) })
+    const box = await panel()
+    await pickOption(within(box).getByLabelText('Region'), 'Self-hosted')
+    await userEvent.type(within(box).getByLabelText('Langfuse address'), 'langfuse:3000')
+    await pickOption(within(box).getByLabelText('Region'), 'EU (cloud.langfuse.com)')
+    // back on EU with nothing else changed, there is nothing to save
+    expect(screen.getByRole('tab', { name: /^Tracing/ })).not.toHaveTextContent('edited')
+    await pickOption(within(box).getByLabelText('Send every'), 'Every 15 minutes')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findAllByText('Settings saved')
+    const [sent] = api.sent('PUT /settings/tracing') as Record<string, unknown>[]
+    expect(sent.langfuse_region).toBe('eu')
+    expect(sent).not.toHaveProperty('langfuse_url')
+    expect(sent).not.toHaveProperty('otlp_url')
+    expect(sent).not.toHaveProperty('otlp_headers')
+  })
+
+  it('keeps focus in the headers after removing one', async () => {
+    const saved: TraceSettings = {
+      ...SAVED,
+      destination: 'otlp',
+      otlp_url: 'https://otel.example.org/v1/traces',
+      otlp_headers: [
+        { name: 'Authorization', hint: 'Bea…mnop' },
+        { name: 'X-Scope', hint: 'tea…am-a' },
+      ],
+    }
+    page({}, saved)
+    await screen.findByRole('tab', { name: /^Tracing/ })
+    const box = screen.getByRole('tabpanel', { name: /^Tracing/ })
+    await within(box).findByLabelText('Traces URL')
+    await userEvent.click(within(box).getByRole('button', { name: 'Remove header X-Scope' }))
+    expect(within(box).getByLabelText('Header 1 name')).toHaveFocus()
+    await userEvent.click(within(box).getByRole('button', { name: 'Remove header Authorization' }))
+    expect(within(box).getByRole('button', { name: 'Add header' })).toHaveFocus()
+  })
+
   it('reports what Test found', async () => {
     const api = page({
       'POST /settings/tracing/test': {

@@ -128,6 +128,20 @@ def test_otlp_headers_hinted_and_kept_by_name(api):
         ({"otlp_url": "https://x.example/v1/traces?k=1"}, "The traces URL must"),
         ({"otlp_url": None}, "Enter the traces URL to turn trace export on."),
         ({"otlp_headers": [{"name": "Content-Type", "value": "x"}]}, "Vegapunk sets"),
+        *(
+            ({"otlp_headers": [{"name": name, "value": "x"}]}, f"{name} controls how")
+            for name in (
+                "Transfer-Encoding",
+                "connection",
+                "Content-Encoding",
+                "Expect",
+                "Keep-Alive",
+                "Upgrade",
+                "TE",
+                "Trailer",
+                "Proxy-Authorization",
+            )
+        ),
         ({"otlp_headers": [{"name": "Bad Name", "value": "x"}]}, "A header name"),
         ({"otlp_headers": [{"name": "X-A", "value": "a\nb"}]}, "A header value"),
         ({"otlp_headers": [{"name": "X-A", "value": None}]}, "Enter a value for the header X-A."),
@@ -314,7 +328,8 @@ def test_a_new_traces_url_needs_each_header_again(api, post):
 def test_the_page_is_told_which_secrets_need_typing_again(api, settings):
     from vegapunk.db import connect
 
-    api.put("/api/settings/tracing", json={**LANGFUSE, **OTLP, "destination": "langfuse"})
+    api.put("/api/settings/tracing", json=OTLP)
+    api.put("/api/settings/tracing", json=LANGFUSE)
     got = api.get("/api/settings/tracing").json()
     assert got["secret_moved"] is False and got["headers_moved"] is False
     conn = connect(settings.db_path)  # as if bound elsewhere
@@ -357,3 +372,53 @@ def test_remove_secret_forgets_only_the_key(api):
     # an OTLP export stays on: the key isn't what it sends with
     api.put("/api/settings/tracing", json={**OTLP, "secret_key": SECRET, "langfuse_region": "eu"})
     assert api.delete("/api/settings/tracing/secret").json()["enabled"] is True
+
+
+# ---- only the chosen destination is checked and changed
+def test_the_hidden_destination_is_not_checked(api):
+    # a bad self-hosted address left behind after switching back to EU
+    hidden = {**LANGFUSE, "langfuse_url": "langfuse:3000"}
+    assert api.put("/api/settings/tracing", json=hidden).status_code == 200
+    # a bad traces URL and header left behind after switching to Langfuse
+    hidden = {
+        **LANGFUSE,
+        "otlp_url": "otel.example.org",
+        "otlp_headers": [{"name": "Bad Name", "value": None}],
+    }
+    assert api.put("/api/settings/tracing", json=hidden).status_code == 200
+    # and the other way round
+    hidden = {**OTLP, "public_key": "pk:lf", "secret_key": "caf\u00e9", "langfuse_url": "x"}
+    assert api.put("/api/settings/tracing", json=hidden).status_code == 200
+
+
+def test_the_hidden_destination_keeps_what_was_saved(api):
+    api.put("/api/settings/tracing", json=OTLP)
+    api.put(
+        "/api/settings/tracing",
+        json={**LANGFUSE, "otlp_url": "https://other.example/v1/traces", "otlp_headers": []},
+    )
+    got = api.get("/api/settings/tracing").json()
+    assert got["otlp_url"] == OTLP["otlp_url"]
+    assert got["otlp_headers"] == [{"name": "Authorization", "hint": "Bea…mnop"}]
+    assert got["headers_moved"] is False and got["secret_set"] is True
+    # back to OTLP: the Langfuse side is kept as saved, secret and region included
+    api.put("/api/settings/tracing", json={**OTLP, "secret_key": "", "langfuse_region": "us"})
+    got = api.get("/api/settings/tracing").json()
+    assert got["secret_set"] is True and got["langfuse_region"] == "eu"
+    assert got["secret_moved"] is False and got["public_key"] == "pk-lf-1234"
+
+
+def test_a_secret_bound_elsewhere_only_matters_for_its_destination(api, settings):
+    from vegapunk.db import connect
+
+    api.put("/api/settings/tracing", json=OTLP)
+    api.put("/api/settings/tracing", json=LANGFUSE)
+    conn = connect(settings.db_path)  # headers bound to another URL
+    conn.execute("UPDATE trace_settings SET headers_for = 'elsewhere'")
+    conn.close()
+    # saving Langfuse doesn't ask for the OTLP headers again
+    got = api.put("/api/settings/tracing", json={**LANGFUSE, "secret_key": None})
+    assert got.status_code == 200
+    # saving OTLP does
+    got = api.put("/api/settings/tracing", json={**OTLP, "otlp_headers": None})
+    assert got.status_code == 422 and "again" in got.json()["detail"]

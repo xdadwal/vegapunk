@@ -56,25 +56,57 @@ class TraceIn(BaseModel):
 
 
 def settings_from(body: TraceIn, saved: TraceSettings) -> TraceSettings:
-    """The settings `body` asks for, saved secrets filling what it leaves out. A saved secret
-    is kept only for the endpoint it was saved for (the secret key for the Langfuse address,
-    header values for the traces URL): for another one it must be typed again, so a changed
-    address can never receive it. ValueError with a sentence for the page when something is
-    wrong."""
-    shape = TraceSettings(
-        langfuse_region=body.langfuse_region,
-        langfuse_url=clean_url(body.langfuse_url, "The Langfuse address"),
-        otlp_url=clean_url(body.otlp_url, "The traces URL"),
-    )
-    langfuse_endpoint, otlp_url = shape.langfuse_endpoint(), shape.otlp_url
+    """The settings `body` asks for, saved secrets filling what it leaves out. Only the chosen
+    destination's fields are read and checked; the other destination keeps what was saved, so
+    a field the page hides can never fail a save. A saved secret is kept only for the endpoint
+    it was saved for (the secret key for the Langfuse address, header values for the traces
+    URL): for another one it must be typed again, so a changed address can never receive it.
+    ValueError with a sentence for the page when something is wrong."""
+    common = {
+        "enabled": body.enabled,
+        "destination": body.destination,
+        "capture_content": body.capture_content,
+        "interval_minutes": body.interval_minutes,
+    }
+    if body.destination == "otlp":
+        url = clean_url(body.otlp_url, "The traces URL")
+        headers = _headers(body, saved, url)
+        return replace(
+            saved,
+            **common,
+            otlp_url=url,
+            otlp_headers=headers,
+            headers_for=url if headers else None,
+        )
 
+    region = body.langfuse_region
+    # The address is a field only for a self-hosted Langfuse; otherwise it stays as saved.
+    address = (
+        clean_url(body.langfuse_url, "The Langfuse address")
+        if region == "self"
+        else saved.langfuse_url
+    )
+    endpoint = TraceSettings(langfuse_region=region, langfuse_url=address).langfuse_endpoint()
     if body.secret_key is None:
         secret = saved.secret_key
-        if secret and saved.secret_for != langfuse_endpoint:
+        if secret and saved.secret_for != endpoint:
             raise ValueError(SECRET_AGAIN)
     else:
         secret = clean_key(body.secret_key, "secret key")
+    return replace(
+        saved,
+        **common,
+        langfuse_region=region,
+        langfuse_url=address,
+        public_key=clean_key(body.public_key, "public key", colon=False),
+        secret_key=secret,
+        secret_for=endpoint if secret else None,
+    )
 
+
+def _headers(body: TraceIn, saved: TraceSettings, url: str | None) -> tuple[tuple[str, str], ...]:
+    """The OTLP headers `body` asks for, a value left out taken from the saved header of that
+    name, and only while the saved headers are for `url`."""
     known = {name.lower(): value for name, value in saved.otlp_headers}
     rows = (
         body.otlp_headers
@@ -90,28 +122,14 @@ def settings_from(body: TraceIn, saved: TraceSettings) -> TraceSettings:
             value = known.get(name.lower())
             if value is None:
                 raise ValueError(NEEDS_VALUE.format(name=name))
-            if saved.headers_for != otlp_url:
+            if saved.headers_for != url:
                 raise ValueError(HEADER_AGAIN.format(name=name))
         else:
             value = clean_header_value(item.value)
         headers.append((name, value))
     if len({n.lower() for n, _ in headers}) != len(headers):
         raise ValueError(SAME_HEADER)
-    return TraceSettings(
-        enabled=body.enabled,
-        destination=body.destination,
-        langfuse_region=body.langfuse_region,
-        langfuse_url=shape.langfuse_url,
-        public_key=clean_key(body.public_key, "public key", colon=False),
-        secret_key=secret,
-        otlp_url=otlp_url,
-        otlp_headers=tuple(headers),
-        capture_content=body.capture_content,
-        interval_minutes=body.interval_minutes,
-        # Every secret kept or typed here is now for these addresses.
-        secret_for=langfuse_endpoint if secret else None,
-        headers_for=otlp_url if headers else None,
-    )
+    return tuple(headers)
 
 
 def missing(s: TraceSettings) -> str | None:

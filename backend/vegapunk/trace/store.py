@@ -37,11 +37,18 @@ MAX_HEADER_VALUE = 4096
 MAX_KEY = 200
 MAX_ERROR = 300  # characters of a send's error kept and shown
 FORBIDDEN_HEADERS = frozenset({"content-type", "content-length", "host"})
+# Hop-by-hop and transport headers: set by hand they break the request, or the HTTP client
+# refuses it, and the send fails with no useful reason.
+TRANSPORT_HEADERS = frozenset(
+    {"transfer-encoding", "connection", "content-encoding", "expect", "keep-alive"}
+    | {"upgrade", "te", "trailer"}
+)
 _HEADER_NAME = re.compile(r"[A-Za-z0-9-]{1,64}")
 
 BAD_URL = "{what} must start with http:// or https://, name a host, and have no user, query or #."
 BAD_HEADER_NAME = "A header name has letters, digits and dashes only, at most 64."
 FORBIDDEN_HEADER = "Vegapunk sets {name} itself."
+TRANSPORT_HEADER = "{name} controls how the request is carried, so it can't be set here."
 BAD_HEADER_VALUE = (
     "A header value is one line of at most 4,096 plain ASCII characters (letters, digits, "
     "spaces and punctuation)."
@@ -193,6 +200,8 @@ def clean_header_name(name: str) -> str:
         raise ValueError(BAD_HEADER_NAME)
     if name.lower() in FORBIDDEN_HEADERS:
         raise ValueError(FORBIDDEN_HEADER.format(name=name))
+    if name.lower() in TRANSPORT_HEADERS or name.lower().startswith("proxy-"):
+        raise ValueError(TRANSPORT_HEADER.format(name=name))
     return name
 
 

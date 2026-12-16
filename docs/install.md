@@ -192,7 +192,7 @@ Everything Vegapunk keeps is in one Docker volume, mounted at `/data` in the con
 - `vegapunk.db`: the admin account, settings, captured history and findings.
 - `conversations.db`: the agent chats (created the first time you use the chat).
 - `traces.db`: traces of checks, investigations, fix proposals and fixes waiting to be sent, only once you turn on trace export (see [Trace export](tracing.md)); chat traces wait in `conversations.db`.
-- `secret.key`: the key that encrypts the saved AI provider API key.
+- `secret.key`: the key that encrypts the saved AI provider API key, the GitHub token and the trace export secrets (the Langfuse secret key and header values).
 
 The volume is called `<project>_vegapunk-data`. The project name is the name of the folder you cloned into, lowercased, with characters other than letters, digits, `-` and `_` dropped (`vegapunk_vegapunk-data` if you kept the default). To be sure, ask Docker:
 
@@ -224,7 +224,7 @@ ls -l ~/vegapunk-backup.tar
 tar -tvf ~/vegapunk-backup.tar
 ```
 
-**The backup contains `secret.key`, the key that decrypts your saved AI provider API key, next to the encrypted key itself.** Anyone with the file can read your API key. Store it like a password, and do not keep it inside the cloned folder, where `git add` or a Docker build could pick it up.
+**The backup contains `secret.key`, the key that decrypts your saved AI provider API key, GitHub token and trace export secrets, next to the encrypted secrets themselves.** Anyone with the file can read them. With trace export on, `traces.db` and `conversations.db` also hold what the agent read and wrote, container log lines included. Store it like a password, and do not keep it inside the cloned folder, where `git add` or a Docker build could pick it up.
 
 ### Restore
 

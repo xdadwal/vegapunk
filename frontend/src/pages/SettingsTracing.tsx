@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { Link } from 'react-router'
 
@@ -110,38 +110,68 @@ export function TracingSection({ ref, onDirty }: Props) {
     saved !== null &&
     (headers.length !== saved.otlp_headers.length ||
       headers.some((h, i) => h.value !== '' || h.name.trim() !== saved.otlp_headers[i]?.name))
+  // Only the chosen destination is saved, so only its fields count as changes.
+  const langfuseChanged =
+    region !== saved?.langfuse_region ||
+    (region === 'self' && langfuseUrl.trim() !== (saved?.langfuse_url ?? '')) ||
+    publicKey.trim() !== (saved?.public_key ?? '') ||
+    secretKey !== ''
+  const otlpChanged = otlpUrl.trim() !== (saved?.otlp_url ?? '') || headersChanged
   const dirty =
     saved !== null &&
     (enabled !== saved.enabled ||
       destination !== saved.destination ||
-      region !== saved.langfuse_region ||
-      langfuseUrl.trim() !== (saved.langfuse_url ?? '') ||
-      publicKey.trim() !== (saved.public_key ?? '') ||
-      secretKey !== '' ||
-      otlpUrl.trim() !== (saved.otlp_url ?? '') ||
-      headersChanged ||
+      (destination === 'langfuse' ? langfuseChanged : otlpChanged) ||
       capture !== saved.capture_content ||
       every !== String(saved.interval_minutes))
   useEffect(() => onDirty(dirty), [dirty, onDirty])
 
+  // Only the chosen destination's fields are sent: the server keeps the other one as saved,
+  // so a field the page hides never fails a save.
   function body(over: { enabled?: boolean; secret_key?: string } = {}) {
+    const fields =
+      destination === 'langfuse'
+        ? {
+            langfuse_region: region,
+            ...(region === 'self' ? { langfuse_url: langfuseUrl.trim() || null } : {}),
+            public_key: publicKey.trim() || null,
+            // Left out keeps the saved key; typed, it replaces it.
+            ...(secretKey.trim() ? { secret_key: secretKey.trim() } : {}),
+          }
+        : {
+            otlp_url: otlpUrl.trim() || null,
+            otlp_headers: headers
+              .filter((h) => h.name.trim() || h.value)
+              .map((h) => ({ name: h.name.trim(), value: h.value === '' && h.hint ? null : h.value })),
+          }
     return {
       enabled,
       destination,
-      langfuse_region: region,
-      langfuse_url: langfuseUrl.trim() || null,
-      public_key: publicKey.trim() || null,
-      // Left out keeps the saved key; typed, it replaces it.
-      ...(secretKey.trim() ? { secret_key: secretKey.trim() } : {}),
-      otlp_url: otlpUrl.trim() || null,
-      otlp_headers: headers
-        .filter((h) => h.name.trim() || h.value)
-        .map((h) => ({ name: h.name.trim(), value: h.value === '' && h.hint ? null : h.value })),
+      ...fields,
       capture_content: capture,
       interval_minutes: Number(every),
       ...over,
     }
   }
+
+  // Removing a row unmounts the focused Remove button: move focus to the previous row's name,
+  // else to Add header, once the rows have re-rendered.
+  const headersBox = useRef<HTMLFieldSetElement>(null)
+  const [focusAfter, setFocusAfter] = useState<number | null>(null)
+  function removeHeader(key: number, index: number) {
+    setHeaders((rows) => rows.filter((row) => row.key !== key))
+    setFocusAfter(index - 1)
+  }
+  useEffect(() => {
+    if (focusAfter === null) return
+    setFocusAfter(null)
+    const box = headersBox.current
+    const rows = box?.querySelectorAll<HTMLElement>('.trace-header') ?? []
+    const target =
+      rows[Math.max(focusAfter, 0)]?.querySelector<HTMLElement>('input') ??
+      box?.querySelector<HTMLElement>('.ai-actions button')
+    target?.focus()
+  }, [focusAfter, headers])
 
   async function put(sent: ReturnType<typeof body>): Promise<boolean> {
     setFailure(null)
@@ -359,7 +389,7 @@ export function TracingSection({ ref, onDirty }: Props) {
             }}
             hint="The full OTLP/HTTP traces URL, usually ending in /v1/traces. No keys in it: put them in a header. With http:// the traces cross your network unencrypted."
           />
-          <fieldset className="trace-headers" disabled={off}>
+          <fieldset className="trace-headers" disabled={off} ref={headersBox}>
             <legend className="vp-label">Headers</legend>
             {headers.map((h, i) => (
               <div className="trace-header" key={h.key}>
@@ -393,7 +423,7 @@ export function TracingSection({ ref, onDirty }: Props) {
                   size="sm"
                   variant="ghost"
                   aria-label={`Remove header ${h.name.trim() || i + 1}`}
-                  onClick={() => setHeaders((rows) => rows.filter((row) => row.key !== h.key))}
+                  onClick={() => removeHeader(h.key, i)}
                 >
                   Remove
                 </Button>
@@ -420,7 +450,7 @@ export function TracingSection({ ref, onDirty }: Props) {
         checked={capture}
         disabled={off}
         onChange={setCapture}
-        hint="Traces carry what the agent was given and wrote: prompts, answers, reasoning, tool inputs and results, including container log lines (redacted as for the AI provider). Off, traces keep timings, tokens, models, tool names and errors only. It applies to runs from now on: traces already recorded are sent as they were recorded."
+        hint="Traces carry what the agent was given and wrote: prompts, answers, reasoning, tool inputs and results, including container log lines (redacted as for the AI provider). Off, traces keep timings, tokens, models, tool names and errors only. It applies to runs from now on: traces already recorded are sent as they were recorded. Each model call stores its prompt again, so one check or fix can take a few MB of disk, kept for as long as agent run records, sent or not."
       />
       <Select
         label="Send every"

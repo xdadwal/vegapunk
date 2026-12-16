@@ -473,9 +473,9 @@ async def _run_structured(
     kind = recorder.kind if recorder is not None else "check"
     run_id = recorder.run_id if recorder is not None else None
     phases = 0
-    # logpose keeps no session here, but writes run records to its database: keep that
-    # file in a directory that is deleted when the run ends, or, while the run is traced, in
-    # traces.db, where the sender finds its spans.
+    # logpose keeps no session here and, for a sessionless run, no run record either; it
+    # still opens a database: keep that file in a directory that is deleted when the run
+    # ends, or, while the run is traced, use traces.db, where the sender finds its spans.
     with run_database(tracing, settings_for(agent_factory), SCRATCH_PREFIX) as db_path:
         agent: Agent | None = None
         try:

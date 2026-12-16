@@ -13,7 +13,7 @@ Vegapunk can record each agent run as an OpenTelemetry trace and send it to an e
 
 ## What is sent
 
-With **Include prompts and answers** on (the default), a trace carries what the agent was given and wrote: the system prompt, the questions, its answers and reasoning, and each tool call's input and result, including container log lines. That is the same text Vegapunk sends your AI provider, already redacted the same way; the AI provider's API key is removed by value. Turned off, traces keep only timings, token counts, models, tool names and errors. The switch applies to runs from the moment you save it: traces already recorded with content are still sent with their content, including after you turn export off and on again while they are kept.
+With **Include prompts and answers** on (the default), a trace carries what the agent was given and wrote: the system prompt, the questions, its answers and reasoning, and each tool call's input and result, including container log lines. That is the same text Vegapunk sends your AI provider, already redacted the same way; where the AI provider's API key itself turns up in that text (in a log line the agent read, say), it is replaced by a marker that keeps its first six characters and its length (logpose's own scrub; a key shorter than 12 characters is not replaced at all). Turned off, traces keep only timings, token counts, models, tool names and errors. The switch applies to runs from the moment you save it: traces already recorded with content are still sent with their content, including after you turn export off and on again while they are kept.
 
 **This text leaves your host.** It goes to the platform you choose, so choose one you would trust with your logs, or run it yourself.
 
@@ -33,7 +33,7 @@ A self-hosted Langfuse on the same Docker network as Vegapunk can be reached by 
 
 ## Other platforms
 
-Choose **Other OTLP endpoint**, type the full **Traces URL**, and add the **Headers** the platform asks for (at most 10; values are stored encrypted and never shown again). Vegapunk sends OTLP over HTTP as JSON (`Content-Type: application/json`), not protobuf and not gRPC.
+Choose **Other OTLP endpoint**, type the full **Traces URL**, and add the **Headers** the platform asks for (at most 10; values are stored encrypted and never shown again). Vegapunk sends OTLP over HTTP as JSON (`Content-Type: application/json`), not protobuf and not gRPC. Headers Vegapunk sets itself (`Content-Type`, `Content-Length`, `Host`) and those that control how the request is carried (`Transfer-Encoding`, `Connection`, `Content-Encoding`, `Expect`, `Keep-Alive`, `Upgrade`, `TE`, `Trailer` and any `Proxy-…`) are refused.
 
 These URLs and headers are taken from each platform's documentation and have not been tried with Vegapunk. Whether a platform takes OTLP as JSON, and how much of the GenAI conventions it shows, varies: Langfuse reads them fully; others may show the spans and their attributes without a view made for agents. **Test** says whether the endpoint answers and takes your key, not whether it will show traces the way you want.
 
@@ -51,12 +51,16 @@ A Collector in your own stack can also take the traces and pass them on to anyth
 
 Traces wait in Vegapunk's data volume until they are sent: chat traces in `conversations.db`, beside the chat, and the others in `traces.db`. They are deleted once they are older than the agent run records (**Settings › Limits › Data kept**, 7 days by default), sent or not, and a chat's traces go when you delete the chat. A trace the platform refuses on its own is held back and tried again; after a later trace is accepted it is skipped, and the last send counts it as refused.
 
+**Disk use.** With **Include prompts and answers** on, each model call in a run stores the prompt it was sent again, and that grows with every turn (each attribute is capped at 64,000 characters). One check, investigation, proposal or fix can take a few MB in `traces.db`, and a long chat adds as much to `conversations.db`. They are kept for **Data kept** even after they are sent, and the files don't shrink when old traces are deleted (the space is reused for new ones). On a small disk, turn **Include prompts and answers** off or shorten **Data kept**.
+
+**A damaged `traces.db`.** Runs carry on untraced, but every send reports an error on the tab. Stop Vegapunk (`docker compose stop`), delete `traces.db` from the data volume, and start it again: only traces not yet sent are lost.
+
 Changing the destination's address (the region, the Langfuse address or the traces URL) starts sending again from the oldest trace still kept, so the new address gets those too. The place a send left off is kept per address, not per key: pointing the same address at another project with new keys (another Langfuse project in the same region, say) does not send again what the old project already got.
 
 Your saved secret key and header values are only ever sent to the address they were saved for. When you change the address, Vegapunk asks you to type them again before it saves or tests, so a mistyped or changed address can't receive them.
 
 ## Turning it off
 
-Turn off **Enabled** and save. Runs stop recording traces at once and nothing more is sent; traces already recorded stay until they are deleted as above. **Remove secret key** forgets the Langfuse secret key, and nothing else you changed on the tab, and turns trace export to Langfuse off. It and **Test** work while **Enabled** is off. **Send now** works only while Vegapunk captures data (always, in the container).
+Turn off **Enabled** and save. Runs that start after that record no traces, and nothing more is sent; a run already under way records its trace until it ends; traces already recorded stay until they are deleted as above. **Remove secret key** forgets the Langfuse secret key, and nothing else you changed on the tab, and turns trace export to Langfuse off. It and **Test** work while **Enabled** is off. **Send now** works only while Vegapunk captures data (always, in the container).
 
 See [SECURITY.md](../SECURITY.md#trace-export).
