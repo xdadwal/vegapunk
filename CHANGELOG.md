@@ -8,6 +8,8 @@ All notable changes to Vegapunk are recorded here. The format follows
 
 <!-- Credit contributors at the end of an entry: "... (thanks @username)". -->
 
+## [0.7.0] - 2026-12-16
+
 ### Changed
 - **Run a fix's commands together.** A host fix waiting for you no longer asks you to run each command on its own. Edit or skip any command in its list, then one button, **Run N commands as root** (or **Run N commands** when none needs root), runs them in order in the background, exactly as the list shows them, with no further dialog. The run stops at the first command that fails and leaves the rest waiting; the button runs them again. **Skip** now works on any waiting command, not only the next. There is no time limit to choose: a root command may take up to 10 minutes, one as your user 60 seconds.
 - **A waiting fix's commands come first.** On Finding detail they are now the first thing under **Fix**: one list titled "2 commands need root" (or "… wait for you"), a row per command with its number, the command and the agent's reason, and Edit and Skip at the right; the footer says how they run and how long each may take, and holds **Skip all** (it was Skip the rest) and the run button. While they run, the list says "Running 2 commands as root", each row where it is ("Running…", "Next", "Waiting"), and the footer "Running 1 of 2…" beside **Stop**.
