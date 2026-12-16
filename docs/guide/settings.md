@@ -56,9 +56,9 @@ Records each agent run as an OpenTelemetry trace and sends it to Langfuse or ano
 
 - **Enabled**: off by default.
 - **Destination**: **Langfuse**, or **Other OTLP endpoint**.
-- For Langfuse: **Region** (EU, US or Self-hosted), **Langfuse address** when self-hosted, **Public key** and **Secret key**. Once saved, the secret key shows only its first and last characters; **Remove secret key** asks first, then forgets it and turns tracing off.
-- For another platform: **Traces URL** (the full URL, usually ending in `/v1/traces`) and **Headers** (**Add header**, at most 10). A saved header's value shows only as a hint; leave it empty to keep it.
-- **Include prompts and answers**: on by default. Traces then carry the prompts, answers, reasoning and tool results, container log lines included (redacted as for the AI provider). Off, they keep timings, tokens, models, tool names and errors only.
+- For Langfuse: **Region** (EU, US or Self-hosted), **Langfuse address** when self-hosted, **Public key** and **Secret key**. Once saved, the secret key shows only its first and last characters, and is only sent to the address it was saved for: change the region or address and you type it again. **Remove secret key** asks first, then forgets the key alone and turns tracing to Langfuse off.
+- For another platform: **Traces URL** (the full URL, usually ending in `/v1/traces`) and **Headers** (**Add header**, at most 10). A saved header's value shows only as a hint; leave it empty to keep it, unless you changed the URL, which asks for it again.
+- **Include prompts and answers**: on by default. Traces then carry the prompts, answers, reasoning and tool results, container log lines included (redacted as for the AI provider). Off, they keep timings, tokens, models, tool names and errors only; traces recorded before are sent as they were recorded.
 - **Send every**: 1, 5, 15 or 60 minutes.
 - **Test** sends one empty request with the settings on screen and says whether the platform accepted it. The line beside **Send now** says when traces were last sent and how many, or why sending stopped; **Send now** sends at once.
 

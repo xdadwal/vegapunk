@@ -1,6 +1,7 @@
 """Trace export settings: the row, the checks, the destination and the payloads."""
 
 import base64
+import dataclasses
 
 import pytest
 from cryptography.fernet import Fernet
@@ -28,9 +29,14 @@ SECRET = "sk-lf-0123456789abcdef"
 HEADER = "Bearer tok-abcdefghijklmnop"
 
 
+def bound(s: TraceSettings) -> TraceSettings:
+    """`s` with its secrets saved for the addresses it names, as the API saves them."""
+    return dataclasses.replace(s, secret_for=s.langfuse_endpoint(), headers_for=s.otlp_url)
+
+
 def langfuse(**over) -> TraceSettings:
     base = dict(enabled=True, public_key="pk-lf-1234", secret_key=SECRET)
-    return TraceSettings(**(base | over))
+    return bound(TraceSettings(**(base | over)))
 
 
 def test_defaults(conn):

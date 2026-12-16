@@ -79,7 +79,7 @@ from vegapunk.host.shell import HostShell, HostTools, check_command
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
 from vegapunk.trace.runs import run_database, run_labels
-from vegapunk.trace.store import load_tracing
+from vegapunk.trace.store import run_tracing
 from vegapunk.watch.findings import get_finding
 
 # How long a host command may run before it is killed with its process group.
@@ -931,8 +931,8 @@ class Executor:
         )
         self._recorder = recorder
         try:
-            tracing = await self._db(load_tracing)
-        except Exception as exc:  # tracing never stops a fix
+            tracing = await self._db(run_tracing)
+        except Exception as exc:  # tracing never stops a fix, even with no database at all
             log.warning("Could not read the trace settings: %s", type(exc).__name__)
             tracing = None
         try:

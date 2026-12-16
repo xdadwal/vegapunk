@@ -8,6 +8,7 @@ and the Test button. Payloads give a hint of each (`key_hint`), never the value.
 import base64
 import hashlib
 import json
+import logging
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -20,6 +21,8 @@ from vegapunk.ai.redact import REDACTED, redact
 from vegapunk.crypto import CryptoError, decrypt, encrypt, key_hint
 from vegapunk.db import transaction
 from vegapunk.timefmt import z
+
+log = logging.getLogger(__name__)
 
 DESTINATIONS = ("langfuse", "otlp")
 REGIONS = {"eu": "https://cloud.langfuse.com", "us": "https://us.cloud.langfuse.com"}
@@ -39,8 +42,11 @@ _HEADER_NAME = re.compile(r"[A-Za-z0-9-]{1,64}")
 BAD_URL = "{what} must start with http:// or https://, name a host, and have no user, query or #."
 BAD_HEADER_NAME = "A header name has letters, digits and dashes only, at most 64."
 FORBIDDEN_HEADER = "Vegapunk sets {name} itself."
-BAD_HEADER_VALUE = "A header value is one printable line of at most 4,096 characters."
-BAD_KEY = "The {what} is one printable line of at most 200 characters."
+BAD_HEADER_VALUE = (
+    "A header value is one line of at most 4,096 plain ASCII characters (letters, digits, "
+    "spaces and punctuation)."
+)
+BAD_KEY = "The {what} is one line of at most 200 plain ASCII characters."
 TOO_MANY_HEADERS = f"At most {MAX_HEADERS} headers."
 SAME_HEADER = "Each header name once."
 
@@ -74,34 +80,55 @@ class TraceSettings:
     otlp_headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     capture_content: bool = True
     interval_minutes: int = 5
+    # The endpoint each secret was saved for: a saved secret is only ever sent there, as the
+    # AI key is only used with the base URL it was saved for.
+    secret_for: str | None = None
+    headers_for: str | None = None
 
     def langfuse_base(self) -> str | None:
         if self.langfuse_region == "self":
             return self.langfuse_url.rstrip("/") if self.langfuse_url else None
         return REGIONS.get(self.langfuse_region)
 
+    def langfuse_endpoint(self) -> str | None:
+        base = self.langfuse_base()
+        return base + LANGFUSE_PATH if base else None
+
+    @property
+    def secret_moved(self) -> bool:
+        """A secret key is saved, but for another Langfuse address than the one set now."""
+        return bool(self.secret_key) and self.secret_for != self.langfuse_endpoint()
+
+    @property
+    def headers_moved(self) -> bool:
+        """Header values are saved, but for another traces URL than the one set now."""
+        return bool(self.otlp_headers) and self.headers_for != self.otlp_url
+
     def target(self) -> Destination | None:
-        """The endpoint and headers, or None while something it needs is missing."""
+        """The endpoint and headers, or None while something it needs is missing, or a saved
+        secret belongs to another endpoint."""
         if self.destination == "langfuse":
-            base = self.langfuse_base()
-            if not base or not self.public_key or not self.secret_key:
+            endpoint = self.langfuse_endpoint()
+            if not endpoint or not self.public_key or not self.secret_key or self.secret_moved:
                 return None
             pair = f"{self.public_key}:{self.secret_key}".encode()
             auth = "Basic " + base64.b64encode(pair).decode()
-            return Destination(base + LANGFUSE_PATH, {"Authorization": auth})
-        if not self.otlp_url:
+            return Destination(endpoint, {"Authorization": auth})
+        if not self.otlp_url or self.headers_moved:
             return None
         return Destination(self.otlp_url, dict(self.otlp_headers))
 
     def secrets(self) -> tuple[str, ...]:
-        """Every value to keep out of what is shown: the secret key, each header value, and
-        the Authorization value made from them."""
-        found = [self.secret_key or "", *(v for _, v in self.otlp_headers)]
-        target = self.target()
-        if target is not None:
-            found += target.headers.values()
-            for value in target.headers.values():  # "Basic <b64>", "Bearer <token>"
-                found += value.split(" ", 1)[1:]
+        """Every value to keep out of what is shown: the secret key, each header value and
+        its part after a scheme word ("Bearer <token>"), and the Basic value made from the
+        keys, whatever address they are saved for."""
+        values = [v for _, v in self.otlp_headers]
+        if self.public_key and self.secret_key:
+            pair = f"{self.public_key}:{self.secret_key}".encode()
+            values.append("Basic " + base64.b64encode(pair).decode())
+        found = [self.secret_key or ""]
+        for value in values:
+            found += [value, *value.split(" ", 1)[1:]]
         return tuple(s for s in dict.fromkeys(found) if s)
 
 
@@ -143,11 +170,19 @@ def clean_url(text: str | None, what: str) -> str | None:
     return url
 
 
-def clean_key(text: str | None, what: str) -> str | None:
+def _ascii(text: str) -> bool:
+    """Visible ASCII and spaces only: what an HTTP header value may hold (RFC 9110), so a
+    value is never refused by the HTTP client after it was saved."""
+    return all(" " <= c <= "~" for c in text)
+
+
+def clean_key(text: str | None, what: str, *, colon: bool = True) -> str | None:
+    """A key, None for empty, or ValueError. `colon` False refuses `:` (a public key is the
+    user part of Basic auth, which ends at the first colon)."""
     key = (text or "").strip()
     if not key:
         return None
-    if len(key) > MAX_KEY or not key.isprintable():
+    if len(key) > MAX_KEY or not _ascii(key) or (not colon and ":" in key):
         raise ValueError(BAD_KEY.format(what=what))
     return key
 
@@ -163,7 +198,7 @@ def clean_header_name(name: str) -> str:
 
 def clean_header_value(value: str) -> str:
     value = value.strip()
-    if not value or len(value) > MAX_HEADER_VALUE or not value.isprintable():
+    if not value or len(value) > MAX_HEADER_VALUE or not _ascii(value):
         raise ValueError(BAD_HEADER_VALUE)
     return value
 
@@ -171,7 +206,7 @@ def clean_header_value(value: str) -> str:
 # ---- the row
 _COLUMNS = (
     "enabled, destination, langfuse_region, langfuse_url, public_key, secret_key, otlp_url, "
-    "otlp_headers, capture_content, interval_minutes"
+    "otlp_headers, capture_content, interval_minutes, secret_for, headers_for"
 )
 
 
@@ -209,6 +244,8 @@ def load_trace(conn: sqlite3.Connection, crypto_key: bytes) -> TraceSettings:
         otlp_headers=_headers(_decrypted(crypto_key, row["otlp_headers"])),
         capture_content=bool(row["capture_content"]),
         interval_minutes=row["interval_minutes"],
+        secret_for=row["secret_for"],
+        headers_for=row["headers_for"],
     )
 
 
@@ -225,11 +262,13 @@ def save_trace(conn: sqlite3.Connection, crypto_key: bytes, s: TraceSettings) ->
         encrypt(crypto_key, headers) if headers else None,
         int(s.capture_content),
         s.interval_minutes,
+        s.secret_for if s.secret_key else None,
+        s.headers_for if s.otlp_headers else None,
     )
     names = [c.strip() for c in _COLUMNS.split(",")]
     with transaction(conn):
         conn.execute(
-            f"INSERT INTO trace_settings (id, {_COLUMNS}) VALUES (1, {', '.join('?' * 10)}) "
+            f"INSERT INTO trace_settings (id, {_COLUMNS}) VALUES (1, {', '.join('?' * 12)}) "
             "ON CONFLICT (id) DO UPDATE SET " + ", ".join(f"{n} = excluded.{n}" for n in names),
             values,
         )
@@ -243,6 +282,16 @@ def load_tracing(conn: sqlite3.Connection) -> Tracing | None:
     if row is None or not row["enabled"]:
         return None
     return Tracing(capture_content=bool(row["capture_content"]), service_name=SERVICE_NAME)
+
+
+def run_tracing(conn: sqlite3.Connection) -> Tracing | None:
+    """`load_tracing` for a run about to start: a failure to read it is logged by type and
+    the run goes on untraced, so tracing never stops a run."""
+    try:
+        return load_tracing(conn)
+    except Exception as exc:
+        log.warning("Could not read the trace settings: %s", type(exc).__name__)
+        return None
 
 
 def record_pass(
@@ -298,6 +347,9 @@ def trace_payload(conn: sqlite3.Connection, crypto_key: bytes) -> dict:
         "public_key": s.public_key,
         "secret_set": bool(s.secret_key),
         "secret_hint": key_hint(s.secret_key) if s.secret_key else None,
+        # Saved for another address than the one set now: it must be typed again.
+        "secret_moved": s.secret_moved,
+        "headers_moved": s.headers_moved,
         "otlp_url": s.otlp_url,
         "otlp_headers": [{"name": n, "hint": key_hint(v)} for n, v in s.otlp_headers],
         "capture_content": s.capture_content,

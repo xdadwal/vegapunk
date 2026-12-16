@@ -59,7 +59,7 @@ from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
 from vegapunk.trace.runs import run_labels
-from vegapunk.trace.store import load_tracing
+from vegapunk.trace.store import run_tracing
 from vegapunk.watch.findings import get_finding
 from vegapunk.web.client import WebClient
 from vegapunk.web.tools import WebRun, build_web_tools, load_web_run
@@ -874,7 +874,7 @@ class Operator:
                         lambda c: (
                             self._context(c, cid, config.api_key),
                             self._web(c),
-                            load_tracing(c),
+                            run_tracing(c),
                         )
                     )
                     tools = build_tools(

@@ -13,7 +13,7 @@ Vegapunk can record each agent run as an OpenTelemetry trace and send it to an e
 
 ## What is sent
 
-With **Include prompts and answers** on (the default), a trace carries what the agent was given and wrote: the system prompt, the questions, its answers and reasoning, and each tool call's input and result, including container log lines. That is the same text Vegapunk sends your AI provider, already redacted the same way; the AI provider's API key is removed by value. Turned off, traces keep only timings, token counts, models, tool names and errors.
+With **Include prompts and answers** on (the default), a trace carries what the agent was given and wrote: the system prompt, the questions, its answers and reasoning, and each tool call's input and result, including container log lines. That is the same text Vegapunk sends your AI provider, already redacted the same way; the AI provider's API key is removed by value. Turned off, traces keep only timings, token counts, models, tool names and errors. The switch applies to runs from the moment you save it: traces already recorded with content are still sent with their content, including after you turn export off and on again while they are kept.
 
 **This text leaves your host.** It goes to the platform you choose, so choose one you would trust with your logs, or run it yourself.
 
@@ -51,10 +51,12 @@ A Collector in your own stack can also take the traces and pass them on to anyth
 
 Traces wait in Vegapunk's data volume until they are sent: chat traces in `conversations.db`, beside the chat, and the others in `traces.db`. They are deleted once they are older than the agent run records (**Settings › Limits › Data kept**, 7 days by default), sent or not, and a chat's traces go when you delete the chat. A trace the platform refuses on its own is held back and tried again; after a later trace is accepted it is skipped, and the last send counts it as refused.
 
-Changing the destination starts sending again from the oldest trace still kept, so the new platform gets those too.
+Changing the destination's address (the region, the Langfuse address or the traces URL) starts sending again from the oldest trace still kept, so the new address gets those too. The place a send left off is kept per address, not per key: pointing the same address at another project with new keys (another Langfuse project in the same region, say) does not send again what the old project already got.
+
+Your saved secret key and header values are only ever sent to the address they were saved for. When you change the address, Vegapunk asks you to type them again before it saves or tests, so a mistyped or changed address can't receive them.
 
 ## Turning it off
 
-Turn off **Enabled** and save. Runs stop recording traces at once and nothing more is sent; traces already recorded stay until they are deleted as above. **Remove secret key** forgets the Langfuse secret key and turns trace export off.
+Turn off **Enabled** and save. Runs stop recording traces at once and nothing more is sent; traces already recorded stay until they are deleted as above. **Remove secret key** forgets the Langfuse secret key, and nothing else you changed on the tab, and turns trace export to Langfuse off. It and **Test** work while **Enabled** is off. **Send now** works only while Vegapunk captures data (always, in the container).
 
 See [SECURITY.md](../SECURITY.md#trace-export).

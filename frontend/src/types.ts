@@ -605,6 +605,9 @@ export type TraceSettings = {
   public_key: string | null
   secret_set: boolean
   secret_hint: string | null
+  /** Saved for another address than the one saved now: it must be typed again. */
+  secret_moved: boolean
+  headers_moved: boolean
   otlp_url: string | null
   otlp_headers: { name: string; hint: string }[]
   capture_content: boolean

@@ -18,7 +18,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from logpose import Agent, send_traces
+from logpose import Agent, LogposeError, send_traces
+from logpose.store import manager
 
 from vegapunk.config import Settings
 from vegapunk.db import connect
@@ -34,6 +35,10 @@ PURGE_EVERY = 3600.0  # seconds between deletions of old traces
 
 SendFn = Callable[..., Awaitable[Any]]
 PurgeFn = Callable[[Path, timedelta], Awaitable[int]]
+
+
+class _Holder:
+    """The sender's own owner of each database's store (any object a weak set can hold)."""
 
 
 class _NoProvider:
@@ -86,9 +91,15 @@ class TraceSender:
         self._task: asyncio.Task | None = None
         self._last_pass: float | None = None
         self._last_purge: float | None = None
+        self._loop_ref: asyncio.AbstractEventLoop | None = None
+        # Registered as an owner of each database's logpose store for as long as the sender
+        # runs, so a run that ends (its agent the store's last other owner) can't close the
+        # store while a send is still using it.
+        self._holder = _Holder()
 
     # ---- the task
     def start(self) -> None:
+        self._loop_ref = asyncio.get_running_loop()
         self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
@@ -96,10 +107,27 @@ class TraceSender:
             self._task.cancel()
             await asyncio.wait([self._task])
             self._task = None
+        try:
+            await manager.release_stores(self._holder)
+        except Exception as exc:
+            log.warning("Could not close the trace stores: %s", type(exc).__name__)
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
 
     def send_now(self) -> None:
-        """Ask for a pass at the next wake, whatever the interval."""
-        self._wake.set()
+        """Ask for a pass at once, whatever the interval. Safe from any thread: the event is
+        set on the sender's own loop."""
+        loop = self._loop_ref
+        try:
+            here = asyncio.get_running_loop()
+        except RuntimeError:
+            here = None
+        if loop is None or loop is here:
+            self._wake.set()
+        else:
+            loop.call_soon_threadsafe(self._wake.set)
 
     @property
     def asked(self) -> bool:
@@ -157,6 +185,12 @@ class TraceSender:
             caught_up = True
             error: str | None = None
             for path in self._databases():
+                try:  # held for the sender's life: see `_holder`
+                    await manager.get_store(owner=self._holder, path=path)
+                except Exception as exc:
+                    error = error or f"Couldn't open {path.name} ({type(exc).__name__})."
+                    caught_up = False
+                    continue
                 for _ in range(CALLS_PER_DB):
                     try:
                         result = await self._send(
@@ -165,8 +199,12 @@ class TraceSender:
                             name=target.name,
                             db_path=str(path),
                         )
-                    except Exception as exc:  # LogposeError and the like: by type and text
+                    except LogposeError as exc:  # its own messages quote no header
                         error = error or scrub(f"{type(exc).__name__}: {exc}", secrets)
+                        caught_up = False
+                        break
+                    except Exception as exc:  # by type only: the text may quote a value
+                        error = error or type(exc).__name__
                         caught_up = False
                         break
                     sent += result.sent
@@ -182,8 +220,7 @@ class TraceSender:
                         break
                 else:
                     caught_up = False  # more left after the calls a pass allows
-                if error:
-                    break
+                # An error on one database never skips the other: each has its own cursor.
             outcome = PassOutcome(sent, dropped, caught_up, error)
             await asyncio.to_thread(self._record, outcome)
             return outcome

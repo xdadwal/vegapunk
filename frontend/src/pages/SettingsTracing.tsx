@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useState } from 'react'
 import type { Ref } from 'react'
+import { Link } from 'react-router'
 
 import { ApiError } from '../api'
 import { useAuth } from '../auth/auth-context'
@@ -13,6 +14,7 @@ import { Skeleton } from '../components/Skeleton'
 import { Switch } from '../components/Switch'
 import { formatClock } from '../format'
 import type { LangfuseRegion, TraceDestination, TracePass, TraceSettings } from '../types'
+import './settingsTracing.css'
 
 type Props = { ref: Ref<SectionHandle>; onDirty: (dirty: boolean) => void }
 
@@ -199,12 +201,22 @@ export function TracingSection({ ref, onDirty }: Props) {
     }
   }
 
+  /** Forgets the saved secret key and nothing else: edits on the page stay as they are. The
+   * server turns a Langfuse export off with it, since it can't send without the key. */
   async function removeSecret() {
     setRemoving(false)
     setBusy('remove')
-    // Trace export can't stay on to Langfuse without the key: it turns off with it.
-    await put(body({ secret_key: '', enabled: destination === 'langfuse' ? false : enabled }))
-    setBusy(null)
+    setFailure(null)
+    try {
+      const fresh = await request<TraceSettings>('/settings/tracing/secret', { method: 'DELETE' })
+      setSaved(fresh)
+      setEnabled(fresh.enabled)
+      setSecretKey('')
+    } catch (error) {
+      setFailure(error instanceof ApiError ? error.detail : "Couldn't remove the secret key.")
+    } finally {
+      setBusy(null)
+    }
   }
 
   function edit(key: number, change: Partial<HeaderRow>) {
@@ -231,6 +243,15 @@ export function TracingSection({ ref, onDirty }: Props) {
   }
 
   const off = !enabled
+  // A saved secret is only sent to the address it was saved for: after a change of address it
+  // must be typed again, and the server refuses to save or test until it is.
+  const langfuseAt = (r: string, url: string) => (r === 'self' ? url.trim().replace(/\/+$/, '') : r)
+  const secretMoved =
+    saved.secret_set &&
+    !secretKey.trim() &&
+    (saved.secret_moved ||
+      langfuseAt(region, langfuseUrl) !== langfuseAt(saved.langfuse_region, saved.langfuse_url ?? ''))
+  const headersMoved = saved.headers_moved || otlpUrl.trim() !== (saved.otlp_url ?? '')
   const changed = () => setResult(null)
   return (
     <div className="profile-form">
@@ -307,15 +328,16 @@ export function TracingSection({ ref, onDirty }: Props) {
               setSecretKey(e.target.value)
               changed()
             }}
+            error={secretMoved ? 'Enter the secret key again for the new address.' : undefined}
             hint={
               saved.secret_set
-                ? `Saved (${saved.secret_hint ?? 'hidden'}), encrypted, and never shown again. Type a new one to replace it.`
+                ? `Saved (${saved.secret_hint ?? 'hidden'}), encrypted, and never shown again. It is only sent to the address it was saved for. Type a new one to replace it.`
                 : 'Kept encrypted, and never shown again once saved.'
             }
           />
           {saved.secret_set && (
             <div className="ai-actions">
-              <Button disabled={off || busy !== null} loading={busy === 'remove'} onClick={() => setRemoving(true)}>
+              <Button disabled={busy !== null} loading={busy === 'remove'} onClick={() => setRemoving(true)}>
                 Remove secret key
               </Button>
             </div>
@@ -349,6 +371,7 @@ export function TracingSection({ ref, onDirty }: Props) {
                   value={h.name}
                   placeholder="Authorization"
                   onChange={(e) => edit(h.key, { name: e.target.value })}
+                  hint="As the platform names it, such as Authorization or x-api-key."
                 />
                 <Input
                   label={`Header ${i + 1} value`}
@@ -359,7 +382,12 @@ export function TracingSection({ ref, onDirty }: Props) {
                   value={h.value}
                   placeholder={h.hint ?? ''}
                   onChange={(e) => edit(h.key, { value: e.target.value })}
-                  hint={h.hint ? `Saved (${h.hint}). Type a new value to replace it.` : undefined}
+                  error={h.hint && !h.value && headersMoved ? 'Enter the value again for the new URL.' : undefined}
+                  hint={
+                    h.hint
+                      ? `Saved (${h.hint}), only sent to the URL it was saved for. Type a new value to replace it.`
+                      : 'Kept encrypted, and never shown again once saved.'
+                  }
                 />
                 <Button
                   size="sm"
@@ -392,7 +420,7 @@ export function TracingSection({ ref, onDirty }: Props) {
         checked={capture}
         disabled={off}
         onChange={setCapture}
-        hint="Traces carry what the agent was given and wrote: prompts, answers, reasoning, tool inputs and results, including container log lines (redacted as for the AI provider). Off, traces keep timings, tokens, models, tool names and errors only."
+        hint="Traces carry what the agent was given and wrote: prompts, answers, reasoning, tool inputs and results, including container log lines (redacted as for the AI provider). Off, traces keep timings, tokens, models, tool names and errors only. It applies to runs from now on: traces already recorded are sent as they were recorded."
       />
       <Select
         label="Send every"
@@ -400,10 +428,13 @@ export function TracingSection({ ref, onDirty }: Props) {
         value={every}
         disabled={off}
         onChange={(e) => setEvery(e.target.value)}
-        hint="How often finished traces are sent. Traces are kept here for as long as agent run records (Settings › Limits › Capture), then deleted."
+        hint="How often finished traces are sent. Traces wait here for as long as agent run records are kept, sent or not, then are deleted."
       />
+      <p className="vp-hint">
+        How long that is is set in <Link to="/settings?tab=limits&open=capture">Settings › Limits › Data kept</Link>.
+      </p>
       <div className="ai-actions">
-        <Button disabled={off || busy !== null} loading={busy === 'test'} onClick={() => void test()}>
+        <Button disabled={busy !== null} loading={busy === 'test'} onClick={() => void test()}>
           Test
         </Button>
         {result && (
@@ -442,8 +473,8 @@ export function TracingSection({ ref, onDirty }: Props) {
         onCancel={() => setRemoving(false)}
         onConfirm={() => void removeSecret()}
       >
-        Trace export to Langfuse turns off until you enter a key again. Traces recorded so far stay here until they are
-        sent or deleted. The key can&rsquo;t be shown again.
+        Only the key is removed; your other changes on this tab stay unsaved. Trace export to Langfuse turns off until
+        you enter a key again. Traces recorded so far stay here until they are sent or deleted.
       </ConfirmDialog>
     </div>
   )

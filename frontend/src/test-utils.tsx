@@ -33,6 +33,8 @@ const TRACE_OFF = {
   public_key: null,
   secret_set: false,
   secret_hint: null,
+  secret_moved: false,
+  headers_moved: false,
   otlp_url: null,
   otlp_headers: [],
   capture_content: true,

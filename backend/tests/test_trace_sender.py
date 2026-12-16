@@ -1,6 +1,7 @@
 """The trace sender: when it sends, what it sends, what it records, and deleting old traces."""
 
 import asyncio
+import dataclasses
 import sqlite3
 from datetime import timedelta
 
@@ -61,7 +62,8 @@ def turn_on(db_path, **over) -> None:
     conn = connect(db_path)
     try:
         base = dict(enabled=True, public_key="pk-lf-1", secret_key=SECRET)
-        save_trace(conn, KEY, TraceSettings(**(base | over)))
+        s = TraceSettings(**(base | over))
+        save_trace(conn, KEY, dataclasses.replace(s, secret_for=s.langfuse_endpoint()))
     finally:
         conn.close()
 
@@ -129,11 +131,16 @@ def test_more_to_send_calls_again_up_to_the_limit(world):
     assert len(send.calls) == 2 * CALLS_PER_DB and not out.caught_up
 
 
-def test_an_error_stops_the_pass_and_is_recorded_scrubbed(world):
+def test_an_error_stops_that_database_only_and_is_recorded_scrubbed(world):
     turn_on(world.db_path)
-    send = FakeSend(result(caught_up=False, error=f"HTTP 401: bad key {SECRET}"))
+    send = FakeSend(result(caught_up=False, error=f"HTTP 401: bad key {SECRET}"), result(sent=4))
     out = asyncio.run(make(world, send).tick())
-    assert len(send.calls) == 1 and not out.caught_up
+    # conversations.db stopped at its error; traces.db still sent
+    assert [c["db_path"] for c in send.calls] == [
+        str(world.conversations_path),
+        str(world.traces_path),
+    ]
+    assert out.sent == 4 and not out.caught_up
     assert SECRET not in out.error and out.error.startswith("HTTP 401")
     assert passed(world.db_path)["error"] == out.error
 
@@ -244,6 +251,92 @@ def test_the_loop_wakes_for_send_now(world, monkeypatch):
 
     asyncio.run(go())
     assert send.calls
+
+
+def test_send_now_from_another_thread_starts_a_pass_at_once(world, monkeypatch):
+    """The route may run in a worker thread: the wake reaches the sender's loop at once,
+    not at its next tick."""
+    import threading
+
+    turn_on(world.db_path)
+    monkeypatch.setattr(sender_module, "TICK", 3600)
+    send = FakeSend()
+    s = make(world, send)
+
+    async def go():
+        s.start()
+        s._last_pass = s._clock()
+        await asyncio.sleep(0.05)  # the loop is waiting on its event
+        began = asyncio.get_running_loop().time()
+        threading.Thread(target=s.send_now).start()
+        while not send.calls and asyncio.get_running_loop().time() - began < 2:
+            await asyncio.sleep(0.01)
+        await s.stop()
+        return asyncio.get_running_loop().time() - began
+
+    took = asyncio.run(go())
+    assert send.calls and took < 1
+
+
+def test_running_follows_the_task(world):
+    s = make(world, FakeSend())
+
+    async def go():
+        assert not s.running
+        s.start()
+        assert s.running
+        await s.stop()
+        assert not s.running
+
+    asyncio.run(go())
+
+
+def test_a_run_ending_mid_send_cannot_close_the_store(settings, db_path, monkeypatch):
+    """A traced run's agent closes its store when it is the last owner. The sender holds
+    each database's store for its own life, so a run ending while a batch is on its way
+    leaves the send able to commit its cursor."""
+    import json
+
+    import httpx
+
+    from tests.agent_helpers import save_config
+    from tests.helpers import listing, now, obs
+    from tests.test_trace_runs import TRACING, check
+
+    save_config(settings)
+    conn = connect(db_path)
+    listing(conn, now(), obs("a", "web"))
+    conn.close()
+    check(settings, TRACING)  # traces in traces.db, before the sender's loop exists
+    turn_on(db_path)
+    posts: list[dict] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        posts.append(json.loads(request.content))
+        # A run ends meanwhile: its agent takes the store and lets it go again.
+        agent = sender_module.Agent(
+            sender_module._NoProvider(), model="none", db_path=str(settings.traces_path)
+        )
+        await agent.purge_traces(timedelta(days=3650))
+        await agent.aclose()
+        return httpx.Response(200, json={})
+
+    def client(timeout):
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout)
+
+    monkeypatch.setattr("logpose.tracing.send._make_client", client)
+    s = make(settings, sender_module.send_traces)
+
+    async def go():
+        first = await s.tick()
+        again = await s.tick(asked=True)
+        await s.stop()
+        return first, again
+
+    first, again = asyncio.run(go())
+    assert first.error is None and first.sent == 2 and first.caught_up
+    # the cursor was committed: nothing is sent twice
+    assert again.sent == 0 and again.error is None and len(posts) == 1
 
 
 def test_purge_traces_deletes_old_spans(settings, db_path):

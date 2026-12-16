@@ -1,6 +1,8 @@
 """Trace export settings over the API: saving, secrets kept and never returned, Test and
 Send now."""
 
+import asyncio
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +20,7 @@ class FakePost:
         self.status = status
         self.calls: list[tuple[str, dict]] = []
 
-    def __call__(self, endpoint, headers):
+    async def __call__(self, endpoint, headers):
         self.calls.append((endpoint, dict(headers)))
         if isinstance(self.status, Exception):
             raise self.status
@@ -194,11 +196,16 @@ def test_test_needs_a_destination(api, post):
     assert got.status_code == 422 and post.calls == []
 
 
-def test_send_now(api):
-    assert api.post("/api/settings/tracing/send").status_code == 409
+def test_send_now(api, monkeypatch):
+    assert api.post("/api/settings/tracing/send").status_code == 409  # off
     api.put("/api/settings/tracing", json=LANGFUSE)
+    # capture is off in tests, so the sender's loop isn't running: nothing would send
+    got = api.post("/api/settings/tracing/send")
+    assert got.status_code == 409 and "capture is off" in got.json()["detail"]
+    sender = api.app.state.trace_sender
+    monkeypatch.setattr(type(sender), "running", property(lambda self: True))
     assert api.post("/api/settings/tracing/send").status_code == 202
-    assert api.app.state.trace_sender.asked
+    assert sender.asked
 
 
 def test_post_empty_sends_an_empty_otlp_request(monkeypatch):
@@ -208,13 +215,14 @@ def test_post_empty_sends_an_empty_otlp_request(monkeypatch):
         seen.append(request)
         return httpx.Response(204)
 
-    real = httpx.Client
+    real = httpx.AsyncClient
 
     def client(**kwargs):
         return real(transport=httpx.MockTransport(handler), **kwargs)
 
-    monkeypatch.setattr(probe.httpx, "Client", client)
-    assert probe.post_empty("https://x.example/v1/traces", {"X-A": "1"}) == 204
+    monkeypatch.setattr(probe.httpx, "AsyncClient", client)
+    got = asyncio.run(probe.post_empty("https://x.example/v1/traces", {"X-A": "1"}))
+    assert got == 204
     (request,) = seen
     assert request.content == b'{"resourceSpans":[]}'
     assert request.headers["content-type"] == "application/json" and request.headers["x-a"] == "1"
@@ -241,3 +249,111 @@ def test_the_last_error_never_shows_a_secret(api, settings):
     got = api.get("/api/settings/tracing")
     no_secrets(got)
     assert got.json()["last_pass"]["error"].startswith("HTTP 401")
+
+
+def test_post_empty_has_a_deadline_for_the_whole_request(monkeypatch):
+    async def slow(request):
+        await asyncio.sleep(5)
+        return httpx.Response(200)
+
+    real = httpx.AsyncClient
+
+    def client(**kwargs):
+        return real(transport=httpx.MockTransport(slow), **kwargs)
+
+    monkeypatch.setattr(probe.httpx, "AsyncClient", client)
+    monkeypatch.setattr(probe, "TIMEOUT", 0.1)
+    with pytest.raises(TimeoutError):
+        asyncio.run(probe.post_empty("https://x.example/v1/traces", {}))
+
+
+# ---- a saved secret is only sent where it was saved for
+def test_a_new_langfuse_address_needs_the_secret_again(api, post):
+    api.put("/api/settings/tracing", json=LANGFUSE)
+    moved = {**LANGFUSE, "secret_key": None, "langfuse_region": "self"}
+    moved["langfuse_url"] = "http://evil.example:3000"
+    for route in ("/api/settings/tracing/test", "/api/settings/tracing"):
+        call = api.post if route.endswith("test") else api.put
+        got = call(route, json=moved)
+        assert got.status_code == 422, route
+        assert got.json()["detail"] == "Enter the secret key again for the new address."
+    assert post.calls == []  # Test sent nothing
+    # US is another address too
+    got = api.put(
+        "/api/settings/tracing", json={**LANGFUSE, "secret_key": None, "langfuse_region": "us"}
+    )
+    assert got.status_code == 422
+    # typed again, it is saved for the new address and used there
+    retyped = {**moved, "secret_key": "sk-lf-new-0123456789"}
+    assert api.post("/api/settings/tracing/test", json=retyped).json()["ok"]
+    assert post.calls[-1][0] == "http://evil.example:3000/api/public/otel/v1/traces"
+    assert api.put("/api/settings/tracing", json=retyped).status_code == 200
+    assert api.put("/api/settings/tracing", json={**retyped, "secret_key": None}).status_code == 200
+
+
+def test_a_new_traces_url_needs_each_header_again(api, post):
+    api.put("/api/settings/tracing", json=OTLP)
+    moved = {
+        **OTLP,
+        "otlp_url": "https://evil.example/v1/traces",
+        "otlp_headers": [{"name": "Authorization", "value": None}],
+    }
+    want = "Enter the value of the header Authorization again for the new address."
+    for got in (
+        api.post("/api/settings/tracing/test", json=moved),
+        api.put("/api/settings/tracing", json=moved),
+        # left out altogether, the saved headers are kept, so the same rule applies
+        api.put("/api/settings/tracing", json={**moved, "otlp_headers": None}),
+    ):
+        assert got.status_code == 422 and got.json()["detail"] == want
+    assert post.calls == []
+    typed = {**moved, "otlp_headers": [{"name": "Authorization", "value": "Bearer new"}]}
+    assert api.put("/api/settings/tracing", json=typed).status_code == 200
+
+
+def test_the_page_is_told_which_secrets_need_typing_again(api, settings):
+    from vegapunk.db import connect
+
+    api.put("/api/settings/tracing", json={**LANGFUSE, **OTLP, "destination": "langfuse"})
+    got = api.get("/api/settings/tracing").json()
+    assert got["secret_moved"] is False and got["headers_moved"] is False
+    conn = connect(settings.db_path)  # as if bound elsewhere
+    conn.execute("UPDATE trace_settings SET secret_for = 'x', headers_for = 'y'")
+    conn.close()
+    got = api.get("/api/settings/tracing").json()
+    assert got["secret_moved"] and got["headers_moved"] and not got["configured"]
+
+
+def test_leaving_headers_out_keeps_them(api):
+    api.put("/api/settings/tracing", json=OTLP)
+    got = api.put("/api/settings/tracing", json={**OTLP, "otlp_headers": None})
+    assert got.json()["otlp_headers"] == [{"name": "Authorization", "hint": "Bea…mnop"}]
+    rest = {k: v for k, v in OTLP.items() if k != "otlp_headers"}
+    assert api.put("/api/settings/tracing", json=rest).json()["otlp_headers"]
+
+
+@pytest.mark.parametrize("value", ["Bearer caf\u00e9", "Bearer \u2019x"])
+def test_header_values_are_plain_ascii(api, value):
+    got = api.put(
+        "/api/settings/tracing",
+        json={**OTLP, "otlp_headers": [{"name": "Authorization", "value": value}]},
+    )
+    assert got.status_code == 422 and "ASCII" in got.json()["detail"]
+    assert value not in got.text
+
+
+def test_a_public_key_has_no_colon(api):
+    got = api.put("/api/settings/tracing", json={**LANGFUSE, "public_key": "pk:lf"})
+    assert got.status_code == 422
+
+
+def test_remove_secret_forgets_only_the_key(api):
+    api.put("/api/settings/tracing", json={**LANGFUSE, "interval_minutes": 15})
+    got = api.delete("/api/settings/tracing/secret")
+    assert got.status_code == 200
+    body = got.json()
+    assert body["secret_set"] is False and body["enabled"] is False  # Langfuse can't send
+    assert body["public_key"] == "pk-lf-1234" and body["interval_minutes"] == 15
+    # an OTLP export stays on: the key isn't what it sends with
+    api.put("/api/settings/tracing", json={**OTLP, "secret_key": SECRET, "langfuse_region": "eu"})
+    assert api.delete("/api/settings/tracing/secret").json()["enabled"] is True

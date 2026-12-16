@@ -41,7 +41,7 @@ from vegapunk.options import current as current_options
 from vegapunk.runs import store as runs
 from vegapunk.runs.recorder import RunRecorder, outcome_for
 from vegapunk.timefmt import z
-from vegapunk.trace.store import load_tracing
+from vegapunk.trace.store import run_tracing
 from vegapunk.watch import findings, rules
 from vegapunk.watch.findings import EvidenceLine, FindingDraft
 from vegapunk.watch.investigate import (
@@ -772,7 +772,7 @@ class Runner:
                 load_prompts(c),
                 load_web_run(c, self._make_web),
                 load_token(c, self._crypto_key),
-                load_tracing(c),
+                run_tracing(c),
             )
         )
         return investigation_agent_factory(

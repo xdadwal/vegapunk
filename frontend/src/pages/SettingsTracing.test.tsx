@@ -13,6 +13,8 @@ const SAVED: TraceSettings = {
   public_key: 'pk-lf-1234',
   secret_set: true,
   secret_hint: 'sk-…cdef',
+  secret_moved: false,
+  headers_moved: false,
   otlp_url: null,
   otlp_headers: [],
   capture_content: true,
@@ -62,8 +64,10 @@ describe('Settings Tracing', () => {
     page({}, { ...SAVED, enabled: false })
     const box = await panel()
     expect(within(box).getByLabelText('Public key')).toBeDisabled()
-    expect(within(box).getByRole('button', { name: 'Test' })).toBeDisabled()
     expect(within(box).getByRole('button', { name: 'Send now' })).toBeDisabled()
+    // A saved secret can still be removed, and a destination tested, while it is off.
+    expect(within(box).getByRole('button', { name: 'Test' })).toBeEnabled()
+    expect(within(box).getByRole('button', { name: 'Remove secret key' })).toBeEnabled()
   })
 
   it('saves with the page Save, leaving the saved secret out', async () => {
@@ -121,18 +125,49 @@ describe('Settings Tracing', () => {
     expect(within(box).getByText(/stopped: HTTP 401/)).toBeVisible()
   })
 
-  it('removes the secret key after asking', async () => {
+  it('removes only the secret key after asking, keeping other edits', async () => {
     const api = page({
-      'PUT /settings/tracing': () => ({ body: { ...SAVED, enabled: false, secret_set: false, secret_hint: null } }),
+      'DELETE /settings/tracing/secret': { body: { ...SAVED, enabled: false, secret_set: false, secret_hint: null } },
     })
     const box = await panel()
+    const pk = within(box).getByLabelText('Public key')
+    await userEvent.clear(pk)
+    await userEvent.type(pk, 'pk-lf-edited')
     await userEvent.click(within(box).getByRole('button', { name: 'Remove secret key' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Remove the Langfuse secret key?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Remove secret key' }))
     await screen.findByText('Kept encrypted, and never shown again once saved.')
-    const [sent] = api.sent('PUT /settings/tracing') as Record<string, unknown>[]
-    expect(sent.secret_key).toBe('')
-    expect(sent.enabled).toBe(false)
+    expect(api.sent('DELETE /settings/tracing/secret')).toHaveLength(1)
+    expect(api.sent('PUT /settings/tracing')).toHaveLength(0)
+    expect(within(box).getByLabelText('Public key')).toHaveValue('pk-lf-edited')
+    expect(within(box).getByLabelText('Enabled')).not.toBeChecked()
+  })
+
+  it('asks for the secret key again when the address changes', async () => {
+    page()
+    const box = await panel()
+    expect(within(box).queryByText('Enter the secret key again for the new address.')).not.toBeInTheDocument()
+    await pickOption(within(box).getByLabelText('Region'), 'US (us.cloud.langfuse.com)')
+    expect(within(box).getByText('Enter the secret key again for the new address.')).toBeVisible()
+    await userEvent.type(within(box).getByLabelText('Secret key'), 'sk-lf-new')
+    expect(within(box).queryByText('Enter the secret key again for the new address.')).not.toBeInTheDocument()
+  })
+
+  it('asks for saved header values again when the traces URL changes', async () => {
+    page(
+      {},
+      {
+        ...SAVED,
+        destination: 'otlp',
+        otlp_url: 'https://otel.example.org/v1/traces',
+        otlp_headers: [{ name: 'Authorization', hint: 'Bea…mnop' }],
+      },
+    )
+    await screen.findByRole('tab', { name: /^Tracing/ })
+    const box = screen.getByRole('tabpanel', { name: /^Tracing/ })
+    const url = await within(box).findByLabelText('Traces URL')
+    await userEvent.type(url, '/x')
+    expect(within(box).getByText('Enter the value again for the new URL.')).toBeVisible()
   })
 
   it('sends now and shows the new send when it is done', async () => {

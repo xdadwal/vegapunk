@@ -1,30 +1,34 @@
 """The Test button: one empty OTLP request to the destination. It sends no trace."""
 
-from collections.abc import Callable, Mapping
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
 
 import httpx
 
 from vegapunk.trace.store import Destination
 
-TIMEOUT = 10.0  # seconds, the whole request
+TIMEOUT = 10.0  # seconds for the whole request, connecting and reading included
 EMPTY = b'{"resourceSpans":[]}'
 
-Post = Callable[[str, Mapping[str, str]], int]
+Post = Callable[[str, Mapping[str, str]], Awaitable[int]]
 
 
-def post_empty(endpoint: str, headers: Mapping[str, str]) -> int:
+async def post_empty(endpoint: str, headers: Mapping[str, str]) -> int:
     """POST an empty OTLP/HTTP JSON request; the status code. Redirects are not followed.
-    Raises httpx's errors when the platform can't be reached."""
+    Raises httpx's errors when the platform can't be reached, TimeoutError past `TIMEOUT`."""
     sent = {**headers, "Content-Type": "application/json"}
-    with httpx.Client(timeout=TIMEOUT, follow_redirects=False) as client:
-        return client.post(endpoint, content=EMPTY, headers=sent).status_code
+    async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
+        # httpx's timeout is per phase: the whole request is bounded here.
+        async with asyncio.timeout(TIMEOUT):
+            response = await client.post(endpoint, content=EMPTY, headers=sent)
+    return response.status_code
 
 
-def try_destination(target: Destination, post: Post = post_empty) -> tuple[bool, str]:
+async def try_destination(target: Destination, post: Post = post_empty) -> tuple[bool, str]:
     """Whether the destination takes traces, and a sentence saying so. Never the error's own
     text (it may quote a header), only its type."""
     try:
-        status = post(target.endpoint, target.headers)
+        status = await post(target.endpoint, target.headers)
     except Exception as exc:
         return False, f"Couldn't reach {target.host} ({type(exc).__name__})."
     if 200 <= status < 300:
