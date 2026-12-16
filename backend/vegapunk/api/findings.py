@@ -10,7 +10,9 @@ from vegapunk.api.queries import z
 from vegapunk.api.security import AppHeader
 from vegapunk.auth.admin import Admin
 from vegapunk.auth.routes import Db, require_admin
+from vegapunk.capture.hosts import LOCAL_HOST_ID
 from vegapunk.fixes.store import clean_reason
+from vegapunk.host.actions import is_helper, is_rollback_copy
 from vegapunk.watch import findings
 from vegapunk.watch.runner import CHECK_KEY
 
@@ -45,6 +47,37 @@ class ReasonIn(BaseModel):
     @classmethod
     def _clean(cls, value: str | None) -> str | None:
         return clean_reason(value)  # a ValueError becomes a 422
+
+
+HOST_LINK = "/hosts/local"
+
+
+def subject_links(conn, subjects) -> dict[str, str | None]:
+    """Where each subject's own page is: the host's, or a current container's (exact name, not
+    removed, on this host), else None (a removed container, a rollback copy, anything else).
+    One query for any number of subjects. For the screens only: the agent's tools and MCP
+    don't read it."""
+    names = sorted({s for s in subjects if s != "host"})
+    current: set[str] = set()
+    if names:
+        marks = ",".join("?" * len(names))
+        current = {
+            r["name"]
+            for r in conn.execute(
+                f"SELECT DISTINCT name FROM containers WHERE removed_at IS NULL "
+                f"AND host_id = ? AND name IN ({marks})",
+                (LOCAL_HOST_ID, *names),
+            )
+        }
+    out: dict[str, str | None] = {}
+    for s in subjects:
+        if s == "host":
+            out[s] = HOST_LINK
+        elif s in current and not is_rollback_copy(s) and not is_helper(s):
+            out[s] = f"/containers/{s}"
+        else:
+            out[s] = None
+    return out
 
 
 def _finding_id(raw: str) -> int:
@@ -105,9 +138,14 @@ async def list_all(
 def _list(conn, status: str | None, q: str | None, runner_status: dict | None) -> dict:
     rows = findings.list_findings(conn, status=status, query=q)
     linked = store.conversation_ids_by_finding(conn)
+    links = subject_links(conn, {r["subject"] for r in rows})
     return {
         "items": [
-            {**{k: r[k] for k in _ITEM_FIELDS}, "conversation_id": linked.get(r["id"])}
+            {
+                **{k: r[k] for k in _ITEM_FIELDS},
+                "conversation_id": linked.get(r["id"]),
+                "subject_link": links.get(r["subject"]),
+            }
             for r in rows
         ],
         "open_count": findings.open_count(conn),
@@ -146,6 +184,7 @@ def get_one(finding_id: str, request: Request, conn: Db, _: Admin_) -> dict:
     return {
         **found,
         "conversation_id": conversation["id"] if conversation else None,
+        "subject_link": subject_links(conn, [found["subject"]])[found["subject"]],
         "fix": latest_payload(request, conn, found["id"]),
     }
 

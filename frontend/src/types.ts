@@ -303,6 +303,8 @@ export type FindingItem = {
   resolved_at: string | null
   /** The agent conversation about this finding, if one was started. */
   conversation_id: string | null
+  /** The subject's own page: a current container's or the host's; null for anything else. */
+  subject_link: string | null
 }
 
 export type FindingChecks = {

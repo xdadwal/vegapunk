@@ -224,6 +224,7 @@ export function findingItem(over: Partial<FindingItem> = {}): FindingItem {
     reviewed_at: null,
     resolved_at: null,
     conversation_id: null,
+    subject_link: null,
     ...over,
   }
 }

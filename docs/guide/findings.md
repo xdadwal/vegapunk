@@ -48,6 +48,7 @@ The finding moves to **Reviewed**, and a fix still waiting for your approval is 
 - The tabs **Needs you**, **Reviewed** and **Resolved** each show how many findings they hold.
 - **Search by title or container** searches within the tab.
 - **Subject** shows one container's findings, or the host's. "See all *n* open findings" on a container's or the host's page opens Findings with it set.
+- A subject in the list, and in the line under a finding's title, links to its page: a container's own page, or **Host**. A container that has been removed, or Vegapunk's kept copy of one, has no page and shows as plain text.
 
 ## See what the agent did
 

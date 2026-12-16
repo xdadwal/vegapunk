@@ -70,7 +70,14 @@ const COLUMNS: Column<FindingItem>[] = [
       </div>
     ),
   },
-  { key: 'subject', header: 'Subject', mono: true, sortable: true },
+  {
+    key: 'subject',
+    header: 'Subject',
+    mono: true,
+    sortable: true,
+    // Its own link to the subject's page; the row's click leaves links alone.
+    render: (f) => (f.subject_link ? <Link to={f.subject_link}>{subjectLabel(f.subject)}</Link> : f.subject),
+  },
   {
     key: 'first_seen_at',
     header: 'Found at',
@@ -82,7 +89,7 @@ const COLUMNS: Column<FindingItem>[] = [
   },
 ]
 
-/** How a subject reads in the filter: the host's findings are about `host`. */
+/** How a subject reads in the filter and its link: the host's findings are about `host`. */
 const subjectLabel = (subject: string) => (subject === 'host' ? 'Host' : subject)
 
 function emptyDescription(checks: FindingChecks): string {
