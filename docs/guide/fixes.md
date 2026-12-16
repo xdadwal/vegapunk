@@ -63,8 +63,8 @@ A host fix runs its commands as the user who installed Vegapunk. When a command 
 2. Read each command. On any row you can:
    - **Edit**: change the command first; it runs exactly what you type, and the row is marked "edited". **Undo edits** goes back to the agent's.
    - **Skip**: nothing runs for it, at once. The agent's next proposal is told you skipped it.
-3. Press the button in the list's footer, beside "Runs in order and stops at the first that fails.": **Run 2 commands as root** when any runs as root, **Run 2 commands** when all run as your user ("Run 1 command" for one).
-4. A dialog, "Run 2 commands on *host*?", lists every command that will run, in order, as it will run (your edits included), each marked "as root" or as your user, and says how long each may take: up to 10 minutes as root, 60 seconds as your user. Confirm with the same words as the button.
+3. Check the list: what it shows is exactly what runs, your edits included. The footer says "Runs in order and stops at the first that fails. Each may take up to 10 minutes." (60 seconds when none runs as root).
+4. Press the button in the footer: **Run 2 commands as root** when any runs as root, **Run 2 commands** when all run as your user ("Run 1 command" for one). They start at once; there is no dialog. The button is held while an edited command is blank.
 5. The commands run one after another. The list is titled **Running 2 commands as root**, says "You can leave this page; they keep running.", the row at work says "Running…" and the others "Next" and "Waiting", and the footer's button says "Running 1 of 2…". **Stop** in the footer stops the command at work; the rest stay waiting.
 6. If a command fails, the rest don't run: they stay listed, and the next row says so, for example "Command 1 failed: exit code 2. Check its output before running this one." Press the run button again to run the rest.
 7. **Skip all**, in the footer while two or more wait, ends the sequence after you confirm ("Skip 2 commands"): nothing more runs, and the fix ends with what has run so far.

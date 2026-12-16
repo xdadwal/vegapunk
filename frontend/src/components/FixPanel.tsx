@@ -416,7 +416,6 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const [skippingRest, setSkippingRest] = useState(false)
   // Commands the administrator edited, by request id, kept until they run (or are put back).
   const [edits, setEdits] = useState<Record<number, string>>({})
-  const [runningAll, setRunningAll] = useState(false)
   const waitingNow = fix?.status === 'waiting' && (fix.requests ?? []).some((r) => r.state === 'pending')
   const context = useWaitingContext(waitingNow, request)
 
@@ -526,6 +525,8 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
     })
   // What each pending command will run: the edit, else the agent's command.
   const final = (r: FixRequest) => edits[r.id] ?? r.command
+  // There is no save step: an edit runs as typed, so an edit left blank holds the button.
+  const blankEdit = pending.some((r) => final(r).trim() === '')
   const runAll = () => {
     // Only a command really changed is sent: otherwise the server runs the stored one, the same text.
     const changed = Object.fromEntries(
@@ -605,7 +606,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
               <span className="fix-command-note fix-commands-foot-note">
                 {atWork
                   ? 'Stop ends the command at work. The rest stay waiting.'
-                  : 'Runs in order and stops at the first that fails.'}
+                  : `Runs in order and stops at the first that fails. Each may take up to ${anyRoot ? '10 minutes' : '60 seconds'}.`}
               </span>
               {atWork ? (
                 <>
@@ -623,44 +624,13 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
                       Skip all
                     </Button>
                   )}
-                  <Button
-                    variant={anyRoot ? 'danger' : 'primary'}
-                    disabled={deciding}
-                    onClick={() => setRunningAll(true)}
-                  >
+                  <Button variant={anyRoot ? 'danger' : 'primary'} disabled={deciding || blankEdit} onClick={runAll}>
                     {runLabel}
                   </Button>
                 </>
               )}
             </footer>
           )}
-          <ConfirmDialog
-            open={runningAll}
-            title={`Run ${counted} on ${context.host ?? 'the host'}?`}
-            confirmLabel={runLabel}
-            tone={anyRoot ? 'danger' : 'primary'}
-            busy={requestBusy}
-            onCancel={() => setRunningAll(false)}
-            onConfirm={() => {
-              setRunningAll(false)
-              runAll()
-            }}
-          >
-            <ol className="fix-run-list">
-              {pending.map((r) => (
-                <li key={r.id}>
-                  <pre className="fix-command-code vp-mono">{final(r)}</pre>
-                  <span className="vp-hint">
-                    <RunsAs asRoot={r.as_root} user={context.user} />
-                  </span>
-                </li>
-              ))}
-            </ol>
-            <p className="fix-run-limit">
-              They run in order and stop at the first that fails. Each may take up to{' '}
-              {anyRoot ? '10 minutes' : '60 seconds'}.
-            </p>
-          </ConfirmDialog>
           <ConfirmDialog
             open={skippingRest}
             title={`Skip the ${pending.length} commands still waiting?`}
