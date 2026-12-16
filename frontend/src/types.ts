@@ -584,3 +584,31 @@ export type WebSettings = {
   searxng_url: string | null
   trusted_sites: string[]
 }
+
+export type TraceDestination = 'langfuse' | 'otlp'
+export type LangfuseRegion = 'eu' | 'us' | 'self'
+
+export type TracePass = {
+  at: string
+  sent: number
+  dropped: number
+  caught_up: boolean
+  error: string | null
+}
+
+/** Trace export, as the server gives it: secrets only as hints. */
+export type TraceSettings = {
+  enabled: boolean
+  destination: TraceDestination
+  langfuse_region: LangfuseRegion
+  langfuse_url: string | null
+  public_key: string | null
+  secret_set: boolean
+  secret_hint: string | null
+  otlp_url: string | null
+  otlp_headers: { name: string; hint: string }[]
+  capture_content: boolean
+  interval_minutes: number
+  configured: boolean
+  last_pass: TracePass | null
+}

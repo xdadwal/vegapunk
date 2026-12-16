@@ -27,6 +27,7 @@ import './overview.css'
 import './profile.css'
 import { AccessSection } from './SettingsAccess'
 import { GitHubSection } from './SettingsGitHub'
+import { TracingSection } from './SettingsTracing'
 import { WebSection } from './SettingsWeb'
 import { LimitsSection } from './SettingsLimits'
 import { PromptsSection } from './SettingsPrompts'
@@ -200,6 +201,7 @@ const TABS = [
   { id: 'checks', label: 'Checks' },
   { id: 'github', label: 'GitHub' },
   { id: 'web', label: 'Web search' },
+  { id: 'tracing', label: 'Tracing' },
   { id: 'limits', label: 'Limits' },
   { id: 'prompts', label: 'Prompts' },
   { id: 'access', label: 'Access' },
@@ -218,7 +220,7 @@ export default function Settings() {
     <div className="page-stack">
       <PageHeader
         title="Settings"
-        description="The agent's AI provider, checks, GitHub, web search, limits and prompts, and access for other agents."
+        description="The agent's AI provider, checks, GitHub, web search, tracing, limits and prompts, and access for other agents."
       />
       {loading ? (
         // Shaped like the page: the tab bar over a card of fields.
@@ -262,6 +264,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
     checks: false,
     github: false,
     web: false,
+    tracing: false,
     limits: false,
     prompts: false,
     access: false,
@@ -273,10 +276,11 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   const checks = useRef<SectionHandle>(null)
   const github = useRef<SectionHandle>(null)
   const web = useRef<SectionHandle>(null)
+  const tracing = useRef<SectionHandle>(null)
   const limits = useRef<SectionHandle>(null)
   const prompts = useRef<SectionHandle>(null)
   const access = useRef<SectionHandle>(null)
-  const sections = { ai, checks, github, web, limits, prompts, access }
+  const sections = { ai, checks, github, web, tracing, limits, prompts, access }
 
   const mark = useCallback((id: TabId, value: boolean) => {
     setDirty((current) => (current[id] === value ? current : { ...current, [id]: value }))
@@ -286,6 +290,7 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
   const markChecks = useCallback((value: boolean) => mark('checks', value), [mark])
   const markGitHub = useCallback((value: boolean) => mark('github', value), [mark])
   const markWeb = useCallback((value: boolean) => mark('web', value), [mark])
+  const markTracing = useCallback((value: boolean) => mark('tracing', value), [mark])
   const markLimits = useCallback((value: boolean) => mark('limits', value), [mark])
   const markPrompts = useCallback((value: boolean) => mark('prompts', value), [mark])
   const markAccess = useCallback((value: boolean) => mark('access', value), [mark])
@@ -412,6 +417,15 @@ function SettingsBody({ data, reload }: { data: AiSettings; reload: () => void }
         className="vp-card profile-section"
       >
         <WebSection ref={web} onDirty={markWeb} />
+      </section>
+      <section
+        role="tabpanel"
+        id="settings-panel-tracing"
+        aria-labelledby="settings-tab-tracing"
+        hidden={tab !== 'tracing'}
+        className="vp-card profile-section"
+      >
+        <TracingSection ref={tracing} onDirty={markTracing} />
       </section>
       <section
         role="tabpanel"

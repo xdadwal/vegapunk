@@ -96,6 +96,7 @@ describe('Settings', () => {
       'Checks',
       'GitHub',
       'Web search',
+      'Tracing',
       'Limits',
       'Prompts',
       'Access',
@@ -132,7 +133,7 @@ describe('Settings', () => {
     await userEvent.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'GitHub' })).toHaveFocus()
-    await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}')
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'Access' })).toHaveAttribute('aria-selected', 'true')

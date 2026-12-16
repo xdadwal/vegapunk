@@ -185,3 +185,30 @@
   gap: var(--space-6);
   max-width: 800px;
 }
+
+/* Trace export's OTLP headers: name, value and Remove on one row, wrapping on a phone. */
+.trace-headers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.trace-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.trace-header > .vp-field {
+  flex: 1 1 200px;
+}
+
+/* Level with the fields, not with their labels. */
+.trace-header > .vp-btn {
+  margin-top: calc(18px + var(--space-1));
+}
