@@ -12,7 +12,7 @@ from vegapunk.db import (
     prepare_data_dir,
 )
 
-LATEST = 37
+LATEST = 38
 
 
 def test_migrate_creates_tables_and_is_repeatable(tmp_path):
@@ -548,3 +548,14 @@ def test_migration_37_adds_currency_cached_price_and_reset_to_saved_settings(tmp
     assert migrate(conn) == LATEST
     row = conn.execute("SELECT currency, price_cached, costs_since FROM ai_settings").fetchone()
     assert tuple(row) == ("USD", None, None)
+
+
+def test_migration_38_adds_trace_settings_off(tmp_path):
+    conn = connect(tmp_path / "v.db")
+    _at(conn, 37)
+    assert migrate(conn) == LATEST
+    row = conn.execute(
+        "SELECT enabled, destination, langfuse_region, capture_content, interval_minutes "
+        "FROM trace_settings"
+    ).fetchone()
+    assert tuple(row) == (0, "langfuse", "eu", 1, 5)
