@@ -38,8 +38,9 @@ export default function FindingDetail() {
     proposing ||
     fetched?.status === 'approved' ||
     fetched?.status === 'running' ||
-    // Waiting on the administrator: no polling needed, until a command is running.
-    (fetched?.status === 'waiting' && (fetched.requests ?? []).some((r) => r.state === 'running'))
+    // Waiting on the administrator: no polling needed, until a command or Run all is at work.
+    (fetched?.status === 'waiting' &&
+      (fetched.batch_running === true || (fetched.requests ?? []).some((r) => r.state === 'running')))
   const { data, error, loading, reload } = usePolling<Detail>(`/findings/${encodeURIComponent(id)}`, {
     intervalMs: fastPoll ? 2_000 : 30_000,
   })
@@ -137,7 +138,17 @@ export default function FindingDetail() {
         title={<AgentInline text={data.title} />}
         breadcrumbs={[{ label: 'Findings', to: '/findings' }, { label: data.subject }]}
         meta={<StatusBadge status={badge.status} label={badge.label} />}
-        description={`on ${data.subject} · since ${formatClockSafe(data.first_seen_at)} · Found by ${trigger}`}
+        description={
+          <>
+            on{' '}
+            {data.subject_link ? (
+              <Link to={data.subject_link}>{data.subject === 'host' ? 'Host' : data.subject}</Link>
+            ) : (
+              data.subject
+            )}
+            {` · since ${formatClockSafe(data.first_seen_at)} · Found by ${trigger}`}
+          </>
+        }
         actions={
           // One chat per finding: carry it on if it exists, otherwise start it.
           <Link

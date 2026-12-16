@@ -314,3 +314,46 @@ def test_a_long_or_multiline_reason_is_refused(api, reason):
     fid = add(api)
     assert api.post(f"/api/findings/{fid}/review", json={"reason": reason}).status_code == 422
     assert api.get(f"/api/findings/{fid}").json()["status"] == "open"
+
+
+def test_subject_links_go_to_a_current_container_or_the_host(api):
+    from tests.helpers import listing, obs
+
+    listing(api.conn, T, obs("c1", "web"), obs("c2", "db"), obs("c3", "web.vegapunk-rollback-7"))
+    listing(api.conn, T.replace(minute=1), obs("c1", "web"), obs("c3", "web.vegapunk-rollback-7"))
+    for key, subject in [
+        ("a", "web"),
+        ("b", "db"),  # removed since
+        ("c", "host"),
+        ("d", "gone"),  # never seen
+        ("e", "web.vegapunk-rollback-7"),
+    ]:
+        add(api, key=key, subject=subject)
+    items = {i["subject"]: i["subject_link"] for i in api.get("/api/findings").json()["items"]}
+    assert items == {
+        "web": "/containers/web",
+        "db": None,
+        "host": "/hosts/local",
+        "gone": None,
+        "web.vegapunk-rollback-7": None,
+    }
+    for i in api.get("/api/findings").json()["items"]:
+        detail = api.get(f"/api/findings/{i['id']}").json()
+        assert detail["subject_link"] == items[detail["subject"]]
+
+
+def test_the_list_reads_its_subject_links_in_one_query(api, monkeypatch):
+    from vegapunk.api import findings as route
+
+    for n in range(5):
+        add(api, key=f"k{n}", subject=f"svc{n}")
+    calls = []
+    real = route.subject_links
+
+    def counting(conn, subjects):
+        calls.append(list(subjects))
+        return real(conn, subjects)
+
+    monkeypatch.setattr(route, "subject_links", counting)
+    assert len(api.get("/api/findings").json()["items"]) == 5
+    assert len(calls) == 1

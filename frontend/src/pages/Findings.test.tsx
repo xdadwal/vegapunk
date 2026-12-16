@@ -111,6 +111,37 @@ describe('Findings', () => {
     expect(within(rowOf('db was killed')).getByText('Reviewed')).toBeVisible()
   })
 
+  it("links a subject to its page when it has one, apart from the row's own link", async () => {
+    const LIVE = findingItem({
+      id: 'l',
+      title: 'web keeps restarting',
+      subject: 'web',
+      subject_link: '/containers/web',
+    })
+    const HOST = findingItem({ id: 'h', title: 'Disk is filling', subject: 'host', subject_link: '/hosts/local' })
+    const GONE = findingItem({ id: 'g', title: 'old keeps restarting', subject: 'old', subject_link: null })
+    show(findingList([LIVE, HOST, GONE]))
+    renderApp('/findings', { probe: true })
+    const user = userEvent.setup()
+    await screen.findByRole('table', { name: 'Findings' })
+    expect(within(rowOf('web keeps restarting')).getByRole('link', { name: 'web' })).toHaveAttribute(
+      'href',
+      '/containers/web',
+    )
+    expect(within(rowOf('Disk is filling')).getByRole('link', { name: 'Host' })).toHaveAttribute('href', '/hosts/local')
+    // A removed container has no page: plain text, and the row's link is the only one.
+    const gone = rowOf('old keeps restarting')
+    expect(within(gone).getByRole('cell', { name: 'old' })).toHaveClass('vp-mono')
+    expect(
+      within(gone)
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(['old keeps restarting'])
+    // Clicking the subject goes to its page, not to the finding.
+    await user.click(within(rowOf('web keeps restarting')).getByRole('link', { name: 'web' }))
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/containers\/web$/)
+  })
+
   it('says so on a tab with nothing in it', async () => {
     show(findingList([RESOLVED]))
     renderApp('/findings')

@@ -303,6 +303,8 @@ export type FindingItem = {
   resolved_at: string | null
   /** The agent conversation about this finding, if one was started. */
   conversation_id: string | null
+  /** The subject's own page: a current container's or the host's; null for anything else. */
+  subject_link: string | null
 }
 
 export type FindingChecks = {
@@ -414,6 +416,8 @@ export type Fix = {
   rollback_keep_hours?: number
   /** Seconds one host command may run before it is stopped. */
   command_limit_seconds?: number
+  /** Run all is at work on this fix's command requests: the page polls and shows it busy. */
+  batch_running?: boolean
   /** Most actions (host commands) one fix may take. */
   max_actions?: number
 }

@@ -137,7 +137,7 @@ def test_a_raising_decider_refuses_an_admin_run(settings, db_path):
     shell = FakeShell()
     ex = root_executor(settings, FakeProvider([]), shell, Broken())
     [req] = requests_of(db_path, fid)
-    asyncio.run(ex.run_request(fid, req["id"], None, 60))
+    asyncio.run(ex.run_request(fid, req["id"], None))
     assert shell.commands == []
     assert steps(db_path, fid)[-1]["output"] == "Refused: the decision could not be made."
 
@@ -161,7 +161,7 @@ def test_an_admin_run_refused_without_a_reason_says_just_refused(settings, db_pa
     shell = FakeShell()
     ex = root_executor(settings, FakeProvider([]), shell, FakeDecider("refuse", reason))
     [req] = requests_of(db_path, fid)
-    asyncio.run(ex.run_request(fid, req["id"], None, 60))
+    asyncio.run(ex.run_request(fid, req["id"], None))
     assert steps(db_path, fid)[-1]["output"] == "Refused." and shell.commands == []
 
 
@@ -279,7 +279,7 @@ def test_an_admin_command_refuses_when_a_fix_started_meanwhile(settings, db_path
     [req] = requests_of(db_path, fid)
     ex._starting = True  # a fix has just begun to start
     with pytest.raises(ExecutorBusy):
-        asyncio.run(ex.run_request(fid, req["id"], None, 60))
+        asyncio.run(ex.run_request(fid, req["id"], None))
     assert not ex._action_lock.locked()
 
 
@@ -290,11 +290,11 @@ def test_a_decided_request_is_a_conflict(settings, db_path):
     fid = waiting_fix(settings, db_path)
     ex = make_executor(settings, FakeProvider([]), FakeShell())
     [req] = requests_of(db_path, fid)
-    asyncio.run(ex.run_request(fid, req["id"], None, 60))
+    asyncio.run(ex.run_request(fid, req["id"], None))
     with pytest.raises(RequestConflict):
-        asyncio.run(ex.run_request(fid, req["id"], None, 60))
+        asyncio.run(ex.run_request(fid, req["id"], None))
     with pytest.raises(RequestConflict):
-        asyncio.run(ex.run_request(fid, req["id"] + 99, None, 60))
+        asyncio.run(ex.run_request(fid, req["id"] + 99, None))
 
 
 # ---- item 13: start_request needs a waiting fix
@@ -326,7 +326,7 @@ def test_the_stop_flag_is_cleared_before_a_stop_can_reach_the_request(settings, 
     fid = waiting_fix(settings, db_path)
     ex = make_executor(settings, FakeProvider([]), Watching())
     [req] = requests_of(db_path, fid)
-    asyncio.run(ex.run_request(fid, req["id"], None, 60))
+    asyncio.run(ex.run_request(fid, req["id"], None))
     assert seen and seen[-1] is None
 
 
@@ -346,7 +346,7 @@ def test_shutdown_keeps_killing_until_no_request_holds_the_lock(settings, db_pat
     [req] = requests_of(db_path, fid)
 
     async def go():
-        runner = asyncio.create_task(ex.run_request(fid, req["id"], None, 60))
+        runner = asyncio.create_task(ex.run_request(fid, req["id"], None))
         for _ in range(300):
             if shell.commands:
                 break
@@ -370,7 +370,7 @@ def test_a_lost_step_is_said_in_the_fix_report(settings, db_path, monkeypatch):
         raise RuntimeError("disk")
 
     monkeypatch.setattr(store, "add_step", boom)
-    asyncio.run(ex.run_request(fid, req["id"], None, 60))
+    asyncio.run(ex.run_request(fid, req["id"], None))
     report = read_fix(db_path, fid)["report"]
     assert "A command ran but its record couldn't be saved." in report
     assert "Waiting." in report
@@ -392,6 +392,6 @@ def test_a_decision_request_at_uid_0_is_stored_as_root(settings, db_path, monkey
     # The administrator's Run says root too, and the decision point is told so.
     shell = FakeShell()
     ex = root_executor(settings, FakeProvider([]), shell, FakeDecider("allow"))
-    asyncio.run(ex.run_request(fid, req["id"], None, 60))
+    asyncio.run(ex.run_request(fid, req["id"], None))
     assert shell.kwargs["as_root"] is True
     assert ex._decider.checks[0].as_root is True

@@ -57,6 +57,7 @@ from vegapunk.fixes.tools import (
     ACTION_TIME_LIMIT,
     ACTION_TOOL_NAMES,
     MAX_OUTPUT,
+    ROOT_COMMAND_TIMEOUT,
     ROOT_TOOL,
     build_action_tools,
     host_outcome,
@@ -244,6 +245,11 @@ class Executor:
         self._action_lock = threading.Lock()
         self._recorder: RunRecorder | None = None  # the record of the running fix's agent run
         self._request: tuple[int, int] | None = None  # the (fix, request) an admin run is at
+        # The fix whose requests Run all is running, from the moment it takes the action lock
+        # until its thread lets go of it; and whether a Stop (or shutdown) ended that batch.
+        self._batch: int | None = None
+        self._batch_stop = False
+        self._batch_thread: threading.Thread | None = None
         self._discard_failed: dict[int, datetime] = {}  # fix id -> last failed automatic discard
 
     # ---- database access from async code
@@ -257,20 +263,19 @@ class Executor:
     async def _db(self, fn):
         return await asyncio.to_thread(self._with_db, fn)
 
-    async def run_request(
-        self, fix_id: int, request_id: int, command: str | None, timeout: int
-    ) -> dict:
-        """Run one command request the administrator approved (optionally edited, with a time
-        limit), through the decision point, under the one action lock, and record it as a
-        step. Settles the fix when nothing is left to decide. Raises ExecutorBusy when an
-        action is running, and RequestConflict when the request is no longer pending. Returns
-        {"ok", "output"}. The work happens on one thread that finishes even if the caller is
-        cancelled, so a started command is always recorded."""
+    async def run_request(self, fix_id: int, request_id: int, command: str | None) -> dict:
+        """Run one command request the administrator approved (optionally edited), through
+        the decision point, under the one action lock, and record it as a step. Its time limit
+        is fixed: `ROOT_COMMAND_TIMEOUT` as root, `HOST_COMMAND_TIMEOUT` as the user. Settles
+        the fix when nothing is left to decide. Raises ExecutorBusy when an action is running,
+        and RequestConflict when the request is no longer pending. Returns {"ok", "output"}.
+        The work happens on one thread that finishes even if the caller is cancelled, so a
+        started command is always recorded."""
         if self._shell is None:
             raise RequestConflict("Host commands can't run here.")
-        return await asyncio.to_thread(self._run_request, fix_id, request_id, command, timeout)
+        return await asyncio.to_thread(self._run_request, fix_id, request_id, command)
 
-    def _run_request(self, fix_id: int, request_id: int, command: str | None, timeout: int) -> dict:
+    def _run_request(self, fix_id: int, request_id: int, command: str | None) -> dict:
         if self.running() or not self._action_lock.acquire(blocking=False):
             raise ExecutorBusy
         try:
@@ -283,20 +288,92 @@ class Executor:
             self._request = (fix_id, request_id)
             conn = connect(self._settings.db_path)
             try:
-                return self._run_locked(conn, fix_id, request_id, command, timeout)
+                return self._run_locked(conn, fix_id, request_id, command)
             finally:
                 conn.close()
         finally:
             self._request = None
             self._action_lock.release()
 
-    def _run_locked(self, conn, fix_id: int, request_id: int, command, timeout: int) -> dict:
+    def batch_running(self, fix_id: int) -> bool:
+        """Run all is at work on this fix's requests."""
+        return self._batch == fix_id
+
+    async def run_all(self, fix_id: int, edits: dict[int, str]) -> None:
+        """Run a waiting fix's pending requests in the order the agent asked them, in the
+        background: each as `run_request` runs one (the decision point, a step, the fix
+        settled once nothing is left), `edits` (request id -> the command the administrator
+        typed) in place of the stored ones. Stops at the first command that isn't ok, and
+        leaves the rest pending; a Stop of the fix, or shutdown, ends the command at work and
+        starts no other. The action lock is taken here and held by the batch's one thread
+        until it ends, so nothing else acts meanwhile. Raises ExecutorBusy when a fix or an
+        action is at work, RequestConflict when host commands can't run here."""
+        if self._shell is None:
+            raise RequestConflict("Host commands can't run here.")
+        if self.running() or not self._action_lock.acquire(blocking=False):
+            raise ExecutorBusy
+        try:
+            if self.running():
+                raise ExecutorBusy
+            self._batch = fix_id
+            self._batch_stop = False
+            # A thread of its own, not an executor future: nothing can cancel it before it
+            # starts and leave the lock held. Stop and shutdown end it through `_batch_stop`
+            # and the shell, and the thread always lets go of the lock.
+            thread = threading.Thread(
+                target=self._run_batch,
+                args=(fix_id, dict(edits)),
+                name="vegapunk-run-all",
+                daemon=True,
+            )
+            thread.start()
+            self._batch_thread = thread
+        except BaseException:
+            self._batch = None
+            self._action_lock.release()
+            raise
+
+    def _run_batch(self, fix_id: int, edits: dict[int, str]) -> None:
+        """The batch's thread: it owns the action lock `run_all` took."""
+        conn = None
+        try:
+            assert self._shell is not None
+            self._shell.clear_stop()  # an earlier Stop must not end this batch at once
+            conn = connect(self._settings.db_path)
+            while not self._batch_stop:
+                pending = [r for r in store.requests(conn, fix_id) if r["state"] == "pending"]
+                if not pending:
+                    break
+                rid = pending[0]["id"]
+                self._request = (fix_id, rid)
+                if self._batch_stop:  # a Stop that came before `_request` was set
+                    break
+                try:
+                    result = self._run_locked(conn, fix_id, rid, edits.get(rid))
+                except RequestConflict:  # the fix closed, or the request was decided meanwhile
+                    break
+                finally:
+                    self._request = None
+                if not result["ok"]:
+                    break
+        except Exception as exc:
+            log.error("Run all hit a problem: %s", type(exc).__name__)
+        finally:
+            if conn is not None:
+                conn.close()
+            self._request = None
+            self._batch = None
+            self._batch_stop = False
+            self._action_lock.release()
+
+    def _run_locked(self, conn, fix_id: int, request_id: int, command) -> dict:
         assert self._shell is not None
         now = datetime.now(UTC)
         found = next((r for r in store.requests(conn, fix_id) if r["id"] == request_id), None)
         if found is None:
             raise RequestConflict("No such request.")
         used = command if command is not None else found["command"]
+        timeout = ROOT_COMMAND_TIMEOUT if found["as_root"] else HOST_COMMAND_TIMEOUT
         claimed = store.start_request(conn, request_id, command=used, timeout=timeout, now=now)
         if claimed is None:
             ahead = store.blocker(conn, request_id)
@@ -723,7 +800,9 @@ class Executor:
     async def stop(self, fix_id: int) -> bool:
         """Stop the fix if it is the one running here. False when it is not, or when it
         ended on its own before the stop could be recorded."""
-        if self._request is not None and self._request[0] == fix_id:
+        if self._batch == fix_id:  # Run all: no further command starts
+            self._batch_stop = True
+        if self._batch == fix_id or (self._request is not None and self._request[0] == fix_id):
             # An administrator-run command: end its helper; the step says it was stopped
             # and the fix settles as usual.
             if self._shell is not None:
@@ -748,11 +827,13 @@ class Executor:
     async def shutdown(self) -> None:
         """Cancel the running fix, if any, and wait for its cleanup. It is marked failed as
         interrupted, as startup would have marked it."""
-        if self._request is not None and self._shell is not None:
+        if self._batch is not None:
+            self._batch_stop = True  # Run all starts no further command
+        if (self._request is not None or self._batch is not None) and self._shell is not None:
             # An administrator-run command, on a thread: kill again each time round, since
             # one may only have begun (or another taken the lock) after the last kill.
             for _ in range(int(STOP_WAIT * 10)):
-                if self._request is None:
+                if self._request is None and self._batch is None:
                     break
                 self._shell.kill()
                 await asyncio.sleep(0.1)

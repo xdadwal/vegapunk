@@ -10,7 +10,8 @@ type Props = {
   /** Plain text, or inline elements (the app's own widening: agent-written titles keep their
    * inline code and bold). */
   title: ReactNode
-  description?: string
+  /** Plain text, or inline elements (the app's own widening: Finding detail links its subject). */
+  description?: ReactNode
   actions?: ReactNode
   /** The last crumb is the current page and is not a link. */
   breadcrumbs?: Crumb[]

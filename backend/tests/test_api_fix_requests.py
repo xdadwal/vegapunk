@@ -22,10 +22,11 @@ class FakeShell:
     def __init__(self):
         self.calls = []
         self.result = ShellResult(0, "done")
+        self.results = {}  # command -> its result, else `result`
 
     def run(self, command, timeout, **kwargs):
         self.calls.append((command, timeout, kwargs))
-        return self.result
+        return self.results.get(command, self.result)
 
     def clear_stop(self):
         pass
@@ -88,6 +89,7 @@ def test_routes_need_sign_in_and_the_header(client):
     assert client.post("/api/fixes/1/requests/1/run").status_code == 401
     assert client.post("/api/fixes/1/requests/1/skip").status_code == 401
     assert client.post("/api/fixes/1/requests/skip-rest").status_code == 401
+    assert client.post("/api/fixes/1/requests/run-all").status_code == 401
 
 
 def test_the_header_is_required(env):
@@ -98,24 +100,25 @@ def test_the_header_is_required(env):
     assert req(env, fix, rid)["state"] == "pending"
 
 
-def test_run_as_root_with_the_default_limit(env):
+def test_run_as_root_with_its_fixed_limit(env):
     fix, [rid] = waiting(env)
     r = env.post(url(fix, rid, "run"))
     assert r.status_code == 200 and r.json()["id"] == fix
-    assert env.shell.calls[0][:2] == ("cmd0", 60)
+    assert env.shell.calls[0][:2] == ("cmd0", 600)
     assert env.shell.calls[0][2]["as_root"] is True
     assert env.decider.checks[0].asked_by == "admin" and env.decider.checks[0].as_root is True
     got = req(env, fix, rid)
-    assert got["state"] == "ran" and got["decided_command"] == "cmd0" and got["timeout"] == 60
+    assert got["state"] == "ran" and got["decided_command"] == "cmd0" and got["timeout"] == 600
     [step] = store.get(env.conn, fix)["steps"]
     assert step["tool"] == "root_command" and step["ok"] is True
     assert got["step_position"] == step["position"]
     assert r.json()["status"] == "done"  # nothing left pending: settled
 
 
-def test_run_as_root_with_600_seconds(env):
+@pytest.mark.parametrize("timeout", [60, 900, 0, "x"])
+def test_a_time_limit_sent_by_an_old_page_is_ignored(env, timeout):
     fix, [rid] = waiting(env)
-    assert env.post(url(fix, rid, "run"), json={"timeout": 600}).status_code == 200
+    assert env.post(url(fix, rid, "run"), json={"timeout": timeout}).status_code == 200
     assert env.shell.calls[0][1] == 600 and req(env, fix, rid)["timeout"] == 600
 
 
@@ -129,16 +132,13 @@ def test_an_edited_command_is_stored_and_run(env):
 
 def test_a_user_request_runs_as_the_user_for_60_seconds(env):
     fix, [rid] = waiting(env, as_root=False)
-    assert env.post(url(fix, rid, "run"), json={"timeout": 120}).status_code == 422
-    assert req(env, fix, rid)["state"] == "pending"
-    assert env.post(url(fix, rid, "run"), json={"timeout": 60}).status_code == 200
+    assert env.post(url(fix, rid, "run"), json={"timeout": 120}).status_code == 200
+    assert env.shell.calls[0][1] == 60 and req(env, fix, rid)["timeout"] == 60
     assert env.shell.calls[0][2]["as_root"] is False
     assert store.get(env.conn, fix)["steps"][0]["tool"] == "host_command"
 
 
-@pytest.mark.parametrize(
-    "body", [{"command": "  "}, {"command": "a\x00b"}, {"timeout": 900}, {"timeout": 0}]
-)
+@pytest.mark.parametrize("body", [{"command": "  "}, {"command": "a\x00b"}, {"command": 5}])
 def test_bad_input_is_422_and_the_request_stays_pending(env, body):
     fix, [rid] = waiting(env)
     assert env.post(url(fix, rid, "run"), json=body).status_code == 422
@@ -467,8 +467,6 @@ def test_a_value_error_from_a_run_is_not_a_409(env, monkeypatch):
 def test_skipping_the_rest_while_a_command_runs_leaves_the_fix_waiting(env):
     fix, [a, b] = waiting(env, n=2)
     assert store.start_request(env.conn, a, command="cmd0", timeout=60, now=NOW)
-    r = env.post(url(fix, b, "skip"))
-    assert r.status_code == 409 and r.json()["detail"] == "Command 1 is still running."
     r = env.post(f"/api/fixes/{fix}/requests/skip-rest")
     assert r.status_code == 200 and r.json()["status"] == "waiting"
     assert req(env, fix, b)["state"] == "skipped" and req(env, fix, b)["skipped_by"] == "admin"
@@ -508,12 +506,11 @@ def test_extra_body_fields_are_ignored(env):
 
 def test_a_later_request_is_409_until_the_earlier_one_is_decided(env):
     fix, [a, b, c] = waiting(env, n=3)
-    for verb in ("run", "skip"):
-        r = env.post(url(fix, b, verb))
-        assert r.status_code == 409 and r.json()["detail"] == "Run or skip command 1 first."
+    r = env.post(url(fix, b, "run"))
+    assert r.status_code == 409 and r.json()["detail"] == "Run or skip command 1 first."
     assert env.shell.calls == [] and req(env, fix, b)["state"] == "pending"
     # Out of turn is a conflict before bad input or the permission level is looked at.
-    assert env.post(url(fix, c, "run"), json={"timeout": 900}).status_code == 409
+    assert env.post(url(fix, c, "run"), json={"command": " "}).status_code == 409
     assert env.post(url(fix, a, "skip")).status_code == 200
     r = env.post(url(fix, c, "run"))
     assert r.status_code == 409 and r.json()["detail"] == "Run or skip command 2 first."
@@ -522,22 +519,32 @@ def test_a_later_request_is_409_until_the_earlier_one_is_decided(env):
     assert [x[0] for x in env.shell.calls] == ["cmd1", "cmd2"]
 
 
+def test_a_later_request_can_be_skipped_before_an_earlier_one_runs(env):
+    # Skipping runs nothing, so it needn't wait its turn: the administrator can take a
+    # command out of the list before running the rest.
+    fix, [a, b, c] = waiting(env, n=3)
+    r = env.post(url(fix, b, "skip"))
+    assert r.status_code == 200 and r.json()["status"] == "waiting"
+    assert req(env, fix, b)["state"] == "skipped" and req(env, fix, b)["skipped_by"] == "admin"
+    assert env.post(url(fix, a, "run")).status_code == 200
+    assert env.post(url(fix, c, "run")).json()["status"] == "done"
+    assert [x[0] for x in env.shell.calls] == ["cmd0", "cmd2"]
+
+
 def test_the_store_claims_only_in_turn(env):
     fix, [a, b] = waiting(env, n=2)
     assert store.start_request(env.conn, b, command="cmd1", timeout=60, now=NOW) is None
-    assert (
-        store.claim_request(env.conn, b, state="skipped", command=None, timeout=None, now=NOW)
-        is None
-    )
     assert store.blocker(env.conn, b) == (1, "pending") and store.blocker(env.conn, a) is None
     assert store.start_request(env.conn, a, command="cmd0", timeout=60, now=NOW)
     assert store.blocker(env.conn, b) == (1, "running")
-    assert (
-        store.claim_request(env.conn, b, state="skipped", command=None, timeout=None, now=NOW)
-        is None
-    )
     store.finish_request(env.conn, a, None)
     assert store.claim_request(env.conn, b, state="skipped", command=None, timeout=None, now=NOW)
+
+
+def test_the_store_skips_out_of_turn(env):
+    fix, [a, b] = waiting(env, n=2)
+    assert store.claim_request(env.conn, b, state="skipped", command=None, timeout=None, now=NOW)
+    assert store.start_request(env.conn, a, command="cmd0", timeout=600, now=NOW)
 
 
 def test_the_executor_refuses_a_request_out_of_turn(env):
@@ -545,7 +552,7 @@ def test_the_executor_refuses_a_request_out_of_turn(env):
 
     fix, [a, b] = waiting(env, n=2)
     with pytest.raises(RequestConflict, match="Run or skip command 1 first."):
-        env.app.state.executor._run_locked(env.conn, fix, b, None, 60)
+        env.app.state.executor._run_locked(env.conn, fix, b, None)
     assert env.shell.calls == [] and req(env, fix, b)["state"] == "pending"
 
 
@@ -636,3 +643,275 @@ def test_a_skipped_request_before_is_not_a_failure(env):
     fix, [a, b] = waiting(env, n=2)
     views = env.post(url(fix, a, "skip")).json()["requests"]
     assert views[1]["after_failure"] is None and views[1]["waits_for"] is None
+
+
+# Run all: the fix's pending requests, in order, in the background, stopping at a failure.
+
+
+def run_all(env, fix, commands=None):
+    body = {} if commands is None else {"commands": {str(k): v for k, v in commands.items()}}
+    return env.post(f"/api/fixes/{fix}/requests/run-all", json=body)
+
+
+def batch_done(env, fix):
+    import time
+
+    ex = env.app.state.executor
+    for _ in range(1000):
+        # The thread lets go of the lock last: wait for both, so busy() is false after.
+        if not ex.batch_running(fix) and not ex.busy():
+            return
+        time.sleep(0.01)
+    raise AssertionError("the batch never ended")
+
+
+def payload(env, fix):
+    finding = store.get(env.conn, fix)["finding_id"]
+    return env.get(f"/api/findings/{finding}").json()["fix"]
+
+
+def test_run_all_runs_every_pending_request_in_order_and_settles(env):
+    fix, [a, b, c] = waiting(env, n=3)
+    r = run_all(env, fix)
+    assert r.status_code == 202 and r.json()["id"] == fix
+    batch_done(env, fix)
+    assert [x[0] for x in env.shell.calls] == ["cmd0", "cmd1", "cmd2"]
+    assert all(x[2]["as_root"] is True for x in env.shell.calls)
+    assert [req(env, fix, x)["state"] for x in (a, b, c)] == ["ran"] * 3
+    assert all(ch.asked_by == "admin" for ch in env.decider.checks)
+    got = payload(env, fix)
+    assert got["status"] == "done" and got["batch_running"] is False
+    assert [s["tool"] for s in got["steps"]] == ["root_command"] * 3
+
+
+def test_run_all_with_no_body_runs_the_stored_commands(env):
+    fix, [a] = waiting(env)
+    assert env.post(f"/api/fixes/{fix}/requests/run-all").status_code == 202
+    batch_done(env, fix)
+    assert [x[0] for x in env.shell.calls] == ["cmd0"]
+
+
+def test_run_all_runs_the_edits_exactly(env):
+    fix, [a, b] = waiting(env, n=2)
+    assert run_all(env, fix, {b: "cmd1 --safe"}).status_code == 202
+    batch_done(env, fix)
+    assert [x[0] for x in env.shell.calls] == ["cmd0", "cmd1 --safe"]
+    assert req(env, fix, a)["decided_command"] == "cmd0"
+    got = req(env, fix, b)
+    assert got["command"] == "cmd1" and got["decided_command"] == "cmd1 --safe"
+
+
+def test_run_all_gives_root_600_seconds_and_the_user_60(env):
+    fix, [a, b] = waiting(env, n=2)
+    env.conn.execute("UPDATE command_requests SET as_root = 0 WHERE id = ?", (b,))
+    assert run_all(env, fix).status_code == 202
+    batch_done(env, fix)
+    assert [(x[1], x[2]["as_root"]) for x in env.shell.calls] == [(600, True), (60, False)]
+    assert (req(env, fix, a)["timeout"], req(env, fix, b)["timeout"]) == (600, 60)
+
+
+def test_run_all_stops_at_the_first_failure_and_leaves_the_rest_pending(env):
+    fix, [a, b, c] = waiting(env, n=3)
+    env.shell.results["cmd1"] = ShellResult(2, "no such file")
+    assert run_all(env, fix).status_code == 202
+    batch_done(env, fix)
+    assert [x[0] for x in env.shell.calls] == ["cmd0", "cmd1"]
+    got = payload(env, fix)
+    assert got["status"] == "waiting" and got["batch_running"] is False
+    assert [r["state"] for r in got["requests"]] == ["ran", "ran", "pending"]
+    assert got["requests"][2]["after_failure"] == {"position": 2, "outcome": "exit", "exit_code": 2}
+    # Running again runs the rest.
+    assert run_all(env, fix).status_code == 202
+    batch_done(env, fix)
+    assert [x[0] for x in env.shell.calls] == ["cmd0", "cmd1", "cmd2"]
+    assert payload(env, fix)["status"] == "done"
+
+
+def test_a_refused_command_stops_the_batch(env):
+    fix, [a, b] = waiting(env, n=2)
+    env.decider.verdict = Verdict("refuse", "no")
+    assert run_all(env, fix).status_code == 202
+    batch_done(env, fix)
+    assert env.shell.calls == [] and len(env.decider.checks) == 1
+    assert [req(env, fix, x)["state"] for x in (a, b)] == ["ran", "pending"]
+
+
+def test_an_edit_that_check_command_refuses_in_the_run_stops_the_batch(env, monkeypatch):
+    from vegapunk.fixes import execute
+    from vegapunk.host.shell import CommandRefused
+
+    calls = []
+
+    def refuse(command):
+        calls.append(command)
+        if command == "cmd0":
+            raise CommandRefused("No.")
+
+    monkeypatch.setattr(execute, "check_command", refuse)
+    fix, [a, b] = waiting(env, n=2)
+    assert run_all(env, fix).status_code == 202
+    batch_done(env, fix)
+    assert env.shell.calls == [] and calls == ["cmd0"]
+    assert req(env, fix, b)["state"] == "pending"
+
+
+def test_run_all_leaves_skipped_requests_alone(env):
+    fix, [a, b, c] = waiting(env, n=3)
+    assert env.post(url(fix, b, "skip")).status_code == 200
+    assert run_all(env, fix).status_code == 202
+    batch_done(env, fix)
+    assert [x[0] for x in env.shell.calls] == ["cmd0", "cmd2"]
+    assert req(env, fix, b)["state"] == "skipped"
+    assert payload(env, fix)["status"] == "done"
+
+
+@pytest.mark.parametrize(
+    "commands",
+    [
+        {"x": "ls"},
+        {"0": "ls"},
+        {"99999": "ls"},
+        {"1": 5},
+        {"1": "  "},
+        {"1": "a\x00b"},
+    ],
+)
+def test_bad_edits_are_422_and_nothing_runs(env, commands):
+    fix, [rid] = waiting(env)
+    body = {"commands": {(str(rid) if k == "1" else k): v for k, v in commands.items()}}
+    r = env.post(f"/api/fixes/{fix}/requests/run-all", json=body)
+    assert r.status_code == 422
+    assert env.shell.calls == [] and req(env, fix, rid)["state"] == "pending"
+
+
+def test_an_edit_for_another_fix_or_a_decided_request_is_422(env):
+    fix, [a, b] = waiting(env, n=2)
+    other, [o] = waiting(env, key="other")
+    assert run_all(env, fix, {o: "ls"}).status_code == 422
+    assert env.post(url(fix, a, "skip")).status_code == 200
+    assert run_all(env, fix, {a: "ls"}).status_code == 422
+    assert env.shell.calls == []
+
+
+def test_run_all_404_409_and_403(env):
+    assert run_all(env, 999).status_code == 404
+    assert env.post("/api/fixes/abc/requests/run-all").status_code == 404
+    fix, [rid] = waiting(env)
+    permissions.save_level(env.conn, "observe_only")
+    r = run_all(env, fix)
+    assert r.status_code == 403 and r.json()["detail"] == "Agent permission level is Observe only."
+    permissions.save_level(env.conn, "ask_first")
+    with env.app.state.executor.hold_action():
+        r = run_all(env, fix)
+    assert r.status_code == 409 and r.json()["detail"] == "Another action is running."
+    env.conn.execute("UPDATE fixes SET status = 'failed' WHERE id = ?", (fix,))
+    r = run_all(env, fix)
+    assert r.status_code == 409 and r.json()["detail"] == "This fix isn't waiting for a decision."
+    fix2, [rid2] = waiting(env, key="other")
+    assert store.start_request(env.conn, rid2, command="cmd0", timeout=600, now=NOW)
+    r = run_all(env, fix2)
+    assert r.status_code == 409 and r.json()["detail"] == "No command is waiting for a decision."
+    assert env.shell.calls == []
+
+
+def test_run_all_needs_the_header(env):
+    fix, [rid] = waiting(env)
+    del env.headers["X-Requested-With"]
+    assert run_all(env, fix).status_code == 403
+    assert req(env, fix, rid)["state"] == "pending" and env.shell.calls == []
+
+
+def held(flagged, n=3):
+    import threading
+
+    shell = flagged.shell
+    shell.hold, shell.started = threading.Event(), threading.Event()
+    fix, ids = waiting(flagged, n=n)
+    assert run_all(flagged, fix).status_code == 202
+    assert shell.started.wait(5)
+    return fix, ids
+
+
+def test_one_batch_at_a_time_and_nothing_else_meanwhile(flagged):
+    fix, [a, b, c] = held(flagged)
+    assert payload(flagged, fix)["batch_running"] is True
+    r = run_all(flagged, fix)
+    assert r.status_code == 409 and r.json()["detail"] == "Another action is running."
+    r = flagged.post(url(fix, b, "run"))
+    assert r.status_code == 409
+    assert flagged.post(f"/api/fixes/{fix}/stop").status_code == 204
+    batch_done(flagged, fix)
+
+
+def test_stop_ends_the_command_at_work_and_the_batch(flagged):
+    fix, [a, b, c] = held(flagged)
+    assert flagged.post(f"/api/fixes/{fix}/stop").status_code == 204
+    batch_done(flagged, fix)
+    assert [x[0] for x in flagged.shell.calls] == ["cmd0"]
+    got = payload(flagged, fix)
+    assert [r["state"] for r in got["requests"]] == ["ran", "pending", "pending"]
+    assert got["steps"][0]["output"] == "Stopped by the administrator."
+    assert got["status"] == "waiting" and got["batch_running"] is False
+    # A new batch starts afresh: the Stop does not hold for it.
+    flagged.shell.hold = None
+    assert run_all(flagged, fix).status_code == 202
+    batch_done(flagged, fix)
+    assert [x[0] for x in flagged.shell.calls] == ["cmd0", "cmd1", "cmd2"]
+    assert payload(flagged, fix)["status"] == "done"
+
+
+def test_shutdown_ends_the_batch(flagged):
+    import asyncio
+
+    fix, [a, b] = held(flagged, n=2)
+    asyncio.run(flagged.app.state.executor.shutdown())
+    assert flagged.shell.flag is True
+    batch_done(flagged, fix)
+    assert [x[0] for x in flagged.shell.calls] == ["cmd0"]
+    assert req(flagged, fix, b)["state"] == "pending"
+
+
+def test_a_fix_can_not_start_while_a_batch_runs(flagged):
+    fix, _ = held(flagged, n=1)
+    assert flagged.app.state.executor.busy() is True
+    assert flagged.post(f"/api/fixes/{fix}/stop").status_code == 204
+    batch_done(flagged, fix)
+    assert flagged.app.state.executor.busy() is False
+
+
+def test_the_batch_runs_on_its_own_thread_that_nothing_can_cancel(env):
+    import threading
+
+    fix, [a] = waiting(env)
+    seen = []
+    real = env.shell.run
+
+    def run(command, timeout, **kwargs):
+        seen.append(threading.current_thread().name)
+        return real(command, timeout, **kwargs)
+
+    env.shell.run = run
+    assert run_all(env, fix).status_code == 202
+    batch_done(env, fix)
+    assert seen == ["vegapunk-run-all"]
+
+
+def test_a_batch_thread_that_cannot_start_lets_go_of_the_lock(env, monkeypatch):
+    import asyncio
+
+    from vegapunk.fixes import execute
+
+    class NoStart:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start a thread")
+
+    monkeypatch.setattr(execute.threading, "Thread", NoStart)
+    fix, [a] = waiting(env)
+    ex = env.app.state.executor
+    with pytest.raises(RuntimeError):
+        asyncio.run(ex.run_all(fix, {}))
+    assert not ex.busy() and not ex.batch_running(fix)
+    assert req(env, fix, a)["state"] == "pending"

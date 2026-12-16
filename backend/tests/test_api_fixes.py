@@ -237,6 +237,7 @@ def test_finding_detail_has_its_fix(api):
         "verify_checks",
         "verify_note",
         "command_limit_seconds",
+        "batch_running",
         "max_actions",
         "rollback_keep_hours",
         "repeats",
@@ -287,7 +288,11 @@ def test_a_host_fix_can_be_approved_when_the_host_can_run_commands(api):
     assert fix["approval_reason"].startswith(
         "Host fixes run commands on the host as the user Vegapunk runs as"
     )
-    assert "asks you again, one command at a time" in fix["approval_reason"]
+    assert (
+        "anything that needs root asks you again: you see every command, and nothing runs until "
+        "you run it." in fix["approval_reason"]
+    )
+    assert "one command at a time" not in fix["approval_reason"]
     assert fix["command_limit_seconds"] == 60 and fix["max_actions"] == 15
     api.executor.host_reason = None
     assert api.get(f"/api/findings/{finding_of(api, fix_id)}").json()["fix"]["can_approve"]

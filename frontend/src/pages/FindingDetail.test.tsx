@@ -30,6 +30,39 @@ function page(routes: Parameters<typeof stubApi>[0]) {
 }
 
 describe('Finding detail', () => {
+  it('reads the finding again every 2 seconds while Run all is at work', async () => {
+    const fix = fixFixture({ kind: 'host', target_name: 'Host', status: 'waiting', requests: [], batch_running: true })
+    const { sent } = page({ 'GET /findings/f1': { body: findingDetail({ fix }) } })
+    renderApp('/findings/f1')
+    await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })
+    await waitFor(() => expect(sent('GET /findings/f1').length).toBeGreaterThanOrEqual(2), { timeout: 3500 })
+  })
+
+  it('links the subject in the header to its page when it has one', async () => {
+    page({ 'GET /findings/f1': { body: findingDetail({ subject_link: '/containers/web' }) } })
+    renderApp('/findings/f1')
+    await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })
+    const line = screen.getByText(/· since 3:00 PM UTC · Found by investigation$/)
+    expect(line).toHaveTextContent(/^on web · since/)
+    expect(within(line).getByRole('link', { name: 'web' })).toHaveAttribute('href', '/containers/web')
+  })
+
+  it('links the host to the Host screen', async () => {
+    page({ 'GET /findings/f1': { body: findingDetail({ subject: 'host', subject_link: '/hosts/local' }) } })
+    renderApp('/findings/f1')
+    await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })
+    const line = screen.getByText(/· since 3:00 PM UTC · Found by investigation$/)
+    expect(within(line).getByRole('link', { name: 'Host' })).toHaveAttribute('href', '/hosts/local')
+  })
+
+  it('shows plain text for a subject with no page', async () => {
+    page({ 'GET /findings/f1': { body: findingDetail({ subject: 'old', subject_link: null }) } })
+    renderApp('/findings/f1')
+    await screen.findByRole('heading', { level: 1, name: 'web keeps restarting' })
+    const line = screen.getByText(/^on old · since 3:00 PM UTC · Found by investigation$/)
+    expect(within(line).queryByRole('link')).not.toBeInTheDocument()
+  })
+
   it('shows placeholder text before the finding arrives', async () => {
     page({ 'GET /findings/f1': () => new Promise<never>(() => {}) })
     renderApp('/findings/f1')
