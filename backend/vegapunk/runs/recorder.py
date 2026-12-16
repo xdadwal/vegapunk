@@ -116,6 +116,10 @@ class RunRecorder:
         self._finished = False
         self._calls: dict[str, str] = {}  # tool call id -> name, for results without one
 
+    @property
+    def kind(self) -> RunKind:
+        return self._kind
+
     # ---- the database, off the event loop
     def _write(self, fn) -> Any:
         conn = connect(self._db_path)

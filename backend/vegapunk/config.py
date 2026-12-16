@@ -34,6 +34,12 @@ class Settings:
         """The agent's conversations, kept by logpose in its own database file."""
         return self.data_dir / "conversations.db"
 
+    @property
+    def traces_path(self) -> Path:
+        """Where checks, investigations, proposals and fixes keep their traces while trace
+        export is on (chat's stay in `conversations.db`). Written by logpose."""
+        return self.data_dir / "traces.db"
+
 
 def _interval(env: Mapping[str, str]) -> int:
     raw = env.get("VEGAPUNK_CAPTURE_INTERVAL", "15").strip()

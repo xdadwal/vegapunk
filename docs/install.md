@@ -191,7 +191,8 @@ Everything Vegapunk keeps is in one Docker volume, mounted at `/data` in the con
 - `vegapunk.toml`: the settings file: the limits and rules from Settings > Limits. You can edit it by hand. It holds no secrets (the agent's prompts are not in it).
 - `vegapunk.db`: the admin account, settings, captured history and findings.
 - `conversations.db`: the agent chats (created the first time you use the chat).
-- `secret.key`: the key that encrypts the saved AI provider API key.
+- `traces.db`: traces of checks, investigations, fix proposals and fixes waiting to be sent, only once you turn on trace export (see [Trace export](tracing.md)); chat traces wait in `conversations.db`.
+- `secret.key`: the key that encrypts the saved AI provider API key, the GitHub token and the trace export secrets (the Langfuse secret key and header values).
 
 The volume is called `<project>_vegapunk-data`. The project name is the name of the folder you cloned into, lowercased, with characters other than letters, digits, `-` and `_` dropped (`vegapunk_vegapunk-data` if you kept the default). To be sure, ask Docker:
 
@@ -223,7 +224,7 @@ ls -l ~/vegapunk-backup.tar
 tar -tvf ~/vegapunk-backup.tar
 ```
 
-**The backup contains `secret.key`, the key that decrypts your saved AI provider API key, next to the encrypted key itself.** Anyone with the file can read your API key. Store it like a password, and do not keep it inside the cloned folder, where `git add` or a Docker build could pick it up.
+**The backup contains `secret.key`, the key that decrypts your saved AI provider API key, GitHub token and trace export secrets, next to the encrypted secrets themselves.** Anyone with the file can read them. With trace export on, `traces.db` and `conversations.db` also hold what the agent read and wrote, container log lines included. Store it like a password, and do not keep it inside the cloned folder, where `git add` or a Docker build could pick it up.
 
 ### Restore
 
@@ -353,6 +354,8 @@ The database is at version 6, but this Vegapunk only knows version 3. It was wri
 ```
 
 Go back to the newer version (`git checkout` it and `docker compose up -d --build`), or restore the backup you took before upgrading ([Restore](#restore)).
+
+The chats file, `conversations.db`, is upgraded the same way by the agent library. A Vegapunk older than 0.7.0 starts on it, but every chat fails with "database schema version 4 is newer than the supported …". The fix is the same: go back to the newer version, or restore the backup.
 
 ### Forgot your password
 

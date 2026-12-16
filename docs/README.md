@@ -15,6 +15,7 @@ Everything about Vegapunk beyond the [README](../README.md), by who it is for.
   - [Troubleshooting](guide/troubleshooting.md): where to look when something doesn't work.
 - [Read access for coding agents (MCP)](mcp.md): letting Claude Code, Codex or another agent read findings, runs, fixes and chats with an access token.
 - [Web search](web-search.md): letting the agent search the web through your own SearXNG, and the rules for which pages it may open.
+- [Trace export](tracing.md): sending each agent run as an OpenTelemetry trace to Langfuse or another platform, and what the traces carry.
 - [Host fixes](host-fixes.md): how commands run on the host as your user, root by approval, and what that can't protect against.
 - [Read-only socket proxy](socket-proxy.md): an optional proxy in front of Docker, and what it does and doesn't prevent.
 - [Evals](evals.md): replaying known problems against your AI provider to score a prompt or a model.

@@ -93,6 +93,17 @@ The helper is killed and removed by the Vegapunk that started it, on its time li
 
 With rootless Docker as the daemon the helper can't enter the real host. Vegapunk doesn't check for this before offering host fixes: the tool probe's note ("Rootless Docker.") tells the agent, and a command fails with the helper's error. Decided 2026-12-04 not to add a `docker info` check for now.
 
+### 17. Trace export: follow-ups from the review (2026-12-16)
+
+Known, not fixed in the first version of trace export (`docs/tracing.md`):
+
+- **Ten refused traces in a row stall a database.** logpose stops a send after 10 traces the platform refuses with none accepted, and Vegapunk doesn't ask it to drop them, so nothing newer in that database is sent until they age out (`capture.run_keep`). The tab shows the error. Large traces refused by size are the likely cause; turning **Include prompts and answers** off makes them smaller.
+- **The platform's error text reaches `docker logs` and MCP.** logpose logs the response body of a failed send at warning level, unscrubbed; Vegapunk's own copy, on the tab and in MCP's `get_settings`, is scrubbed and redacted but is still the platform's text. A logging filter on `logpose.trace` and a status-only MCP answer would close it.
+- **Only the AI key is scrubbed by value from trace content.** The GitHub token and the trace secrets rely on redaction's shapes if they turn up in a log line or a command's output, as for the text sent to the AI provider.
+- **A new address gets the traces still kept, as they were recorded.** Said in `docs/tracing.md` and the content hint, not at the Destination, Region or Traces URL fields, and Save doesn't ask.
+- **`vegapunk.run_id` can repeat.** Run ids start again from 1 once every run record has been pruned, so the id is unique only among the runs Vegapunk still keeps.
+- **A data directory from the branch before its review fixes.** One that applied the earlier migration 0038 lacks `secret_for` and `headers_for`, and the tab, MCP and the sender fail on it. Released installs are unaffected; reset such a data directory.
+
 ## Deliberate limits (decided, not bugs)
 
 - **Host commands as your user are limited only by the prompt, your approval of the fix, the limits and Stop** (the owner's decision, 2026-12-03; revised 2026-12-04). Every command passes a decision point that allows everything for now. Root commands are approved by you one at a time. Being in the `docker` group is already root-equivalent, so a compromised Vegapunk could still start a privileged container; the helper design is a boundary against the agent and an accidental `sudo`. See `docs/host-fixes.md`.

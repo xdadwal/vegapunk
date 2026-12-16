@@ -80,11 +80,11 @@ SOFTWARE.
 
 ## Server (Python)
 
-The agent library, [logpose](https://github.com/xdadwal/logpose) 0.2.0, is installed from its GitHub tag and is under the MIT License (Copyright (c) 2026 Akshay Dadwal). The other packages come from PyPI.
+The agent library, [logpose](https://github.com/xdadwal/logpose) 0.3.0, is installed from its GitHub tag and is under the MIT License (Copyright (c) 2026 Akshay Dadwal). The other packages come from PyPI.
 
 ### MIT License
 
-`aiosqlite` 0.22.1, `annotated-doc` 0.0.7, `annotated-types` 0.8.0, `anyio` 4.16.0, `argon2-cffi` 25.1.0, `argon2-cffi-bindings` 26.2.0, `attrs` 26.1.0, `charset-normalizer` 3.5.3, `fastapi` 0.165.0, `h11` 0.16.0, `httptools` 0.9.0, `jsonschema` 4.26.0, `jsonschema-specifications` 2025.9.1, `logpose` 0.2.0, `mcp` 2.3.0, `mcp-types` 2.3.0, `pydantic` 2.14.4, `pydantic-core` 2.50.5, `pyjwt` 2.15.1, `pyyaml` 6.0.4, `referencing` 0.37.0, `rpds-py` 2026.9.1, `truststore` 0.10.5, `typing-inspection` 0.4.5, `urllib3` 2.8.0, `watchfiles` 1.3.0.
+`aiosqlite` 0.22.1, `annotated-doc` 0.0.7, `annotated-types` 0.8.0, `anyio` 4.16.0, `argon2-cffi` 25.1.0, `argon2-cffi-bindings` 26.2.0, `attrs` 26.1.0, `charset-normalizer` 3.5.3, `fastapi` 0.165.0, `h11` 0.16.0, `httptools` 0.9.0, `jsonschema` 4.26.0, `jsonschema-specifications` 2025.9.1, `logpose` 0.3.0, `mcp` 2.3.0, `mcp-types` 2.3.0, `pydantic` 2.14.4, `pydantic-core` 2.50.5, `pyjwt` 2.15.1, `pyyaml` 6.0.4, `referencing` 0.37.0, `rpds-py` 2026.9.1, `truststore` 0.10.5, `typing-inspection` 0.4.5, `urllib3` 2.8.0, `watchfiles` 1.3.0.
 
 ### MIT No Attribution (`MIT-0`)
 

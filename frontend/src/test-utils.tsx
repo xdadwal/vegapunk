@@ -25,6 +25,24 @@ export const ADMIN = {
 }
 
 /** Stub fetch with replies keyed by "METHOD /path" (no /api prefix). Unmocked calls fail loudly. */
+const TRACE_OFF = {
+  enabled: false,
+  destination: 'langfuse',
+  langfuse_region: 'eu',
+  langfuse_url: null,
+  public_key: null,
+  secret_set: false,
+  secret_hint: null,
+  secret_moved: false,
+  headers_moved: false,
+  otlp_url: null,
+  otlp_headers: [],
+  capture_content: true,
+  interval_minutes: 5,
+  configured: false,
+  last_pass: null,
+}
+
 export function stubApi(routes: Record<string, Handler>) {
   // The side navigation asks for the open count on every signed-in page.
   routes = {
@@ -33,6 +51,7 @@ export function stubApi(routes: Record<string, Handler>) {
     'GET /settings/agent': { body: { permission_level: 'ask_first' } },
     'GET /github': { body: { token_saved: false, token_hint: null, repos: [] } },
     'GET /settings/web': { body: { enabled: false, searxng_url: null, trusted_sites: [] } },
+    'GET /settings/tracing': { body: TRACE_OFF },
     'GET /options': { body: { path: '/data/settings.toml', version: 'v1', error: null, warnings: [], groups: [] } },
     'GET /prompts': { body: { items: [] } },
     'GET /access': { body: { tokens: [], uses: [], max_tokens: 10 } },

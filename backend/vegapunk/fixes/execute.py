@@ -14,7 +14,6 @@ import json
 import logging
 import os
 import re
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -34,6 +33,7 @@ from logpose import (
     TextDelta,
     ToolCall,
     ToolResult,
+    Tracing,
     TurnEnd,
 )
 from pydantic import BaseModel, Field
@@ -78,6 +78,8 @@ from vegapunk.host.docker import DockerError, DockerHost
 from vegapunk.host.shell import HostShell, HostTools, check_command
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
+from vegapunk.trace.runs import run_database, run_labels
+from vegapunk.trace.store import run_tracing
 from vegapunk.watch.findings import get_finding
 
 # How long a host command may run before it is killed with its process group.
@@ -929,9 +931,23 @@ class Executor:
         )
         self._recorder = recorder
         try:
+            tracing = await self._db(run_tracing)
+        except Exception as exc:  # tracing never stops a fix, even with no database at all
+            log.warning("Could not read the trace settings: %s", type(exc).__name__)
+            tracing = None
+        try:
             async with recorder:
                 status, report = await self._agent_run(
-                    fix_id, config, host, finding, fix, prompts, recorder, own_id, sections
+                    fix_id,
+                    config,
+                    host,
+                    finding,
+                    fix,
+                    prompts,
+                    recorder,
+                    own_id,
+                    sections,
+                    tracing,
                 )
                 outcome = "timeout" if report.startswith(TIMEOUT) else status
                 outcome = "done" if outcome == "waiting" else outcome
@@ -951,9 +967,11 @@ class Executor:
         recorder: RunRecorder,
         own_id: str | None = None,
         sections: dict[str, str] | None = None,
+        tracing: Tracing | None = None,
     ) -> tuple[str, str]:
         text = ""
-        with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
+        # A throwaway database for logpose's run records, or traces.db while traced.
+        with run_database(tracing, self._settings, SCRATCH_PREFIX) as db_path:
             agent: Agent | None = None
             try:
                 opts = current(self._options)
@@ -962,11 +980,12 @@ class Executor:
                     host,
                     finding,
                     fix,
-                    Path(scratch) / "logpose.db",
+                    db_path,
                     opts,
                     prompts,
                     own_id,
                     sections,
+                    tracing,
                 )
                 pending = self._pending
                 # a call to any other is refused, not a step
@@ -974,7 +993,11 @@ class Executor:
                 recorder.add("request", prompts.fix_request)
                 began = time.monotonic()
                 conversation = Conversation()  # in memory: the outcome is asked in it after
-                stream = agent.stream(prompts.fix_request, conversation=conversation)
+                stream = agent.stream(
+                    prompts.fix_request,
+                    conversation=conversation,
+                    **run_labels(tracing, recorder.run_id, "fix"),
+                )
                 said: list[str] = []  # the text of the turn under way
                 async with aclosing(stream) as events:
                     async for event in events:
@@ -1009,7 +1032,7 @@ class Executor:
                             text = event.result.text or ""
                 left = opts.fixes.time_limit.total_seconds() - (time.monotonic() - began)
                 if not self._stopping:
-                    answered = await self._ask_outcome(agent, conversation, recorder, left)
+                    answered = await self._ask_outcome(agent, conversation, recorder, left, tracing)
                     if answered is not None:
                         self._outcome = answered.outcome
                         self._reason = one_line(answered.reason)
@@ -1062,7 +1085,12 @@ class Executor:
         return "done", self._still_acting(report)
 
     async def _ask_outcome(
-        self, agent: Agent, conversation: Conversation, recorder: RunRecorder, left: float
+        self,
+        agent: Agent,
+        conversation: Conversation,
+        recorder: RunRecorder,
+        left: float,
+        tracing: Tracing | None = None,
     ) -> FixOutcome | None:
         """Ask the agent, in the run's conversation, what its fix achieved: one fixed request,
         no tools, at most `OUTCOME_TURNS` turns and `OUTCOME_TIME_LIMIT` (never past the fix's
@@ -1076,7 +1104,10 @@ class Executor:
         try:
             async with asyncio.timeout(min(left, OUTCOME_TIME_LIMIT)):
                 stream = agent.stream(
-                    OUTCOME_REQUEST, conversation=conversation, output_type=FixOutcome
+                    OUTCOME_REQUEST,
+                    conversation=conversation,
+                    output_type=FixOutcome,
+                    **run_labels(tracing, recorder.run_id, "fix", 2),
                 )
                 turns = 0
                 async with aclosing(stream) as events:
@@ -1110,6 +1141,7 @@ class Executor:
         prompts: Prompts,
         own_id: str | None = None,
         sections: dict[str, str] | None = None,
+        tracing: Tracing | None = None,
     ) -> Agent:
         limits = opts.fixes
         stop_timeout = DOCKER_STOP_TIMEOUT
@@ -1197,6 +1229,7 @@ class Executor:
             # Its calls run one at a time, in the order asked: the actions share one lock,
             # and a second one in the same turn would otherwise be refused as busy.
             one_tool_at_a_time=True,
+            tracing=tracing,
         )
 
     def _before_update(self, fix_id: int, kept: str, policy: dict | None) -> None:

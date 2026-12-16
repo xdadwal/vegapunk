@@ -54,4 +54,4 @@ line-length = 100
 select = ["E", "F", "I", "B", "UP", "DTZ"]
 
 [tool.uv.sources]
-logpose = { git = "https://github.com/xdadwal/logpose.git", rev = "v0.2.0" }
+logpose = { git = "https://github.com/xdadwal/logpose.git", rev = "v0.3.0" }

@@ -204,7 +204,8 @@ def test_leaving_mid_answer_keeps_it_running_and_it_is_stored(settings, spec):
                 ("user", "Is anything wrong?"),
                 ("assistant", "Finished anyway."),
             ]
-            assert touched(settings, cid)
+            # The end is recorded in the answer's cleanup, just after it stops answering.
+            wait_for(lambda: touched(settings, cid), what="the end of the answer to be recorded")
             # The lock is let go during the answer's cleanup, just after it stops answering.
             wait_for(lambda: not app.state.operator._lock.locked(), what="the lock to be let go")
             assert ask(client, "Next?", cid)[-1]["type"] == "done"

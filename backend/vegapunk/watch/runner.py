@@ -41,6 +41,7 @@ from vegapunk.options import current as current_options
 from vegapunk.runs import store as runs
 from vegapunk.runs.recorder import RunRecorder, outcome_for
 from vegapunk.timefmt import z
+from vegapunk.trace.store import run_tracing
 from vegapunk.watch import findings, rules
 from vegapunk.watch.findings import EvidenceLine, FindingDraft
 from vegapunk.watch.investigate import (
@@ -765,12 +766,13 @@ class Runner:
     async def _factory(self, config: AiConfig, opts: Options | None = None):
         """The check's agent factory, with `opts` (None reads the settings file) and the
         prompts as they are now: one factory per run, so a run reads its prompts once."""
-        host, prompts, web, token = await self._db(
+        host, prompts, web, token, tracing = await self._db(
             lambda c: (
                 Operator._host_facts(c),
                 load_prompts(c),
                 load_web_run(c, self._make_web),
                 load_token(c, self._crypto_key),
+                run_tracing(c),
             )
         )
         return investigation_agent_factory(
@@ -785,6 +787,7 @@ class Runner:
             prompts=prompts,
             web=web,
             github_token=token,
+            tracing=tracing,
         )
 
     async def _investigate(
