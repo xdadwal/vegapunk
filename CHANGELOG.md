@@ -14,6 +14,7 @@ All notable changes to Vegapunk are recorded here. The format follows
 - **Agent library updated to logpose 0.3.0.** Nothing changes in how the agent works. The chats file, `conversations.db`, is upgraded on start, so a Vegapunk older than 0.7.0 can no longer open your chats after this version has run: back up before upgrading, as [Upgrading](docs/install.md#upgrading) says.
 
 ### Added
+- **Trace export to Langfuse or any OTLP platform.** A new **Settings › Tracing** tab records each agent run (chat answers, checks, investigations, fix proposals and fixes; never chat titles) as an OpenTelemetry trace and sends it every 1, 5, 15 or 60 minutes, or with **Send now**, to Langfuse (EU, US or self-hosted) or to any other OTLP/HTTP traces URL with your headers. Traces carry prompts, answers and tool results unless you turn **Include prompts and answers** off, and each names the Vegapunk run it came from. Keys and header values are stored encrypted and never shown again. Off by default; see [Trace export](docs/tracing.md).
 - **Go from a finding to what it is about.** On Findings, the **Subject** column links to the container's page, or to **Host** for the host; on a finding's page, so does the subject in the line under its title. A container that has been removed shows as plain text.
 
 ## [0.6.0] - 2026-12-15

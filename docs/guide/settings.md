@@ -1,6 +1,6 @@
 # Settings
 
-Open Settings from your account at the foot of the sidebar. It has seven tabs: **AI provider**, **Checks**, **GitHub**, **Web search**, **Limits**, **Prompts** and **Access**. Every field says under it what it does and what it costs.
+Open Settings from your account at the foot of the sidebar. It has eight tabs: **AI provider**, **Checks**, **GitHub**, **Web search**, **Tracing**, **Limits**, **Prompts** and **Access**. Every field says under it what it does and what it costs.
 
 ## Change a setting
 
@@ -49,6 +49,20 @@ Lets the agent search the web through a SearXNG you run, and read public pages, 
 - The limits on searches and pages are in **Settings › Limits › Web search** (the link under the fields).
 
 See [SECURITY.md](../../SECURITY.md#web-search).
+
+## Tracing
+
+Records each agent run as an OpenTelemetry trace and sends it to Langfuse or another platform that takes OTLP over HTTP. Chat titles are not traced. The whole walkthrough, and the URL and headers other platforms expect: [Trace export](../tracing.md).
+
+- **Enabled**: off by default.
+- **Destination**: **Langfuse**, or **Other OTLP endpoint**.
+- For Langfuse: **Region** (EU, US or Self-hosted), **Langfuse address** when self-hosted, **Public key** and **Secret key**. Once saved, the secret key shows only its first and last characters; **Remove secret key** asks first, then forgets it and turns tracing off.
+- For another platform: **Traces URL** (the full URL, usually ending in `/v1/traces`) and **Headers** (**Add header**, at most 10). A saved header's value shows only as a hint; leave it empty to keep it.
+- **Include prompts and answers**: on by default. Traces then carry the prompts, answers, reasoning and tool results, container log lines included (redacted as for the AI provider). Off, they keep timings, tokens, models, tool names and errors only.
+- **Send every**: 1, 5, 15 or 60 minutes.
+- **Test** sends one empty request with the settings on screen and says whether the platform accepted it. The line beside **Send now** says when traces were last sent and how many, or why sending stopped; **Send now** sends at once.
+
+See [SECURITY.md](../../SECURITY.md#trace-export).
 
 ## Limits
 

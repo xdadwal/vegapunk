@@ -191,6 +191,7 @@ Everything Vegapunk keeps is in one Docker volume, mounted at `/data` in the con
 - `vegapunk.toml`: the settings file: the limits and rules from Settings > Limits. You can edit it by hand. It holds no secrets (the agent's prompts are not in it).
 - `vegapunk.db`: the admin account, settings, captured history and findings.
 - `conversations.db`: the agent chats (created the first time you use the chat).
+- `traces.db`: traces of checks, investigations, fix proposals and fixes waiting to be sent, only once you turn on trace export (see [Trace export](tracing.md)); chat traces wait in `conversations.db`.
 - `secret.key`: the key that encrypts the saved AI provider API key.
 
 The volume is called `<project>_vegapunk-data`. The project name is the name of the folder you cloned into, lowercased, with characters other than letters, digits, `-` and `_` dropped (`vegapunk_vegapunk-data` if you kept the default). To be sure, ask Docker:

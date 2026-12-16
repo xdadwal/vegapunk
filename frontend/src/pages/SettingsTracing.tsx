@@ -66,7 +66,7 @@ export function TracingSection({ ref, onDirty }: Props) {
   const [otlpUrl, setOtlpUrl] = useState('')
   const [headers, setHeaders] = useState<HeaderRow[]>([])
   const [capture, setCapture] = useState(true)
-  const [interval, setInterval] = useState('5')
+  const [every, setEvery] = useState('5')
   const [loadFailed, setLoadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [failure, setFailure] = useState<string | null>(null)
@@ -86,7 +86,7 @@ export function TracingSection({ ref, onDirty }: Props) {
     setOtlpUrl(settings.otlp_url ?? '')
     setHeaders(rowsOf(settings))
     setCapture(settings.capture_content)
-    setInterval(String(settings.interval_minutes))
+    setEvery(String(settings.interval_minutes))
   }
 
   useEffect(() => {
@@ -119,7 +119,7 @@ export function TracingSection({ ref, onDirty }: Props) {
       otlpUrl.trim() !== (saved.otlp_url ?? '') ||
       headersChanged ||
       capture !== saved.capture_content ||
-      interval !== String(saved.interval_minutes))
+      every !== String(saved.interval_minutes))
   useEffect(() => onDirty(dirty), [dirty, onDirty])
 
   function body(over: { enabled?: boolean; secret_key?: string } = {}) {
@@ -136,7 +136,7 @@ export function TracingSection({ ref, onDirty }: Props) {
         .filter((h) => h.name.trim() || h.value)
         .map((h) => ({ name: h.name.trim(), value: h.value === '' && h.hint ? null : h.value })),
       capture_content: capture,
-      interval_minutes: Number(interval),
+      interval_minutes: Number(every),
       ...over,
     }
   }
@@ -397,9 +397,9 @@ export function TracingSection({ ref, onDirty }: Props) {
       <Select
         label="Send every"
         options={INTERVALS}
-        value={interval}
+        value={every}
         disabled={off}
-        onChange={(e) => setInterval(e.target.value)}
+        onChange={(e) => setEvery(e.target.value)}
         hint="How often finished traces are sent. Traces are kept here for as long as agent run records (Settings › Limits › Capture), then deleted."
       />
       <div className="ai-actions">
