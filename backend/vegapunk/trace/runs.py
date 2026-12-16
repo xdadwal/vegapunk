@@ -18,10 +18,10 @@ from vegapunk.config import Settings
 
 
 @contextmanager
-def run_database(tracing: Tracing | None, settings: Settings, prefix: str) -> Iterator[Path]:
+def run_database(tracing: Tracing | None, settings: Settings | None, prefix: str) -> Iterator[Path]:
     """The database a check-shaped run gives logpose: `traces.db` while it is traced, else a
     file in a temporary directory removed when the block ends (as before tracing)."""
-    if tracing is not None:
+    if tracing is not None and settings is not None:
         settings.traces_path.parent.mkdir(parents=True, exist_ok=True)
         yield settings.traces_path
         return
@@ -41,10 +41,10 @@ def run_labels(tracing: Tracing | None, run_id: int | None, kind: str, phase: in
     show as metadata and can filter on."""
     if tracing is None:
         return {}
-    metadata: dict[str, str | int] = {"vegapunk.kind": kind}
+    metadata: dict[str, str] = {"vegapunk.kind": kind}
     if run_id is None:  # the run couldn't be recorded: no id to give
         return {"metadata": metadata}
-    metadata["vegapunk.run_id"] = run_id
+    metadata["vegapunk.run_id"] = str(run_id)
     return {
         "run_id": f"vegapunk-run-{run_id}-{phase}-{secrets.token_hex(3)}",
         "metadata": metadata,

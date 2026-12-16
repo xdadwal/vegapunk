@@ -18,7 +18,6 @@ import asyncio
 import contextlib
 import logging
 import re
-import tempfile
 from collections.abc import Callable, Collection, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field
@@ -39,6 +38,7 @@ from logpose import (
     StructuredOutputUnsupportedError,
     ToolCall,
     ToolResult,
+    Tracing,
     TurnEnd,
 )
 from pydantic import BaseModel
@@ -59,6 +59,7 @@ from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, capture_interval
 from vegapunk.runs.recorder import RunRecorder
 from vegapunk.timefmt import z
+from vegapunk.trace.runs import run_database, run_labels
 from vegapunk.watch.findings import (
     MAX_DIAGNOSIS,
     MAX_EVIDENCE_LINES,
@@ -156,6 +157,8 @@ class InvestigationAgentFactory:
     # out of searches and links beside the API key.
     web: WebRun | None = None
     github_token: str | None = field(default=None, repr=False)
+    # What the run records while trace export is on; None (evals, tests) traces nothing.
+    tracing: Tracing | None = None
 
     @property
     def secret(self) -> str | None:
@@ -247,6 +250,7 @@ class InvestigationAgentFactory:
             context=self.options.context,
             # Both phases are one run: phase 2 must see phase 1's log lines to cite them.
             pointers=False,
+            tracing=self.tracing,
         )
 
 
@@ -263,6 +267,7 @@ def investigation_agent_factory(
     prompts: Prompts | None = None,
     web: WebRun | None = None,
     github_token: str | None = None,
+    tracing: Tracing | None = None,
 ) -> InvestigationAgentFactory:
     """The factory `investigate` calls once, with a throwaway database path and what the
     prompt needs to know about this check. `options` and `prompts` are read once when the
@@ -279,6 +284,7 @@ def investigation_agent_factory(
         prompts if prompts is not None else Prompts.defaults(),
         web,
         github_token,
+        tracing,
     )
 
 
@@ -304,6 +310,20 @@ def options_for(agent_factory: AgentFactory) -> Options:
     if isinstance(agent_factory, InvestigationAgentFactory):
         return agent_factory.options
     return Options.defaults()
+
+
+def tracing_for(agent_factory: AgentFactory) -> Tracing | None:
+    """What a run records: its factory's tracing while trace export is on, else None (a plain
+    factory, as in tests and evals, never traces)."""
+    if isinstance(agent_factory, InvestigationAgentFactory):
+        return agent_factory.tracing
+    return None
+
+
+def settings_for(agent_factory: AgentFactory) -> Settings | None:
+    if isinstance(agent_factory, InvestigationAgentFactory):
+        return agent_factory.settings
+    return None
 
 
 def prompts_for(agent_factory: AgentFactory) -> Prompts:
@@ -449,15 +469,22 @@ async def _run_structured(
 ) -> BaseModel | None:
     output: BaseModel | None = None
     time_limit = options_for(agent_factory).checks.time_limit.total_seconds()
+    tracing = tracing_for(agent_factory)
+    kind = recorder.kind if recorder is not None else "check"
+    run_id = recorder.run_id if recorder is not None else None
+    phases = 0
     # logpose keeps no session here, but writes run records to its database: keep that
-    # file in a directory that is deleted when the run ends.
-    with tempfile.TemporaryDirectory(prefix=SCRATCH_PREFIX) as scratch:
+    # file in a directory that is deleted when the run ends, or, while the run is traced, in
+    # traces.db, where the sender finds its spans.
+    with run_database(tracing, settings_for(agent_factory), SCRATCH_PREFIX) as db_path:
         agent: Agent | None = None
         try:
-            agent = built = agent_factory(Path(scratch) / "logpose.db", **factory_kwargs)
+            agent = built = agent_factory(db_path, **factory_kwargs)
             conversation = Conversation()  # in memory only: both phases share it
 
             async def phase(prompt: str, shape: type[BaseModel] | None) -> BaseModel | None:
+                nonlocal phases
+                phases += 1
                 # Tool calls awaiting their results, per phase: a phase ends with none left
                 # open, and a result must never be matched to the other phase's call.
                 pending: list[tuple[str, str, dict]] = []
@@ -465,7 +492,12 @@ async def _run_structured(
                 final = "notes" if shape is None else "answer"
                 if recorder is not None:
                     recorder.add("request", prompt)
-                stream = built.stream(prompt, conversation=conversation, output_type=shape)
+                stream = built.stream(
+                    prompt,
+                    conversation=conversation,
+                    output_type=shape,
+                    **run_labels(tracing, run_id, kind, phases),
+                )
                 async with aclosing(stream) as events:
                     async for event in events:
                         if recorder is not None:

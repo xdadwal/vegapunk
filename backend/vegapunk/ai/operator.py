@@ -37,6 +37,7 @@ from logpose import (
     ToolCall,
     ToolDef,
     ToolResult,
+    Tracing,
 )
 
 from vegapunk.ai import history, store
@@ -57,6 +58,8 @@ from vegapunk.github.store import load_token
 from vegapunk.host.docker import DockerHost
 from vegapunk.options import Options, OptionStore, capture_interval, current
 from vegapunk.runs.recorder import RunRecorder
+from vegapunk.trace.runs import run_labels
+from vegapunk.trace.store import load_tracing
 from vegapunk.watch.findings import get_finding
 from vegapunk.web.client import WebClient
 from vegapunk.web.tools import WebRun, build_web_tools, load_web_run
@@ -110,8 +113,10 @@ def build_agent(
     context: Any | None = None,
     pointers: bool = True,
     one_tool_at_a_time: bool = False,
+    tracing: Tracing | None = None,
 ) -> Agent:
-    """An agent for the saved provider, with tracing off and every limit stated.
+    """An agent for the saved provider, with every limit stated, traced only when `tracing`
+    is given (trace export is on; never for a title or an eval).
 
     Shared by chat and by checks, so both reach the provider the same way. `session_ttl`
     None leaves it out (a check keeps no session). `tool_timeout` None leaves logpose's own
@@ -136,7 +141,7 @@ def build_agent(
         "max_iterations": max_iterations,
         "max_tokens": max_tokens,
         "run_timeout": run_timeout,
-        "tracing": None,
+        "tracing": tracing,
         "db_path": str(db_path),
     }
     if session_ttl is not None:
@@ -861,8 +866,16 @@ class Operator:
             async with recorder:
                 agent: Agent | None = None
                 try:
-                    (facts, finding, about_container, about_host, sections), web = await self._db(
-                        lambda c: (self._context(c, cid, config.api_key), self._web(c))
+                    (
+                        (facts, finding, about_container, about_host, sections),
+                        web,
+                        tracing,
+                    ) = await self._db(
+                        lambda c: (
+                            self._context(c, cid, config.api_key),
+                            self._web(c),
+                            load_tracing(c),
+                        )
                     )
                     tools = build_tools(
                         self._settings.db_path,
@@ -911,6 +924,8 @@ class Operator:
                         db_path=self._settings.conversations_path,
                         session_ttl=SESSION_TTL,
                         context=opts.context,
+                        # Its spans stay in conversations.db, beside the chat.
+                        tracing=tracing,
                     )
                     labels: dict[str, str] = {}
                     max_lines = opts.tools.max_log_lines
@@ -920,7 +935,13 @@ class Operator:
                     break_before_text = False
                     usage = None
                     async with agent.session(cid) as handle:
-                        async with aclosing(agent.stream(message, session=handle)) as events:
+                        async with aclosing(
+                            agent.stream(
+                                message,
+                                session=handle,
+                                **run_labels(tracing, recorder.run_id, "chat"),
+                            )
+                        ) as events:
                             async for event in events:
                                 recorder.observe(event)
                                 if isinstance(event, TextDelta):
