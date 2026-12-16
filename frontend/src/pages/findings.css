@@ -36,23 +36,107 @@
   border-radius: var(--radius-md);
 }
 
-.fix-requests,
-.fix-request {
+/* A waiting fix's commands: one bordered list with a header and a footer. */
+.fix-commands {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-}
-
-.fix-request {
-  padding: var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
 }
 
-.fix-request-command {
+.fix-commands-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.fix-commands-title {
   margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fix-command-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fix-command {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-3) var(--space-4);
+}
+
+.fix-command + .fix-command {
+  border-top: 1px solid var(--line);
+}
+
+.fix-command-n {
+  padding-top: 6px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.fix-command-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fix-command-code {
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--surface-100);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.fix-command-why {
+  margin: 0;
+  font-size: 13px;
+}
+
+.fix-command-note {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.fix-command-side {
+  display: flex;
+  gap: var(--space-1);
+  justify-content: flex-end;
+  align-items: center;
+  max-width: 220px;
+  padding-top: 2px;
+  text-align: right;
+}
+
+.fix-commands-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: var(--surface-100);
+}
+
+.fix-commands-foot-note {
+  flex: 1;
+  min-width: 200px;
 }
 
 .fix-top,
@@ -121,16 +205,6 @@
   gap: var(--space-4);
 }
 
-.fix-request-order {
-  margin: 0;
-  font-weight: 600;
-}
-
-.fix-request-edited {
-  font-weight: 400;
-  color: var(--ink-muted);
-}
-
 .fix-run-list {
   display: flex;
   flex-direction: column;
@@ -139,6 +213,6 @@
   padding-left: var(--space-6);
 }
 
-.fix-request-decided {
-  background: var(--surface-100);
+.fix-run-limit {
+  margin: var(--space-3) 0 0;
 }

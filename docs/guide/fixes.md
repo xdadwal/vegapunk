@@ -59,15 +59,15 @@ An update pulls the newest image of the container's own tag and recreates it wit
 
 A host fix runs its commands as the user who installed Vegapunk. When a command needs root, the agent can only ask for it.
 
-1. After the agent ends, the badge says **Waiting for you: 2 commands**, and **Needs your approval** lists them, numbered in the order the agent asked: "Command 1 of 2". Each shows the command exactly as it will run, who it runs as ("as root", or your user), the agent's reason, and the folder it starts in when there is one.
-2. Read each command. On any of them you can:
-   - **Edit**: change the command first; it runs exactly what you type, and the card is marked "edited". **Undo edits** goes back to the agent's.
+1. After the agent ends, the badge says **Waiting for you: 2 commands**, and the first thing under **Fix** is the list of commands, titled **2 commands need root** (or **2 commands wait for you** when some run as your user), with "On *host*. The fix paused here, and nothing runs until you choose." Each row shows its number, the command exactly as it will run, and the agent's reason; a command that runs as your user says "Runs as *user*", and one that starts in a folder says "Starts in *folder*".
+2. Read each command. On any row you can:
+   - **Edit**: change the command first; it runs exactly what you type, and the row is marked "edited". **Undo edits** goes back to the agent's.
    - **Skip**: nothing runs for it, at once. The agent's next proposal is told you skipped it.
-3. Press the one button under the list: **Run 2 commands as root** when any runs as root, **Run 2 commands** when all run as your user ("Run 1 command" for one).
-4. A dialog, "Run 2 commands on *host*?", lists every command that will run, in order, as it will run (your edits included), each marked "as root" or as your user. Confirm with the same words as the button. Each command may take up to 10 minutes as root (60 seconds as your user).
-5. The commands run one after another. The card at work says "Running…", and **Stop** stops it and the rest.
-6. If a command fails, the rest don't run: they stay listed, and the next card says so, for example "Command 1 failed: exit code 2. Check its output before running this one." Press the button again to run the rest.
-7. **Skip the rest** ends the sequence: nothing more runs, and the fix ends with what has run so far.
+3. Press the button in the list's footer, beside "Runs in order and stops at the first that fails.": **Run 2 commands as root** when any runs as root, **Run 2 commands** when all run as your user ("Run 1 command" for one).
+4. A dialog, "Run 2 commands on *host*?", lists every command that will run, in order, as it will run (your edits included), each marked "as root" or as your user, and says how long each may take: up to 10 minutes as root, 60 seconds as your user. Confirm with the same words as the button.
+5. The commands run one after another. The list is titled **Running 2 commands as root**, says "You can leave this page; they keep running.", the row at work says "Running…" and the others "Next" and "Waiting", and the footer's button says "Running 1 of 2…". **Stop** in the footer stops the command at work; the rest stay waiting.
+6. If a command fails, the rest don't run: they stay listed, and the next row says so, for example "Command 1 failed: exit code 2. Check its output before running this one." Press the run button again to run the rest.
+7. **Skip all**, in the footer while two or more wait, ends the sequence after you confirm ("Skip 2 commands"): nothing more runs, and the fix ends with what has run so far.
 
 Once nothing is left to decide, the fix ends Done if a command you ran from a request exited 0. If none did, it ends Done only if the agent said the change was already in place (or wasn't asked) and one of its own commands exited 0; else Failed. A request nobody decides within 24 hours is skipped, and resolving or reviewing the finding skips the rest.
 

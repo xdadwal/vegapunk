@@ -271,17 +271,6 @@ function outcome(req: FixRequest, steps: FixStep[]): string {
   return head ? `Ran. ${head}` : 'Ran.'
 }
 
-type RequestCardProps = {
-  req: FixRequest
-  steps: FixStep[]
-  user: string | null
-  busy: boolean
-  /** The command the administrator is editing (null: not editing), kept by the panel until it runs. */
-  text: string | null
-  onEdit: (text: string | null) => void
-  onSkip: () => void
-}
-
 /** Who a command runs as, in words: root, or the user by name. */
 function RunsAs({ asRoot, user }: { asRoot: boolean; user: string | null }) {
   if (asRoot) return <>as root</>
@@ -293,94 +282,110 @@ function RunsAs({ asRoot, user }: { asRoot: boolean; user: string | null }) {
   )
 }
 
-/** One command the agent asked to run, in its place in the order: what, as whom, why. A pending
- * one can be edited or skipped (the list's one button runs them all); a decided one says how it
- * ended. */
-function RequestCard({ req, steps, user, busy, text, onEdit, onSkip }: RequestCardProps) {
+type CommandRowProps = {
+  req: FixRequest
+  steps: FixStep[]
+  user: string | null
+  busy: boolean
+  /** A batch (or one command) is at work: rows say where they are instead of offering buttons. */
+  atWork: boolean
+  /** While at work, this pending row is the next to run. */
+  next: boolean
+  /** The command the administrator is editing (null: not editing), kept by the panel until it runs. */
+  text: string | null
+  onEdit: (text: string | null) => void
+  onSkip: () => void
+}
+
+/** One command the agent asked to run, in its place in the list: its number, the command exactly as
+ * it will run, why, and at the right Edit and Skip, or how it ended. */
+function CommandRow({ req, steps, user, busy, atWork, next, text, onEdit, onSkip }: CommandRowProps) {
   const commandId = useId()
   const decided = req.state !== 'pending'
   const edited = !decided && text !== null && text !== req.command
+  const n = req.position
+  const status = decided ? outcome(req, steps) + (req.edited ? ' You edited the command.' : '') : null
   return (
-    <div
-      className={decided ? 'fix-request fix-request-decided' : 'fix-request'}
-      role="group"
-      aria-label={`Command ${req.position} of ${req.total}`}
-      aria-describedby={commandId}
-    >
-      <p className="fix-request-order">
-        Command {req.position} of {req.total}
-        {edited && <span className="fix-request-edited"> · edited</span>}
-      </p>
-      {!decided && req.after_failure && (
-        <Alert tone="warning" title={failedTitle(req.after_failure)}>
-          Check its output before running this one.
-        </Alert>
-      )}
-      <p className="vp-hint">
-        <RunsAs asRoot={req.as_root} user={user} />
-      </p>
-      {decided ? (
-        <pre id={commandId} className="fix-request-command vp-mono">
-          {req.decided_command ?? req.command}
-        </pre>
-      ) : text === null ? (
-        <pre id={commandId} className="fix-request-command vp-mono">
-          {req.command}
-        </pre>
-      ) : (
-        <>
-          <span id={commandId} hidden>
-            {req.command}
-          </span>
-          <Textarea
-            label="Command"
-            mono
-            value={text}
-            rows={3}
-            hint="Runs exactly what you type."
-            disabled={busy}
-            onChange={(e) => onEdit(e.target.value)}
-          />
-        </>
-      )}
-      {req.folder && (
-        <p className="page-note">
-          Starts in <span className="vp-mono">{req.folder}</span>
-        </p>
-      )}
-      <p className="finding-text">{req.reason}</p>
-      {decided && (
-        <p className="page-note">
-          {outcome(req, steps)}
-          {req.edited ? ' You edited the command.' : ''}
-        </p>
-      )}
-      {!decided && (
-        <div className="fix-actions">
-          {text === null ? (
-            <Action
-              hint="Change the command first. It runs exactly what you type."
+    <li className="fix-command" aria-label={`Command ${n} of ${req.total}`} aria-describedby={commandId}>
+      <span className="fix-command-n vp-mono" aria-hidden="true">
+        {n}
+      </span>
+      <div className="fix-command-body">
+        {!decided && req.after_failure && (
+          <Alert tone="warning" title={failedTitle(req.after_failure)}>
+            Check its output before running this one.
+          </Alert>
+        )}
+        {!decided && text !== null ? (
+          <>
+            <span id={commandId} hidden>
+              {req.command}
+            </span>
+            <Textarea
+              label="Command"
+              mono
+              value={text}
+              rows={3}
+              hint="Runs exactly what you type."
               disabled={busy}
-              onClick={() => onEdit(req.command)}
-            >
-              Edit
-            </Action>
-          ) : (
-            <Action
-              variant="quiet"
-              hint="Goes back to the command the agent asked for."
-              disabled={busy}
-              onClick={() => onEdit(null)}
-            >
-              Undo edits
-            </Action>
-          )}
-          <Action variant="quiet" hint="Nothing runs for this request." disabled={busy} onClick={onSkip}>
-            Skip
-          </Action>
-        </div>
-      )}
-    </div>
+              onChange={(e) => onEdit(e.target.value)}
+            />
+          </>
+        ) : (
+          <pre id={commandId} className="fix-command-code vp-mono">
+            {decided ? (req.decided_command ?? req.command) : req.command}
+          </pre>
+        )}
+        <p className="fix-command-why">
+          {req.reason}
+          {edited && <span className="fix-command-note"> · edited</span>}
+        </p>
+        {!req.as_root && (
+          <p className="fix-command-note">
+            Runs <RunsAs asRoot={false} user={user} />
+          </p>
+        )}
+        {req.folder && (
+          <p className="fix-command-note">
+            Starts in <span className="vp-mono">{req.folder}</span>
+          </p>
+        )}
+      </div>
+      <div className="fix-command-side">
+        {status !== null ? (
+          <span className="fix-command-note">{status}</span>
+        ) : atWork ? (
+          <span className="fix-command-note">{next ? 'Next' : 'Waiting'}</span>
+        ) : (
+          <>
+            {text === null ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Edit command ${n}`}
+                disabled={busy}
+                onClick={() => onEdit(req.command)}
+              >
+                Edit
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Undo edits to command ${n}`}
+                disabled={busy}
+                onClick={() => onEdit(null)}
+              >
+                Undo edits
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" aria-label={`Skip command ${n}`} disabled={busy} onClick={onSkip}>
+              Skip
+            </Button>
+          </>
+        )}
+      </div>
+    </li>
   )
 }
 
@@ -484,9 +489,6 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const requests = fix.requests ?? []
   const pending = requests.filter((r) => r.state === 'pending')
   const waitingFix = fix.status === 'waiting'
-  const badge = waitingFix
-    ? { ...BADGE.waiting, label: `Waiting for you: ${pending.length} ${pending.length === 1 ? 'command' : 'commands'}` }
-    : BADGE[fix.status]
   const proposed = fix.status === 'proposed'
   const running = (fix.requests ?? []).some((r) => r.state === 'running')
   // Run all is at work: between two of its commands none is running, but it isn't done.
@@ -494,8 +496,27 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
   const live = UNDER_WAY.includes(fix.status) || (waitingFix && (running || batch))
   const deciding = busy !== null || requestBusy || running || batch
   const anyRoot = pending.some((r) => r.as_root)
-  const counted = `${pending.length} ${pending.length === 1 ? 'command' : 'commands'}`
+  const commandsWord = (n: number) => `${n} ${n === 1 ? 'command' : 'commands'}`
+  const counted = commandsWord(pending.length)
   const runLabel = `Run ${counted}${anyRoot ? ' as root' : ''}`
+  // A batch, or one command run on its own, is at work: the list shows where it is and offers Stop.
+  const atWork = waitingFix && (running || batch)
+  const working = requests.filter((r) => r.state === 'running' || r.state === 'pending')
+  const workRoot = working.some((r) => r.as_root)
+  const runningNow = requests.find((r) => r.state === 'running')
+  const nextUp = runningNow ? pending.find((r) => r.position > runningNow.position) : pending[0]
+  const workAt = (runningNow ?? nextUp)?.position ?? requests.length
+  const listTitle = atWork
+    ? `Running ${commandsWord(working.length)}${workRoot ? ' as root' : ''}`
+    : `${counted} ${
+        pending.length > 0 && pending.every((r) => r.as_root)
+          ? pending.length === 1
+            ? 'needs root'
+            : 'need root'
+          : pending.length === 1
+            ? 'waits for you'
+            : 'wait for you'
+      }`
   const edit = (id: number, text: string | null) =>
     setEdits((all) => {
       const next = { ...all }
@@ -516,6 +537,11 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
       Object.keys(changed).length > 0 ? { method: 'POST', body: { commands: changed } } : { method: 'POST' },
     )
   }
+  const badge = atWork
+    ? { ...BADGE.running, label: `Running ${commandsWord(working.length)}` }
+    : waitingFix
+      ? { ...BADGE.waiting, label: `Waiting for you: ${counted}` }
+      : BADGE[fix.status]
   const state = busy === 'approve' ? 'running' : APPROVAL[fix.status]
   const asks = state === 'pending' || state === 'running'
   const text = draft && draft.id === fix.id ? draft.text : fix.prompt
@@ -545,6 +571,112 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
         <h3 className="fix-heading">Fix</h3>
         <StatusBadge status={badge.status} label={badge.label} />
       </div>
+      {waitingFix && requests.length > 0 && (
+        <section className="fix-commands" aria-labelledby={`fix-commands-${fix.id}`}>
+          <header className="fix-commands-head">
+            <h4 id={`fix-commands-${fix.id}`} className="fix-commands-title">
+              {listTitle}
+            </h4>
+            <span className="fix-command-note">
+              On {context.host ?? 'the host'}.{' '}
+              {atWork
+                ? 'You can leave this page; they keep running.'
+                : 'The fix paused here, and nothing runs until you choose.'}
+            </span>
+          </header>
+          <ol className="fix-command-list">
+            {requests.map((r) => (
+              <CommandRow
+                key={r.id}
+                req={r}
+                steps={fix.steps}
+                user={context.user}
+                busy={deciding}
+                atWork={atWork}
+                next={r.id === nextUp?.id}
+                text={edits[r.id] ?? null}
+                onEdit={(text) => edit(r.id, text)}
+                onSkip={() => void run(`request-${r.id}`, `${base}/requests/${r.id}/skip`, { method: 'POST' })}
+              />
+            ))}
+          </ol>
+          {(atWork || pending.length > 0) && (
+            <footer className="fix-commands-foot">
+              <span className="fix-command-note fix-commands-foot-note">
+                {atWork
+                  ? 'Stop ends the command at work. The rest stay waiting.'
+                  : 'Runs in order and stops at the first that fails.'}
+              </span>
+              {atWork ? (
+                <>
+                  <Button variant="secondary" disabled={busy !== null} onClick={() => setAsking(true)}>
+                    Stop
+                  </Button>
+                  <Button variant={workRoot ? 'danger' : 'primary'} loading>
+                    {`Running ${workAt} of ${requests.length}…`}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  {pending.length > 1 && (
+                    <Button variant="quiet" size="sm" disabled={deciding} onClick={() => setSkippingRest(true)}>
+                      Skip all
+                    </Button>
+                  )}
+                  <Button
+                    variant={anyRoot ? 'danger' : 'primary'}
+                    disabled={deciding}
+                    onClick={() => setRunningAll(true)}
+                  >
+                    {runLabel}
+                  </Button>
+                </>
+              )}
+            </footer>
+          )}
+          <ConfirmDialog
+            open={runningAll}
+            title={`Run ${counted} on ${context.host ?? 'the host'}?`}
+            confirmLabel={runLabel}
+            tone={anyRoot ? 'danger' : 'primary'}
+            busy={requestBusy}
+            onCancel={() => setRunningAll(false)}
+            onConfirm={() => {
+              setRunningAll(false)
+              runAll()
+            }}
+          >
+            <ol className="fix-run-list">
+              {pending.map((r) => (
+                <li key={r.id}>
+                  <pre className="fix-command-code vp-mono">{final(r)}</pre>
+                  <span className="vp-hint">
+                    <RunsAs asRoot={r.as_root} user={context.user} />
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <p className="fix-run-limit">
+              They run in order and stop at the first that fails. Each may take up to{' '}
+              {anyRoot ? '10 minutes' : '60 seconds'}.
+            </p>
+          </ConfirmDialog>
+          <ConfirmDialog
+            open={skippingRest}
+            title={`Skip the ${pending.length} commands still waiting?`}
+            confirmLabel={`Skip ${pending.length} commands`}
+            tone="primary"
+            busy={requestBusy}
+            onCancel={() => setSkippingRest(false)}
+            onConfirm={() => {
+              setSkippingRest(false)
+              void run('request-skip-rest', `${base}/requests/skip-rest`, { method: 'POST' })
+            }}
+          >
+            Nothing more runs on {where}. The fix ends with what has run so far.
+          </ConfirmDialog>
+        </section>
+      )}
       {(!asks || waitingFix) && (
         <div className="finding-text agent-blocks">
           <AgentText text={fix.summary} />
@@ -556,89 +688,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
           this one.
         </Alert>
       )}
-      {waitingFix && requests.length > 0 && (
-        <section className="fix-requests" aria-labelledby={`fix-requests-${fix.id}`}>
-          <h4 id={`fix-requests-${fix.id}`} className="fix-heading">
-            Needs your approval
-          </h4>
-          <p className="vp-hint">Commands run one at a time, in the order the agent asked for them.</p>
-          {requests.map((r) => (
-            <RequestCard
-              key={r.id}
-              req={r}
-              steps={fix.steps}
-              user={context.user}
-              busy={deciding}
-              text={edits[r.id] ?? null}
-              onEdit={(text) => edit(r.id, text)}
-              onSkip={() => void run(`request-${r.id}`, `${base}/requests/${r.id}/skip`, { method: 'POST' })}
-            />
-          ))}
-          {pending.length > 0 && (
-            <>
-              <Action
-                variant={anyRoot ? 'danger' : 'primary'}
-                hint={`Runs them in order and stops at the first that fails. Each may take up to ${anyRoot ? '10 minutes' : '60 seconds'}.`}
-                disabled={deciding}
-                loading={batch}
-                onClick={() => setRunningAll(true)}
-              >
-                {batch ? 'Running…' : runLabel}
-              </Action>
-              <ConfirmDialog
-                open={runningAll}
-                title={`Run ${counted} on ${context.host ?? 'the host'}?`}
-                confirmLabel={runLabel}
-                tone={anyRoot ? 'danger' : 'primary'}
-                busy={requestBusy}
-                onCancel={() => setRunningAll(false)}
-                onConfirm={() => {
-                  setRunningAll(false)
-                  runAll()
-                }}
-              >
-                <ol className="fix-run-list">
-                  {pending.map((r) => (
-                    <li key={r.id}>
-                      <pre className="fix-request-command vp-mono">{final(r)}</pre>
-                      <span className="vp-hint">
-                        <RunsAs asRoot={r.as_root} user={context.user} />
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </ConfirmDialog>
-            </>
-          )}
-          {pending.length > 1 && (
-            <>
-              <Action
-                variant="quiet"
-                hint="Skips every command still waiting. Nothing more runs, and the fix ends."
-                disabled={deciding}
-                onClick={() => setSkippingRest(true)}
-              >
-                Skip the rest
-              </Action>
-              <ConfirmDialog
-                open={skippingRest}
-                title={`Skip the ${pending.length} commands still waiting?`}
-                confirmLabel={`Skip ${pending.length} commands`}
-                tone="primary"
-                busy={requestBusy}
-                onCancel={() => setSkippingRest(false)}
-                onConfirm={() => {
-                  setSkippingRest(false)
-                  void run('request-skip-rest', `${base}/requests/skip-rest`, { method: 'POST' })
-                }}
-              >
-                Nothing more runs on {where}. The fix ends with what has run so far.
-              </ConfirmDialog>
-            </>
-          )}
-        </section>
-      )}
-      {waitingFix && !live && <Steps fix={fix} />}
+      {waitingFix && <Steps fix={fix} />}
       {!waitingFix && (
         <ActionApproval
           state={state}
@@ -745,19 +795,21 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
       {error}
       {live && (
         <>
-          <Steps fix={fix} />
-          <Action
-            hint={
-              fix.kind === 'host'
-                ? 'Stops the agent and kills the running command, with everything it started.'
-                : 'Stops the agent. An action already sent to Docker may still finish.'
-            }
-            disabled={busy !== null}
-            loading={busy === 'stop'}
-            onClick={() => setAsking(true)}
-          >
-            Stop
-          </Action>
+          {!waitingFix && <Steps fix={fix} />}
+          {!waitingFix && (
+            <Action
+              hint={
+                fix.kind === 'host'
+                  ? 'Stops the agent and kills the running command, with everything it started.'
+                  : 'Stops the agent. An action already sent to Docker may still finish.'
+              }
+              disabled={busy !== null}
+              loading={busy === 'stop'}
+              onClick={() => setAsking(true)}
+            >
+              Stop
+            </Action>
+          )}
           <ConfirmDialog
             open={asking}
             title={`Stop the fix on ${where}?`}
@@ -770,7 +822,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
               void run('stop', `${base}/stop`, { method: 'POST' })
             }}
           >
-            {batch
+            {atWork
               ? 'The command at work is stopped, and no further command runs. The rest stay waiting.'
               : 'The agent stops. An action already sent to Docker may still finish.'}
           </ConfirmDialog>
