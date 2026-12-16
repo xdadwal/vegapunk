@@ -70,8 +70,8 @@ OBSERVE_ONLY = "Agent permission level is Observe only."
 ALWAYS_ASK = "Stopping, updating and cleaning up always ask, at every agent permission level."
 HOST_ASKS = (
     "Host fixes run commands on the host as the user Vegapunk runs as (as root only if that "
-    "user is root); anything that needs root asks you again, one command at a time. They "
-    "always ask, at every agent permission level."
+    "user is root); anything that needs root asks you again: you see every command, and "
+    "confirm the list, before it runs. They always ask, at every agent permission level."
 )
 HOST_ROOT_ONLY = (
     "The user Vegapunk runs as has no account on the host, so the agent can't run commands "
@@ -212,9 +212,9 @@ def _failure(step: dict | None) -> tuple[str, int | None] | None:
 
 def _requests_view(fix: dict, folder: str | None) -> list[dict]:
     """A fix's requests in the order the agent asked them, each with its `position` and the
-    `total`. Only the first pending one can be decided: the later ones carry `waits_for`
-    (the position of the first one not decided yet), and the next one `after_failure` when
-    the request just before it ran and didn't exit 0."""
+    `total`. Only the first pending one can run (any pending one may be skipped, out of
+    turn): the later ones carry `waits_for` (the position of the first one not decided yet),
+    and the next one `after_failure` when the request just before it ran and didn't exit 0."""
     reqs = fix["requests"]
     steps = {s["position"]: s for s in fix.get("steps") or ()}
     first_open = next((i for i, r in enumerate(reqs) if r["state"] in ("pending", "running")), None)

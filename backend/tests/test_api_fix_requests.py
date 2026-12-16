@@ -658,7 +658,8 @@ def batch_done(env, fix):
 
     ex = env.app.state.executor
     for _ in range(1000):
-        if not ex.batch_running(fix):
+        # The thread lets go of the lock last: wait for both, so busy() is false after.
+        if not ex.batch_running(fix) and not ex.busy():
             return
         time.sleep(0.01)
     raise AssertionError("the batch never ended")
@@ -876,3 +877,41 @@ def test_a_fix_can_not_start_while_a_batch_runs(flagged):
     assert flagged.post(f"/api/fixes/{fix}/stop").status_code == 204
     batch_done(flagged, fix)
     assert flagged.app.state.executor.busy() is False
+
+
+def test_the_batch_runs_on_its_own_thread_that_nothing_can_cancel(env):
+    import threading
+
+    fix, [a] = waiting(env)
+    seen = []
+    real = env.shell.run
+
+    def run(command, timeout, **kwargs):
+        seen.append(threading.current_thread().name)
+        return real(command, timeout, **kwargs)
+
+    env.shell.run = run
+    assert run_all(env, fix).status_code == 202
+    batch_done(env, fix)
+    assert seen == ["vegapunk-run-all"]
+
+
+def test_a_batch_thread_that_cannot_start_lets_go_of_the_lock(env, monkeypatch):
+    import asyncio
+
+    from vegapunk.fixes import execute
+
+    class NoStart:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start a thread")
+
+    monkeypatch.setattr(execute.threading, "Thread", NoStart)
+    fix, [a] = waiting(env)
+    ex = env.app.state.executor
+    with pytest.raises(RuntimeError):
+        asyncio.run(ex.run_all(fix, {}))
+    assert not ex.busy() and not ex.batch_running(fix)
+    assert req(env, fix, a)["state"] == "pending"

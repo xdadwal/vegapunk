@@ -77,7 +77,7 @@ describe('FixPanel', () => {
     show(fixFixture(host))
     const apply = screen.getByRole('button', { name: /^Apply fix to / })
     expect(apply).toHaveAccessibleDescription(
-      "The agent will run shell commands on the host as the user Vegapunk runs as (on Docker Desktop, in Docker's Linux VM), one at a time: at most 15, each stopped after 60 seconds. A command that needs root asks you again, one command at a time. There is no rollback.",
+      "The agent will run shell commands on the host as the user Vegapunk runs as (on Docker Desktop, in Docker's Linux VM), one at a time: at most 15, each stopped after 60 seconds. A command that needs root asks you again: you see every command, and confirm the list, before it runs. There is no rollback.",
     )
     expect(screen.getByText(/Host fixes run commands on the host as the user/)).toBeVisible()
   })
@@ -802,8 +802,9 @@ describe('FixPanel', () => {
       show(hostFix(roots.map((as_root, i) => asked({ id: 10 + i, command: `c${i}`, as_root }))))
       const button = screen.getByRole('button', { name: label })
       expect(button).toHaveClass(`vp-btn-${variant}`)
+      const limit = roots.some(Boolean) ? '10 minutes' : '60 seconds'
       expect(button).toHaveAccessibleDescription(
-        'Runs them in order and stops at the first that fails. Each may take up to 10 minutes.',
+        `Runs them in order and stops at the first that fails. Each may take up to ${limit}.`,
       )
     })
 
@@ -987,6 +988,17 @@ describe('FixPanel', () => {
       expect(confirm).toBeEnabled()
       await userEvent.click(confirm)
       await vi.waitFor(() => expect(sent('POST /fixes/7/stop')).toHaveLength(1))
+    })
+
+    it('says in the Stop dialog that a batch stops and the rest stay waiting', async () => {
+      stubApi(context)
+      show(hostFix([asked({ state: 'running' }), asked({ id: 4, command: 'df -h' })], { batch_running: true }))
+      await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+      const dialog = await screen.findByRole('alertdialog')
+      expect(dialog).toHaveTextContent(
+        'The command at work is stopped, and no further command runs. The rest stay waiting.',
+      )
+      expect(dialog).not.toHaveTextContent('The agent stops.')
     })
 
     it('says what Edit and Skip do', () => {

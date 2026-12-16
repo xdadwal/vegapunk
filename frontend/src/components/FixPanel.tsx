@@ -154,7 +154,7 @@ function approveHint(fix: Fix): string {
   if (fix.kind === 'host') {
     const most = fix.max_actions ?? 15
     const seconds = fix.command_limit_seconds ?? 60
-    return `The agent will run shell commands on the host as the user Vegapunk runs as (on Docker Desktop, in Docker's Linux VM), one at a time: at most ${most}, each stopped after ${seconds} seconds. A command that needs root asks you again, one command at a time. There is no rollback.`
+    return `The agent will run shell commands on the host as the user Vegapunk runs as (on Docker Desktop, in Docker's Linux VM), one at a time: at most ${most}, each stopped after ${seconds} seconds. A command that needs root asks you again: you see every command, and confirm the list, before it runs. There is no rollback.`
   }
   if (fix.kind === 'docker') {
     return 'The agent will free Docker disk space now. Running containers, their images and volumes are not touched.'
@@ -578,7 +578,7 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
             <>
               <Action
                 variant={anyRoot ? 'danger' : 'primary'}
-                hint="Runs them in order and stops at the first that fails. Each may take up to 10 minutes."
+                hint={`Runs them in order and stops at the first that fails. Each may take up to ${anyRoot ? '10 minutes' : '60 seconds'}.`}
                 disabled={deciding}
                 loading={batch}
                 onClick={() => setRunningAll(true)}
@@ -770,7 +770,9 @@ export function FixPanel({ findingId, findingOpen, fix, onChange, onProposed, pr
               void run('stop', `${base}/stop`, { method: 'POST' })
             }}
           >
-            The agent stops. An action already sent to Docker may still finish.
+            {batch
+              ? 'The command at work is stopped, and no further command runs. The rest stay waiting.'
+              : 'The agent stops. An action already sent to Docker may still finish.'}
           </ConfirmDialog>
         </>
       )}

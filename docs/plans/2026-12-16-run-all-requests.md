@@ -27,7 +27,7 @@ A waiting fix's requests are one list, "Needs your approval", in the agent's ord
 - **Decided cards** say how they ended, as today: ran, failed with exit code N, or skipped by you or automatically.
 - **One button under the list:** primary when every command runs as the user, danger when any runs as root.
   - Labels: "Run N commands as root" (any root), "Run N commands" (none), "Run 1 command as root" / "Run 1 command".
-  - Its hint: "Runs them in order and stops at the first that fails. Each may take up to 10 minutes."
+  - Its hint: "Runs them in order and stops at the first that fails. Each may take up to 10 minutes. when any runs as root; "…Each may take up to 60 seconds." when all run as the user (refined in review, 2026-12-16: the user's limit is 60 s).
 - **The confirm dialog:**
   - title "Run N commands on <host>?";
   - lists every command that will run, in order, as it will run (edits included), each marked "as root" or "as <user>";
@@ -39,7 +39,7 @@ A waiting fix's requests are one list, "Needs your approval", in the agent's ord
   - the panel re-reads every 2 seconds, as it does while a fix runs;
   - the card at work shows "Running…";
   - the button shows its busy state ("Running…") and is disabled;
-  - Stop on the fix stops the command at work and the rest of the batch.
+  - Stop on the fix stops the command at work and the rest of the batch; its dialog says "The command at work is stopped, and no further command runs. The rest stay waiting." (added in review).
 - **When a command fails** (exit code not 0, refused, stopped, timed out):
   - the batch stops there;
   - the commands after it stay pending;

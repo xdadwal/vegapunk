@@ -249,7 +249,7 @@ class Executor:
         # until its thread lets go of it; and whether a Stop (or shutdown) ended that batch.
         self._batch: int | None = None
         self._batch_stop = False
-        self._batch_task: asyncio.Future | None = None
+        self._batch_thread: threading.Thread | None = None
         self._discard_failed: dict[int, datetime] = {}  # fix id -> last failed automatic discard
 
     # ---- database access from async code
@@ -317,11 +317,17 @@ class Executor:
                 raise ExecutorBusy
             self._batch = fix_id
             self._batch_stop = False
-            # Never cancelled: Stop and shutdown end it through `_batch_stop` and the shell,
-            # and its thread always lets go of the lock.
-            self._batch_task = asyncio.get_running_loop().run_in_executor(
-                None, self._run_batch, fix_id, dict(edits)
+            # A thread of its own, not an executor future: nothing can cancel it before it
+            # starts and leave the lock held. Stop and shutdown end it through `_batch_stop`
+            # and the shell, and the thread always lets go of the lock.
+            thread = threading.Thread(
+                target=self._run_batch,
+                args=(fix_id, dict(edits)),
+                name="vegapunk-run-all",
+                daemon=True,
             )
+            thread.start()
+            self._batch_thread = thread
         except BaseException:
             self._batch = None
             self._action_lock.release()
