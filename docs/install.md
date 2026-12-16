@@ -354,6 +354,8 @@ The database is at version 6, but this Vegapunk only knows version 3. It was wri
 
 Go back to the newer version (`git checkout` it and `docker compose up -d --build`), or restore the backup you took before upgrading ([Restore](#restore)).
 
+The chats file, `conversations.db`, is upgraded the same way by the agent library. A Vegapunk older than 0.7.0 starts on it, but every chat fails with "database schema version 4 is newer than the supported …". The fix is the same: go back to the newer version, or restore the backup.
+
 ### Forgot your password
 
 Run this on the host. It asks for the new password twice and signs everyone out:

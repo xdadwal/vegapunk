@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -779,8 +779,8 @@ wheels = [
 
 [[package]]
 name = "logpose"
-version = "0.2.0"
-source = { git = "https://github.com/xdadwal/logpose.git?rev=v0.2.0#0e4affab6d041d75216d366ae114efb3da8cd86c" }
+version = "0.3.0"
+source = { git = "https://github.com/xdadwal/logpose.git?rev=v0.3.0#8d3f32cacceabd1dfd9b769b507066c4fcfe0fa1" }
 dependencies = [
     { name = "aiosqlite" },
     { name = "httpx" },
@@ -1495,7 +1495,7 @@ requires-dist = [
     { name = "docker", specifier = ">=7.2.0" },
     { name = "fastapi" },
     { name = "httpx" },
-    { name = "logpose", git = "https://github.com/xdadwal/logpose.git?rev=v0.2.0" },
+    { name = "logpose", git = "https://github.com/xdadwal/logpose.git?rev=v0.3.0" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "psutil", specifier = ">=7.2.2" },
     { name = "uvicorn", extras = ["standard"] },
