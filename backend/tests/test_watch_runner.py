@@ -2247,9 +2247,11 @@ def test_no_host_line_when_host_commands_cannot_run(world, signals):
     assert "host_tools" not in sections[0]
 
 
-def test_an_investigation_is_never_shown_its_own_finding_as_another(world, signals):
+def test_an_investigation_is_never_shown_its_own_finding_as_another(world, signals, monkeypatch):
     """Seen on a demo: the container_history tool listed the finding being investigated, and
     the agent wrote "an open restart_loop finding already exists" about itself."""
+    # the tool reads the real clock, and its history only goes back 30 days
+    monkeypatch.setattr("vegapunk.ai.tools.utcnow", lambda: T0)
     old_web_history(world)
     signals.now = [RESTART]
     calls: list[dict] = []
